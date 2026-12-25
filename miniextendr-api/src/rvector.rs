@@ -549,7 +549,7 @@ impl<T: RVectorElement> RVector<T> {
     /// checked shared borrow. A direct writer cannot acquire that allocation
     /// during the call. After a writable pointer was published, after R edits,
     /// or when the source cannot lend exactly `T`, this takes a Rust snapshot
-    /// with [`try_to_vec`](Self::try_to_vec) first. No slice ever points into
+    /// with `Vec::try_from(&vector)` first. No slice ever points into
     /// ordinary R storage. Use [`Self::try_copy`] for a smaller range.
     ///
     /// ```compile_fail
@@ -639,12 +639,26 @@ impl<T: RVectorElement> RVector<T> {
             owner!(OptionalIntegers<false, VecDeque<T>>, |v| v.as_ref().as_slices());
             owner!(OptionalIntegers<true, VecDeque<T>>, |v| v.as_ref().as_slices());
         }
-        Ok(read(&self.try_to_vec()?, &[]))
+        Ok(read(&self.try_copy(..)?, &[]))
     }
+}
 
-    /// Read all values into independent Rust storage.
-    pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
-        self.try_copy(..)
+/// Decode every value into independent Rust storage, retaining the R handle.
+/// Unlike collecting `Result` items, this reports all invalid positions.
+impl<T: RVectorElement> TryFrom<&RVector<T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: &RVector<T>) -> Result<Self, Self::Error> {
+        source.try_copy(..)
+    }
+}
+
+/// Consuming a handle still copies: R may hold other references to its storage.
+impl<T: RVectorElement> TryFrom<RVector<T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: RVector<T>) -> Result<Self, Self::Error> {
+        Self::try_from(&source)
     }
 }
 

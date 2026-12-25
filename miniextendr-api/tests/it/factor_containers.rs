@@ -88,11 +88,11 @@ fn factor_regions_keep_source_positions_and_skip_unrequested_invalid_codes() {
         for (eager, reader) in [
             (
                 Vec::<Color>::try_from_sexp(x).unwrap_err(),
-                required.try_to_vec().unwrap_err(),
+                Vec::try_from(&required).unwrap_err(),
             ),
             (
                 Vec::<Option<Color>>::try_from_sexp(x).unwrap_err(),
-                optional.try_to_vec().unwrap_err(),
+                Vec::try_from(&optional).unwrap_err(),
             ),
         ] {
             assert_eq!(eager.r_reason(false), reader.r_reason(false));

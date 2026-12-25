@@ -24,7 +24,7 @@ pub fn second_column(x: RMatrix<f64>) -> Result<RVector<f64>, SexpError> {
 
 #[miniextendr]
 pub fn first_row(x: RMatrix<String>) -> Result<Vec<String>, SexpError> {
-    x.row(0)?.try_to_vec()
+    x.row(0)?.try_into()
 }
 ```
 
@@ -164,7 +164,7 @@ Admission checks the storage, rank and dimension product against the vector leng
 
 ### Rows and columns
 
-`column(j)?` selects a contiguous range in R's storage order. `row(i)?` selects a stride, not a Rust slice. Neither reads data at selection time. Both borrow the array and support `len`, `is_empty`, `get`, fallible `iter` and `try_to_vec`.
+`column(j)?` selects a contiguous range in R's storage order. `row(i)?` selects a stride, not a Rust slice. Neither reads data at selection time. Both borrow the array and support `len`, `is_empty`, `get`, fallible `iter` and `Vec::try_from`.
 
 Use `RVector::from` to return a selection to R or keep it after dropping
 its matrix handle. The vector has no dimensions. A row gets the column
@@ -173,7 +173,7 @@ gets a name only when exactly one axis is named. Nonempty results keep
 the source reachable without copying its cells. Use `try_copy_to_r()` for
 an independent, unnamed copy of native values instead.
 
-For atomic rows, both `try_to_vec()` and `try_copy_to_r()` read just the
+For atomic rows, both `Vec::try_from(row)` and `try_copy_to_r()` read just the
 selected cells. A Rust indexed producer can return errors for several cells.
 Both copies group these by their one-based positions in the original matrix,
 not their positions within the row. For example, the fourth cell in row
@@ -245,7 +245,7 @@ This is an arithmetic example, not a replacement for R's missing-value or roundi
 | `m.row(i)?.iter()` | Reads on demand while the matrix stays alive. |
 | `RVector::from(m.row(i)?)` | Keeps a lazy, rooted selection with R’s dropped-dimension names. |
 | `m.column(j)?.try_copy_to_r()` | Fills an independent, ordinary unnamed R vector directly. No intermediate Rust vector or retained parent. Native elements only. |
-| `m.values().try_to_vec()` | Copies the entire payload to Rust in column-major order. |
+| `Vec::try_from(m.values())` | Copies the entire payload to Rust in column-major order. |
 | `unsafe { m.as_slice() }` | Requires a contiguous pointer and can materialize the entire input. |
 
 R handles stay on R's thread. Copy a selection to owned, `Send` Rust data before handing it to workers. The generated wrapper checks lazy matrix arguments against competing mutable borrows before entering the function.

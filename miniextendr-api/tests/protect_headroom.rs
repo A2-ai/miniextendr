@@ -1025,10 +1025,7 @@ fn array_dimnames_have_constant_protect_depth() {
         let labels = with_protect_headroom(1_000, || matrix.axis_names(0).unwrap().unwrap());
         drop(matrix);
         assert_eq!(
-            miniextendr_api::RVector::<String>::try_from(&labels)
-                .unwrap()
-                .try_to_vec()
-                .unwrap(),
+            Vec::try_from(miniextendr_api::RVector::<String>::try_from(&labels).unwrap()).unwrap(),
             rows
         );
     });
@@ -1058,7 +1055,7 @@ fn rooted_strings_grow_the_pool_not_the_protect_stack() {
         let source = RVector::<RString>::try_from_sexp(input.as_sexp()).unwrap();
         drop(input);
         let out = under_headroom(move || {
-            let values = source.try_to_vec().unwrap();
+            let values = Vec::try_from(&source).unwrap();
             drop(source);
             unsafe { sys::R_gc() };
             RVector::try_from_iter(values.into_iter().rev()).unwrap()
@@ -1122,7 +1119,7 @@ fn one_pass_iterator_uses_constant_protect_headroom() {
         let last = under_headroom(|| {
             let x =
                 miniextendr_api::RVector::lazy((0..N).map(|i| i32::try_from(i).unwrap())).unwrap();
-            x.map(|i| i + 1).try_to_vec().unwrap()[N - 1]
+            Vec::try_from(x.map(|i| i + 1)).unwrap()[N - 1]
         });
         assert_eq!(last, 5000);
     });

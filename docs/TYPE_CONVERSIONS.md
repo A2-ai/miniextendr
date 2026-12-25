@@ -128,7 +128,7 @@ in the original vector, not offsets within the block.
 
 Take `RVector<T>` when a function reads part of a vector, stops early, hands
 the vector back, or keeps it in a struct. Take `Vec<T>` for an owned copy and
-`&[T]` for the fastest pass over a whole vector. `x.try_to_vec()` on an
+`&[T]` for the fastest pass over a whole vector. `Vec::try_from(&x)` on an
 `RVector<T>` also makes an owned copy, without requiring an R buffer. It can be
 slower than `Vec<T>` on a long lazy vector (6 ms against 1 ms for ten million
 integers of `1:n`), so choose it to save memory.
@@ -838,7 +838,7 @@ A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
 reads and returns `NULL` as `None`. An empty vector is still `Some`.
 
 - `get(i)` and `iter()` read one element at a time and report its error alone.
-- `try_copy(range)` copies to a Rust `Vec<T>`; `try_to_vec()` copies the whole
+- `try_copy(range)` copies to a Rust `Vec<T>`; `Vec::try_from(&x)` copies the whole
   vector. One conversion error names all invalid positions in the requested
   range, numbered from one in the source vector.
 - `try_copy_to_r(range)` (native `T`) copies directly into a new, ordinary
@@ -876,7 +876,7 @@ strings, factors and optional integers, even when R uses doubles to distinguish
 `Some(i32::MIN)` from `None`. A shared owner need not detach just to read it.
 The owner stays borrowed during the closure: a conflicting request to write
 that allocation is refused. To edit the same input during a computation, use
-`try_to_vec()` first.
+`Vec::try_from(&x)` first.
 
 Ordinary R vectors, foreign classes and incompatible owners use a temporary
 Rust `Vec<T>`. So do edited caches and native buffers for which R already

@@ -442,7 +442,7 @@ For many repeated lookups, build a `NamedList` index explicitly.
 
 To forward a column without decoding the strings, request a rooted handle.
 The handle keeps that column alive independently of the frame. A projected
-column may in turn retain all source rows. Use `try_to_vec()` for a detached
+column may in turn retain all source rows. Use `Vec::try_from(&column)` for a detached
 Rust copy. The inner `Option<String>` below represents a missing **cell**.
 
 <!-- docs-examples-check -->

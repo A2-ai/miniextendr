@@ -642,17 +642,12 @@ fn selected_transient_pointers_survive_gc_and_private_materialization() {
             allocation_burst();
             assert_eq!(strings.as_sexp().string_elt(1), cached);
             assert_eq!(
-                list.get(1)
-                    .unwrap()
-                    .vector::<i32>()
-                    .unwrap()
-                    .try_to_vec()
-                    .unwrap(),
+                Vec::try_from(list.get(1).unwrap().vector::<i32>().unwrap()).unwrap(),
                 [0, 10]
             );
             drop(list);
             assert_eq!(
-                child.vector::<i32>().unwrap().try_to_vec().unwrap(),
+                Vec::try_from(child.vector::<i32>().unwrap()).unwrap(),
                 [0, 10]
             );
         });
