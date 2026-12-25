@@ -836,7 +836,7 @@ pub use convert::AsVctrs;
 pub use convert::{
     AsCharacter, AsCharacterVec, AsDataFrame, AsDenseNumericVec, AsDisplay, AsDisplayVec,
     AsExternalPtr, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsList, AsNumeric,
-    AsNumericVec, AsRNative, Collect, CollectNA, CollectNAInt, CollectStrings, ColumnSource,
+    AsNumericVec, AsRNative, ColumnSource,
 };
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,

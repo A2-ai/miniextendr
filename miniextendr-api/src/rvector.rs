@@ -775,6 +775,8 @@ impl<T: RVectorElement> RVector<T> {
     /// iterator's size hint let us write directly into rooted R storage.
     /// When length is unknown, atomic slots grow in Rust and character or
     /// list slots grow in R so the garbage collector can trace their children.
+    /// `Option<i32>` keeps integer storage unless `Some(i32::MIN)` requires
+    /// doubles to distinguish it from `None`.
     ///
     /// ```no_run
     /// # use miniextendr_api::{RVector, SexpError};
@@ -1279,7 +1281,29 @@ unsafe impl RVectorElement for Option<i32> {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError> {
-        RVector::encoded(items.map(|v| v.map(<Self as map::Codec>::encode)))
+        // A single-pass source cannot be scanned before allocation. Start with
+        // integers and remember only the positions that collide with R's NA.
+        let mut minima = selection::Matches::default();
+        let mut out: RVector<Self> = RVector::encoded(items.enumerate().map(|(i, item)| {
+            item.map(|value| {
+                if value == Some(i32::MIN) {
+                    minima.push(i);
+                }
+                value.unwrap_or(i32::R_NA)
+            })
+        }))?;
+        let minima = Rows::from(minima);
+        if minima.len() != 0 {
+            // Coercion preserves true NAs. Both allocations are rooted while
+            // R converts the private integer buffer and we restore the minima.
+            let x = out.as_sexp();
+            out.object = RObject::root(unsafe { call_r_callback(|| x.coerce(SEXPTYPE::REALSXP))? });
+            let real = out.as_sexp();
+            for i in minima.positions(0) {
+                real.set_real_elt(isize::try_from(i).unwrap(), f64::from(i32::MIN));
+            }
+        }
+        Ok(out)
     }
     const MAY_CALL_R: bool = false;
     fn check(x: SEXP) -> Result<(), SexpError> {

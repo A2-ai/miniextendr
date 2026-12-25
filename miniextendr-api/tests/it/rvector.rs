@@ -1902,6 +1902,26 @@ fn collection_uses_hints_only_for_storage_and_stops_at_first_none() {
             let v: RVector<_> = Hinted(strings.clone().into_iter(), hint).collect();
             assert_eq!(Vec::try_from(&v).unwrap(), strings);
         }
+        for values in [
+            vec![],
+            vec![None, Some(0)],
+            vec![None, Some(i32::MAX), None],
+            vec![Some(i32::MIN), None, Some(i32::MIN), Some(1)],
+        ] {
+            let expected = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
+            for hint in [0, 1, values.len(), 7] {
+                let mut reads = 0;
+                let v: RVector<_> = Hinted(values.iter().copied(), hint)
+                    .inspect(|_| {
+                        reads += 1;
+                        unsafe { sys::R_gc() };
+                    })
+                    .collect();
+                assert_eq!(reads, values.len());
+                assert!(v.as_sexp().is_identical(expected.get()));
+                assert_eq!(Vec::try_from(&v).unwrap(), values);
+            }
+        }
         let empty: RVector<i32> = std::iter::empty().collect();
         assert!(empty.is_empty());
         assert!((0..10).filter(|_| false).collect::<RVector<_>>().is_empty());
@@ -1911,6 +1931,31 @@ fn collection_uses_hints_only_for_storage_and_stops_at_first_none() {
             for (i, slot) in bits.iter().enumerate() {
                 assert_eq!(v.get(i).unwrap().to_bits(), slot.to_bits());
             }
+        }
+    });
+}
+
+#[test]
+fn collecting_nullable_integers_matches_eager_values_without_replaying() {
+    r_test_utils::with_r_thread(|| {
+        for period in [1, 2, 3, 17, 513, 8_192] {
+            let values: Vec<_> = (0..4096)
+                .map(|i| match i {
+                    4095 => Some(i32::MIN),
+                    _ if i % period == 0 || i % period == 1 => Some(i32::MIN),
+                    _ if i % 4 == 0 => None,
+                    _ => Some(i),
+                })
+                .collect();
+            let expected = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
+            let mut reads = 0;
+            let result: RVector<_> = values
+                .into_iter()
+                .filter(|_| true)
+                .inspect(|_| reads += 1)
+                .collect();
+            assert_eq!(reads, 4096);
+            assert!(result.as_sexp().is_identical(expected.get()));
         }
     });
 }
@@ -1931,6 +1976,13 @@ fn collecting_results_reports_every_output_position_without_replaying() {
         };
         assert_eq!(calls, 600);
         assert_eq!(index, [1, 256, 257, 600]);
+        let result = RVector::from_results([
+            Err(SexpError::from("invalid slot")),
+            Ok(Some(i32::MIN)),
+            Ok(None),
+            Err(SexpError::from("invalid slot")),
+        ]);
+        assert!(matches!(result, Err(SexpError::Elements { index, .. }) if index == [1, 4]));
         let x: RVector<i32> = (0..32).collect();
         let mapped = x.map(|i| i * 2);
         let y = RVector::from_results(mapped.iter().rev()).unwrap();
