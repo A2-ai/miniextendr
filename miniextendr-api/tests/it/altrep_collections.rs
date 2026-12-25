@@ -675,3 +675,35 @@ fn a_conversion_error_cannot_replace_a_reentrant_edit() {
         );
     });
 }
+
+#[test]
+fn sparse_map_children_keep_identity_when_r_requests_a_pointer() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let (map, conversions) = counted(1537);
+        let x = OwnedProtect::new(Altrep(map).into_sexp());
+        let last = x.get().vector_elt(1536);
+        sys::R_gc();
+        let cache = x.get().altrep_data2_raw();
+        assert_eq!(cache.len(), 4);
+        assert!(cache.vector_elt(0).is_nil());
+        assert_eq!(cache.vector_elt(3).len(), 1);
+        x.get().set_vector_elt(511, last);
+        x.get().set_vector_elt(512, SEXP::nil());
+        assert!(x.get().vector_elt(0).is_nil());
+        assert!(cache.vector_elt(2).is_nil());
+        assert_eq!(conversions.get(), 2);
+        sys::R_gc();
+        let ptr = sys::DATAPTR_RO(x.get()).cast::<SEXP>();
+        sys::R_gc();
+        assert_eq!(conversions.get(), 1535);
+        assert_eq!(*ptr.add(1536), last);
+        assert_eq!(*ptr.add(511), last);
+        assert!((*ptr.add(512)).is_nil());
+        assert!((*ptr).is_nil());
+        x.get().set_vector_elt(1024, last);
+        assert_eq!(*ptr.add(1024), last);
+        assert_eq!(sys::DATAPTR_RO(x.get()).cast::<SEXP>(), ptr);
+        assert_eq!(conversions.get(), 1535);
+        assert_names_unread(x.get());
+    });
+}
