@@ -52,7 +52,7 @@ fn boxed_slice_marker_transfers_the_original_allocation_to_r() {
         use miniextendr_api::{Altrep, IntoR, OwnedProtect, SexpExt};
 
         let marker: Box<Altrep<[i32]>> = Box::new(Altrep([10, 20, 30]));
-        let original = marker.as_ptr();
+        let original = marker.0.as_ptr();
         let x = unsafe { OwnedProtect::new(marker.into_sexp()) };
         assert!(x.get().is_altrep());
         assert_eq!(
@@ -82,7 +82,7 @@ fn boxed_trailing_dst_keeps_metadata_and_drops_each_element_once() {
         tag: 9,
         values: [CountDrop(drops.clone()), CountDrop(drops.clone())],
     }));
-    let original = marker.values.as_ptr();
+    let original = marker.0.values.as_ptr();
     let owner = marker.into_boxed_inner();
     assert_eq!(owner.tag, 9);
     assert_eq!(owner.values.len(), 2);
@@ -140,7 +140,7 @@ fn custom_dst_owner_reaches_r_and_extracts_a_view_with_metadata() {
             tag: 11,
             values: [10, 20, 30],
         }));
-        let original = marker.values.as_ptr();
+        let original = marker.0.values.as_ptr();
         let x = OwnedProtect::new(marker.into_sexp());
         assert!(x.get().is_altrep());
         Tagged::<[i32]>::with_altrep_data(x.get(), |view| {
