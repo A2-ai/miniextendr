@@ -914,6 +914,41 @@ test_that("a classed IntoList list dispatches S3 methods (#2273)", {
   expect_false(inherits(conv_classed_fit(), "list"))
 })
 
+test_that("#[list(skip...)] fields are omitted when writing (#2832)", {
+  written <- conv_list_skip_write()
+  expect_identical(written$coefficients, c(1, 2))
+  expect_false("temporary" %in% names(written))
+  expect_identical(written$converged, TRUE)
+  expect_false("starting_values" %in% names(written))
+  expect_named(written, c("coefficients", "converged"))
+})
+
+test_that("#[list(skip...)] fields are defaulted when reading (#2832)", {
+  input <- list(
+    coefficients = c(1, 2),
+    temporary = 3,
+    converged = TRUE,
+    starting_values = 4
+  )
+  read <- conv_list_skip_read(input)
+  expect_identical(read$coefficients, c(1, 2))
+  expect_identical(read$temporary, numeric())
+  expect_identical(read$converged, FALSE)
+  expect_identical(read$starting_values, 4)
+
+  # The skipped names may be absent, of any type, or repeated.
+  expect_identical(conv_list_skip_read(input[c("coefficients", "starting_values")]), read)
+  expect_identical(conv_list_skip_read(c(input, list(temporary = "a", converged = "b"))), read)
+})
+
+test_that("#[list(skip...)] keeps the errors of the fields that are read (#2832)", {
+  expect_error(conv_list_skip_read(conv_list_skip_write()), "starting_values")
+  expect_error(
+    conv_list_skip_read(list(coefficients = 1, starting_values = 1, starting_values = 2)),
+    "duplicate.*starting_values"
+  )
+})
+
 # =============================================================================
 # Map conversion edge cases (Phase A1/A2)
 # =============================================================================

@@ -9,12 +9,38 @@ use miniextendr_api::{ColumnarFrame, DataFrameRow, IntoR, TryFromList, miniexten
 #[derive(Clone)]
 struct Cfg {
     label: String,
-    #[into_list(ignore)]
+    #[list(skip)]
     cache: RefCell<Option<Vec<u8>>>,
 }
 
+/// `list!` imported next to the `#[list(...)]` helper.
+mod with_list_macro {
+    use miniextendr_api::{IntoList, TryFromList, list, miniextendr};
+
+    #[miniextendr(list)]
+    pub struct Mode {
+        #[list(skip_read)]
+        pub written: bool,
+        #[list(skip_write)]
+        pub read: Vec<f64>,
+    }
+
+    #[derive(IntoList, TryFromList)]
+    pub struct Both(#[list(skip)] pub i32, pub i32);
+
+    #[derive(IntoList)]
+    pub struct Writer(#[list(skip_write)] pub i32, pub i32);
+
+    #[derive(TryFromList)]
+    pub struct Reader(#[list(skip_read)] pub i32, pub i32);
+
+    pub fn macro_call() -> list::List {
+        list!(a = 1i32)
+    }
+}
+
 #[miniextendr(prefer = "list")]
-struct Tuple(i32, #[into_list(ignore)] RefCell<Option<Vec<u8>>>);
+struct Tuple(i32, #[list(skip)] RefCell<Option<Vec<u8>>>);
 
 #[miniextendr(dataframe)]
 #[dataframe(name = "ObsFrame")]
@@ -23,7 +49,7 @@ struct Obs {
     #[dataframe(rename = "observation_id")]
     id: i32,
     #[dataframe(skip)]
-    #[into_list(ignore)]
+    #[list(skip)]
     cache: RefCell<Option<Vec<u8>>>,
 }
 
@@ -35,7 +61,7 @@ struct Preferred {
 }
 
 // A separate derive must still receive its own helpers; Obs's TryFromList
-// above consumes into_list(ignore) while dataframe mode consumes dataframe(skip).
+// above consumes list(skip) while dataframe mode consumes dataframe(skip).
 #[miniextendr(list)]
 #[derive(DataFrameRow)]
 #[dataframe(name = "DualFrame")]
@@ -50,6 +76,10 @@ fn list_reader<T: TryFromList>() {}
 fn main() {
     list_contract::<Cfg>();
     list_contract::<Tuple>();
+    list_contract::<with_list_macro::Mode>();
+    list_reader::<with_list_macro::Both>();
+    list_reader::<with_list_macro::Reader>();
+    let _ = with_list_macro::macro_call;
     list_contract::<Dual>();
     list_reader::<Obs>();
     let cfg = Cfg {

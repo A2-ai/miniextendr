@@ -61,13 +61,13 @@ struct Named4 {
     a: i32,
     b: f64,
     c: bool,
-    #[into_list(ignore)]
+    #[list(skip)]
     _d: i32,
 }
 
 #[derive(miniextendr_api::IntoList, miniextendr_api::TryFromList)]
-#[allow(dead_code)] // Tuple field 1 is ignored by derive but needed for struct layout
-struct Tuple3(i32, #[into_list(ignore)] i32, i32);
+#[allow(dead_code)] // Tuple field 1 is skipped by derive but needed for struct layout
+struct Tuple3(i32, #[list(skip)] i32, i32);
 
 #[divan::bench]
 fn derive_into_list_named() {

@@ -1,4 +1,4 @@
-error: unknown #[into_list(...)] option; supported: ignore
+error: unknown #[into_list(...)] option on a field; a field takes #[list(skip)], #[list(skip_read)] or #[list(skip_write)]
  --> tests/ui/derive_into_list_unknown_field_attr.rs:7:17
   |
 7 |     #[into_list(typo)]

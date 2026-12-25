@@ -3254,13 +3254,14 @@ pub fn derive_altrep(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 ///
 /// - Named structs → named R list: `list(x = 1L, y = 2L)`
 /// - Tuple structs → unnamed R list: `list(1L, 2L)`
-/// - Fields annotated `#[into_list(ignore)]` are skipped
+/// - Fields annotated `#[list(skip)]` or `#[list(skip_write)]` are left out,
+///   and their types need no conversion
 /// - `#[into_list(class = "a")]` / `#[into_list(class = ["a", "b"])]` on the
 ///   struct sets the list's `class` attribute to exactly those classes
 ///
 /// Each result owns its names and class attributes. A returned `List` is an
 /// unrooted view. Root it before allocating in R again.
-#[proc_macro_derive(IntoList, attributes(into_list))]
+#[proc_macro_derive(IntoList, attributes(into_list, list))]
 pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     list_derive::derive_into_list(input)
@@ -3274,11 +3275,14 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the
 ///   struct could keep only one of the values; other names, repeated or not,
 ///   are ignored.
-/// - Tuple structs: extract by position (0, 1, 2, ...)
-/// - Fields annotated `#[into_list(ignore)]` are not read and are initialized with
-///   `Default::default()`, so their types must be `Default`
+/// - Tuple structs: extract by position (0, 1, 2, ...), counting only the
+///   fields that are read
+/// - Fields annotated `#[list(skip)]` or `#[list(skip_read)]` are not read and
+///   are initialized with `Default::default()`, so their types must be
+///   `Default` and need no conversion. A `#[list(skip_write)]` field is read;
+///   only [`IntoList`](derive@IntoList) omits it
 /// - The list's class is not checked, `#[into_list(class = ...)]` included
-#[proc_macro_derive(TryFromList, attributes(into_list))]
+#[proc_macro_derive(TryFromList, attributes(into_list, list))]
 pub fn derive_try_from_list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as syn::DeriveInput);
     list_derive::derive_try_from_list(input)
