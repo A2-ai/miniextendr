@@ -2607,6 +2607,9 @@ pub fn r_ffi_checked(
 ///
 /// ```ignore
 /// impl RNativeType for UserId {
+///     type Storage = i32;
+///     fn from_storage(value: i32) -> Self { Self(value) }
+///
 ///     const SEXP_TYPE: SEXPTYPE = <i32 as RNativeType>::SEXP_TYPE;
 ///     const R_NA: Self = UserId(<i32 as RNativeType>::R_NA);
 ///
@@ -2722,6 +2725,13 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
 
     let expanded = quote::quote! {
         impl #impl_generics ::miniextendr_api::RNativeType for #name #ty_generics #where_clause {
+            type Storage = <#inner_ty as ::miniextendr_api::RNativeType>::Storage;
+            #[inline]
+            fn from_storage(value: Self::Storage) -> Self {
+                let val = <#inner_ty as ::miniextendr_api::RNativeType>::from_storage(value);
+                #elt_ctor
+            }
+
             const SEXP_TYPE: ::miniextendr_api::SEXPTYPE =
                 <#inner_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
 
@@ -2770,6 +2780,16 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
         unsafe impl #impl_generics ::miniextendr_api::RVectorElement for #name #ty_generics #reader_where_clause {
             fn collect_vector(items: impl ::core::iter::Iterator<Item = ::core::result::Result<Self, ::miniextendr_api::SexpError>>) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
                 ::miniextendr_api::RVector::collect_native(items)
+            }
+            fn __mx_edit(
+                source: &::miniextendr_api::RVector<Self>,
+                edit: &mut dyn ::core::ops::FnMut(Self) -> ::core::result::Result<Self, ::miniextendr_api::SexpError>,
+            ) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
+                let inner = <#inner_ty as ::miniextendr_api::RVectorElement>::__mx_edit(
+                    &<::miniextendr_api::RVector<#inner_ty> as ::core::convert::TryFrom<_>>::try_from(source)?,
+                    &mut |val| edit(#elt_ctor).map(|value| value.#field),
+                )?;
+                ::core::convert::TryFrom::try_from(&inner)
             }
             const MAY_CALL_R: bool = <#inner_ty as ::miniextendr_api::RVectorElement>::MAY_CALL_R;
             fn check(x: ::miniextendr_api::SEXP) -> ::core::result::Result<(), ::miniextendr_api::SexpError> {

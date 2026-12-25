@@ -942,7 +942,10 @@ conversion boundaries.
 For a transparent native newtype, derive `RNativeType` and `IsNA`
 together to forward its missing-value check. Generic wrappers get the
 `IsNA` implementation only where their field implements it; a raw-byte
-instantiation remains usable as native storage.
+instantiation remains usable as native storage. `RNativeType::Storage`
+is the underlying physical scalar even for nested wrappers. A mapped,
+filtered or edited view reads those slots directly and wraps successful
+values, so provider errors retain the same positions as on the scalar view.
 
 `IsNA` follows `R_IsNA`. R's `is.na()` / `anyNA()` and ALTREP
 `no_na` hints also count ordinary NaNs; their real/complex checks must
