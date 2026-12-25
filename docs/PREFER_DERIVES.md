@@ -170,18 +170,43 @@ pub fn point_as_ptr() -> Point {
 // R: <externalptr>
 ```
 
-| Value | Wraps In | Routes Through |
-|-------|----------|----------------|
-| `"list"` | `AsList<T>` | `IntoList` |
-| `"externalptr"` | `AsExternalPtr<T>` | `ExternalPtr::new()` |
-| `"vector"` / `"native"` | `AsRNative<T>` | Native R vector |
-| `"auto"` | (none) | Default `IntoR` impl |
+| Value | R representation | Conversion |
+|-------|------------------|------------|
+| `"list"` | List | `IntoList` |
+| `"dataframe"` | Data frame | `IntoDataFrame` |
+| `"externalptr"` | External pointer | `ExternalPtr::new()` |
+| `"vector"` / `"native"` | Native scalar | `RNativeType` |
+| `"named_list"` | Named list | Collect name/value pairs into `NamedList` |
+| `"named_vector"` | Named atomic vector | Write pairs through `NamedVector` |
+| `"lazy"` | ALTREP vector or data frame with lazy columns | `IntoLazy` |
+| `"auto"` | Default representation | Normal return handling |
 
-There is no function-level `"dataframe"`: return `AsDataFrame<Vec<Row>>` or a
-`DataFrame` instead.
+An explicit choice other than `"auto"` also works on an inherent method or on
+one outer `Option<T>` or `Result<T, E>`. It converts `Some(value)` or `Ok(value)`
+and returns `NULL` for `None` or `Err(())`. Other errors follow the usual R error
+path. This is different from letting `Option<i32>` use its default conversion,
+where `None` is `NA_integer_`.
 
-The function-level `prefer` is a one-off override. The type-level derive sets the
-permanent default.
+For example, the Rust caller can use the rows directly. Only the R wrapper
+builds a data frame:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrameRow, miniextendr};
+
+#[derive(DataFrameRow)]
+pub struct Reading { pub id: i32 }
+
+#[miniextendr(prefer = "dataframe")]
+pub fn readings(n: i32) -> Result<Vec<Reading>, String> {
+    if n < 0 { return Err("negative count".into()); }
+    Ok((0..n).map(|id| Reading { id }).collect())
+}
+```
+
+The preference changes only this export, not the type's default conversion.
+Use `AsDataFrame(rows)` if the Rust value itself needs to carry the conversion
+choice, or `rows.into_dataframe()?` to build a rooted frame immediately.
 
 ## Via `#[miniextendr]` on Structs
 

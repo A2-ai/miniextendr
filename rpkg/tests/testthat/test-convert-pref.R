@@ -41,7 +41,7 @@ test_that("struct-level prefer = 'native' compiles and returns the native type (
   expect_identical(result, hybrid_as_native(3L))
 })
 
-test_that("AsDataFrame wrapper forces a data.frame return", {
+test_that("prefer = dataframe converts plain rows", {
   df <- pref_rows_as_data_frame()
   expect_s3_class(df, "data.frame")
   expect_identical(nrow(df), 2L)
@@ -50,8 +50,11 @@ test_that("AsDataFrame wrapper forces a data.frame return", {
   expect_identical(df$label, c("a", "b"))
 })
 
-# `prefer = "list"` on a function returning `Option<T>` used to be a silent no-op (the
-# attribute was accepted and dropped by `apply_return_pref`). It is now a hard compile
-# error from `#[miniextendr]` — see `miniextendr-macros/tests/ui/fn_prefer_option_return.rs`
-# for the compile-fail regression test (BUG4).
-
+test_that("return preferences apply to Some and Ok without changing None or Err", {
+  expect_identical(pref_optional_list(3L), hybrid_as_list(3L))
+  expect_null(pref_optional_list(-1L))
+  expect_identical(pref_checked_native(3L), 3L)
+  expect_error(pref_checked_native(-1L), "negative input")
+  expect_type(pref_optional_ptr(3L), "externalptr")
+  expect_null(pref_optional_ptr(-1L))
+})
