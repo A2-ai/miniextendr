@@ -203,18 +203,23 @@ fn get_region(&self, start: usize, len: usize, buf: &mut [i32]) -> usize {
 
 `StreamingIntData` / `StreamingRealData`
 (`miniextendr_api::altrep_data`) are lazy adaptors over a reader closure.
-Their two access paths differ deliberately:
+Choose the constructor according to the reader's contract. Both cache
+aligned chunks in a `BTreeMap` for `elt(i)` and bypass that cache for scans.
 
-- `elt(i)` loads the containing chunk into a `BTreeMap` cache and reads from
-  it — good for scattered single-element access;
-- `get_region(start, len, buf)` **bypasses the cache** and drives the reader
-  straight into R's buffer — no intermediate copy, no cache churn during a
-  full scan.
+- `new(len, chunk_size, reader)` always asks for aligned chunks, including on
+  unaligned reads. A reader returning two values per four-slot chunk produces
+  `a, b, NA, NA, e, f, NA, NA` whether R asks for individual elements, the
+  whole vector or a region starting in the middle. Whole chunks go directly
+  into R's buffer; partial edges share one temporary chunk.
+- `from_regions(len, chunk_size, reader)` writes any nonempty region directly
+  into R's buffer in **one reader call**. Choose this for readers that can
+  start anywhere and return the same values for overlapping requests of any
+  size. In this mode `chunk_size` affects only scalar reads.
 
 R's region iteration (`ITERATE_BY_REGION`, behind `sum()` and friends) reads
-every slot it asked for, whatever count `get_region` returns. So when the
-reader writes fewer elements than asked, the adaptor fills the rest with `NA`,
-the value `elt` reads there.
+every slot it asked for. Both constructors fill the unwritten suffix of each
+reader call with R's `NA`. Readers must be replayable; the scalar cache does
+not turn a changing data source into a snapshot.
 
 That split only survives if newtype wrappers forward it. A wrapper that
 implements only `elt` silently reverts `get_region` to the default elt-loop,
