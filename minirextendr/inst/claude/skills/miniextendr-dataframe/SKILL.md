@@ -145,6 +145,32 @@ expect `data.frame(id = integer(), label = character())`, use a
 `DataFrameRow` with those fields or supply the two typed empty vectors to
 the column builder. Check the column names and types as well as `nrow()`.
 
+## Arrow batches (`arrow` feature)
+
+A `RecordBatch` argument or return value is a data.frame. Code that gets its
+result in batches, such as a Parquet, Arrow IPC or CSV reader, returns
+`RecordBatches`: all batches become one data.frame, and a result without rows
+keeps its typed columns.
+
+```rust
+use miniextendr_api::{arrow_impl::RecordBatches, condition::RError, miniextendr};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+#[miniextendr]
+pub fn read_parquet(path: &str) -> Result<RecordBatches, RError> {
+    let file = std::fs::File::open(path)?;
+    let reader = ParquetRecordBatchReaderBuilder::try_new(file)?.build()?;
+    Ok(RecordBatches::try_from_reader(reader)?)
+}
+```
+
+The reader's crate is a dependency of your package, in the same major version
+as miniextendr's Arrow crates (58). For batches you make yourself, use
+`RecordBatches::try_new(schema, batches)`, or start without batches and
+`push(batch)`. Every batch needs the schema's column names and types, in order.
+A null is `NA` in R, also in a column the schema declares non-nullable.
+`Vec<RecordBatch>` does not convert, since an empty one has no columns.
+
 ## Pitfalls
 
 - **All-`None` columns keep their type with `DataFrameRow`**: an

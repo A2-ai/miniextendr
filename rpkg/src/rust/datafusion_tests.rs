@@ -1,8 +1,10 @@
 //! Test fixtures for DataFusion integration (RSessionContext + RDataFrame).
 
+use miniextendr_api::condition::RError;
 use miniextendr_api::miniextendr;
-use miniextendr_api::optionals::arrow_impl::RecordBatch;
-use miniextendr_api::optionals::datafusion_impl::RSessionContext;
+use miniextendr_api::optionals::arrow_impl::{RecordBatch, RecordBatches};
+use miniextendr_api::optionals::datafusion_impl::{RSessionContext, datafusion::arrow};
+use std::fs::File;
 
 // region: RSessionContext — SQL queries
 
@@ -99,6 +101,50 @@ pub fn test_df_count(df: RecordBatch) -> i32 {
         .unwrap()
         .count()
         .unwrap() as i32
+}
+
+// endregion
+
+// region: File readers that give record batches (Arrow IPC, CSV)
+
+/// Write a data frame to an Arrow IPC file, `batch_rows` rows in each batch,
+/// and read the file back.
+/// @param df Data frame.
+/// @param batch_rows Rows of each batch.
+/// @param path File to write.
+#[miniextendr(noexport)]
+pub fn test_ipc_roundtrip(
+    df: RecordBatch,
+    batch_rows: i32,
+    path: &str,
+) -> Result<RecordBatches, RError> {
+    use arrow::ipc::{reader::FileReader, writer::FileWriter};
+
+    let batch_rows = usize::try_from(batch_rows).expect("a number of rows");
+    let mut writer = FileWriter::try_new(File::create(path)?, &df.schema())?;
+    for start in (0..df.num_rows()).step_by(batch_rows) {
+        writer.write(&df.slice(start, batch_rows.min(df.num_rows() - start)))?;
+    }
+    writer.finish()?;
+    let reader = FileReader::try_new(File::open(path)?, None)?;
+    Ok(RecordBatches::try_from_reader(reader)?)
+}
+
+/// Read a CSV file in batches of `batch_rows` rows. The first two rows decide
+/// the column types.
+/// @param path CSV file with a header.
+/// @param batch_rows Rows of each batch.
+#[miniextendr(noexport)]
+pub fn test_read_csv(path: &str, batch_rows: i32) -> Result<RecordBatches, RError> {
+    use arrow::csv::{ReaderBuilder, reader::Format};
+
+    let format = Format::default().with_header(true);
+    let (schema, _) = format.infer_schema(File::open(path)?, Some(2))?;
+    let reader = ReaderBuilder::new(std::sync::Arc::new(schema))
+        .with_header(true)
+        .with_batch_size(usize::try_from(batch_rows).expect("a number of rows"))
+        .build(File::open(path)?)?;
+    Ok(RecordBatches::try_from_reader(reader)?)
 }
 
 // endregion

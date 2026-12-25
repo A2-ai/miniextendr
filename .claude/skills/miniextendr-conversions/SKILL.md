@@ -255,6 +255,16 @@ Avoid strict mode when:
 - `Option<i32>` output: `None` → `NA_integer_`; `Some(v)` → integer scalar.
 - `Option<Vec<i32>>` output: `None` → NULL (`R_NilValue`).
 
+### Which type for Arrow data?
+
+With the `arrow` feature, a single `RecordBatch` is a data frame in both
+directions. Any number of batches, or a `RecordBatchReader` (Parquet, Arrow
+IPC, CSV), returns as one data frame through `RecordBatches`
+(`try_from_reader`, `try_new`, `push`). `Vec<RecordBatch>` has no `IntoR`: an
+empty one has no schema. Both types convert their columns in
+`arrow_chunks_to_sexp`, which fills one R vector from all chunks of a column,
+so a new Arrow type is added there once. See `docs/ARROW.md`.
+
 ## Key files
 
 - `miniextendr-api/src/from_r.rs` — `TryFromSexp` trait and all built-in

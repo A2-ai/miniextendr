@@ -238,6 +238,7 @@ pub fn arrow_filter_positive(x: Int32Array) -> Int32Array {
 | `TimestampSecondArray`, `TimestampMillisecondArray`, `TimestampMicrosecondArray`, `TimestampNanosecondArray` | `POSIXct` (return-only) | A null slot returns as NA; the array's time zone becomes `tzone`. To read a `POSIXct`, call `posixct_to_timestamp()` |
 | `ArrayRef` | double, integer, logical, character or raw | Picks the array [from the class, then the R type](#an-arrayref-or-column-follows-the-class), and refuses any other type, `NULL` included. Returns [by its Arrow type](#arrow-types-and-their-r-equivalents) |
 | `RecordBatch` | data frame, or a named list of equal-length columns | Each column converts as an `ArrayRef` does. A field is nullable when its column holds an NA. Returns as a data frame, [column by column](#arrow-types-and-their-r-equivalents) |
+| `RecordBatches` | None (return-only) | Any number of batches with one schema. Returns as [one data frame](#many-record-batches-as-one-data-frame) |
 
 `posixct_to_timestamp()` returns a `TimestampMicrosecondArray`. It rounds each
 time to the nearest microsecond, reads integer-backed times as well as doubles,
@@ -273,8 +274,8 @@ plain double vector, rounded beyond 2^53, because base R has no 64-bit integer.
 
 ### Arrow types and their R equivalents
 
-The columns of a returned `RecordBatch`, and a returned `ArrayRef`, convert by
-their Arrow type:
+The columns of a returned `RecordBatch` or `RecordBatches`, and a returned
+`ArrayRef`, convert by their Arrow type:
 
 | Arrow type | R value | Null slot |
 |------------|---------|-----------|
@@ -357,6 +358,111 @@ pub fn df_add_column(df: RecordBatch) -> RecordBatch {
     RecordBatch::try_new(schema, columns).unwrap()
 }
 ```
+
+### Many record batches as one data frame
+
+A file reader, a query or a simulation gives its result in several batches.
+Return them as `RecordBatches`, which holds the batches with their schema and
+becomes one data frame.
+
+`RecordBatches::try_from_reader()` reads any `RecordBatchReader`, the trait
+that the readers of the `parquet`, `arrow-ipc` and `arrow-csv` crates
+implement. miniextendr needs none of these crates. Add the one you read with to
+the package's `Cargo.toml`, in the same major version as miniextendr's Arrow
+crates (58):
+
+```toml
+[dependencies]
+arrow-ipc = { version = "58", features = ["lz4", "zstd"] }
+parquet = { version = "58", default-features = false, features = ["arrow", "snap", "zstd"] }
+```
+
+The features are the compressions a file may use.
+
+An Arrow IPC file, which `arrow::write_feather()` writes in R:
+
+```rust
+use miniextendr_api::{arrow_impl::RecordBatches, condition::RError, miniextendr};
+use std::{fs::File, io::BufReader};
+
+#[miniextendr]
+pub fn read_arrow_file(path: &str) -> Result<RecordBatches, RError> {
+    let file = BufReader::new(File::open(path)?);
+    let reader = arrow_ipc::reader::FileReader::try_new(file, None)?;
+    Ok(RecordBatches::try_from_reader(reader)?)
+}
+```
+
+`arrow_ipc::reader::StreamReader` reads the streaming format the same way.
+
+A Parquet file, only the columns asked for:
+
+```rust
+use parquet::arrow::{ProjectionMask, arrow_reader::ParquetRecordBatchReaderBuilder};
+
+#[miniextendr]
+pub fn read_parquet(path: &str, columns: Vec<String>) -> Result<RecordBatches, RError> {
+    let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?;
+    let names = columns.iter().map(String::as_str);
+    let mask = ProjectionMask::columns(builder.parquet_schema(), names);
+    let reader = builder.with_projection(mask).with_batch_size(65_536).build()?;
+    Ok(RecordBatches::try_from_reader(reader)?)
+}
+```
+
+An error of the reader, also one in the middle of the file, is the error of the
+constructor, and the batches read before it are dropped.
+
+Code that makes its own batches adds them one by one:
+
+```rust
+use miniextendr_api::arrow_impl::{ArrayRef, DataType, Field, Float64Array, RecordBatch, Schema};
+use std::sync::Arc;
+
+#[miniextendr]
+pub fn simulate(chunks: i32, rows: i32) -> Result<RecordBatches, RError> {
+    let schema = Arc::new(Schema::new(vec![Field::new("conc", DataType::Float64, true)]));
+    let mut result = RecordBatches::try_new(Arc::clone(&schema), [])?;
+    for chunk in 0..chunks {
+        let conc: Float64Array = (0..rows).map(|row| Some(f64::from(chunk * rows + row))).collect();
+        result.push(RecordBatch::try_new(Arc::clone(&schema), vec![Arc::new(conc) as ArrayRef])?)?;
+    }
+    Ok(result)
+}
+```
+
+`RecordBatches::try_new(schema, batches)` takes batches that exist already.
+There is no conversion for `Vec<RecordBatch>`: an empty one would have no
+columns. With a schema and no batches, or batches without rows, the data frame
+has zero rows and every column its type.
+
+- **Columns** convert as those of a single `RecordBatch`, by the table
+  [above](#arrow-types-and-their-r-equivalents) and with the same errors. The
+  dictionaries of a column can differ from batch to batch. They give one
+  factor with the strings of all of them as levels, in order of appearance.
+- **Schema**: every batch needs the columns of the schema, with the same names
+  and types in the same order. The nullability and metadata of a column are not
+  compared: a null converts as usual, also in a column the schema declares
+  non-nullable. The fields inside a list or struct are part of its type, their
+  nullability and metadata included. An error names the batch, counted from 1,
+  and every column that differs:
+
+  ```text
+  Schema error: batch 2 does not match the schema: column 'id' has type Float64, not Int32
+  ```
+
+- **Memory**: all batches are in memory before the first R vector is made. R
+  allocates each column once, at its full length, and it is filled batch by
+  batch, without a joined Arrow copy. The Arrow arrays of a column are dropped
+  before the next column is converted. That frees their memory if they own it,
+  as those of a Parquet reader do. The arrays of an uncompressed Arrow IPC
+  batch are slices of one buffer, which stays until its last column is
+  converted.
+- **Rows**: at most `i32::MAX`, as for a single `RecordBatch`.
+
+There is no conversion from R. A data frame argument is one `RecordBatch`, and
+`RecordBatchIterator::new([Ok(batch)], schema)` (in `arrow_impl::arrow_array`)
+makes a reader of it for code that wants one.
 
 ### `alloc_r_backed_buffer`: Rust→Arrow→R zero-copy
 
@@ -515,6 +621,7 @@ Need numerics from R?
 
 Need data frames?
 ├── As Arrow → RecordBatch                    (primitive cols zero-copy both ways)
+├── From a file reader or in batches → RecordBatches  (return-only, one data frame)
 └── As Arrow (string cols too) → use RStringArray per column
 ```
 

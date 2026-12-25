@@ -1,27 +1,26 @@
 //! Arrow arrays and record batches: an `NA` is a null slot.
 
 use super::check;
-use miniextendr_api::IntoR;
 use miniextendr_api::arrow_impl::arrow_array::{
     Array, ArrowPrimitiveType, BinaryArray, BinaryViewArray, Date64Array, Decimal32Array,
     Decimal64Array, Decimal128Array, Decimal256Array, DurationMicrosecondArray,
     DurationMillisecondArray, DurationNanosecondArray, DurationSecondArray, FixedSizeBinaryArray,
     FixedSizeListArray, Float16Array, Float32Array, Int8Array, Int16Array, Int64Array,
     LargeBinaryArray, LargeListArray, LargeStringArray, ListArray, NullArray, PrimitiveArray,
-    StringViewArray, StructArray, Time32MillisecondArray, Time32SecondArray,
+    RecordBatchIterator, StringViewArray, StructArray, Time32MillisecondArray, Time32SecondArray,
     Time64MicrosecondArray, Time64NanosecondArray, UInt16Array, UInt32Array, UInt64Array,
     new_null_array, types,
 };
-use miniextendr_api::arrow_impl::arrow_buffer::{NullBuffer, OffsetBuffer, i256};
-use miniextendr_api::arrow_impl::arrow_schema::{IntervalUnit, TimeUnit};
+use miniextendr_api::arrow_impl::arrow_buffer::{self, NullBuffer, OffsetBuffer, i256};
+use miniextendr_api::arrow_impl::arrow_schema::{ArrowError, IntervalUnit, TimeUnit};
 use miniextendr_api::arrow_impl::{
     ArrayRef, BooleanArray, DataType, Date32Array, DictionaryArray, Field, Float64Array,
-    Int32Array, RecordBatch, Schema, StringArray, StringDictionaryArray, TimestampMicrosecondArray,
-    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
-    posixct_to_timestamp,
+    Int32Array, RecordBatch, RecordBatches, Schema, StringArray, StringDictionaryArray,
+    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
+    TimestampSecondArray, UInt8Array, posixct_to_timestamp,
 };
 use miniextendr_api::condition::RConditionData;
-use miniextendr_api::from_r::TryFromSexp;
+use miniextendr_api::{IntoR, SexpExt, TryFromSexp};
 use std::sync::Arc;
 
 #[test]
@@ -201,332 +200,336 @@ fn float16(values: &[Option<f32>]) -> Float16Array {
     values.iter().map(|v| v.map(F16::from_f32)).collect()
 }
 
-/// Every Arrow type with an R equivalent. An array has four rows, the second a
-/// null, and its slices `[1, 3)` and `[0, 0)` return what R's own subsets of
-/// the expected value are.
+/// An array of every Arrow type with an R equivalent, and that equivalent. An
+/// array has four rows, the second a null.
+fn four_rows_of_each_type() -> Vec<(ArrayRef, &'static str)> {
+    // Rows of 2, 0, 1 and 2 items, the third row a null over an item.
+    let items = || {
+        Arc::new(Int32Array::from(vec![
+            Some(1),
+            None,
+            Some(3),
+            Some(4),
+            Some(5),
+        ]))
+    };
+    let row_lengths = [2, 0, 1, 2];
+    let row_nulls = || Some(NullBuffer::from(vec![true, true, false, true]));
+    let item = || Arc::new(Field::new_list_field(DataType::Int32, true));
+    let lists = "list(c(1L, NA), integer(), NULL, c(4L, 5L))";
+    let bytes = || {
+        vec![
+            Some(&b"\x01\xff"[..]),
+            None,
+            Some(&b"\x00\x02"[..]),
+            Some(&b"\x03\x04"[..]),
+        ]
+    };
+    let raws = "list(as.raw(c(1, 255)), NULL, as.raw(c(0, 2)), as.raw(3:4))";
+    let mut varying = bytes();
+    varying[2] = Some(b"");
+    let varying_raws = "list(as.raw(c(1, 255)), NULL, raw(), as.raw(3:4))";
+
+    vec![
+        (Arc::new(NullArray::new(4)), "rep(NA, 4)"),
+        (
+            Arc::new(BooleanArray::from(vec![
+                Some(true),
+                None,
+                Some(false),
+                None,
+            ])),
+            "c(TRUE, NA, FALSE, NA)",
+        ),
+        (
+            Arc::new(Int8Array::from(vec![Some(-128), None, Some(127), Some(0)])),
+            "c(-128L, NA, 127L, 0L)",
+        ),
+        (
+            Arc::new(Int16Array::from(vec![Some(-32768), None, Some(1), Some(0)])),
+            "c(-32768L, NA, 1L, 0L)",
+        ),
+        (
+            Arc::new(UInt16Array::from(vec![Some(65535), None, Some(1), Some(0)])),
+            "c(65535L, NA, 1L, 0L)",
+        ),
+        (
+            Arc::new(UInt32Array::from(vec![
+                Some(u32::MAX),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "c(4294967295, NA, 1, 0)",
+        ),
+        (
+            Arc::new(Int64Array::from(vec![
+                Some(-(1 << 53)),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "c(-2^53, NA, 1, 0)",
+        ),
+        (
+            Arc::new(UInt64Array::from(vec![
+                Some(u64::MAX),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "c(2^64, NA, 1, 0)",
+        ),
+        (
+            Arc::new(float16(&[Some(1.5), None, Some(-0.25), Some(65504.0)])),
+            "c(1.5, NA, -0.25, 65504)",
+        ),
+        (
+            Arc::new(Float32Array::from(vec![
+                Some(0.5),
+                None,
+                Some(f32::NAN),
+                Some(f32::INFINITY),
+            ])),
+            "c(0.5, NA, NaN, Inf)",
+        ),
+        (
+            Arc::new(
+                Decimal32Array::from(vec![Some(15), None, Some(-999_999_999), Some(0)])
+                    .with_precision_and_scale(9, 2)
+                    .unwrap(),
+            ),
+            "c(0.15, NA, -9999999.99, 0)",
+        ),
+        // `10^18 - 1` is past 2^53.
+        (
+            Arc::new(
+                Decimal64Array::from(vec![
+                    Some(15),
+                    None,
+                    Some(999_999_999_999_999_999),
+                    Some(-1),
+                ])
+                .with_precision_and_scale(18, 1)
+                .unwrap(),
+            ),
+            "c(1.5, NA, 1e17, -0.1)",
+        ),
+        // The last value has more digits than a double: it is the nearest
+        // one, `123456789012345678901234567.89`.
+        (
+            Arc::new(
+                Decimal128Array::from(vec![
+                    Some(15),
+                    None,
+                    Some(-10),
+                    Some(12_345_678_901_234_567_890_123_456_789),
+                ])
+                .with_precision_and_scale(38, 2)
+                .unwrap(),
+            ),
+            "c(0.15, NA, -0.1, 0x1.987bf7c563caap+86)",
+        ),
+        (
+            Arc::new(
+                Decimal128Array::from(vec![Some(7), None, Some(-3), Some(0)])
+                    .with_precision_and_scale(5, -2)
+                    .unwrap(),
+            ),
+            "c(700, NA, -300, 0)",
+        ),
+        // `i128::MAX / 10` is `17014118346046923173168730371588410572.7`.
+        (
+            Arc::new(
+                Decimal256Array::from(vec![
+                    Some(i256::from_i128(1)),
+                    None,
+                    Some(i256::from_i128(i128::MAX)),
+                    Some(i256::from_i128(-25)),
+                ])
+                .with_precision_and_scale(76, 1)
+                .unwrap(),
+            ),
+            "c(0.1, NA, 0x1.999999999999ap+123, -2.5)",
+        ),
+        (
+            Arc::new(LargeStringArray::from(vec![
+                Some("a"),
+                None,
+                Some(""),
+                Some("\u{e9}"),
+            ])),
+            "c('a', NA, '', '\\u00e9')",
+        ),
+        (
+            Arc::new(StringViewArray::from(vec![
+                Some("short"),
+                None,
+                Some("longer than the twelve bytes of an inlined view"),
+                Some(""),
+            ])),
+            "c('short', NA, 'longer than the twelve bytes of an inlined view', '')",
+        ),
+        (Arc::new(BinaryArray::from(varying.clone())), varying_raws),
+        (
+            Arc::new(LargeBinaryArray::from(varying.clone())),
+            varying_raws,
+        ),
+        (Arc::new(BinaryViewArray::from(varying)), varying_raws),
+        (Arc::new(FixedSizeBinaryArray::from(bytes())), raws),
+        (
+            Arc::new(Date32Array::from(vec![Some(1), None, Some(-1), Some(0)])),
+            "structure(c(1, NA, -1, 0), class = 'Date')",
+        ),
+        (
+            Arc::new(Date64Array::from(vec![
+                Some(86_400_000),
+                None,
+                Some(-86_400_000),
+                Some(0),
+            ])),
+            "structure(c(1, NA, -1, 0), class = 'Date')",
+        ),
+        (
+            Arc::new(
+                TimestampSecondArray::from(vec![Some(1), None, Some(-1), Some(0)])
+                    .with_timezone("UTC"),
+            ),
+            ".POSIXct(c(1, NA, -1, 0), tz = 'UTC')",
+        ),
+        (
+            Arc::new(TimestampMillisecondArray::from(vec![
+                Some(1_250),
+                None,
+                Some(-250),
+                Some(0),
+            ])),
+            ".POSIXct(c(1.25, NA, -0.25, 0))",
+        ),
+        (
+            Arc::new(
+                TimestampMicrosecondArray::from(vec![Some(1_500_000), None, Some(-1), Some(0)])
+                    .with_timezone("Europe/Copenhagen"),
+            ),
+            ".POSIXct(c(1.5, NA, -1e-6, 0), tz = 'Europe/Copenhagen')",
+        ),
+        (
+            Arc::new(TimestampNanosecondArray::from(vec![
+                Some(1),
+                None,
+                Some(-1),
+                Some(0),
+            ])),
+            ".POSIXct(c(1e-9, NA, -1e-9, 0))",
+        ),
+        (
+            Arc::new(Time32SecondArray::from(vec![
+                Some(60),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(60, NA, 1, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(Time32MillisecondArray::from(vec![
+                Some(1_500),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(1.5, NA, 1e-3, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(Time64MicrosecondArray::from(vec![
+                Some(1_500_000),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(1.5, NA, 1e-6, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(Time64NanosecondArray::from(vec![
+                Some(1),
+                None,
+                Some(5),
+                Some(0),
+            ])),
+            "as.difftime(c(1e-9, NA, 5e-9, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(DurationSecondArray::from(vec![
+                Some(-90),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(-90, NA, 1, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(DurationMillisecondArray::from(vec![
+                Some(-1_500),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(-1.5, NA, 1e-3, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(DurationMicrosecondArray::from(vec![
+                Some(-1_500_000),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(-1.5, NA, 1e-6, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(DurationNanosecondArray::from(vec![
+                Some(-1),
+                None,
+                Some(1),
+                Some(0),
+            ])),
+            "as.difftime(c(-1e-9, NA, 1e-9, 0), units = 'secs')",
+        ),
+        (
+            Arc::new(ListArray::new(
+                item(),
+                OffsetBuffer::from_lengths(row_lengths),
+                items(),
+                row_nulls(),
+            )),
+            lists,
+        ),
+        (
+            Arc::new(LargeListArray::new(
+                item(),
+                OffsetBuffer::from_lengths(row_lengths),
+                items(),
+                row_nulls(),
+            )),
+            lists,
+        ),
+        (
+            Arc::new(FixedSizeListArray::new(
+                item(),
+                1,
+                Arc::new(items().slice(0, 4)),
+                row_nulls(),
+            )),
+            "list(1L, NA_integer_, NULL, 4L)",
+        ),
+    ]
+}
+
+/// Every Arrow type with an R equivalent. The slices `[1, 3)` and `[0, 0)` of an
+/// array return what R's own subsets of the expected value are.
 #[test]
 fn arrow_types_to_r() {
     check(|c| {
-        // Rows of 2, 0, 1 and 2 items, the third row a null over an item.
-        let items = || {
-            Arc::new(Int32Array::from(vec![
-                Some(1),
-                None,
-                Some(3),
-                Some(4),
-                Some(5),
-            ]))
-        };
-        let row_lengths = [2, 0, 1, 2];
-        let row_nulls = || Some(NullBuffer::from(vec![true, true, false, true]));
-        let item = || Arc::new(Field::new_list_field(DataType::Int32, true));
-        let lists = "list(c(1L, NA), integer(), NULL, c(4L, 5L))";
-        let bytes = || {
-            vec![
-                Some(&b"\x01\xff"[..]),
-                None,
-                Some(&b"\x00\x02"[..]),
-                Some(&b"\x03\x04"[..]),
-            ]
-        };
-        let raws = "list(as.raw(c(1, 255)), NULL, as.raw(c(0, 2)), as.raw(3:4))";
-        let mut varying = bytes();
-        varying[2] = Some(b"");
-        let varying_raws = "list(as.raw(c(1, 255)), NULL, raw(), as.raw(3:4))";
-
-        let cases: Vec<(ArrayRef, &str)> = vec![
-            (Arc::new(NullArray::new(4)), "rep(NA, 4)"),
-            (
-                Arc::new(BooleanArray::from(vec![
-                    Some(true),
-                    None,
-                    Some(false),
-                    None,
-                ])),
-                "c(TRUE, NA, FALSE, NA)",
-            ),
-            (
-                Arc::new(Int8Array::from(vec![Some(-128), None, Some(127), Some(0)])),
-                "c(-128L, NA, 127L, 0L)",
-            ),
-            (
-                Arc::new(Int16Array::from(vec![Some(-32768), None, Some(1), Some(0)])),
-                "c(-32768L, NA, 1L, 0L)",
-            ),
-            (
-                Arc::new(UInt16Array::from(vec![Some(65535), None, Some(1), Some(0)])),
-                "c(65535L, NA, 1L, 0L)",
-            ),
-            (
-                Arc::new(UInt32Array::from(vec![
-                    Some(u32::MAX),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "c(4294967295, NA, 1, 0)",
-            ),
-            (
-                Arc::new(Int64Array::from(vec![
-                    Some(-(1 << 53)),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "c(-2^53, NA, 1, 0)",
-            ),
-            (
-                Arc::new(UInt64Array::from(vec![
-                    Some(u64::MAX),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "c(2^64, NA, 1, 0)",
-            ),
-            (
-                Arc::new(float16(&[Some(1.5), None, Some(-0.25), Some(65504.0)])),
-                "c(1.5, NA, -0.25, 65504)",
-            ),
-            (
-                Arc::new(Float32Array::from(vec![
-                    Some(0.5),
-                    None,
-                    Some(f32::NAN),
-                    Some(f32::INFINITY),
-                ])),
-                "c(0.5, NA, NaN, Inf)",
-            ),
-            (
-                Arc::new(
-                    Decimal32Array::from(vec![Some(15), None, Some(-999_999_999), Some(0)])
-                        .with_precision_and_scale(9, 2)
-                        .unwrap(),
-                ),
-                "c(0.15, NA, -9999999.99, 0)",
-            ),
-            // `10^18 - 1` is past 2^53.
-            (
-                Arc::new(
-                    Decimal64Array::from(vec![
-                        Some(15),
-                        None,
-                        Some(999_999_999_999_999_999),
-                        Some(-1),
-                    ])
-                    .with_precision_and_scale(18, 1)
-                    .unwrap(),
-                ),
-                "c(1.5, NA, 1e17, -0.1)",
-            ),
-            // The last value has more digits than a double: it is the nearest
-            // one, `123456789012345678901234567.89`.
-            (
-                Arc::new(
-                    Decimal128Array::from(vec![
-                        Some(15),
-                        None,
-                        Some(-10),
-                        Some(12_345_678_901_234_567_890_123_456_789),
-                    ])
-                    .with_precision_and_scale(38, 2)
-                    .unwrap(),
-                ),
-                "c(0.15, NA, -0.1, 0x1.987bf7c563caap+86)",
-            ),
-            (
-                Arc::new(
-                    Decimal128Array::from(vec![Some(7), None, Some(-3), Some(0)])
-                        .with_precision_and_scale(5, -2)
-                        .unwrap(),
-                ),
-                "c(700, NA, -300, 0)",
-            ),
-            // `i128::MAX / 10` is `17014118346046923173168730371588410572.7`.
-            (
-                Arc::new(
-                    Decimal256Array::from(vec![
-                        Some(i256::from_i128(1)),
-                        None,
-                        Some(i256::from_i128(i128::MAX)),
-                        Some(i256::from_i128(-25)),
-                    ])
-                    .with_precision_and_scale(76, 1)
-                    .unwrap(),
-                ),
-                "c(0.1, NA, 0x1.999999999999ap+123, -2.5)",
-            ),
-            (
-                Arc::new(LargeStringArray::from(vec![
-                    Some("a"),
-                    None,
-                    Some(""),
-                    Some("\u{e9}"),
-                ])),
-                "c('a', NA, '', '\\u00e9')",
-            ),
-            (
-                Arc::new(StringViewArray::from(vec![
-                    Some("short"),
-                    None,
-                    Some("longer than the twelve bytes of an inlined view"),
-                    Some(""),
-                ])),
-                "c('short', NA, 'longer than the twelve bytes of an inlined view', '')",
-            ),
-            (Arc::new(BinaryArray::from(varying.clone())), varying_raws),
-            (
-                Arc::new(LargeBinaryArray::from(varying.clone())),
-                varying_raws,
-            ),
-            (Arc::new(BinaryViewArray::from(varying)), varying_raws),
-            (Arc::new(FixedSizeBinaryArray::from(bytes())), raws),
-            (
-                Arc::new(Date32Array::from(vec![Some(1), None, Some(-1), Some(0)])),
-                "structure(c(1, NA, -1, 0), class = 'Date')",
-            ),
-            (
-                Arc::new(Date64Array::from(vec![
-                    Some(86_400_000),
-                    None,
-                    Some(-86_400_000),
-                    Some(0),
-                ])),
-                "structure(c(1, NA, -1, 0), class = 'Date')",
-            ),
-            (
-                Arc::new(
-                    TimestampSecondArray::from(vec![Some(1), None, Some(-1), Some(0)])
-                        .with_timezone("UTC"),
-                ),
-                ".POSIXct(c(1, NA, -1, 0), tz = 'UTC')",
-            ),
-            (
-                Arc::new(TimestampMillisecondArray::from(vec![
-                    Some(1_250),
-                    None,
-                    Some(-250),
-                    Some(0),
-                ])),
-                ".POSIXct(c(1.25, NA, -0.25, 0))",
-            ),
-            (
-                Arc::new(
-                    TimestampMicrosecondArray::from(vec![Some(1_500_000), None, Some(-1), Some(0)])
-                        .with_timezone("Europe/Copenhagen"),
-                ),
-                ".POSIXct(c(1.5, NA, -1e-6, 0), tz = 'Europe/Copenhagen')",
-            ),
-            (
-                Arc::new(TimestampNanosecondArray::from(vec![
-                    Some(1),
-                    None,
-                    Some(-1),
-                    Some(0),
-                ])),
-                ".POSIXct(c(1e-9, NA, -1e-9, 0))",
-            ),
-            (
-                Arc::new(Time32SecondArray::from(vec![
-                    Some(60),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(60, NA, 1, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(Time32MillisecondArray::from(vec![
-                    Some(1_500),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(1.5, NA, 1e-3, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(Time64MicrosecondArray::from(vec![
-                    Some(1_500_000),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(1.5, NA, 1e-6, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(Time64NanosecondArray::from(vec![
-                    Some(1),
-                    None,
-                    Some(5),
-                    Some(0),
-                ])),
-                "as.difftime(c(1e-9, NA, 5e-9, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(DurationSecondArray::from(vec![
-                    Some(-90),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(-90, NA, 1, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(DurationMillisecondArray::from(vec![
-                    Some(-1_500),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(-1.5, NA, 1e-3, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(DurationMicrosecondArray::from(vec![
-                    Some(-1_500_000),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(-1.5, NA, 1e-6, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(DurationNanosecondArray::from(vec![
-                    Some(-1),
-                    None,
-                    Some(1),
-                    Some(0),
-                ])),
-                "as.difftime(c(-1e-9, NA, 1e-9, 0), units = 'secs')",
-            ),
-            (
-                Arc::new(ListArray::new(
-                    item(),
-                    OffsetBuffer::from_lengths(row_lengths),
-                    items(),
-                    row_nulls(),
-                )),
-                lists,
-            ),
-            (
-                Arc::new(LargeListArray::new(
-                    item(),
-                    OffsetBuffer::from_lengths(row_lengths),
-                    items(),
-                    row_nulls(),
-                )),
-                lists,
-            ),
-            (
-                Arc::new(FixedSizeListArray::new(
-                    item(),
-                    1,
-                    Arc::new(items().slice(0, 4)),
-                    row_nulls(),
-                )),
-                "list(1L, NA_integer_, NULL, 4L)",
-            ),
-        ];
-        for (array, src) in cases {
+        for (array, src) in four_rows_of_each_type() {
             c.returns(array.clone(), src);
             c.returns(array.slice(1, 2), &format!("({src})[2:3]"));
             c.returns(array.slice(0, 0), &format!("({src})[0]"));
@@ -904,3 +907,333 @@ fn record_batches() {
         );
     });
 }
+
+// region: RecordBatches
+
+/// A batch of one nullable column `x`.
+fn one_column(array: ArrayRef) -> RecordBatch {
+    RecordBatch::try_from_iter_with_nullable([("x", array, true)]).unwrap()
+}
+
+/// `src` as the column `x` of a data frame of `rows` rows.
+fn one_column_frame(src: &str, rows: usize) -> String {
+    format!("structure(list(x = {src}), class = 'data.frame', row.names = seq_len({rows}))")
+}
+
+/// Several batches of every convertible type, slices with an offset and an
+/// empty one among them, fill one column. Without a row, or without a batch,
+/// the column still has its type.
+#[test]
+fn batches_of_each_type() {
+    check(|c| {
+        for (array, src) in four_rows_of_each_type() {
+            let batch = one_column(array);
+            for (slices, rows) in [
+                (vec![(0, 1), (1, 0), (1, 3)], "1:4"),
+                (vec![(2, 2), (0, 3)], "c(3:4, 1:3)"),
+                (vec![(0, 4)], "1:4"),
+                (vec![(0, 0), (4, 0)], "0"),
+                (vec![], "0"),
+            ] {
+                let nrow = slices.iter().map(|(_, len)| len).sum();
+                let batches = RecordBatches::try_new(
+                    batch.schema(),
+                    slices.iter().map(|&(offset, len)| batch.slice(offset, len)),
+                )
+                .unwrap();
+                c.returns(
+                    batches,
+                    &one_column_frame(&format!("({src})[{rows}]"), nrow),
+                );
+            }
+        }
+    });
+}
+
+/// Batches with their own dictionaries give one factor. Its levels are the
+/// strings of all of them in order, those without a row included.
+#[test]
+fn batches_with_different_dictionaries() {
+    check(|c| {
+        let batch = |keys: Vec<Option<i32>>, values: Vec<Option<&str>>| {
+            one_column(Arc::new(StringDictionaryArray::new(
+                Int32Array::from(keys),
+                Arc::new(StringArray::from(values)),
+            )))
+        };
+        let first = batch(vec![Some(1), None, Some(0)], vec![Some("b"), Some("a")]);
+        let batches = [
+            first.clone(),
+            // Slices of one array share its dictionary.
+            first.slice(2, 1),
+            batch(
+                vec![Some(0), Some(1), Some(2), Some(3)],
+                vec![Some("c"), Some("b"), None, Some("c")],
+            ),
+            batch(vec![], vec![Some("unused")]),
+            first.slice(0, 1),
+        ];
+        c.returns(
+            RecordBatches::try_new(first.schema(), batches).unwrap(),
+            &one_column_frame(
+                "factor(c('a', NA, 'b', 'b', 'c', 'b', NA, 'c', 'a'), \
+                 levels = c('b', 'a', 'c', 'unused'))",
+                9,
+            ),
+        );
+        c.returns(
+            RecordBatches::try_new(first.schema(), []).unwrap(),
+            &one_column_frame("factor(character())", 0),
+        );
+    });
+}
+
+/// A struct column is one nested data frame over all batches, with the nulls
+/// of each batch in every field.
+#[test]
+fn batches_of_structs() {
+    check(|c| {
+        let batch = |x: Vec<i32>, z: Vec<&str>, valid: Option<Vec<bool>>| {
+            let z: StringDictionaryArray = z.into_iter().collect();
+            one_column(Arc::new(StructArray::new(
+                vec![
+                    Field::new("x", DataType::Int32, true),
+                    Field::new("z", z.data_type().clone(), true),
+                ]
+                .into(),
+                vec![Arc::new(Int32Array::from(x)) as ArrayRef, Arc::new(z)],
+                valid.map(NullBuffer::from),
+            )))
+        };
+        let first = batch(vec![1, 2], vec!["p", "q"], None);
+        let batches = [
+            first.clone(),
+            batch(vec![], vec![], None),
+            batch(vec![3, 4], vec!["r", "p"], Some(vec![false, true])),
+        ];
+        c.returns(
+            RecordBatches::try_new(first.schema(), batches).unwrap(),
+            &one_column_frame(
+                "structure(list(x = c(1L, 2L, NA, 4L), \
+                 z = factor(c('p', 'q', NA, 'p'), levels = c('p', 'q', 'r'))), \
+                 class = 'data.frame', row.names = 1:4)",
+                4,
+            ),
+        );
+    });
+}
+
+/// One batch returns R's own vectors as a `RecordBatch` does. Several are
+/// copied, also when they are slices of one R vector.
+#[test]
+fn batches_over_r_vectors() {
+    check(|c| {
+        let src = "data.frame(a = c(1.5, NA, 3), b = c(1L, NA, 3L), c = as.raw(1:3))";
+        let input = super::eval(src);
+        let batch = RecordBatch::try_from_sexp(input.get()).unwrap();
+        let halves = [batch.slice(0, 1), batch.slice(1, 2)];
+        c.returns(RecordBatches::try_new(batch.schema(), halves).unwrap(), src);
+        let whole = RecordBatches::try_new(batch.schema(), [batch])
+            .unwrap()
+            .into_sexp();
+        let whole = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(whole) };
+        for i in 0..3 {
+            if whole.get().vector_elt(i) != input.get().vector_elt(i) {
+                c.failures
+                    .push(format!("column {i} is a copy of the R vector"));
+            }
+        }
+    });
+}
+
+/// The errors are those of a single batch, with or without rows.
+#[test]
+fn batches_of_unsupported_types() {
+    check(|c| {
+        let interval = DataType::Interval(IntervalUnit::DayTime);
+        let columns = |rows| {
+            RecordBatch::try_from_iter_with_nullable([
+                ("ok", new_null_array(&DataType::Int32, rows), true),
+                ("gap", new_null_array(&interval, rows), true),
+                (
+                    "l",
+                    new_null_array(&DataType::new_list(interval.clone(), true), rows),
+                    true,
+                ),
+            ])
+            .unwrap()
+        };
+        let schema = columns(0).schema();
+        for batches in [vec![], vec![columns(0)], vec![columns(1), columns(2)]] {
+            let refused = RecordBatches::try_new(schema.clone(), batches)
+                .unwrap()
+                .try_into_sexp()
+                .map(|_| ())
+                .map_err(|e| e.message());
+            let message = "no R conversion for column 'gap' of Arrow type Interval(DayTime), \
+                 column 'l' of Arrow type List(Interval(DayTime))";
+            if refused != Err(message.to_string()) {
+                c.failures.push(format!("the batches gave {refused:?}"));
+            }
+        }
+    });
+}
+
+/// A batch must have the columns of the schema. The error names the batch, from
+/// 1, and every column that differs.
+#[test]
+fn batches_follow_their_schema() {
+    let array = |data_type: &DataType| new_null_array(data_type, 2);
+    let batch = |columns: &[(&str, DataType)]| {
+        RecordBatch::try_from_iter_with_nullable(
+            columns.iter().map(|(name, t)| (*name, array(t), true)),
+        )
+        .unwrap()
+    };
+    let good = batch(&[
+        ("a", DataType::Int32),
+        ("b", DataType::Utf8),
+        ("c", DataType::Date32),
+    ]);
+    for (bad, message) in [
+        (
+            batch(&[
+                ("a", DataType::Int64),
+                ("b", DataType::Utf8),
+                ("c", DataType::Date64),
+            ]),
+            "column 'a' has type Int64, not Int32; column 'c' has type Date64, not Date32",
+        ),
+        (
+            batch(&[
+                ("b", DataType::Utf8),
+                ("a", DataType::Int32),
+                ("c", DataType::Date32),
+            ]),
+            "column 1 is 'b', not 'a'; column 2 is 'a', not 'b'",
+        ),
+        (
+            batch(&[("a", DataType::Int32), ("b", DataType::Utf8)]),
+            "column 'c' is missing",
+        ),
+        (
+            batch(&[
+                ("a", DataType::Int32),
+                ("b", DataType::Utf8),
+                ("c", DataType::Date32),
+                ("d", DataType::Date32),
+            ]),
+            "column 'd' is not in the schema",
+        ),
+    ] {
+        let error = RecordBatches::try_new(good.schema(), [good.clone(), bad]).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("Schema error: batch 2 does not match the schema: {message}")
+        );
+    }
+}
+
+/// The nullability and metadata of a column are not compared: a null is `NA`
+/// whatever the schema says. Those of a field inside a struct are part of the
+/// struct's type.
+#[test]
+fn batches_with_nulls_the_schema_does_not_declare() {
+    check(|c| {
+        // `try_from_iter` declares a column nullable only if it holds a null.
+        let batch = |x: Vec<Option<i32>>, z: Vec<Option<&str>>| {
+            RecordBatch::try_from_iter([
+                ("x", Arc::new(Int32Array::from(x)) as ArrayRef),
+                ("z", Arc::new(StringArray::from(z)) as ArrayRef),
+            ])
+            .unwrap()
+        };
+        let first = batch(vec![Some(1), Some(2)], vec![Some("a"), Some("b")]);
+        let fields: Vec<Field> = first
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| {
+                let metadata = [("unit".to_string(), "mg".to_string())];
+                field.as_ref().clone().with_metadata(metadata.into())
+            })
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        if schema.fields().iter().any(|field| field.is_nullable()) {
+            c.failures.push("the schema declares nulls".into());
+        }
+        let second = batch(vec![None, Some(4)], vec![Some("c"), None]);
+        let batches = RecordBatches::try_new(schema.clone(), [first, second]).unwrap();
+        if batches.schema() != &schema || batches.batches().len() != 2 {
+            c.failures
+                .push("the schema or a batch is another one".into());
+        }
+        c.returns(
+            batches,
+            "data.frame(x = c(1L, 2L, NA, 4L), z = c('a', 'b', 'c', NA))",
+        );
+
+        let structs = |a: Vec<Option<i32>>| {
+            let a: ArrayRef = Arc::new(Int32Array::from(a));
+            one_column(Arc::new(StructArray::try_from(vec![("a", a)]).unwrap()))
+        };
+        let (first, second) = (structs(vec![Some(1)]), structs(vec![None]));
+        let refused = RecordBatches::try_new(first.schema(), [first.clone(), second.clone()])
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        let message = format!(
+            "Schema error: batch 2 does not match the schema: column 'x' has type {}, not {}",
+            second.column(0).data_type(),
+            first.column(0).data_type()
+        );
+        if refused != Err(message) {
+            c.failures.push(format!("the structs gave {refused:?}"));
+        }
+    });
+}
+
+/// The error of a reader that fails after two batches comes back unchanged, and
+/// the batches read before it are dropped. Those of a whole read are dropped by
+/// the conversion.
+#[test]
+fn batches_from_a_reader() {
+    check(|c| {
+        // Arrow memory this test can see being freed.
+        let values = Arc::new(vec![1, 2]);
+        let batch = || {
+            let data = std::ptr::NonNull::from(&values[..]).cast();
+            // SAFETY: the buffer holds its owner, which outlives it.
+            let buffer = unsafe {
+                arrow_buffer::Buffer::from_custom_allocation(data, 8, Arc::clone(&values) as _)
+            };
+            one_column(Arc::new(Int32Array::new(buffer.into(), None)))
+        };
+        let read = |after: Option<ArrowError>| {
+            let batches: Vec<_> = [Ok(batch()), Ok(batch())]
+                .into_iter()
+                .chain(after.map(Err))
+                .chain([Ok(batch())])
+                .collect();
+            RecordBatches::try_from_reader(RecordBatchIterator::new(batches, batch().schema()))
+        };
+
+        let error = read(Some(ArrowError::ParseError("line 5".into()))).unwrap_err();
+        if !matches!(&error, ArrowError::ParseError(e) if e == "line 5") {
+            c.failures
+                .push(format!("the reader's error became {error:?}"));
+        }
+        if Arc::strong_count(&values) != 1 {
+            c.failures.push("a failed read kept its batches".into());
+        }
+
+        c.returns(
+            read(None).unwrap(),
+            &one_column_frame("c(1L, 2L, 1L, 2L, 1L, 2L)", 6),
+        );
+        if Arc::strong_count(&values) != 1 {
+            c.failures.push("the conversion kept the batches".into());
+        }
+    });
+}
+
+// endregion
