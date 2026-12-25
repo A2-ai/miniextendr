@@ -162,9 +162,25 @@ Admission checks the storage, rank and dimension product against the vector leng
 
 `RMatrix<i8>` reads integer storage and narrows only the selected cells. A single invalid cell doesn't invalidate other rows. A bulk decoding error reports every failing position using one-based offsets in the original R vector. Provider errors can stop a read; the `SexpError` retains the R condition as its parent. See [R conditions](CONDITIONS.md).
 
-### Column access
+### Rows and columns
 
 `column(j)?` selects a contiguous range in R's storage order. `row(i)?` selects a stride, not a Rust slice. Neither reads data at selection time. Both borrow the array and support `len`, `is_empty`, `get`, fallible `iter` and `try_to_vec`.
+
+Use `RVector::from` to return a selection to R or keep it after dropping
+its matrix handle. The vector has no dimensions. A row gets the column
+labels as names, and a column gets the row labels. As in R, a single cell
+gets a name only when exactly one axis is named. Nonempty results keep
+the source reachable without copying its cells. Use `try_copy_to_r()` for
+an independent, unnamed copy of native values instead.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, RVector, SexpError};
+
+fn labels(m: RMatrix<Option<String>>, i: usize) -> Result<RVector<Option<String>>, SexpError> {
+    Ok(m.row(i)?.into())
+}
+```
 
 A selection iterates over positions before reading cells. `nth`, `nth_back`
 and `last` request only the chosen cell; `count` reads none. `for cell in row`
@@ -208,6 +224,7 @@ This is an arithmetic example, not a replacement for R's missing-value or roundi
 |---|---|
 | `m.clone()` | Shares the GC root and the R object, not an independent editable copy. |
 | `m.row(i)?.iter()` | Reads on demand while the matrix stays alive. |
+| `RVector::from(m.row(i)?)` | Keeps a lazy, rooted selection with R’s dropped-dimension names. |
 | `m.column(j)?.try_copy_to_r()` | Fills an independent, ordinary unnamed R vector directly. No intermediate Rust vector or retained parent. Native elements only. |
 | `m.values().try_to_vec()` | Copies the entire payload to Rust in column-major order. |
 | `unsafe { m.as_slice() }` | Requires a contiguous pointer and can materialize the entire input. |

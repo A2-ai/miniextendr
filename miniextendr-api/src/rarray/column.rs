@@ -3,16 +3,20 @@
 
 use super::RMatrix;
 use crate::from_r::ElementErrors;
-use crate::rvector::Iter;
-use crate::{RNativeType, RVector, RVectorElement, SexpError};
+use crate::rvector::{Iter, Rows};
+use crate::{OwnedProtect, RNativeType, RVector, RVectorElement, SexpError, SexpExt};
 use std::{borrow::Cow, iter::StepBy, ops::Range};
 
 /// One row or column of an [`RMatrix`], with zero-based indexing. Selecting
 /// it reads no elements; iteration requests one element at a time.
+/// Convert with `RVector::from(selection)` for a lazy vector that outlives
+/// the borrow and drops dimensions as in R’s matrix subsetting.
 pub struct MatrixSelection<'a, T> {
     values: &'a RVector<T>,
     start: usize,
     stride: usize,
+    // A one-row matrix has stride one in either direction.
+    label_axis: isize,
     len: usize,
 }
 
@@ -29,6 +33,7 @@ impl<T: RVectorElement> RMatrix<T> {
             values: &self.values,
             start: col * self.nrow(),
             stride: 1,
+            label_axis: 0,
             len: self.nrow(),
         })
     }
@@ -45,6 +50,7 @@ impl<T: RVectorElement> RMatrix<T> {
             values: &self.values,
             start: row,
             stride: self.nrow(),
+            label_axis: 1,
             len: self.ncol(),
         })
     }
@@ -100,6 +106,53 @@ impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
             }
         }
         errors.into_result(values, "element")
+    }
+}
+
+/// Keep the selected cells lazy and trace their source through R. Unlike
+/// [`MatrixSelection::try_copy_to_r`], this works for all element types.
+impl<T: RVectorElement> From<MatrixSelection<'_, T>> for RVector<T> {
+    fn from(selection: MatrixSelection<'_, T>) -> Self {
+        let MatrixSelection {
+            values,
+            start,
+            stride,
+            len,
+            label_axis,
+        } = selection;
+        let rows = if stride == 1 {
+            Rows::Run(start..start + len)
+        } else {
+            Rows::Stride {
+                first: start,
+                step: stride,
+                descending: false,
+                len,
+            }
+        };
+        // SAFETY: row/column checked the fixed coordinate and computed the
+        // remaining positions from the validated shape. The matrix roots
+        // the input and gather preserves its storage, class and levels.
+        unsafe {
+            let out = rows.gather(values.as_sexp(), 0, 1);
+            let labels = values.as_sexp().get_dimnames();
+            if !labels.is_nil() {
+                let names = OwnedProtect::new(labels.vector_elt(label_axis));
+                if len == 1 {
+                    // R's DropDims keeps a single name only if unambiguous.
+                    // The flat offset is also the fixed-axis index here.
+                    let fixed = OwnedProtect::new(labels.vector_elt(1 - label_axis));
+                    if fixed.is_nil() && !names.is_nil() {
+                        out.set_names(names.get());
+                    } else if !fixed.is_nil() && names.is_nil() {
+                        out.set_names(Rows::Run(start..start + 1).names(fixed.get()).get());
+                    }
+                } else if !names.is_nil() {
+                    out.set_names(names.get());
+                }
+            }
+            Self::from_storage(out.get(), len)
+        }
     }
 }
 
