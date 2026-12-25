@@ -123,9 +123,11 @@ dependencies must come first:
 | 4 (last) | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
 
 Within the `Class` priority group, S7 class definitions are topologically sorted
-by `sort_s7_classes` (in `miniextendr-api/src/registry.rs` around L584) to ensure
-parents are defined before children. S7's `parent = X` argument requires `X` to
-already exist in the R session.
+by `sort_s7_classes` (in `miniextendr-api/src/registry.rs`) to ensure parents are
+defined before children, by their R names: a parent renamed with `class = "..."`
+sorts too, and only a class whose parent comes later moves. S7's `parent = X` argument requires `X` to already exist in the R
+session. R6 classes aren't sorted: `R6Class()` evaluates `inherit = X` when it
+makes an object.
 
 ### Export control
 

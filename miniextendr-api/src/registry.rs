@@ -2237,7 +2237,7 @@ pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
         .collect();
 
     // Topological sort for S7 inheritance ordering
-    sort_s7_classes(&mut result);
+    sort_s7_classes(&mut result, &build_class_name_index(MX_CLASS_NAMES.iter()));
 
     result
 }
@@ -2500,9 +2500,17 @@ fn source_file_stem(path: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 /// Sort S7 class definitions so parents come before children.
 ///
-/// Detects `S7::new_class()` calls, extracts `parent = ClassName` relationships,
-/// and performs topological sort. Non-S7 entries keep their relative order.
-fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
+/// Detects `S7::new_class()` calls and extracts `parent = ClassName`
+/// relationships. `class_index` gives a parent named by its Rust type the R name
+/// its definition binds.
+///
+/// Only a class whose parent comes later moves, to right behind the parent.
+/// Every other entry keeps its order: which class of several systems creates a
+/// generic they share depends on it.
+fn sort_s7_classes(
+    entries: &mut Vec<std::borrow::Cow<'static, str>>,
+    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+) {
     use std::collections::HashMap;
 
     // Parse S7 class definitions: find (index, name, parent)
@@ -2526,13 +2534,15 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
                 let rest = &after[p + "parent = ".len()..];
                 let end = rest.find([',', ')', '\n']).unwrap_or(rest.len());
                 let p = rest[..end].trim();
-                // The placeholder carries the Rust type name, which equals the
-                // R class name before any `class = "Override"` resolution: good
-                // enough for ordering.
+                // A placeholder carries the Rust type name, and the definition
+                // it must follow binds the R name, which `class = "..."` can
+                // make another.
                 let p = p
                     .strip_prefix(".__MX_CLASS_REF_")
                     .and_then(placeholder_name)
-                    .map_or(p, |(name, _)| name);
+                    .map_or(p, |(name, _)| {
+                        class_index.get(name).map_or(name, |e| e.r_class_name)
+                    });
                 (!p.is_empty()).then(|| p.to_string())
             });
 
@@ -2550,45 +2560,31 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
         name_to_pos.insert(name.clone(), pos);
     }
 
-    // Topological sort: repeatedly emit classes whose parent is already placed
-    let n = s7_info.len();
-    let mut order: Vec<usize> = Vec::with_capacity(n);
-    let mut placed = vec![false; n];
-
-    for _ in 0..n {
-        for (pos, (_, _, parent)) in s7_info.iter().enumerate() {
-            if placed[pos] {
-                continue;
-            }
-            let ready = match parent {
-                None => true,
-                Some(pname) => match name_to_pos.get(pname.as_str()) {
-                    None => true, // external parent
-                    Some(&pp) => placed[pp],
-                },
-            };
-            if ready {
-                order.push(pos);
-                placed[pos] = true;
-            }
+    // Hold back each class whose parent comes later, and release it behind the
+    // parent.
+    let mut placed = vec![false; s7_info.len()];
+    let mut held: Vec<(usize, std::borrow::Cow<'static, str>)> = Vec::new();
+    let mut sorted = Vec::with_capacity(entries.len());
+    let mut following = s7_info.iter().map(|&(i, _, _)| i).enumerate().peekable();
+    for (i, entry) in entries.drain(..).enumerate() {
+        let Some((pos, _)) = following.next_if(|&(_, position)| position == i) else {
+            sorted.push(entry);
+            continue;
+        };
+        held.push((pos, entry));
+        while let Some(ready) = held.iter().position(|(pos, _)| {
+            let parent = s7_info[*pos].2.as_ref().and_then(|p| name_to_pos.get(p));
+            // A parent no entry defines is of another package or written in R.
+            parent.is_none_or(|&parent| placed[parent])
+        }) {
+            let (pos, entry) = held.remove(ready);
+            placed[pos] = true;
+            sorted.push(entry);
         }
     }
-
-    // Fallback: add any remaining (cycles) in original order
-    for (pos, &is_placed) in placed.iter().enumerate().take(n) {
-        if !is_placed {
-            order.push(pos);
-        }
-    }
-
-    // Apply: place sorted S7 entries back at their original indices
-    let s7_indices: Vec<usize> = s7_info.iter().map(|(i, _, _)| *i).collect();
-    let original: Vec<std::borrow::Cow<'static, str>> =
-        s7_indices.iter().map(|&i| entries[i].clone()).collect();
-
-    for (slot, &src) in order.iter().enumerate() {
-        entries[s7_indices[slot]] = original[src].clone();
-    }
+    // Parents of each other have no order; R reports the class it doesn't find.
+    sorted.extend(held.into_iter().map(|(_, entry)| entry));
+    *entries = sorted;
 }
 // endregion
 

@@ -736,6 +736,53 @@ fn test_class_ref_resolver_with_override() {
     );
 }
 
+/// A child sorts after its parent when `class = "..."` gives the parent
+/// another R name than the Rust name the child's placeholder carries.
+#[test]
+fn renamed_s7_parent_is_defined_before_its_child() {
+    let entries = [("RustShape", "Shape"), ("Circle", "Circle"), ("Dot", "Dot")].map(
+        |(rust_type, r_class_name)| ClassNameEntry {
+            rust_type,
+            r_class_name,
+            class_system: "s7",
+            field_syntax: false,
+            read_only_fields: false,
+        },
+    );
+    let dot = r#"Dot <- S7::new_class("Dot", parent = .__MX_CLASS_REF_Circle__,"#;
+    let circle = r#"Circle <- S7::new_class("Circle", parent = .__MX_CLASS_REF_RustShape__,"#;
+    let shape = r#"Shape <- S7::new_class("Shape","#;
+    let mut fragments = [dot, circle, shape]
+        .map(std::borrow::Cow::Borrowed)
+        .to_vec();
+    sort_s7_classes(&mut fragments, &build_class_name_index(&entries));
+    assert_eq!(fragments, [shape, circle, dot]);
+}
+
+/// Classes of several systems can share a generic, which the first of them
+/// creates, so a class that waits for no other keeps its place among them all.
+#[test]
+fn only_an_s7_class_that_waits_moves() {
+    let s7 = |name: &str, parent: &str| {
+        format!("{name} <- S7::new_class(\"{name}\",{parent} properties = list())")
+    };
+    let [child, first, base, last] = [
+        s7("Child", " parent = Base,"),
+        s7("First", ""),
+        s7("Base", ""),
+        s7("Last", ""),
+    ];
+    let [r6, s3, function] = ["R6One <- R6::R6Class(", "s3_one <- 1", "f <- function() 1"];
+    let mut fragments = [&child, r6, &first, s3, &base, &last, function]
+        .map(|text| std::borrow::Cow::Owned(text.to_string()))
+        .to_vec();
+    sort_s7_classes(&mut fragments, &std::collections::HashMap::new());
+    assert_eq!(
+        fragments,
+        [r6, first.as_str(), s3, &base, &child, &last, function]
+    );
+}
+
 #[test]
 fn test_class_ref_resolver_multiple_placeholders() {
     let entries = [
