@@ -222,6 +222,30 @@ For native, logical and nullable map outputs, the default `region` calls
 can return an iterator borrowing the source. Yield exactly the requested
 values, in order, or the read fails. Single-slot reads use `get`.
 
+If a lookup can fail, set `type Item = Result<T, E>` on the same
+`IndexedSource` and call `RVector::try_indexed(source)`. The constructor
+checks the length, not every item. Reading position 100 need not evaluate
+a failing position 2. A failed read is retryable; `try_lazy` instead
+remembers the error in a one-pass prefix. In a custom atomic `region`,
+yield a `Result` per requested position, including every failure. Errors
+in the request are reported together with one-based positions in the source.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{IndexedSource, RVector, SexpError};
+
+struct Parsed(Vec<String>);
+impl IndexedSource for Parsed {
+    type Item = Result<i32, std::num::ParseIntError>;
+    fn len(&self) -> usize { self.0.len() }
+    fn get(&self, i: usize) -> Self::Item { self.0[i].parse() }
+}
+
+fn parsed(cells: Vec<String>) -> Result<RVector<i32>, SexpError> {
+    RVector::try_indexed(Parsed(cells))
+}
+```
+
 For `String`, `RString`, either optional form and `RObject` (an R list),
 R asks for individual children, not regions. The first successful `get`
 at each index installs that child in R-traced storage. Reading the last

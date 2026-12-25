@@ -1,4 +1,4 @@
-//! A one-pass source advances only when an R read extends the shared prefix.
+//! Indexed providers read positions on demand; one-pass sources extend a shared prefix.
 use super::{ElementErrors, IndexedSource, MapOutput, RObject, RString, RVector, RVectorElement};
 use crate::{RNativeType, SEXP, SEXPTYPE, SexpError, SexpExt, sys};
 use std::{
@@ -16,7 +16,11 @@ impl<T: RVectorElement + Provider> LazyElement for T {}
 
 // Sealed: the provider must return fresh storage of the admitted family.
 pub trait Provider: RVectorElement {
-    fn indexed(source: impl IndexedSource<Item = Self> + 'static, len: usize) -> RVector<Self>;
+    fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
+        source: S,
+        len: usize,
+        decode: impl Fn(S::Item) -> Result<Self, E> + 'static,
+    ) -> RVector<Self>;
 
     fn provide<E: Display + 'static>(
         iter: impl Iterator<Item = Result<Self, E>> + 'static,
@@ -34,7 +38,37 @@ impl<T: LazyElement> RVector<T> {
     pub fn indexed(source: impl IndexedSource<Item = T> + 'static) -> Result<Self, SexpError> {
         let len = source.len();
         crate::into_r_error::r_length(len)?;
-        Ok(T::indexed(source, len))
+        Ok(T::indexed(source, len, Ok::<_, Infallible>))
+    }
+
+    /// Read a fallible indexed source. Only length is checked at construction.
+    /// Each requested atomic region reports all errors at their absolute
+    /// one-based positions. Failed reads are retryable, including for strings
+    /// and lists, whose successful children keep their identity. Use
+    /// [`Self::try_lazy`] for one-pass sources that must remember failures.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{IndexedSource, RVector, SexpError};
+    /// struct Roots(Vec<f64>);
+    /// impl IndexedSource for Roots {
+    ///     type Item = Result<f64, &'static str>;
+    ///     fn len(&self) -> usize { self.0.len() }
+    ///     fn get(&self, i: usize) -> Self::Item {
+    ///         let x = self.0[i];
+    ///         if x < 0.0 { Err("negative input") } else { Ok(x.sqrt()) }
+    ///     }
+    /// }
+    /// let x = RVector::try_indexed(Roots(vec![-1.0, 4.0]))?;
+    /// assert_eq!(x.get(1)?, 2.0);
+    /// assert!(x.get(0).is_err());
+    /// # Ok::<(), SexpError>(())
+    /// ```
+    pub fn try_indexed<E: Display + 'static>(
+        source: impl IndexedSource<Item = Result<T, E>> + 'static,
+    ) -> Result<Self, SexpError> {
+        let len = source.len();
+        crate::into_r_error::r_length(len)?;
+        Ok(T::indexed(source, len, std::convert::identity))
     }
 
     /// Give an owned, exact-size iterator to R without advancing it.
@@ -100,13 +134,21 @@ impl<T: LazyElement> RVector<T> {
 }
 
 impl<T: MapOutput> Provider for T {
-    fn indexed(source: impl IndexedSource<Item = T> + 'static, len: usize) -> RVector<T> {
+    fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
+        source: S,
+        len: usize,
+        decode: impl Fn(S::Item) -> Result<T, E> + 'static,
+    ) -> RVector<T> {
         let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot]| {
             if let [slot] = dst {
-                *slot = T::encode(source.get(start));
+                *slot = T::encode(
+                    decode(source.get(start))
+                        .unwrap_or_else(|e| panic!("element {}: {e}", start + 1)),
+                );
                 return;
             }
             let end = start + dst.len();
+            let mut errors = ElementErrors::default();
             let mut values = source.region(start..end);
             for (offset, slot) in dst.iter_mut().enumerate() {
                 let value = values.next().unwrap_or_else(|| {
@@ -115,12 +157,18 @@ impl<T: MapOutput> Provider for T {
                         start + offset + 1
                     )
                 });
-                *slot = T::encode(value);
+                match decode(value) {
+                    Ok(value) => *slot = T::encode(value),
+                    Err(e) => errors.push(start + offset, e.to_string().into()),
+                }
             }
             assert!(
                 values.next().is_none(),
                 "indexed region {start}..{end} returned extra values"
             );
+            errors
+                .into_result((), "element")
+                .unwrap_or_else(|e| panic!("{e}"));
         };
         // SAFETY: R's NULL is permanently rooted. The provider owns its data,
         // and the mapped family bounds requests by the checked length.
@@ -300,12 +348,13 @@ fn children<T: RVectorElement, E: Display + 'static>(
 macro_rules! pointer_provider {
     ($t:ty,$kind:ident,$encode:expr) => {
         impl Provider for $t {
-            fn indexed(
-                source: impl IndexedSource<Item = Self> + 'static,
+            fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
+                source: S,
                 len: usize,
+                decode: impl Fn(S::Item) -> Result<Self, E> + 'static,
             ) -> RVector<Self> {
                 children(
-                    move |i| Some(Ok::<_, Infallible>(source.get(i))),
+                    move |i| Some(decode(source.get(i))),
                     true,
                     len,
                     SEXPTYPE::$kind,
