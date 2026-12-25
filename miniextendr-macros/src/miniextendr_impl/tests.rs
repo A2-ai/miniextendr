@@ -17,6 +17,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         s7_abstract: false,
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
+        list_methods: false,
         field_fallback: None,
         strict: false,
         // Methods coerce only when they say so, whatever the `coerce-default`
@@ -10065,6 +10066,115 @@ fn parse_lookup_option() {
     // The S3 message names the option; the others don't offer it.
     assert!(parse_attrs_err("s3(r_data_accesors)").contains("lookup = \"list\""));
     assert!(!parse_attrs_err("s4(r_data_accesors)").contains("lookup"));
+}
+
+/// `list_methods` (#2896): `length`, `[`, `c`, `unlist` and `with` on
+/// `as.list(x)`, registered and documented as the other readers are, each
+/// starting with the `every_read` check. `length()` counts the names and
+/// reads no value. A class without the flag gets none of them.
+#[test]
+fn s3_field_methods_list_methods() {
+    let generate = |attrs: &str| {
+        let item_impl: syn::ItemImpl = syn::parse_quote! {
+            impl Engine {}
+        };
+        let mut attrs: ImplAttrs = syn::parse_str(attrs).unwrap();
+        attrs.preconditions = Some(true);
+        generate_s3_r_wrapper(&ParsedImpl::parse(attrs, item_impl).unwrap())
+    };
+    let wrapper = generate("s3(r_data_accessors, lookup = \"list\", list_methods)");
+    let plain = generate("s3(r_data_accessors, lookup = \"list\")");
+    for (generic, formals, receiver) in [
+        ("length", "x", "x"),
+        ("[", "x, i, ...", "x"),
+        ("c", "..., recursive = FALSE, use.names = TRUE", "..1"),
+        ("unlist", "x, recursive = TRUE, use.names = TRUE", "x"),
+        ("with", "data, expr, ...", "data"),
+    ] {
+        let name = crate::naming::r_def_name(&format!("{generic}.Engine"));
+        assert!(
+            wrapper.contains(&format!(
+                "#' @method {generic} Engine\n#' @export\n{name} <- function({formals}) {{\n  if (.rdata_every_read_Engine && typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\")) {{\n    .val <- .rdata_live_Engine({receiver}, TRUE)\n"
+            )),
+            "{generic}: {wrapper}"
+        );
+        assert!(
+            !plain.contains(&format!("@method {generic} Engine")),
+            "{generic}: {plain}"
+        );
+    }
+    insta::assert_snapshot!(wrapper);
+}
+
+/// `list_methods` needs `r_data_accessors` and `lookup = "list"`, and is an
+/// S3 option.
+#[test]
+fn parse_list_methods_option() {
+    let attrs: ImplAttrs =
+        syn::parse_str("s3(list_methods, lookup = \"list\", r_data_accessors = \"get\")").unwrap();
+    assert!(attrs.list_methods);
+    let attrs: ImplAttrs = syn::parse_str("s3(r_data_accessors, lookup = \"list\")").unwrap();
+    assert!(!attrs.list_methods);
+    for (attrs, expected) in [
+        ("s3(list_methods)", "add `r_data_accessors`"),
+        (
+            "s3(lookup = \"list\", list_methods)",
+            "`list_methods` adds `length`",
+        ),
+        (
+            "s3(r_data_accessors, list_methods)",
+            "add `lookup = \"list\"`",
+        ),
+        (
+            "s3(r_data_accessors, lookup = \"strict\", list_methods)",
+            "add `lookup = \"list\"`",
+        ),
+        (
+            "s3(r_data_accessors, lookup = \"list\", list_methods, list_methods)",
+            "`list_methods` is given twice",
+        ),
+        (
+            "s4(r_data_accessors, list_methods)",
+            "unknown s4 option: list_methods",
+        ),
+        (
+            "env(r_data_accessors, list_methods)",
+            "unknown env option: list_methods",
+        ),
+    ] {
+        let err = parse_attrs_err(attrs);
+        assert!(err.contains(expected), "{attrs}: {err}");
+    }
+    assert!(parse_attrs_err("s3(r_data_accesors)").contains("list_methods"));
+    assert!(!parse_attrs_err("s4(r_data_accesors)").contains("list_methods"));
+}
+
+/// An impl method on a generic `list_methods` covers is refused, naming the
+/// option, and is the package's own without the flag.
+#[test]
+fn list_methods_collisions() {
+    for generic in ["length", "[", "c", "unlist", "with"] {
+        let parse = |attrs: &str| {
+            let item_impl: syn::ItemImpl = syn::parse_quote! {
+                impl Engine {
+                    #[miniextendr(s3(generic = #generic))]
+                    pub fn own(&self) -> i32 { unimplemented!() }
+                }
+            };
+            ParsedImpl::parse(syn::parse_str(attrs).unwrap(), item_impl)
+        };
+        let Err(err) = parse("s3(r_data_accessors, lookup = \"list\", list_methods)") else {
+            panic!("two `{generic}` methods")
+        };
+        let err = err.to_string();
+        assert!(
+            err.contains(&format!(
+                "`own` defines the `{generic}` method of `Engine`, which `s3(list_methods)` generates"
+            )),
+            "{err}"
+        );
+        assert!(parse("s3(r_data_accessors, lookup = \"list\")").is_ok());
+    }
 }
 
 /// The getters-only form generates the readers (`$`, `[[`, `names`,

@@ -983,6 +983,9 @@ pub struct ParsedImpl {
     /// `s3(r_data_accessors, lookup = "list")`: how the S3 readers look a
     /// field up (see [`FieldLookup`]).
     pub field_lookup: FieldLookup,
+    /// `s3(r_data_accessors, lookup = "list", list_methods)`: also generate
+    /// `length`, `[`, `c`, `unlist` and `with` on `as.list(x)` (#2896).
+    pub list_methods: bool,
     /// `fallback = "Self::f"` (and `fallback_names`) on an S3, S4 or env
     /// class with `r_data_accessors`: what the readers call for a name no
     /// field has (see [`FieldFallback`], #2150).
@@ -1060,6 +1063,9 @@ pub struct ImplAttrs {
     pub r_data_accessors: RDataAccessors,
     /// How the S3 readers look a field up (`lookup = "list"`, #1921).
     pub field_lookup: FieldLookup,
+    /// Whether the S3 class also gets `length`, `[`, `c`, `unlist` and
+    /// `with` (`list_methods`, #2896).
+    pub list_methods: bool,
     /// What the S3, S4 and env readers call for a name no field has
     /// (`fallback = "Self::f"`, #2150).
     pub field_fallback: Option<FieldFallback>,
@@ -1138,6 +1144,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut s7_abstract = false;
         let mut r_data_accessors = RDataAccessors::Off;
         let mut field_lookup: Option<(FieldLookup, proc_macro2::Span)> = None;
+        let mut list_methods: Option<proc_macro2::Span> = None;
         let mut fallback: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut fallback_names: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut strict: Option<bool> = None;
@@ -1517,6 +1524,14 @@ impl syn::parse::Parse for ImplAttrs {
                                 }
                             };
                             field_lookup = Some((lookup, key.span()));
+                        } else if key == "list_methods" && parsed_system == ClassSystem::S3 {
+                            if list_methods.is_some() {
+                                return Err(syn::Error::new(
+                                    key.span(),
+                                    "`list_methods` is given twice",
+                                ));
+                            }
+                            list_methods = Some(key.span());
                         } else if key == "r_data_accessors" {
                             r_data_accessors =
                                 parse_r_data_accessors_value(&content, &key, parsed_system)?;
@@ -1535,7 +1550,7 @@ impl syn::parse::Parse for ImplAttrs {
                             *slot = Some((parse_fallback_value(&content, &key)?, key.span()));
                         } else {
                             let lookup = if parsed_system == ClassSystem::S3 {
-                                ", lookup = \"list\""
+                                ", lookup = \"list\", list_methods"
                             } else {
                                 ""
                             };
@@ -1552,6 +1567,25 @@ impl syn::parse::Parse for ImplAttrs {
                         }
                         if content.peek(syn::Token![,]) {
                             let _: syn::Token![,] = content.parse()?;
+                        }
+                    }
+                    if let Some(span) = list_methods {
+                        if !r_data_accessors.enabled() {
+                            return Err(syn::Error::new(
+                                span,
+                                "`list_methods` adds `length`, `[`, `c`, `unlist` and `with` to \
+                                 the readers of `s3(r_data_accessors, lookup = \"list\")`; add \
+                                 `r_data_accessors` (or `r_data_accessors = \"get\"`) and \
+                                 `lookup = \"list\"`",
+                            ));
+                        }
+                        if !matches!(field_lookup, Some((FieldLookup::List, _))) {
+                            return Err(syn::Error::new(
+                                span,
+                                "`list_methods` adds `length`, `[`, `c`, `unlist` and `with` to \
+                                 a class whose readers look a field up as a list's do; add \
+                                 `lookup = \"list\"`",
+                            ));
                         }
                     }
                     if let Some((_, span)) = field_lookup
@@ -1616,6 +1650,7 @@ impl syn::parse::Parse for ImplAttrs {
             s7_abstract,
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
+            list_methods: list_methods.is_some(),
             field_fallback: fallback.map(|(get, _)| FieldFallback {
                 get,
                 names: fallback_names.map(|(names, _)| names),
@@ -3357,6 +3392,7 @@ impl ParsedImpl {
             s7_abstract: attrs.s7_abstract,
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
+            list_methods: attrs.list_methods,
             field_fallback: attrs.field_fallback,
             preconditions: attrs.preconditions,
             internal: attrs.internal,
@@ -3531,6 +3567,9 @@ impl ParsedImpl {
         }
         if self.field_lookup == FieldLookup::List {
             options.push("lookup = \"list\"".to_string());
+        }
+        if self.list_methods {
+            options.push("list_methods".to_string());
         }
 
         let system = self.class_system.to_ident().to_string();
