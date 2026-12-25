@@ -4300,7 +4300,7 @@ pub fn gc_stress_arrow_worker_release() -> Result<(), miniextendr_api::condition
 }
 
 /// Materialize a `RecordBatch` whose columns are *sliced views* of R-backed
-/// Arrow buffers, exercising `RecordBatch::into_sexp` → `arrow_array_to_sexp`
+/// Arrow buffers, exercising `RecordBatch::into_sexp` → `arrow_chunks_to_sexp`
 /// → the per-array zero-copy SEXP-recovery path under GC pressure.
 ///
 /// Regression fixture for #867. The subquery fixture (now folded into
@@ -4530,6 +4530,85 @@ pub fn gc_stress_arrow_nested_columns() {
         "got {:?}",
         <Vec<String> as miniextendr_api::TryFromSexp>::try_from_sexp(shown.get())
     );
+}
+
+/// Fill the columns of one data frame from three batches: strings, a factor
+/// whose dictionaries differ, a list of character vectors, and a data frame of
+/// a factor and a `POSIXct`. Every column is allocated once and filled while
+/// the data frame and the earlier columns are held.
+///
+/// No arguments, so the fast `gctorture(TRUE)` sweep runs it (#430).
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn gc_stress_arrow_batches() {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        Array, ListArray, StringArray, StructArray,
+        builder::{ListBuilder, StringBuilder},
+    };
+    use miniextendr_api::arrow_impl::{
+        ArrayRef, Field, RecordBatch, RecordBatches, StringDictionaryArray,
+        TimestampMicrosecondArray,
+    };
+    use miniextendr_api::expression::r_eval_str_global;
+    use std::sync::Arc;
+
+    let batch = |names: Vec<Option<&str>>, seconds: i64| {
+        let factor: StringDictionaryArray = names.iter().copied().collect();
+        let words: ListArray = {
+            let mut lists = ListBuilder::new(StringBuilder::new());
+            for name in &names {
+                lists.append_option(name.map(|name| [Some(name), None]));
+            }
+            lists.finish()
+        };
+        let at = TimestampMicrosecondArray::from(vec![seconds * 1_000_000; names.len()]);
+        // `StructArray::try_from` would declare a field nullable only in the
+        // batches where it holds a null, so the types would differ.
+        let at = at.with_timezone("Asia/Tokyo");
+        let fields = vec![
+            Field::new("arm", factor.data_type().clone(), true),
+            Field::new("at", at.data_type().clone(), true),
+        ];
+        let columns: Vec<ArrayRef> = vec![Arc::new(factor.clone()), Arc::new(at)];
+        let visit = StructArray::new(fields.into(), columns, None);
+        RecordBatch::try_from_iter_with_nullable([
+            ("name", Arc::new(StringArray::from(names)) as ArrayRef, true),
+            ("arm", Arc::new(factor) as ArrayRef, true),
+            ("words", Arc::new(words) as ArrayRef, true),
+            ("visit", Arc::new(visit) as ArrayRef, true),
+        ])
+        .expect("columns of one length")
+    };
+    let first = batch(vec![Some("b"), None], 1);
+    let out = RecordBatches::try_new(
+        first.schema(),
+        [
+            first,
+            batch(vec![], 2),
+            batch(vec![Some("a"), Some("b")], 3),
+        ],
+    )
+    .expect("batches of one schema")
+    .into_sexp();
+    let out = unsafe { OwnedProtect::new(out) };
+    let expected = unsafe {
+        r_eval_str_global(
+            r#"local({
+                arm <- factor(c("b", NA, "a", "b"), levels = c("b", "a"))
+                structure(
+                    list(
+                        name = c("b", NA, "a", "b"),
+                        arm = arm,
+                        words = list(c("b", NA), NULL, c("a", NA), c("b", NA)),
+                        visit = data.frame(arm = arm, at = .POSIXct(c(1, 1, 3, 3), tz = "Asia/Tokyo"))
+                    ),
+                    class = "data.frame", row.names = 1:4
+                )
+            })"#,
+        )
+    };
+    let expected = unsafe { OwnedProtect::new(expected.expect("a valid expression")) };
+    assert!(out.get().is_identical(expected.get()));
 }
 
 /// An R-backed values buffer under a new null mask comes back as a copy with

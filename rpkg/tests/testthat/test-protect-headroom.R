@@ -254,4 +254,16 @@ test_that("Arrow list, binary and dictionary columns of n rows", {
   expect_identical(rawToChar(df$bytes[[n]]), paste0("n", n - 1L))
 })
 
+test_that("Arrow batches with n columns, and n Arrow batches", {
+  skip_if_missing_feature("arrow")
+  wide <- fits_headroom(function() miniextendr:::protect_headroom_arrow_batches(n, 2L))
+  expect_identical(dim(wide), c(2L, n))
+  expect_identical(wide[[n]], list(0L, 1L))
+  expect_identical(wide[[n - 1L]], factor(c("b0", "b1")))
+  long <- fits_headroom(function() miniextendr:::protect_headroom_arrow_batches(2L, n))
+  levels <- paste0("b", seq_len(n) - 1L)
+  expect_identical(long$c0, factor(levels, levels = levels))
+  expect_identical(long$c1, as.list(seq_len(n) - 1L))
+})
+
 # endregion

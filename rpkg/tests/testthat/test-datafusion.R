@@ -143,6 +143,41 @@ test_that("RDataFrame count works", {
 
 # endregion
 
+# region: File readers that give record batches
+
+test_that("an Arrow IPC file of several batches reads as one data frame", {
+  path <- withr::local_tempfile(fileext = ".arrow")
+  df <- data.frame(
+    id = 1:5,
+    dose = c(0.5, NA, 1.5, 2.5, NA),
+    arm = factor(c("b", NA, "a", "b", "b"), levels = c("b", "a")),
+    name = c("x", NA, "", "\u00e9", "x"),
+    day = as.Date(c(0, NA, 1, -1, 19000)),
+    time = .POSIXct(c(0.5, NA, 1, 2, 3), tz = "UTC")
+  )
+  expect_identical(miniextendr:::test_ipc_roundtrip(df, 2L, path), df)
+  expect_identical(miniextendr:::test_ipc_roundtrip(df, 5L, path), df)
+  # A file without a batch still has the schema.
+  empty <- miniextendr:::test_ipc_roundtrip(df[0L, -3L], 2L, path)
+  expect_identical(empty, df[0L, -3L])
+})
+
+test_that("a CSV file reads in batches, and a bad row in a later one is an error", {
+  path <- withr::local_tempfile(fileext = ".csv")
+  df <- data.frame(id = 1:5, name = letters[1:5], dose = c(0.5, 1.5, NA, 2.5, 3.5))
+  write.csv(df, path, row.names = FALSE, na = "", quote = FALSE)
+  # Arrow reads whole numbers as Int64, which is a double in R.
+  expect_identical(
+    miniextendr:::test_read_csv(path, 2L),
+    transform(df, id = as.double(id))
+  )
+  writeLines(sub("^4,", "four,", readLines(path)), path)
+  err <- expect_error(miniextendr:::test_read_csv(path, 2L))
+  expect_match(conditionMessage(err), "'four' as type 'Int64' for column 0", fixed = TRUE)
+})
+
+# endregion
+
 # region: Upstream example-derived fixtures
 
 test_that("test_df_join performs SQL JOIN", {

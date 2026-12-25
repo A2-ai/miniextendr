@@ -446,6 +446,83 @@ test_that("nested columns convert under GC pressure", {
 
 # endregion
 
+# region: RecordBatches (many batches, one data frame)
+
+test_that("batches of a data frame come back as that data frame", {
+  df <- data.frame(
+    id = 1:5,
+    dose = c(0.5, NA, NaN, 1.5, Inf),
+    arm = factor(c("b", NA, "a", "b", "b"), levels = c("b", "a", "unused")),
+    name = c("x", NA, "", "\u00e9", "x"),
+    ok = c(TRUE, NA, FALSE, TRUE, NA),
+    byte = as.raw(1:5),
+    day = as.Date(c(0, NA, 1, -1, 19000)),
+    time = .POSIXct(c(0.5, NA, 1, 2, 3), tz = "UTC")
+  )
+  batches <- miniextendr:::arrow_batches_roundtrip
+  expect_identical(batches(df, c(2L, 0L, 1L, 2L)), df)
+  expect_identical(batches(df, rep(1L, 5L)), df)
+  expect_identical(batches(df, 5L), df)
+})
+
+test_that("no batches and batches without rows keep the columns and their types", {
+  df <- data.frame(
+    id = 1L,
+    arm = factor("a"),
+    day = as.Date(0),
+    time = .POSIXct(0, tz = "UTC")
+  )
+  batches <- miniextendr:::arrow_batches_roundtrip
+  expect_identical(batches(df, c(0L, 0L)), df[0L, ])
+  # Without a batch there is no dictionary, so the factor has no levels.
+  none <- batches(df, integer())
+  expect_identical(none$arm, factor(character()))
+  expect_identical(none[-2L], df[0L, -2L])
+})
+
+test_that("factors with other levels in each batch give one factor", {
+  # The schema comes from the first batch, whose columns hold no NA. The NA of
+  # the second one converts all the same.
+  first <- data.frame(id = 1:2, arm = factor(c("b", "a"), levels = c("b", "a")))
+  second <- data.frame(id = c(3L, NA), arm = factor(c("c", "a")))
+  expect_identical(
+    miniextendr:::arrow_batches_bind(first, second),
+    data.frame(id = c(1:3, NA), arm = factor(c("b", "a", "c", "a"), levels = c("b", "a", "c")))
+  )
+})
+
+test_that("a batch with other columns is an error naming the batch and the columns", {
+  first <- data.frame(id = 1:2, name = c("a", "b"), day = as.Date(0:1))
+  bind_error <- function(second) {
+    conditionMessage(expect_error(miniextendr:::arrow_batches_bind(first, second)))
+  }
+  expect_identical(
+    bind_error(data.frame(id = c(1.5, 2), name = c("a", "b"), day = 1:2)),
+    paste(
+      "Schema error: batch 2 does not match the schema:",
+      "column 'id' has type Float64, not Int32; column 'day' has type Int32, not Date32"
+    )
+  )
+  expect_match(bind_error(first[c(2L, 1L, 3L)]), "column 1 is 'name', not 'id'", fixed = TRUE)
+  expect_match(bind_error(first[-3L]), "column 'day' is missing", fixed = TRUE)
+  expect_match(
+    bind_error(cbind(first, more = 1)),
+    "column 'more' is not in the schema",
+    fixed = TRUE
+  )
+})
+
+test_that("the error of a reader that fails midway reaches R", {
+  err <- expect_error(miniextendr:::arrow_batches_failing_reader(data.frame(x = 1:3)))
+  expect_identical(conditionMessage(err), "Parser error: line 7 is not a number")
+})
+
+test_that("batches convert under GC pressure", {
+  expect_null(miniextendr:::gc_stress_arrow_batches())
+})
+
+# endregion
+
 # region: Upstream example-derived fixtures
 
 test_that("arrow_f64_filter_non_null removes nulls", {

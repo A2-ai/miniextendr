@@ -118,4 +118,43 @@ pub fn protect_headroom_arrow_lists(n: i32) -> miniextendr_api::arrow_impl::Reco
     .expect("columns of n rows")
 }
 
+/// Arrow batches of one row, returned as one data frame. Every second column is
+/// a list, the others are dictionaries with a string of their own per batch.
+/// @param columns Number of columns.
+/// @param batches Number of batches.
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn protect_headroom_arrow_batches(
+    columns: i32,
+    batches: i32,
+) -> miniextendr_api::arrow_impl::RecordBatches {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        ListArray, RecordBatchIterator, types::Int32Type,
+    };
+    use miniextendr_api::arrow_impl::{
+        ArrayRef, RecordBatch, RecordBatches, StringDictionaryArray,
+    };
+    use std::sync::Arc;
+
+    let mut read = (0..batches)
+        .map(|batch| {
+            let level: StringDictionaryArray = [format!("b{batch}").as_str()].into_iter().collect();
+            let level: ArrayRef = Arc::new(level);
+            let list: ArrayRef = Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>([
+                Some([Some(batch)]),
+            ]));
+            RecordBatch::try_from_iter((0..columns).map(|column| {
+                let array = if column % 2 == 0 { &level } else { &list };
+                (format!("c{column}"), Arc::clone(array))
+            }))
+        })
+        .peekable();
+    let schema = match read.peek() {
+        Some(Ok(batch)) => batch.schema(),
+        _ => panic!("at least one batch and one column"),
+    };
+    RecordBatches::try_from_reader(RecordBatchIterator::new(read, schema))
+        .expect("batches of one schema")
+}
+
 // endregion

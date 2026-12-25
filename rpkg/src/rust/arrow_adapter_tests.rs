@@ -1,8 +1,10 @@
 //! Arrow adapter tests — zero-copy conversions between R and Arrow.
 
 use miniextendr_api::arrow_impl::{
-    Array, ArrayRef, BooleanArray, Float64Array, Int32Array, RecordBatch, StringArray, UInt8Array,
+    Array, ArrayRef, BooleanArray, Float64Array, Int32Array, RecordBatch, RecordBatches,
+    StringArray, UInt8Array,
 };
+use miniextendr_api::condition::RError;
 use miniextendr_api::miniextendr;
 
 // region: Float64Array (zero-copy)
@@ -321,6 +323,48 @@ pub fn arrow_unsupported_types() -> RecordBatch {
         ),
     ])
     .expect("columns of two rows")
+}
+
+// endregion
+
+// region: RecordBatches (many batches, one data frame)
+
+/// A data frame cut into batches of `sizes` rows, joined on the way back.
+/// @param rb Data frame.
+/// @param sizes Rows of each batch.
+#[miniextendr(noexport)]
+pub fn arrow_batches_roundtrip(rb: RecordBatch, sizes: Vec<i32>) -> Result<RecordBatches, RError> {
+    let mut batches = RecordBatches::try_new(rb.schema(), [])?;
+    let mut offset = 0;
+    for size in sizes {
+        let size = usize::try_from(size).expect("a number of rows");
+        batches.push(rb.slice(offset, size))?;
+        offset += size;
+    }
+    Ok(batches)
+}
+
+/// The rows of two data frames, each a batch, under the columns of the first.
+/// @param first,second Data frames.
+#[miniextendr(noexport)]
+pub fn arrow_batches_bind(
+    first: RecordBatch,
+    second: RecordBatch,
+) -> Result<RecordBatches, RError> {
+    Ok(RecordBatches::try_new(first.schema(), [first, second])?)
+}
+
+/// A reader that gives two batches and then fails.
+/// @param rb Data frame, both batches.
+#[miniextendr(noexport)]
+pub fn arrow_batches_failing_reader(rb: RecordBatch) -> Result<RecordBatches, RError> {
+    use miniextendr_api::arrow_impl::{arrow_array::RecordBatchIterator, arrow_schema::ArrowError};
+
+    let schema = rb.schema();
+    let error = ArrowError::ParseError("line 7 is not a number".into());
+    let batches = [Ok(rb.clone()), Ok(rb), Err(error)];
+    let reader = RecordBatchIterator::new(batches, schema);
+    Ok(RecordBatches::try_from_reader(reader)?)
 }
 
 // endregion
