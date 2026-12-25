@@ -149,7 +149,8 @@ Use `_unchecked` variants. The callback is guaranteed on the main thread by R's 
 
 ## Key files
 
-- `miniextendr-api/src/sys.rs` — all R API declarations under `#[r_ffi_checked]`. Blocks at lines 248, 787, 956, 1126, 1509, 1572, 1681, 1955.
+- `miniextendr-api/src/sys.rs` — all R API declarations under `#[r_ffi_checked]`, one block per header region. `Rmath.h` is in `miniextendr-api/src/sys/rmath.rs`, whose head comment says how a symbol qualifies for the default build.
+- `miniextendr-api/src/rmath.rs` — the safe scalar functions over `Rmath.h`, each call in its own unwind guard; the random draws are methods of `RngGuard`.
 - `miniextendr-api/src/unwind_protect.rs` — `with_r_unwind_protect` (default), `with_r_unwind_protect_or_raise` (legacy), `with_r_unwind_protect_shim`, `with_r_unwind_protect_sourced`, `raise_rust_condition_via_stop`, `get_continuation_token`.
 - `miniextendr-api/src/ffi_guard.rs` — `GuardMode`, `guarded_ffi_call`, `guarded_ffi_call_with_fallback`.
 - `miniextendr-api/src/gc_protect.rs` — `OwnedProtect`, `ProtectScope`, `Root`, `ReprotectSlot`, `tls` convenience module.

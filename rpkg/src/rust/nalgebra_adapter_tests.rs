@@ -12,7 +12,7 @@ pub fn nalgebra_dvector_roundtrip(v: DVector<f64>) -> DVector<f64> {
 /// Test getting the length of a DVector.
 /// @param v Numeric vector from R.
 #[miniextendr]
-pub fn nalgebra_dvector_len(v: DVector<f64>) -> i32 {
+pub fn nalgebra_dvector_len(v: DVector<f64>) -> usize {
     RVectorOps::len(&v)
 }
 
@@ -48,14 +48,14 @@ pub fn nalgebra_dmatrix_roundtrip(m: DMatrix<f64>) -> DMatrix<f64> {
 /// Test getting the number of rows in a DMatrix.
 /// @param m Numeric matrix from R.
 #[miniextendr]
-pub fn nalgebra_dmatrix_nrows(m: DMatrix<f64>) -> i32 {
+pub fn nalgebra_dmatrix_nrows(m: DMatrix<f64>) -> usize {
     RMatrixOps::nrows(&m)
 }
 
 /// Test getting the number of columns in a DMatrix.
 /// @param m Numeric matrix from R.
 #[miniextendr]
-pub fn nalgebra_dmatrix_ncols(m: DMatrix<f64>) -> i32 {
+pub fn nalgebra_dmatrix_ncols(m: DMatrix<f64>) -> usize {
     RMatrixOps::ncols(&m)
 }
 

@@ -185,7 +185,7 @@ pub fn regexset_is_match(set: &RegexSet, texts: &[String]) -> Vec<bool> {
 pub fn regexset_matches(set: &RegexSet, text: &str) -> Vec<i32> {
     set.matches(text)
         .into_iter()
-        .map(|i| i32::try_from(i + 1).expect("pattern index exceeds i32"))
+        .map(|i| i32::try_from(i + 1).expect("a RegexSet has at most i32::MAX patterns"))
         .collect()
 }
 // endregion
@@ -256,7 +256,7 @@ impl RRegexOps for Regex {
     }
 
     fn captures_len(&self) -> i32 {
-        i32::try_from(self.captures_len()).expect("captures_len exceeds i32")
+        i32::try_from(self.captures_len()).expect("a Regex has at most i32::MAX groups")
     }
 }
 // endregion
@@ -346,7 +346,7 @@ impl RCaptureGroups for CaptureGroups {
     }
 
     fn len(&self) -> i32 {
-        i32::try_from(self.groups.len()).expect("groups length exceeds i32")
+        i32::try_from(self.groups.len()).expect("a Regex has at most i32::MAX groups")
     }
 
     fn is_empty(&self) -> bool {

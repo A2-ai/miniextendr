@@ -2,6 +2,12 @@
 
 This guide covers common error messages from `#[miniextendr]` proc macros and the `miniextendr-lint` static analysis tool.
 
+A mistake in the signature, options or tags of one annotated item is a
+[compile error](#common-proc-macro-errors) that points at the code. The lint
+covers the rest: calls in function bodies, annotated or not, questions about
+the whole crate, links checked against the R package's `DESCRIPTION`, and
+notes that shouldn't stop a build.
+
 ## Running the Lint
 
 ```bash
@@ -19,31 +25,19 @@ A source file the lint cannot parse gets a `<file>: failed to parse: <error>` wa
 ## Lint Codes Reference
 
 The build script prints every diagnostic as a cargo warning
-(`warning: <crate>@<version>: [MXL110] <file>:<line>: ...`) and never fails the build;
-`just lint` lists them without failing either. The groups below are the
-rules' severities: an error-severity rule flags code that will not work as
-written.
-
-### Errors
-
-| Code | Description | Fix |
-|------|-------------|-----|
-| **MXL110** | Parameter name is an R reserved word | Rename the parameter — generated R wrapper would fail to parse |
-| **MXL120** | vctrs constructor returns `Self`, the named type or an `ExternalPtr`, or the vctrs impl has an instance-method receiver | Return the plain vector payload; turn instance methods into static methods that take the vector data as a parameter |
+(`warning: <crate>@<version>: [MXL301] <file>:<line>: ...`) and never fails the build;
+`just lint` lists them without failing either.
 
 ### Warnings (P0: high impact)
 
 | Code | Description | Fix |
 |------|-------------|-----|
-| **MXL106** | Non-`pub` function carries a `/// @export` tag | Make it `pub fn`, or drop the tag to keep it private |
-| **MXL111** | `s4_*` instance method on `#[miniextendr(s4)]` impl | Drop the `s4_` prefix — codegen auto-prepends it (you'd get `s4_s4_*`) |
 | **MXL121** | R code can never create the type: no impl block of it has a constructor, no `#[miniextendr]` function or method returns it (`T`, `Self`, `ExternalPtr<T>`, bare or in `Result` / `Option`), and the crate builds no `ExternalPtr<T>` itself (`ExternalPtr::new(T { .. })` / `ExternalPtr::new(T(..))`, also of a local bound earlier in the same function by `let x = T { .. }` or `let x: T = ..`, or `ExternalPtr<T>` written as a type or turbofish anywhere outside a parameter, as in a wrapper whose hand-written `IntoR` builds the pointer); vctrs classes are skipped | Mark a constructor with `#[miniextendr(<system>(constructor))]`, or add a `#[miniextendr]` function returning the type. A factory the lint cannot see (one returning a bare `SEXP` without naming `ExternalPtr<T>`, or `ExternalPtr::new(value)` of a value from a call whose type isn't written, as in `let record = make_record(inner); ExternalPtr::new(record)`, or code inside a macro call such as `vec![..]`) is the case for `let value: T = ...` or `// mxl::allow(MXL121)` on the impl |
 
 ### Warnings (P1: important)
 
 | Code | Description | Fix |
 |------|-------------|-----|
-| **MXL203** | `internal` + `noexport` redundancy | Remove `noexport` and keep `internal`, which already suppresses `@export` (the function macro rejects the pair too) |
 | **MXL204** | Doc link `[pkg::topic]` into an R package that is neither the package itself, a `DESCRIPTION` dependency, nor shipped with R | For a Rust item, write `[text][crate::path]`; for an R package, add it to `DESCRIPTION` |
 
 ### Notes
@@ -224,12 +218,27 @@ Rust's `...` is only valid as the last parameter; write a dots parameter that is
 
 Unnamed dots (a bare `...` or `_: ...`) get `_dots: &Dots`. `miniextendr-lint` can't parse such a file either, so its "failed to parse" warning ends with `line <n>: ` and the same text.
 
-### "function `f` has `/// @export` but is not `pub`"
+### "`f` has an `@export` tag but is not `pub`"
 
-Only `pub` functions get an automatic `@export` in R wrappers, so a private
-function with a hand-written `/// @export` tag is contradictory (MXL106; the tag
-still exports it). Make the function `pub`, or drop the tag. To keep a `pub`
-function unexported, use `#[miniextendr(noexport)]` or `#[miniextendr(internal)]`.
+A `#[miniextendr] pub fn` is exported without a tag. On a private function, a
+hand-written `/// @export` would export to R what Rust keeps private.
+
+```rust
+/// @export
+#[miniextendr]
+fn add_one(x: i32) -> i32 { x + 1 }   // error, on the `@export` line
+```
+
+Make the function `pub`, or remove the tag to keep the R wrapper internal. To
+export a private function on purpose, write `#[miniextendr(export)]` in place
+of the tag. To keep a `pub` function unexported, use `#[miniextendr(noexport)]`
+or `#[miniextendr(internal)]`.
+
+### "`internal` and `noexport` cannot be used together"
+
+Both suppress the export. `internal` keeps the help page and hides it from the
+package index. `noexport` has no help page. Keep the one you want, on a
+function or an impl block.
 
 ### "unknown impl block option `label`"
 
@@ -445,6 +454,69 @@ Rename one with `#[miniextendr(r_name = "...")]`, or give it another
 `s4(generic = "...")`. Two impl blocks of a type with a method on one generic
 are reported when the package installs.
 
+### "the S4 generic of `s4_x` would be `s4_s4_x`"
+
+The wrapper of a `#[miniextendr(s4)]` method names its generic `s4_` followed by
+the method's R name, so a name that already starts with `s4_` gets the prefix twice.
+
+```rust
+#[miniextendr(s4)]
+impl Gauge {
+    pub fn s4_level(&self) -> i32 { self.level }   // error
+    pub fn level(&self) -> i32 { self.level }      // R: s4_level(x)
+}
+```
+
+Remove `s4_` from the method's name (or from its `r_name`), or name the generic
+yourself with `#[miniextendr(s4(generic = "s4_level"))]`. Static methods are
+plain functions, such as `Gauge_s4_level()`, and take any name.
+
+### "vctrs constructor `new` cannot return `Self`, `Money` or an `ExternalPtr`"
+
+A vctrs object is an R vector with a class. The constructor returns the
+vector itself, such as `Vec<f64>`. See
+[Constructors and static methods only](VCTRS.md#constructors-and-static-methods-only).
+
+### "vctrs impl method `m` uses a `&self` receiver"
+
+The R object holds no Rust value to borrow. Write a static method that takes
+the vector as a parameter, for example `pub fn total(amounts: Vec<f64>) -> f64`.
+
+### R error: "formal arguments (object = "Gene") omitted in the method definition cannot be in the signature"
+
+R refuses an S4 method while the package is installed when its arguments don't
+start with those of the generic in `s4(generic = "...")`. The macro knows the
+first argument of R's own generics (`show(object)`, `summary(object, ...)`); for
+another package's generic, name it with `receiver = "..."`. With "methods can add
+arguments to the generic ‘length’ only if '...' is an argument to the generic",
+the generic has no `...`: add `no_dots`. See
+[Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4).
+
+### "the name `GaugeView` is defined multiple times"
+
+`#[miniextendr]` on `trait Gauge` also defines the View other packages call the
+trait through, `GaugeView`, and the items behind it, `GaugeVTable` and
+`TAG_Gauge`. Another type, trait or constant of one of these names in the same
+module is a duplicate. Rename yours, or move it to another module.
+
+### "trait method `from_sexp` has the name of a constructor of the generated View"
+
+`GaugeView::from_sexp` and `GaugeView::try_from_sexp` make a View from an R
+object, and the View has one method per trait method. Rename the method and keep
+its R name with `#[miniextendr(r_name = "from_sexp")]`, or mark it
+`#[miniextendr(skip)]`.
+
+### "symbol `C_mypkg_read` is already defined"
+
+The C symbol of a function is `C_<crate>_<fn>` and that of a method
+`C_<crate>_<Type>__<method>`, without the module, because hand-written R code may
+`.Call()` it. So two `#[miniextendr]` functions called `read`, or two types
+called `Reader` with a method of one name, can't be in different modules of one
+crate. `cargo check` doesn't report it, `cargo build` does, at the second one.
+Rename one of the Rust items and keep the name R sees: `r_name = "..."` on a
+function, `class = "..."` on a type's impl blocks. A function can also set its
+symbol with `c_symbol = "..."`.
+
 ### "unsupported receiver type"
 
 The R handle stores the value itself, so a method can take `self`,
@@ -477,16 +549,32 @@ it rejects the names R cannot use:
   name that starts with a digit: the wrappers file would not parse;
 - two parameters with the same R name (`x` and `_x`): R rejects a repeated
   argument name;
-- a name the class system's wrapper binds itself: the receiver of an S3 or S4
-  instance method (`x`, or the `receiver = "..."` of a method on an existing
-  generic) or of an S7 one (its first dispatch argument, `x` by default), and
-  R6's `self` and `private` inside the class (`initialize` and every method).
+- a name the class system's wrapper binds itself: the receiver of an S3, S4 or
+  S7 instance method, and R6's `self` and `private` inside the class
+  (`initialize` and every method). The receiver is the first argument of the
+  generic the method attaches to: `x`, `object` for `summary()`, a declared
+  `receiver = "..."` or `s7(dispatch = "...")`
+  ([Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4)).
 
 Rename the Rust parameter, or give it another R name with `r_name = "..."`
 (see below). Env methods, Env and R6 trait methods and S7 fast-path shortcuts
 take their receiver as `.mx_self`, which no Rust parameter can spell and no
 `r_name` may take, so they reserve nothing; neither do static methods and
 constructors outside R6, which are plain functions.
+
+### "parameter `__mx_x` starts with `__mx_`, a prefix of the names the generated Rust code uses itself"
+
+The generated wrapper converts each argument into a Rust binding of the
+parameter's own name, next to bindings such as `__mx_roots`. Names starting with
+`__mx_` or `__miniextendr_` are the framework's, on functions, methods and trait
+declarations. Rename the parameter; any other name is free, also one a wrapper
+uses in another way (`data`, `argv`, `result`).
+
+### "parameter `dots_typed` has the name `dots = typed_list!(...)` gives the validated dots in the body"
+
+`#[miniextendr(dots = typed_list!(...))]` binds the validated dots as
+`dots_typed` at the top of the body, which would hide the parameter. Rename the
+parameter.
 
 ### "parameter `conf_int` is declared as the R argument `conf int`, which ..."
 

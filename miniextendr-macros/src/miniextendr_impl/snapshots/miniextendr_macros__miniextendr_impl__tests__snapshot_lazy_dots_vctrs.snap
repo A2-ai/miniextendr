@@ -14,8 +14,7 @@ new_percent <- function(x) {
   if (!isTRUE(length(x) == 1L)) .miniextendr_arg_error("x", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Percent__new, .call = sys.call(), x)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  data <- .val
-  vctrs::new_vctr(data, class = "Percent", inherit_base_type = FALSE)
+  vctrs::new_vctr(.val, class = "Percent", inherit_base_type = FALSE)
 }
 
 #' @rdname Percent

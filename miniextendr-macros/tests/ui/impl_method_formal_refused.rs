@@ -28,7 +28,7 @@ impl Model {
         Model
     }
 
-    #[miniextendr(r_name(data = "x"))]
+    #[miniextendr(r_name(data = "object"))]
     pub fn predict(&self, data: f64) -> f64 {
         data
     }

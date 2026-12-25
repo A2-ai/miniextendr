@@ -43,14 +43,23 @@
 //! | R Type | Rust Type |
 //! |--------|-----------|
 //! | `logical(1)` | `bool` |
-//! | `integer(1)` or an in-range integral double | `i32` |
+//! | `integer(1)`, or a double without a fraction | any integer type up to 64 bits that holds the value |
 //! | `numeric(1)` | `f64` |
 //! | `character(1)` | `String` |
 //! | NA values | `Option<T>::None` |
-//! | atomic vectors | `Vec<primitive>` or `Box<[primitive]>` |
+//! | atomic vectors | `Vec<primitive>` or `Box<[primitive]>`, each element read as a scalar is |
 //! | lists | `Vec<T>` or struct |
 //! | named lists | struct or `HashMap<String, T>` |
 //! | NULL | `()` or `Option<T>::None` |
+//!
+//! A number typed in R without `L` is a double, so an integer the Rust type asks
+//! for is read from either storage: `c(1, 2)` fills a `Vec<u64>`. Where serde
+//! doesn't say which type it wants (`serde_json::Value`, a
+//! `#[serde(flatten)]` struct, an internally tagged or untagged enum), a double
+//! is a float, and an integer field in there needs `5L` from R.
+//!
+//! A list read as a map must not repeat a name, since the map could keep only
+//! one of the elements. The error lists every repeated name.
 //!
 //! # Smart Vec Dispatch
 //!
@@ -74,6 +83,7 @@
 //!
 // Crate paths: `pub mod serde;` in lib.rs has outer docs as well, and rustdoc
 // then resolves this file's links from the crate root, not from this module.
+//! [`Exact`]: crate::serde::Exact
 //! [`as_character`]: crate::serde::as_character
 //! [`as_integer`]: crate::serde::as_integer
 //! [`as_double`]: crate::serde::as_double

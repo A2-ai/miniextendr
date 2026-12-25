@@ -121,7 +121,7 @@ pub fn protect_stack_depth() -> usize {
         sys::R_ProtectWithIndex(SEXP::nil(), &raw mut index);
         sys::Rf_unprotect(1);
     }
-    usize::try_from(index).expect("R_ProtectWithIndex gave a negative index")
+    usize::try_from(index).expect("a protect stack index is non-negative")
 }
 
 // endregion
@@ -164,7 +164,7 @@ pub fn with_protect_headroom<R>(free: usize, f: impl FnOnce() -> R) -> R {
     let fillers = protect_stack_size()
         .saturating_sub(protect_stack_depth())
         .saturating_sub(free);
-    let pop = c_int::try_from(fillers).expect("protect stack larger than c_int::MAX");
+    let pop = c_int::try_from(fillers).expect("R's protect stack holds at most c_int::MAX entries");
     for _ in 0..fillers {
         // Below the limit: R cannot refuse it.
         unsafe { sys::Rf_protect(SEXP::nil()) };

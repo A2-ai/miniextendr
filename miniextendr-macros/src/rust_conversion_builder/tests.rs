@@ -95,13 +95,16 @@ fn test_conversion_err_arm_fallback_prefix_and_rust_type() {
     // The error may still know its expectation (a `match_arg` choice error,
     // #1594): the prefix is built on the failure path, `invalid 'nums'
     // argument` when it does not.
-    assert!(s.contains("__mx_conversion_expectation ! (e)"), "{s}");
+    assert!(
+        s.contains("__mx_conversion_expectation ! (__mx_err)"),
+        "{s}"
+    );
     assert!(
         s.contains("conversion_prefix (\"nums\" , false , __mx_expected . as_deref () ,)"),
         "{s}"
     );
     assert!(
-        s.contains("__mx_conversion_err_parts ! (e , __mx_expected . is_some ())"),
+        s.contains("__mx_conversion_err_parts ! (__mx_err , __mx_expected . is_some ())"),
         "{s}"
     );
     assert!(
@@ -129,7 +132,7 @@ fn test_opaque_type_failure_asks_the_type_first() {
             s.contains(&format!(
                 "(< {value} as :: miniextendr_api :: TryFromSexp > :: R_EXPECTATION \
                  . map (:: std :: string :: ToString :: to_string)) \
-                 . or_else (|| :: miniextendr_api :: __mx_conversion_expectation ! (e))"
+                 . or_else (|| :: miniextendr_api :: __mx_conversion_expectation ! (__mx_err))"
             )),
             "{src}: {s}"
         );
@@ -198,8 +201,8 @@ fn test_either_with_an_opaque_side_is_worded_side_by_side() {
         let s = conversion_text(&RustConversionBuilder::new(), src);
         assert!(
             s.contains(&format!(
-                "(:: miniextendr_api :: from_r :: either_expectation (& e , {arms})) \
-                 . or_else (|| :: miniextendr_api :: __mx_conversion_expectation ! (e))"
+                "(:: miniextendr_api :: from_r :: either_expectation (& __mx_err , {arms})) \
+                 . or_else (|| :: miniextendr_api :: __mx_conversion_expectation ! (__mx_err))"
             )),
             "{src}: {s}"
         );
@@ -225,7 +228,7 @@ fn test_impl_trait_parameter_does_not_ask_the_type() {
         let s = conversion_text(&RustConversionBuilder::new(), src);
         assert!(!s.contains("R_EXPECTATION"), "{src}: {s}");
         assert!(
-            s.contains("__mx_conversion_expectation ! (e)"),
+            s.contains("__mx_conversion_expectation ! (__mx_err)"),
             "{src}: {s}"
         );
     }
@@ -288,7 +291,7 @@ fn test_conversion_err_arm_states_the_r_expectation() {
         let s = conversion_text(&builder, src);
         assert!(s.contains(&format!("\"{prefix}\"")), "{src}: {s}");
         assert!(
-            s.contains("__mx_conversion_err_parts ! (e , true)"),
+            s.contains("__mx_conversion_err_parts ! (__mx_err , true)"),
             "{src}: {s}"
         );
     }
@@ -348,7 +351,7 @@ fn test_strict_input_rejection_is_an_argument_error() {
         assert!(s.contains(&format!("\"{prefix}\"")), "{src}: {s}");
         assert!(s.contains("conversion_condition_value"), "{src}: {s}");
         assert!(
-            s.contains("__mx_conversion_err_parts ! (e , true)"),
+            s.contains("__mx_conversion_err_parts ! (__mx_err , true)"),
             "{src}: {s}"
         );
         assert!(!s.contains("panic"), "{src}: {s}");
@@ -681,7 +684,7 @@ fn test_layered_choice_err_arm_is_the_argument_error() {
         let s = conversion_text(&builder, src);
         assert!(s.contains("match_arg_"), "{src}: {s}");
         assert!(
-            s.contains("__mx_conversion_expectation ! (e)"),
+            s.contains("__mx_conversion_expectation ! (__mx_err)"),
             "{src}: {s}"
         );
         assert!(
@@ -697,11 +700,11 @@ fn test_layered_choice_err_arm_is_the_argument_error() {
             "{src}: {s}"
         );
         assert!(
-            s.contains("__mx_conversion_err_parts ! (e , __mx_expected . is_some ())"),
+            s.contains("__mx_conversion_err_parts ! (__mx_err , __mx_expected . is_some ())"),
             "{src}: {s}"
         );
         assert!(
-            s.contains("__mx_conversion_arg_message ! (e , \"mode\")"),
+            s.contains("__mx_conversion_arg_message ! (__mx_err , \"mode\")"),
             "{src}: {s}"
         );
     }
@@ -714,7 +717,9 @@ fn test_literal_expectation_arm_has_no_whole_message_probe() {
     let s = conversion_text(&RustConversionBuilder::new(), "x: i32");
     assert!(!s.contains("__mx_conversion_arg_message"), "{s}");
     assert!(
-        s.contains("__mx_conversion_err_parts ! (e , true) , :: core :: option :: Option :: None"),
+        s.contains(
+            "__mx_conversion_err_parts ! (__mx_err , true) , :: core :: option :: Option :: None"
+        ),
         "{s}"
     );
 }
@@ -795,7 +800,7 @@ fn test_either_choice_err_arm_names_the_whole_parameter() {
             "{src}: {s}"
         );
         assert!(
-            s.contains("__mx_conversion_err_parts ! (e , true)"),
+            s.contains("__mx_conversion_err_parts ! (__mx_err , true)"),
             "{src}: {s}"
         );
         assert!(!s.contains("__mx_conversion_expectation"), "{src}: {s}");

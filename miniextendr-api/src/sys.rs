@@ -1678,132 +1678,9 @@ unsafe extern "C-unwind" {
 
 // endregion
 
-// region: Rmath distribution functions (Rmath.h)
-//
-// Unless `MATHLIB_STANDALONE` is defined, `Rmath.h` remaps the short names
-// (`dnorm` -> `dnorm4` -> `Rf_dnorm4`, `pnorm` -> `pnorm5` -> `Rf_pnorm5`,
-// `qnorm` -> `qnorm5` -> `Rf_qnorm5`, `qchisq` -> `Rf_qchisq`); these are the
-// symbols libR exports, with these prototypes, from the R 4.4 floor on.
-// `tools:::funAPI()` lists all four as `api` (R 4.6 and R-devel 4.7) and none
-// is in `tools:::nonAPI` (R 4.4 to 4.7), so they need no feature gate.
-//
-// These are the scalar C routines, not the vectorised `stats::` functions:
-// arguments are passed through unchanged (the `lower_tail` / `log_p` flags
-// select R's own tail and log-scale code paths), and NA, NaN and infinite
-// inputs come back as R's C code computes them.
-
-#[r_ffi_checked]
-unsafe extern "C-unwind" {
-    /// Normal density: `dnorm(x, mean = mu, sd = sigma, log = give_log)`.
-    ///
-    /// `Rf_dnorm4` from `Rmath.h` (the `dnorm` and `dnorm4` macros resolve
-    /// to it). A non-zero `give_log` returns the log density.
-    ///
-    /// # R conditions
-    ///
-    /// An invalid `sigma` (negative) returns `NaN` without a warning: nmath
-    /// does not report domain errors, and the "NaNs produced" warning that
-    /// `stats::dnorm` gives comes from R's vectorised wrapper. nmath reports
-    /// other problems (precision loss, non-convergence) through R's
-    /// `warning()`, and under `options(warn = 2)` a warning becomes an R
-    /// error, which longjmps.
-    ///
-    /// # Safety
-    ///
-    /// Call on R's main thread with an unwind guard between this call
-    /// and any Rust frame with values to drop. [`crate::rmath::dnorm`]
-    /// checks the thread and supplies the guard.
-    pub fn Rf_dnorm4(x: f64, mu: f64, sigma: f64, give_log: ::std::os::raw::c_int) -> f64;
-
-    /// Normal distribution function:
-    /// `pnorm(x, mean = mu, sd = sigma, lower.tail = lower_tail, log.p = log_p)`.
-    ///
-    /// `Rf_pnorm5` from `Rmath.h` (the `pnorm` and `pnorm5` macros resolve
-    /// to it). `lower_tail = 0` computes the upper tail `P[X > x]` directly
-    /// (accurate far into the tail, unlike `1 - P[X <= x]`); a non-zero
-    /// `log_p` returns the log probability.
-    ///
-    /// # R conditions
-    ///
-    /// An invalid `sigma` (negative) returns `NaN` without a warning (nmath
-    /// does not report domain errors). nmath reports other problems through
-    /// R's `warning()`, and under `options(warn = 2)` a warning becomes an R
-    /// error, which longjmps.
-    ///
-    /// # Safety
-    ///
-    /// Call on R's main thread with an unwind guard between this call
-    /// and any Rust frame with values to drop. [`crate::rmath::pnorm`]
-    /// checks the thread and supplies the guard.
-    pub fn Rf_pnorm5(
-        x: f64,
-        mu: f64,
-        sigma: f64,
-        lower_tail: ::std::os::raw::c_int,
-        log_p: ::std::os::raw::c_int,
-    ) -> f64;
-
-    /// Normal quantile function:
-    /// `qnorm(p, mean = mu, sd = sigma, lower.tail = lower_tail, log.p = log_p)`.
-    ///
-    /// `Rf_qnorm5` from `Rmath.h` (the `qnorm` and `qnorm5` macros resolve
-    /// to it). With a non-zero `log_p`, `p` is a log probability; with
-    /// `lower_tail = 0`, `p` is an upper-tail probability. `p = 0` and
-    /// `p = 1` (or `-Inf` / `0` on the log scale) return `-Inf` / `Inf` as
-    /// the tail requires.
-    ///
-    /// # R conditions
-    ///
-    /// A `p` outside `[0, 1]` (outside `[-Inf, 0]` on the log scale) or a
-    /// negative `sigma` at an interior probability returns `NaN` without a
-    /// warning. nmath reports other problems through R's
-    /// `warning()`, and under `options(warn = 2)` a warning becomes an R
-    /// error, which longjmps.
-    ///
-    /// # Safety
-    ///
-    /// Call on R's main thread with an unwind guard between this call
-    /// and any Rust frame with values to drop. [`crate::rmath::qnorm`]
-    /// checks the thread and supplies the guard.
-    pub fn Rf_qnorm5(
-        p: f64,
-        mu: f64,
-        sigma: f64,
-        lower_tail: ::std::os::raw::c_int,
-        log_p: ::std::os::raw::c_int,
-    ) -> f64;
-
-    /// Chi-squared quantile function:
-    /// `qchisq(p, df, lower.tail = lower_tail, log.p = log_p)` (central only;
-    /// `stats::qchisq` with `ncp` calls a different routine).
-    ///
-    /// `Rf_qchisq` from `Rmath.h` (the `qchisq` macro resolves to it). It is
-    /// R's gamma quantile with shape `df / 2` and scale `2`. The flags have
-    /// the same meaning as for [`Rf_qnorm5`].
-    ///
-    /// # R conditions
-    ///
-    /// A `p` outside the probability range or negative `df` at an interior
-    /// probability returns `NaN` without a warning. The gamma
-    /// quantile iterates, and nmath reports non-convergence or precision
-    /// loss in it (and in the gamma distribution function it calls) through
-    /// R's `warning()`; under `options(warn = 2)` that warning becomes an R
-    /// error, which longjmps.
-    ///
-    /// # Safety
-    ///
-    /// Call on R's main thread with an unwind guard between this call
-    /// and any Rust frame with values to drop. [`crate::rmath::qchisq`]
-    /// checks the thread and supplies the guard.
-    pub fn Rf_qchisq(
-        p: f64,
-        df: f64,
-        lower_tail: ::std::os::raw::c_int,
-        log_p: ::std::os::raw::c_int,
-    ) -> f64;
-}
-
-// endregion
+// `Rmath.h` has its own file: `sys/rmath.rs`.
+mod rmath;
+pub use rmath::*;
 
 // region: Optimisation (R_ext/Applic.h)
 //
@@ -1940,10 +1817,11 @@ unsafe extern "C-unwind" {
 //
 // The BLAS and LAPACK that R itself was built with (`libRblas` / `libRlapack`
 // or an external library chosen at R's configure time). `tools:::funAPI()`
-// lists `dgemm_` (`R_ext/BLAS.h`), `dgesv_` and `dsyev_` (`R_ext/Lapack.h`)
-// as API. All three are declared on the R 4.4 floor. The `blas-lapack`
-// feature gates them only because they live in libraries a package must link
-// itself: `PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`.
+// lists every routine here as API (`R_ext/BLAS.h`, `R_ext/Lapack.h`), and
+// each has the same prototype in the headers of R 4.4 to 4.7. The
+// `blas-lapack` feature gates them only because they live in libraries a
+// package must link itself:
+// `PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`.
 //
 // The ABI is Fortran's, as `R_ext/RS.h` and `R_ext/BLAS.h` spell it:
 //
@@ -2063,6 +1941,179 @@ unsafe extern "C-unwind" {
         transb_len: FC_LEN_T,
     );
 
+    /// Inner product of two vectors of `n` doubles: `F77_NAME(ddot)` from
+    /// `R_ext/BLAS.h`.
+    ///
+    /// `incx` and `incy` are the steps between elements, 1 for adjacent
+    /// ones. A step of -1 walks its vector backwards from the end. With
+    /// `n <= 0` the result is 0.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` and `dy` must be valid for
+    /// `1 + (n - 1) * |step|` reads.
+    pub fn ddot_(
+        n: *const ::std::os::raw::c_int,
+        dx: *const f64,
+        incx: *const ::std::os::raw::c_int,
+        dy: *const f64,
+        incy: *const ::std::os::raw::c_int,
+    ) -> f64;
+
+    /// Add a multiple of one vector to another, `y := da * x + y`:
+    /// `F77_NAME(daxpy)` from `R_ext/BLAS.h`.
+    ///
+    /// `n` and the steps are as for [`ddot_`]. With `n <= 0` nothing
+    /// happens. With `*da == 0.0` `y` may be left alone, even where `x` is
+    /// NaN.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` must be valid for
+    /// `1 + (n - 1) * |step|` reads and `dy` for as many reads and writes by
+    /// its own step, and they must not overlap.
+    pub fn daxpy_(
+        n: *const ::std::os::raw::c_int,
+        da: *const f64,
+        dx: *const f64,
+        incx: *const ::std::os::raw::c_int,
+        dy: *mut f64,
+        incy: *const ::std::os::raw::c_int,
+    );
+
+    /// Scale a vector in place, `x := alpha * x`: `F77_NAME(dscal)` from
+    /// `R_ext/BLAS.h`.
+    ///
+    /// `n` is the number of elements and `incx` the step between them. With
+    /// `n <= 0` or `incx <= 0` nothing happens. With `*alpha == 0.0` some
+    /// BLAS store zeros without looking at `x`, so a NaN there may vanish.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` must be valid for
+    /// `1 + (n - 1) * incx` reads and writes.
+    pub fn dscal_(
+        n: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        dx: *mut f64,
+        incx: *const ::std::os::raw::c_int,
+    );
+
+    /// The Euclidean norm of a vector, computed so that no square overflows
+    /// or underflows: `F77_NAME(dnrm2)` from `R_ext/BLAS.h`.
+    ///
+    /// `n` is the number of elements and `incx` the step between them. With
+    /// `n <= 0` the result is 0.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` must be valid for
+    /// `1 + (n - 1) * incx` reads.
+    pub fn dnrm2_(
+        n: *const ::std::os::raw::c_int,
+        dx: *const f64,
+        incx: *const ::std::os::raw::c_int,
+    ) -> f64;
+
+    /// General matrix-vector product, `y := alpha * op(A) x + beta * y`:
+    /// `F77_NAME(dgemv)` from `R_ext/BLAS.h`.
+    ///
+    /// `trans` selects `A` (`N`) or `A'` (`T`, `C`). `a` is `m x n`,
+    /// column-major, with `lda >= max(1, m)`. `x` has as many elements as
+    /// `op(A)` has columns and `y` as many as it has rows; `incx` and `incy`
+    /// are the steps between them and not zero. With `*beta == 0.0`, `y`
+    /// need not be initialised.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgemv_(
+        trans: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        x: *const f64,
+        incx: *const ::std::os::raw::c_int,
+        beta: *const f64,
+        y: *mut f64,
+        incy: *const ::std::os::raw::c_int,
+        trans_len: FC_LEN_T,
+    );
+
+    /// Symmetric rank-k product `C := alpha * A A' + beta * C` or
+    /// `C := alpha * A' A + beta * C`: `F77_NAME(dsyrk)` from
+    /// `R_ext/BLAS.h` (the routine behind `base::crossprod()`).
+    ///
+    /// `trans` selects `A A'` (`N`, with an `n x k` `A`) or `A' A` (`T` or
+    /// `C`, with a `k x n` `A`). `C` is `n x n`; only the triangle `uplo`
+    /// names (`U` or `L`) is read and written. `lda` is at least the number
+    /// of rows of `A` and `ldc >= max(1, n)`. With `*beta == 0.0`, `C` need
+    /// not be initialised.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for both
+    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dsyrk_(
+        uplo: *const ::std::os::raw::c_char,
+        trans: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        k: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        beta: *const f64,
+        c: *mut f64,
+        ldc: *const ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+        trans_len: FC_LEN_T,
+    );
+
+    /// Triangular solve with several right-hand sides, `op(A) X = alpha B` or
+    /// `X op(A) = alpha B`: `F77_NAME(dtrsm)` from `R_ext/BLAS.h` (the
+    /// routine behind `base::backsolve()`).
+    ///
+    /// `side` puts `A` on the left (`L`, `A` is `m x m`) or the right (`R`,
+    /// `n x n`). `uplo` names the triangle of `a` that is read, `transa`
+    /// selects `A` (`N`) or `A'` (`T`, `C`), and with `diag = U` the diagonal
+    /// is taken as ones and not read. `b` is `ldb x n` with
+    /// `ldb >= max(1, m)` and is overwritten with `X`. A zero on the diagonal
+    /// is not reported: it divides.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for each
+    /// of the four hidden lengths. R's `xerbla` raises an R error (a
+    /// longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dtrsm_(
+        side: *const ::std::os::raw::c_char,
+        uplo: *const ::std::os::raw::c_char,
+        transa: *const ::std::os::raw::c_char,
+        diag: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        b: *mut f64,
+        ldb: *const ::std::os::raw::c_int,
+        side_len: FC_LEN_T,
+        uplo_len: FC_LEN_T,
+        transa_len: FC_LEN_T,
+        diag_len: FC_LEN_T,
+    );
+
     /// Solve `A X = B` for a general square `A` by LU factorisation with
     /// partial pivoting: `F77_NAME(dgesv)` from `R_ext/Lapack.h` (the
     /// routine behind `base::solve()`).
@@ -2116,6 +2167,440 @@ unsafe extern "C-unwind" {
         b: *mut f64,
         ldb: *const ::std::os::raw::c_int,
         info: *mut ::std::os::raw::c_int,
+    );
+
+    /// LU factorisation `A = P L U` of a general `m x n` matrix with partial
+    /// pivoting: `F77_NAME(dgetrf)` from `R_ext/Lapack.h`.
+    ///
+    /// `a` (`lda x n`, `lda >= max(1, m)`) is overwritten with `L` (unit
+    /// diagonal not stored) and `U`, and `ipiv` receives `min(m, n)` pivot
+    /// indices (1-based). A positive `info = i` means that `U(i, i)` is
+    /// exactly zero: the factorisation is complete, but dividing by `U`
+    /// fails.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap. R's `xerbla`
+    /// raises an R error (a longjmp) on an invalid argument.
+    pub fn dgetrf_(
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        ipiv: *mut ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+    );
+
+    /// A norm of a general `m x n` matrix: `F77_NAME(dlange)` from
+    /// `R_ext/Lapack.h` (the routine behind `base::norm()`).
+    ///
+    /// `norm` selects the largest absolute value (`M`), the one norm (`1`,
+    /// `O`: largest column sum), the infinity norm (`I`: largest row sum) or
+    /// the Frobenius norm (`F`, `E`). `a` is `lda x n` with
+    /// `lda >= max(1, m)` and is only read. `work` is used for `I` alone,
+    /// which needs `m` doubles.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. DLANGE checks no argument: another flag gives an
+    /// undefined result.
+    pub fn dlange_(
+        norm: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        norm_len: FC_LEN_T,
+    ) -> f64;
+
+    /// Estimate the reciprocal condition number of a square matrix from its
+    /// LU factors: `F77_NAME(dgecon)` from `R_ext/Lapack.h` (the routine
+    /// behind `base::rcond()` and the `tol` check of `base::solve()`).
+    ///
+    /// `norm` selects the one norm (`1`, `O`) or the infinity norm (`I`).
+    /// `a` (`lda x n`) holds the factors from [`dgetrf_`] or [`dgesv_`], and
+    /// `anorm` the same norm of the original matrix ([`dlange_`]). `rcond`
+    /// receives the estimate. `work` needs `4 * n` doubles and `iwork` `n`
+    /// integers.
+    ///
+    /// A NaN `anorm` is an invalid argument: depending on the LAPACK version
+    /// DGECON calls `xerbla` or returns `info = -5`. LAPACK 3.12 also
+    /// returns `info = -5` for an infinite one and `info = 1` when the
+    /// estimate is not a number.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgecon_(
+        norm: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        anorm: *const f64,
+        rcond: *mut f64,
+        work: *mut f64,
+        iwork: *mut ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        norm_len: FC_LEN_T,
+    );
+
+    /// Cholesky factorisation of a symmetric positive definite matrix:
+    /// `F77_NAME(dpotrf)` from `R_ext/Lapack.h` (the routine behind
+    /// `base::chol()`).
+    ///
+    /// `uplo` names the triangle that is read and overwritten with the
+    /// factor: `U` for `A = U' U`, `L` for `A = L L'`. The other triangle of
+    /// `a` (`lda x n`, `lda >= max(1, n)`) is left alone. A positive
+    /// `info = i` means that the leading minor of order `i` is not positive,
+    /// so there is no factor.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    pub fn dpotrf_(
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+    );
+
+    /// Solve `A X = B` from the Cholesky factor of `A`: `F77_NAME(dpotrs)`
+    /// from `R_ext/Lapack.h`.
+    ///
+    /// `uplo` says which factor `a` (`lda x n`) holds, as for [`dpotrf_`].
+    /// `b` is `ldb x nrhs` with `ldb >= max(1, n)` and is overwritten with
+    /// `X`. A zero on the factor's diagonal is not reported: it divides.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dpotrs_(
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        nrhs: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        b: *mut f64,
+        ldb: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+    );
+
+    /// Invert a symmetric positive definite matrix from its Cholesky factor:
+    /// `F77_NAME(dpotri)` from `R_ext/Lapack.h` (the routine behind
+    /// `base::chol2inv()`).
+    ///
+    /// The factor in the `uplo` triangle of `a` (`lda x n`) is overwritten
+    /// with the same triangle of the inverse; the other triangle is left
+    /// alone. A positive `info = i` means that the factor's diagonal element
+    /// `(i, i)` is zero and there is no inverse.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    pub fn dpotri_(
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+    );
+
+    /// Triangular solve `op(A) X = B` that looks for a zero on the diagonal
+    /// first: `F77_NAME(dtrtrs)` from `R_ext/Lapack.h`.
+    ///
+    /// The flags are those of [`dtrsm_`] with `A` on the left. `a` is
+    /// `lda x n` with `lda >= max(1, n)`; `b` is `ldb x nrhs` with
+    /// `ldb >= max(1, n)` and is overwritten with `X`. A positive `info = i`
+    /// means that `A(i, i)` is exactly zero and `b` was left alone.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for each
+    /// of the three hidden lengths. R's `xerbla` raises an R error (a
+    /// longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dtrtrs_(
+        uplo: *const ::std::os::raw::c_char,
+        trans: *const ::std::os::raw::c_char,
+        diag: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        nrhs: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        b: *mut f64,
+        ldb: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+        trans_len: FC_LEN_T,
+        diag_len: FC_LEN_T,
+    );
+
+    /// QR factorisation with column pivoting, `A P = Q R`, of a general
+    /// `m x n` matrix: `F77_NAME(dgeqp3)` from `R_ext/Lapack.h` (the routine
+    /// behind `base::qr(LAPACK = TRUE)`).
+    ///
+    /// `a` (`lda x n`, `lda >= max(1, m)`) is overwritten with `R` on and
+    /// above the diagonal and the reflectors that make up `Q` below it, and
+    /// `tau` receives their `min(m, n)` scalar factors. On entry a nonzero
+    /// `jpvt[j]` moves column `j` to the front and fixes it there, and zero
+    /// leaves it free; on exit column `j` of `A P` is column `jpvt[j]`
+    /// (1-based) of `A`. `work` holds `lwork >= 3 * n + 1` doubles; with
+    /// `lwork = -1` only the best size is computed and stored in `work[0]`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap. R's `xerbla`
+    /// raises an R error (a longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgeqp3_(
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        jpvt: *mut ::std::os::raw::c_int,
+        tau: *mut f64,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+    );
+
+    /// Multiply a matrix by the `Q` of a QR factorisation without forming
+    /// `Q`: `F77_NAME(dormqr)` from `R_ext/Lapack.h`.
+    ///
+    /// The `m x n` matrix `c` (`ldc >= max(1, m)`) is overwritten with
+    /// `op(Q) C` (`side = L`) or `C op(Q)` (`side = R`), where `trans`
+    /// selects `Q` (`N`) or `Q'` (`T`). `a` and `tau` hold `k` reflectors
+    /// from [`dgeqp3_`]; the order of `Q` (`m` for `L`, `n` for `R`) is at
+    /// least `k` and at most `lda`. `work` holds `lwork >= max(1, n)` doubles
+    /// for `L` and `max(1, m)` for `R`; with `lwork = -1` only the best size
+    /// is computed and stored in `work[0]`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for both
+    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dormqr_(
+        side: *const ::std::os::raw::c_char,
+        trans: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        k: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        tau: *const f64,
+        c: *mut f64,
+        ldc: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        side_len: FC_LEN_T,
+        trans_len: FC_LEN_T,
+    );
+
+    /// Form the first `n` columns of the `m x m` `Q` of a QR factorisation:
+    /// `F77_NAME(dorgqr)` from `R_ext/Lapack.h`.
+    ///
+    /// On entry the first `k` columns of `a` (`lda x n`, `lda >= max(1, m)`)
+    /// and `tau` hold `k` reflectors from [`dgeqp3_`]; on exit `a` holds the
+    /// columns of `Q`. The sizes must satisfy `k <= n <= m`. `work` holds
+    /// `lwork >= max(1, n)` doubles; with `lwork = -1` only the best size is
+    /// computed and stored in `work[0]`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap. R's `xerbla`
+    /// raises an R error (a longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dorgqr_(
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        k: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        tau: *const f64,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+    );
+
+    /// Singular value decomposition `A = U diag(s) V'` of a general `m x n`
+    /// matrix by divide and conquer: `F77_NAME(dgesdd)` from
+    /// `R_ext/Lapack.h` (the routine behind `base::svd()`).
+    ///
+    /// `a` is `lda x n` with `lda >= max(1, m)` and is destroyed. `s`
+    /// receives the `min(m, n)` singular values in descending order. `jobz`
+    /// selects the vectors in `u` (`U`, with `ldu >= m`) and `vt` (`V'`,
+    /// `ldvt x n`):
+    ///
+    /// - `N`: none.
+    /// - `S`: the first `min(m, n)` columns of `U` and rows of `V'`, with
+    ///   `ldvt >= min(m, n)`.
+    /// - `A`: all `m` columns and `n` rows, with `ldvt >= n`.
+    /// - `O`: as `S`, but the longer of the two is written over `a`: `U` for
+    ///   `m >= n`, else `V'`.
+    ///
+    /// A matrix that is not asked for is not referenced, but its leading
+    /// dimension must be at least 1.
+    ///
+    /// With `k = min(m, n)`, `work` holds
+    /// `lwork >= 3 * k + max(max(m, n), 7 * k)` doubles for `N` and
+    /// `4 * k * k + 7 * k + max(m, n)` cover `S` and `A`; with `lwork = -1`
+    /// only the best size is computed and stored in `work[0]`. `iwork` holds
+    /// `8 * k` integers. A positive `info` means that it did not converge.
+    /// Some LAPACK versions return `info = -4` for a NaN in `a`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgesdd_(
+        jobz: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        s: *mut f64,
+        u: *mut f64,
+        ldu: *const ::std::os::raw::c_int,
+        vt: *mut f64,
+        ldvt: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        iwork: *mut ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobz_len: FC_LEN_T,
+    );
+
+    /// Eigenvalues, and optionally eigenvectors, of a general real matrix:
+    /// `F77_NAME(dgeev)` from `R_ext/Lapack.h` (the routine behind
+    /// `base::eigen(symmetric = FALSE)`).
+    ///
+    /// `jobvl` and `jobvr` ask for the left and the right eigenvectors (`V`)
+    /// or not (`N`). `a` is `lda x n` with `lda >= max(1, n)` and is
+    /// destroyed. `wr` and `wi` receive the real and imaginary parts of the
+    /// `n` eigenvalues; a pair of conjugates is adjacent, positive imaginary
+    /// part first. `vl` (`ldvl x n`) and `vr` (`ldvr x n`) receive the
+    /// vectors: a real one fills its column, and a pair at `j` and `j + 1`
+    /// is column `j` plus and minus `i` times column `j + 1`. A matrix that
+    /// is not asked for is not referenced, but its leading dimension must be
+    /// at least 1.
+    ///
+    /// `work` holds `lwork >= 3 * n` doubles, `4 * n` with vectors; with
+    /// `lwork = -1` only the best size is computed and stored in `work[0]`.
+    /// A positive `info = i` means that the QR algorithm failed, and only
+    /// the eigenvalues after the `i`-th are right.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for both
+    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgeev_(
+        jobvl: *const ::std::os::raw::c_char,
+        jobvr: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        wr: *mut f64,
+        wi: *mut f64,
+        vl: *mut f64,
+        ldvl: *const ::std::os::raw::c_int,
+        vr: *mut f64,
+        ldvr: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobvl_len: FC_LEN_T,
+        jobvr_len: FC_LEN_T,
+    );
+
+    /// All or some eigenvalues, and optionally eigenvectors, of a real
+    /// symmetric matrix: `F77_NAME(dsyevr)` from `R_ext/Lapack.h` (the
+    /// routine behind `base::eigen(symmetric = TRUE)`).
+    ///
+    /// `jobz` asks for eigenvectors (`V`) or not (`N`). `range` selects all
+    /// eigenvalues (`A`), those in `(vl, vu]` (`V`) or the `il`-th to the
+    /// `iu`-th smallest (`I`); what the flag does not use is not referenced.
+    /// `uplo` names the triangle of `a` (`lda x n`, `lda >= max(1, n)`) that
+    /// is read and destroyed. `abstol` is the absolute error tolerance; 0
+    /// uses the default.
+    ///
+    /// `m` receives the number of eigenvalues found, and the first `m`
+    /// elements of `w`, which holds `n`, receive them in ascending order.
+    /// The first `m` columns of `z` (`ldz >= n`, `n` columns are always
+    /// enough) receive the eigenvectors; without them `z` is not referenced,
+    /// but `ldz` must be at least 1. `isuppz` holds `2 * max(1, m)` integers.
+    ///
+    /// `work` holds `lwork >= max(1, 26 * n)` doubles and `iwork`
+    /// `liwork >= max(1, 10 * n)` integers; with either length `-1` only the
+    /// best sizes are computed and stored in `work[0]` and `iwork[0]`. A
+    /// positive `info` is an internal error.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for each
+    /// of the three hidden lengths. R's `xerbla` raises an R error (a
+    /// longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dsyevr_(
+        jobz: *const ::std::os::raw::c_char,
+        range: *const ::std::os::raw::c_char,
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        vl: *const f64,
+        vu: *const f64,
+        il: *const ::std::os::raw::c_int,
+        iu: *const ::std::os::raw::c_int,
+        abstol: *const f64,
+        m: *mut ::std::os::raw::c_int,
+        w: *mut f64,
+        z: *mut f64,
+        ldz: *const ::std::os::raw::c_int,
+        isuppz: *mut ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        iwork: *mut ::std::os::raw::c_int,
+        liwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobz_len: FC_LEN_T,
+        range_len: FC_LEN_T,
+        uplo_len: FC_LEN_T,
     );
 
     /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.

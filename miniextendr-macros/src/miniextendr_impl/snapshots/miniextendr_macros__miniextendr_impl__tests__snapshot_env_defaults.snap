@@ -14,9 +14,8 @@ Widget <- new.env(parent = emptyenv())
 Widget$new <- function() {
   .val <- .Call(C_miniextendr_macros_Widget__new, .call = sys.call())
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Widget"
-  self
+  class(.val) <- "Widget"
+  .val
 }
 
 # Widget::update (<unspecified>:1:1)

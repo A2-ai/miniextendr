@@ -332,9 +332,7 @@ fn derive_interaction_factor(
     for variant in variants {
         // Require single-field tuple variants
         let field_ty = match &variant.fields {
-            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                fields.unnamed.first().unwrap().ty.clone()
-            }
+            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => fields.unnamed[0].ty.clone(),
             _ => {
                 return Err(syn::Error::new_spanned(
                     variant,

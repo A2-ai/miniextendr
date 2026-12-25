@@ -206,7 +206,10 @@ pub(crate) fn declared_formal_problem(formal: &str) -> Option<String> {
         })
 }
 
-/// Check the R formals a signature produces, before any wrapper is generated.
+/// Check the names a signature gives the generated code, before any wrapper is
+/// generated: each parameter's Rust name
+/// ([`check_parameter_name`](crate::naming::check_parameter_name)) and the R
+/// formals.
 ///
 /// Each parameter becomes its formal ([`Formals::of`]: the declared
 /// `r_name = ".."`, else [`normalize_r_arg_string`] of its name); the `&Dots`
@@ -234,6 +237,17 @@ pub(crate) fn check_r_formals(
         Some(all) => all.combine(error),
         None => errors = Some(error),
     };
+    let dots_index = crate::miniextendr_fn::dots_index(inputs);
+    for (index, input) in inputs.iter().enumerate() {
+        if let syn::FnArg::Typed(pat_type) = input
+            && let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref()
+            // The macro's own name for unnamed dots (`_: ...`).
+            && !(dots_index == Some(index) && pat_ident.ident == "__miniextendr_dots")
+            && let Err(error) = crate::naming::check_parameter_name(&pat_ident.ident)
+        {
+            push(error);
+        }
+    }
     let mut seen: std::collections::HashMap<String, &syn::Ident> = std::collections::HashMap::new();
     for (formal, ident) in r_formal_names(inputs, formals) {
         let declared = formals.declared(&crate::naming::ident_name(ident));

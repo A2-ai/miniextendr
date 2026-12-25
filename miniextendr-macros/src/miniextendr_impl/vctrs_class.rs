@@ -30,7 +30,7 @@ const VCTRS_IMPORTS: &str =
 /// - `vec_cast.<class>.<class>`: identity cast (returns `x` unchanged)
 /// - Static methods: regular functions named `<class>_<method>(...)`, or
 ///   `<protocol>.<class>` S3 methods with `#[miniextendr(vctrs(<protocol>))]`
-///   (instance methods are refused, MXL120)
+///   (instance methods are refused)
 ///
 /// Roxygen2 documentation and `@importFrom vctrs ...` tags are generated automatically.
 /// A class-level `@noRd` (or a plain `noexport` without `internal`) suppresses the Rd
@@ -111,7 +111,6 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         }
         lines.push(format!("  .val <- {}", ctx.static_call()));
         lines.extend(ctx.condition_check_lines("  "));
-        lines.push("  data <- .val".to_string());
 
         match vctrs_attrs.kind {
             VctrsKind::Vctr => {
@@ -122,14 +121,14 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     None => "",
                 };
                 lines.push(format!(
-                    "  vctrs::new_vctr(data, class = \"{}\"{})",
+                    "  vctrs::new_vctr(.val, class = \"{}\"{})",
                     class_name, inherit_arg
                 ));
             }
             VctrsKind::Rcrd => {
-                // Record type - data should be a list
+                // Record type: the value should be a list
                 lines.push(format!(
-                    "  vctrs::new_rcrd(data, class = \"{}\")",
+                    "  vctrs::new_rcrd(.val, class = \"{}\")",
                     class_name
                 ));
             }
@@ -141,7 +140,7 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     .map(|p| format!(", ptype = {}", p))
                     .unwrap_or_default();
                 lines.push(format!(
-                    "  vctrs::new_list_of(data, class = \"{}\"{})",
+                    "  vctrs::new_list_of(.val, class = \"{}\"{})",
                     class_name, ptype_arg
                 ));
             }
@@ -272,7 +271,7 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     w.head = std::mem::take(&mut lines);
 
     // No instance methods: `ParsedImpl::parse` refuses every receiver on a
-    // vctrs impl (MXL120), since the R object is the vector, not a pointer.
+    // vctrs impl, since the R object is the vector, not a pointer.
 
     // Static methods as regular functions, or as vctrs protocol S3 methods when
     // `#[miniextendr(vctrs(protocol))]` is set (e.g. `vctrs(format)` → `format.<Class>`).
@@ -291,8 +290,7 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
         let mx_doc = ctx.choice_param_docs();
         let method_name = ctx.method.r_method_name();
-        if is_protocol {
-            let proto = ctx.method.method_attrs.vctrs_protocol.as_ref().unwrap();
+        if let Some(proto) = &ctx.method.method_attrs.vctrs_protocol {
             let method_doc =
                 MethodDocBuilder::new(&class_name, &method_name, type_ident, &ctx.method.doc_tags)
                     .with_source_method(&ctx.method.ident)

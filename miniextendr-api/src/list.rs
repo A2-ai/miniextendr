@@ -38,8 +38,7 @@ use std::hash::Hash;
 /// fallible collection conversions return. Even a Vec of zero-sized values
 /// can declare a length beyond R's vector limit.
 fn list_length(len: usize) -> isize {
-    crate::into_r_error::r_length(len)
-        .unwrap_or_else(|error| crate::RCondition::from_data(&error).raise())
+    crate::into_r_error::r_length(len).unwrap_or_else(|e| e.raise())
 }
 
 /// A view of an R list (`VECSXP`). Copying it does not keep the list alive.

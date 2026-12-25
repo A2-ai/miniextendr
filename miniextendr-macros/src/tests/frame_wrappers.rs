@@ -35,11 +35,11 @@ fn plain_wrapper_passes_its_frame() {
     }
     for needle in [
         // The frame entry and its registration.
-        "unsafeextern\"C-unwind\"fnC_miniextendr_macros__mx_frame_scale(frame:::miniextendr_api::SEXP",
+        "unsafeextern\"C-unwind\"fnC_miniextendr_macros__mx_frame_scale(__mx_frame:::miniextendr_api::SEXP",
         "::miniextendr_api::frame::Formal::new(c\"conf.level\")",
         "::miniextendr_api::frame::Formal::new(c\"type\")",
-        "::miniextendr_api::frame::__mx_call(frame,&FORMALS,|[value_0,value_1]|\
-         C_miniextendr_macros_scale(frame,value_0,value_1)",
+        "::miniextendr_api::frame::__mx_call(__mx_frame,&FORMALS,|[value_0,value_1]|\
+         C_miniextendr_macros_scale(__mx_frame,value_0,value_1)",
         "name:c\"C_miniextendr_macros__mx_frame_scale\".as_ptr()",
         "numArgs:1,",
         // The C wrapper, as every function has it.
@@ -70,7 +70,7 @@ fn no_argument_wrapper_passes_its_frame() {
         "{wrapper}"
     );
     assert!(
-        tokens.contains("__mx_call(frame,&FORMALS,|[]|C_miniextendr_macros_now(frame)"),
+        tokens.contains("__mx_call(__mx_frame,&FORMALS,|[]|C_miniextendr_macros_now(__mx_frame)"),
         "{tokens}"
     );
 }

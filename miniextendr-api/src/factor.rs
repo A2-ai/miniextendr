@@ -97,7 +97,7 @@ fn build_levels_sexp_protected(levels: &[&str]) -> OwnedProtect {
     if levels.iter().any(|level| level.as_bytes().contains(&0)) {
         panic!("level name contains null byte");
     }
-    let len = levels.len().try_into().expect("too many factor levels");
+    let len = isize::try_from(levels.len()).expect("a slice of strings fits in isize");
     unsafe {
         let sexp = OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, len));
         for (i, level) in (0..len).zip(levels) {

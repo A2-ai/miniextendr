@@ -14,7 +14,7 @@ use super::{ParsedImpl, ParsedMethod};
 /// The S4 generic an instance method dispatches through: an explicit
 /// `s4(generic = "...")` verbatim, else `s4_<R method name>`, so `r_name`,
 /// `postfix` and raw identifiers follow the usual naming rules. Shared by the
-/// generator and `check_s4_generic_collisions`, so both agree on the names.
+/// generator and `check_s4_generics`, so both agree on the names.
 pub(crate) fn s4_generic_name(method: &ParsedMethod) -> String {
     match &method.method_attrs.generic {
         Some(generic) => generic.clone(),
@@ -212,7 +212,7 @@ pub fn generate_s4_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // the method's own roxygen comment by the `# source` line.
         let may_be_external =
             method.method_attrs.generic.is_some() && !method.method_attrs.owns_s4_generic;
-        let receiver = method.method_attrs.receiver.as_deref().unwrap_or("x");
+        let receiver = &*method.receiver(super::ClassSystem::S4);
         if !class_has_no_rd && !may_be_external {
             let dispatch = method
                 .method_attrs

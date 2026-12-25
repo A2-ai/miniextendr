@@ -185,6 +185,7 @@
 //!
 //! This avoids the LIFO drop-order pitfall of reassigning `OwnedProtect` guards.
 
+use crate::into_r_error::{r_length, r_string_length};
 use crate::sexp_types::cetype_t;
 use crate::sys::{
     R_MakeExternalPtr, R_NewEnv, R_ProtectWithIndex, R_Reprotect, Rf_alloc3DArray, Rf_allocArray,
@@ -661,7 +662,7 @@ impl ProtectScope {
     /// Same as [`alloc_vector`][Self::alloc_vector].
     #[inline]
     pub unsafe fn alloc_vecsxp<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::VECSXP, len) }
     }
 
@@ -697,7 +698,7 @@ impl ProtectScope {
     /// Same as [`alloc_vector_unchecked`](Self::alloc_vector_unchecked).
     #[inline]
     pub unsafe fn alloc_vecsxp_unchecked<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector_unchecked(SEXPTYPE::VECSXP, len) }
     }
 
@@ -712,7 +713,7 @@ impl ProtectScope {
     /// Same as [`alloc_vector_unchecked`](Self::alloc_vector_unchecked).
     #[inline]
     pub unsafe fn alloc_character_unchecked<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector_unchecked(SEXPTYPE::STRSXP, len) }
     }
 
@@ -725,7 +726,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn alloc_integer<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::INTSXP, len) }
     }
 
@@ -736,7 +737,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn alloc_real<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::REALSXP, len) }
     }
 
@@ -747,7 +748,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn alloc_logical<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::LGLSXP, len) }
     }
 
@@ -758,7 +759,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn alloc_raw<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::RAWSXP, len) }
     }
 
@@ -769,7 +770,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn alloc_complex<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::CPLXSXP, len) }
     }
 
@@ -780,7 +781,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn alloc_character<'a>(&'a self, n: usize) -> Root<'a> {
-        let len = R_xlen_t::try_from(n).expect("length exceeds R_xlen_t");
+        let len = r_length(n).unwrap_or_else(|e| e.raise());
         unsafe { self.alloc_vector(SEXPTYPE::STRSXP, len) }
     }
 
@@ -938,7 +939,7 @@ impl ProtectScope {
     pub unsafe fn alloc_array<'a>(&'a self, ty: SEXPTYPE, dims: &[i32]) -> Root<'a> {
         // Build the dims INTSXP inside the scope so it is protected across the
         // Rf_allocArray call (which may trigger GC).
-        let dims_len = R_xlen_t::try_from(dims.len()).expect("dims length exceeds R_xlen_t");
+        let dims_len = r_length(dims.len()).unwrap_or_else(|e| e.raise());
         let dims_sexp = unsafe { self.alloc_vector(SEXPTYPE::INTSXP, dims_len) };
         for (i, &d) in dims.iter().enumerate() {
             dims_sexp.get().set_integer_elt(i as isize, d);
@@ -1003,7 +1004,7 @@ impl ProtectScope {
     /// Must be called from the R main thread. `s` must be valid for `len` bytes.
     #[inline]
     pub unsafe fn mkchar_len_ce<'a>(&'a self, s: &[u8], enc: cetype_t) -> Root<'a> {
-        let len = i32::try_from(s.len()).expect("string length exceeds i32");
+        let len = r_string_length(s.len()).unwrap_or_else(|e| e.raise());
         let sexp = unsafe { Rf_mkCharLenCE(s.as_ptr().cast::<::std::os::raw::c_char>(), len, enc) };
         unsafe { self.protect(sexp) }
     }
@@ -1020,7 +1021,7 @@ impl ProtectScope {
     /// Must be called from the R main thread.
     #[inline]
     pub unsafe fn mkchar_ce<'a>(&'a self, s: &str, enc: cetype_t) -> Root<'a> {
-        let len = i32::try_from(s.len()).expect("string length exceeds i32");
+        let len = r_string_length(s.len()).unwrap_or_else(|e| e.raise());
         let sexp = unsafe { Rf_mkCharLenCE(s.as_ptr().cast::<::std::os::raw::c_char>(), len, enc) };
         unsafe { self.protect(sexp) }
     }

@@ -342,9 +342,7 @@ impl ArenaState {
 
     unsafe fn grow(&mut self) {
         let old_capacity = self.capacity;
-        let new_capacity = old_capacity
-            .checked_mul(2)
-            .expect("arena capacity overflow during growth");
+        let new_capacity = old_capacity.saturating_mul(2);
         assert!(
             new_capacity <= Self::MAX_CAPACITY,
             "arena capacity {} would exceed R_xlen_t::MAX ({}) after growth",

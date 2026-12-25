@@ -150,6 +150,8 @@
 //! | `s7` | `new_class()` | `self` property |
 //! | `vctrs` | `new_vctr()`, `new_rcrd()` or `new_list_of()` | Static methods take the vector explicitly. |
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 // miniextendr-macros procedural macros
 
 mod altrep;
@@ -218,8 +220,9 @@ mod r_macro;
 // reexport! proc-macro implementation
 mod reexport;
 
-// vctrs support
-#[cfg(feature = "vctrs")]
+// vctrs support. The unit tests, this module's and `r_shadowing`'s scan of the
+// generated R text, run without the feature too.
+#[cfg(any(feature = "vctrs", test))]
 mod vctrs_derive;
 mod vctrs_generics;
 
@@ -415,16 +418,33 @@ fn validate_extern_signature(
 /// Raises through `arg_error!` so validation keeps the argument-condition
 /// kind, the R parameter name (`...`), and the crate's configured classes.
 /// Display formatting preserves TypedListError's human-readable diagnostics.
+///
+/// A parameter named `dots_typed` is refused: the body would read the typed
+/// list in its place.
 pub(crate) fn build_dots_validation_stmt(
+    inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     dots_param: &syn::Ident,
     spec_tokens: &proc_macro2::TokenStream,
-) -> syn::Stmt {
-    syn::parse_quote! {
-        let dots_typed = #dots_param.typed(#spec_tokens)
-            .unwrap_or_else(|e| ::miniextendr_api::arg_error!(
-                param = "...", "dots validation failed: {e}"
+) -> syn::Result<syn::Stmt> {
+    for input in inputs {
+        if let syn::FnArg::Typed(pat_type) = input
+            && let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref()
+            && pat_ident.ident == "dots_typed"
+            && pat_ident.ident != *dots_param
+        {
+            return Err(syn::Error::new(
+                pat_ident.ident.span(),
+                "parameter `dots_typed` has the name `dots = typed_list!(...)` gives the \
+                 validated dots in the body. Rename the parameter.",
             ));
+        }
     }
+    Ok(syn::parse_quote! {
+        let dots_typed = #dots_param.typed(#spec_tokens)
+            .unwrap_or_else(|__mx_err| ::miniextendr_api::arg_error!(
+                param = "...", "dots validation failed: {__mx_err}"
+            ));
+    })
 }
 
 /// Export Rust items to R.
@@ -547,8 +567,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///   what `...` takes; the R wrapper refuses the other arguments before
 ///   evaluating any, with a "did you mean" suggestion
 /// - `#[miniextendr(internal)]` suppresses automatic export and marks the help page internal.
-///   `noexport` suppresses automatic export and adds `@noRd`. A `pub fn` requests an
-///   export by default. Use `export` to request one for a private function.
+///   `noexport` suppresses automatic export and adds `@noRd`, so the two exclude each
+///   other. A `pub fn` requests an export by default. Use `export` to request one for a
+///   private function; an `@export` tag there is a compile error.
 ///
 /// On a standalone function, boolean flags also accept an explicit value.
 /// For example, `coerce = false` and `no_coerce` both disable coercion.
@@ -1312,7 +1333,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         let (package, generic) = crate::naming::split_generic(&generic);
         // s3_class is guaranteed to be Some here because MiniextendrFnAttrs::parse
         // validates that s3(...) always has class specified
-        let class = s3_class.as_ref().expect("s3_class validated at parse time");
+        let class = s3_class
+            .as_ref()
+            .expect("the attribute parser requires `class` in `s3(...)`");
         r_wrapper_ident_str = format!("{}.{}", generic, class);
         // Add @importFrom for vctrs generics so roxygen registers the dependency.
         // A qualified `vctrs::` generic registers lazily instead, so vctrs may
@@ -1560,19 +1583,16 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // NOT become the formal (otherwise R's `match.arg` would only see one
     // choice).
     //
-    // Tuple: (placeholder, aliases_placeholder, rust_param,
-    // preferred_default_unquoted_or_empty)
-    let mut match_arg_placeholders: Vec<(String, String, String, String)> = Vec::new();
+    // Tuple: (rust_param, preferred_default_unquoted_or_empty)
+    let mut match_arg_defaults: Vec<(String, String)> = Vec::new();
     for match_arg_param in parsed.match_arg_params() {
         let r_name = formals.of(match_arg_param);
         let preferred = match merged_defaults.get(&r_name) {
             Some(raw) => crate::match_arg_keys::extract_match_arg_default(raw),
             None => String::new(),
         };
-        // The placeholders are keyed by the Rust name, never the formal
-        // (`match_arg_keys::param_key`).
-        let key = crate::match_arg_keys::param_key(match_arg_param);
-        let placeholder = crate::match_arg_keys::choices_placeholder(&c_ident.to_string(), &key);
+        let placeholder =
+            crate::match_arg_keys::choices_placeholder(&c_ident.to_string(), match_arg_param);
         // `Option<T>` (#1473): the formal is `NULL` (no choice); `no_default`
         // (#1828, which `default` cannot join): no formal default. The prelude
         // spells the choices out through the same placeholder either way, so
@@ -1584,14 +1604,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         if let Some(formal) = formal {
             merged_defaults.insert(r_name.clone(), formal);
         }
-        let aliases_placeholder =
-            crate::match_arg_keys::aliases_placeholder(&c_ident.to_string(), &key);
-        match_arg_placeholders.push((
-            placeholder,
-            aliases_placeholder,
-            match_arg_param.clone(),
-            preferred,
-        ));
+        match_arg_defaults.push((match_arg_param.clone(), preferred));
     }
     // Add c("a", "b", "c") default for choices params (idiomatic R match.arg
     // pattern); an `Option<T>` choices param defaults to `NULL` instead
@@ -1694,7 +1707,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         let formal_names = frame_formals.iter().map(|formal| {
             syn::LitCStr::new(
                 std::ffi::CString::new(formal.as_str())
-                    .expect("an R formal holds no NUL")
+                    .expect("an R formal is a Rust identifier, without a NUL")
                     .as_c_str(),
                 proc_macro2::Span::call_site(),
             )
@@ -1718,7 +1731,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 #[unsafe(no_mangle)]
                 #[allow(non_snake_case)]
                 unsafe extern "C-unwind" fn #frame_entry_ident(
-                    frame: ::miniextendr_api::SEXP,
+                    __mx_frame: ::miniextendr_api::SEXP,
                 ) -> ::miniextendr_api::SEXP {
                     static FORMALS: [::miniextendr_api::frame::Formal; #count] =
                         [#(::miniextendr_api::frame::Formal::new(#formal_names)),*];
@@ -1726,9 +1739,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                     // generated wrapper's frame, and this is its whole body.
                     unsafe {
                         ::miniextendr_api::frame::__mx_call(
-                            frame,
+                            __mx_frame,
                             &FORMALS,
-                            |[#(#values),*]| #c_ident(frame #(, #values)*),
+                            |[#(#values),*]| #c_ident(__mx_frame #(, #values)*),
                         )
                     }
                 }
@@ -1843,6 +1856,33 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         )
     };
 
+    // roxygen2 exports the wrapper of a private function that has an `@export`
+    // tag, so R would see a function Rust keeps private. `export` asks for that.
+    if !matches!(vis, syn::Visibility::Public(_))
+        && !export
+        && crate::roxygen::has_roxygen_tag(&roxygen_tags, "export")
+    {
+        let message = format!(
+            "`{rust_ident}` has an `@export` tag but is not `pub`, so R would export a function \
+             that Rust keeps private. Make it `pub fn`, remove the tag, or replace the tag with \
+             `#[miniextendr(export)]` to export a private function."
+        );
+        // The tag's own line; `doc = "..."` replaces the doc comment.
+        let tag = if doc.is_none() {
+            attrs.iter().find(|attr| {
+                crate::roxygen::attrs_have_roxygen_tag(std::slice::from_ref(attr), "export")
+            })
+        } else {
+            None
+        };
+        return match tag {
+            Some(tag) => syn::Error::new_spanned(tag, message),
+            None => syn::Error::new_spanned(rust_ident, message),
+        }
+        .into_compile_error()
+        .into();
+    }
+
     // Determine lifecycle: explicit attr > #[deprecated] extraction
     let lifecycle_spec = lifecycle.or_else(|| {
         attrs
@@ -1858,8 +1898,8 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Generated @param tags for the parameters the author left undocumented,
     // unless the block takes them from a `@describeIn` topic or
     // `@inheritParams` (#1590); the wrapper registry decides the rest per page
-    // at write time. The match_arg placeholders feed the
-    // MX_MATCH_ARG_PARAM_DOCS entries of the write-time resolver. The `.call`
+    // at write time. The match_arg parameters among them get an
+    // MX_MATCH_ARG_PARAM_DOCS entry for the write-time resolver. The `.call`
     // formal gets its line after the parameters' (#1613, #1834), unless the
     // block renders no page (`noexport`, `@noRd`): it is no filler, so the
     // registry would not drop it there.
@@ -1867,7 +1907,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     let call_param_doc = call_formal
         .and(call_attribution.param_doc())
         .filter(|_| !renders_no_page);
-    let match_arg_param_doc_placeholders = match crate::roxygen::push_fn_param_tags(
+    let match_arg_documented = match crate::roxygen::push_fn_param_tags(
         &mut roxygen_tags,
         inputs,
         &parsed,
@@ -1875,7 +1915,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         call_param_doc,
         rng_seed_formal.as_deref(),
     ) {
-        Ok(placeholders) => placeholders,
+        Ok(documented) => documented,
         Err(error) => return error.into_compile_error().into(),
     };
 
@@ -1973,10 +2013,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             // `.mx_absent_<p>` flag bound in front of it says (#2182). The
             // helpers read a factor as its labels (#1552). Under `call = caller`
             // every form raises with `.mx_call` (#1548).
-            let key = crate::match_arg_keys::param_key(rust_name);
             let placeholder =
-                crate::match_arg_keys::choices_placeholder(&c_ident.to_string(), &key);
-            let aliases = crate::match_arg_keys::aliases_placeholder(&c_ident.to_string(), &key);
+                crate::match_arg_keys::choices_placeholder(&c_ident.to_string(), rust_name);
+            let aliases =
+                crate::match_arg_keys::aliases_placeholder(&c_ident.to_string(), rust_name);
             if let Some(attrs) = parsed.param_attrs(rust_name) {
                 lines.extend(call_attribution.match_arg_lines(
                     r_param,
@@ -2207,61 +2247,37 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Inject dots_typed binding into function body if dots = typed_list!(...) was specified
     // (the gate above guarantees the dots parameter exists).
     if let (Some(spec_tokens), Some(dots_param)) = (&dots_spec, &dots_ident) {
-        let validation_stmt = build_dots_validation_stmt(dots_param, spec_tokens);
-        original_item.block.stmts.insert(0, validation_stmt);
+        match build_dots_validation_stmt(&original_item.sig.inputs, dots_param, spec_tokens) {
+            Ok(validation_stmt) => original_item.block.stmts.insert(0, validation_stmt),
+            Err(error) => return error.into_compile_error().into(),
+        }
     }
 
     let original_item = original_item;
 
     // Register the choices for the formal and reference the same entry in its
     // generated parameter documentation.
-    let match_arg_entries: Vec<_> = match_arg_placeholders
+    let match_arg_entries: Vec<_> = match_arg_defaults
         .iter()
-        .filter_map(
-            |(placeholder, aliases_placeholder, rust_param, preferred_default)| {
-                let (_, _, param_ty) = match_arg_param_info
-                    .iter()
-                    .find(|(_, rn, _)| rn == rust_param)?;
-                let attrs = parsed.param_attrs(rust_param)?;
-                let choices_ty = match_arg_choices_ty(param_ty, attrs.several_ok);
-                let entry_ident = syn::Ident::new(
-                    &format!(
-                        "match_arg_choices_entry_{}",
-                        crate::match_arg_keys::placeholder_ident_suffix(placeholder)
-                    ),
-                    proc_macro2::Span::call_site(),
-                );
-                let choices = crate::match_arg_keys::choices_entry_tokens(
-                    &cfg_attrs,
-                    &entry_ident,
-                    placeholder,
-                    aliases_placeholder,
-                    choices_ty,
-                    preferred_default,
-                );
-                let doc = match_arg_param_doc_placeholders
-                    .iter()
-                    .find(|(_, name)| name == rust_param)
-                    .map(|(doc_placeholder, _)| {
-                        let doc_ident = syn::Ident::new(
-                            &format!(
-                                "match_arg_param_doc_entry_{}",
-                                crate::match_arg_keys::placeholder_ident_suffix(doc_placeholder)
-                            ),
-                            proc_macro2::Span::call_site(),
-                        );
-                        crate::match_arg_keys::param_doc_entry_tokens(
-                            &cfg_attrs,
-                            &doc_ident,
-                            doc_placeholder,
-                            attrs.several_ok,
-                            &attrs.choice_doc_suffix(),
-                            &entry_ident,
-                        )
-                    });
-                Some(quote::quote! { #choices #doc })
-            },
-        )
+        .filter_map(|(rust_param, preferred_default)| {
+            let (_, _, param_ty) = match_arg_param_info
+                .iter()
+                .find(|(_, rn, _)| rn == rust_param)?;
+            let attrs = parsed.param_attrs(rust_param)?;
+            Some(crate::match_arg_keys::choice_entries(
+                &cfg_attrs,
+                &c_ident.to_string(),
+                rust_param,
+                match_arg_choices_ty(param_ty, attrs.several_ok),
+                preferred_default,
+                match_arg_documented.contains(rust_param).then(|| {
+                    crate::match_arg_keys::ChoiceDoc {
+                        several_ok: attrs.several_ok,
+                        suffix: attrs.choice_doc_suffix(),
+                    }
+                }),
+            ))
+        })
         .collect();
 
     // Generate doc comment linking to C wrapper and R wrapper constant
@@ -2656,14 +2672,14 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
         match &input.data {
             syn::Data::Struct(data) => match &data.fields {
                 syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                    let ty = fields.unnamed.first().unwrap().ty.clone();
+                    let ty = fields.unnamed[0].ty.clone();
                     let ctor = quote::quote! { Self(val) };
                     (ty, ctor, syn::Member::Unnamed(syn::Index::from(0)))
                 }
                 syn::Fields::Named(fields) if fields.named.len() == 1 => {
-                    let field = fields.named.first().unwrap();
+                    let field = &fields.named[0];
                     let ty = field.ty.clone();
-                    let field_name = field.ident.as_ref().unwrap();
+                    let field_name = field.ident.as_ref().expect("a named field has a name");
                     let ctor = quote::quote! { Self { #field_name: val } };
                     (ty, ctor, syn::Member::Named(field_name.clone()))
                 }
@@ -4387,10 +4403,10 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
                     }
                 }),
             );
-            if let ::core::result::Result::Err(payload) = __miniextendr_init_result {
+            if let ::core::result::Result::Err(__mx_payload) = __miniextendr_init_result {
                 // SAFETY: R's loader calls us on the main thread. The jump
                 // back to R must leave no panic payload to drop.
-                ::core::mem::drop(payload);
+                ::core::mem::drop(__mx_payload);
                 unsafe { ::miniextendr_api::init::raise_init_panic() }
             }
         }

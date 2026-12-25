@@ -196,6 +196,7 @@
 //! on primitive types (`i32`, `f64`, `bool`, etc.) and standard Rust collections.
 
 use crate::IntoR;
+use crate::into_r_error::{r_dimension, r_length};
 use crate::with_r_thread;
 use crate::{RNativeType, SEXP, SexpExt};
 
@@ -256,8 +257,7 @@ where
     T: RNativeType + Send + Sync,
     F: Fn(&mut [T], usize) + Send + Sync,
 {
-    let r_len =
-        crate::R_xlen_t::try_from(len).expect("with_r_vec: length exceeds R_xlen_t maximum");
+    let r_len = r_length(len).unwrap_or_else(|e| e.raise());
 
     super::parallel::ensure_pool();
 
@@ -313,8 +313,7 @@ where
     T: RNativeType + Send + Sync,
     F: Fn(usize) -> T + Send + Sync,
 {
-    let r_len =
-        crate::R_xlen_t::try_from(len).expect("with_r_vec_map: length exceeds R_xlen_t maximum");
+    let r_len = r_length(len).unwrap_or_else(|e| e.raise());
     super::parallel::ensure_pool();
     let sexp = with_r_thread(move || unsafe {
         crate::OwnedProtect::new(crate::sys::Rf_allocVector_unchecked(T::SEXP_TYPE, r_len))
@@ -361,8 +360,7 @@ where
     U: RNativeType + Send + Sync,
     F: Fn(&T) -> U + Send + Sync,
 {
-    let r_len =
-        crate::R_xlen_t::try_from(input.len()).expect("par_map: length exceeds R_xlen_t maximum");
+    let r_len = r_length(input.len()).unwrap_or_else(|e| e.raise());
     super::parallel::ensure_pool();
     let sexp = with_r_thread(move || unsafe {
         crate::OwnedProtect::new(crate::sys::Rf_allocVector_unchecked(U::SEXP_TYPE, r_len))
@@ -417,8 +415,7 @@ where
         a.len(),
         b.len()
     );
-    let r_len =
-        crate::R_xlen_t::try_from(a.len()).expect("par_map2: length exceeds R_xlen_t maximum");
+    let r_len = r_length(a.len()).unwrap_or_else(|e| e.raise());
     super::parallel::ensure_pool();
     let sexp = with_r_thread(move || unsafe {
         crate::OwnedProtect::new(crate::sys::Rf_allocVector_unchecked(V::SEXP_TYPE, r_len))
@@ -469,8 +466,7 @@ where
         b.len(),
         c.len()
     );
-    let r_len =
-        crate::R_xlen_t::try_from(a.len()).expect("par_map3: length exceeds R_xlen_t maximum");
+    let r_len = r_length(a.len()).unwrap_or_else(|e| e.raise());
     super::parallel::ensure_pool();
     let sexp = with_r_thread(move || unsafe {
         crate::OwnedProtect::new(crate::sys::Rf_allocVector_unchecked(V::SEXP_TYPE, r_len))
@@ -519,33 +515,16 @@ where
     T: RNativeType + Send + Sync,
     F: Fn(&mut [T], usize) + Send + Sync,
 {
-    // Validate dimensions fit in i32 (R uses int for matrix dims)
-    assert!(
-        nrow <= i32::MAX as usize,
-        "with_r_matrix: nrow {} exceeds i32 maximum",
-        nrow
-    );
-    assert!(
-        ncol <= i32::MAX as usize,
-        "with_r_matrix: ncol {} exceeds i32 maximum",
-        ncol
-    );
-
-    // Checked multiply for total length
-    let len = nrow
-        .checked_mul(ncol)
-        .expect("with_r_matrix: nrow * ncol overflow");
-
-    crate::R_xlen_t::try_from(len).expect("with_r_matrix: total length exceeds R_xlen_t maximum");
+    // R stores matrix dims as integers.
+    let nrow_i32 = r_dimension(nrow).unwrap_or_else(|e| e.raise());
+    let ncol_i32 = r_dimension(ncol).unwrap_or_else(|e| e.raise());
+    let len = nrow.saturating_mul(ncol);
+    r_length(len).unwrap_or_else(|e| e.raise());
 
     super::parallel::ensure_pool();
 
     // Allocate and protect on the R main thread, and get the data pointer;
     // the matrix stays protected until the fill is done
-    // SAFETY: `nrow`/`ncol <= i32::MAX` asserted above, so these narrowing
-    // casts cannot truncate.
-    #[allow(clippy::cast_possible_truncation)]
-    let (nrow_i32, ncol_i32) = (nrow as i32, ncol as i32);
     let sexp = with_r_thread(move || unsafe {
         crate::OwnedProtect::new(crate::sys::Rf_allocMatrix_unchecked(
             T::SEXP_TYPE,
@@ -614,31 +593,18 @@ where
     T: RNativeType + Send + Sync,
     F: Fn(&mut [T], usize) + Send + Sync,
 {
-    // Validate each dimension fits in i32 (R uses int for dim attribute)
-    for (i, &d) in dims.iter().enumerate() {
-        assert!(
-            d <= i32::MAX as usize,
-            "with_r_array: dims[{}] = {} exceeds i32 maximum",
-            i,
-            d
-        );
-    }
-
-    let &slab_count = dims
-        .last()
-        .expect("with_r_array requires at least one dimension");
+    // R stores the dim attribute as integers.
+    let dims_i32 = dims.map(|d| r_dimension(d).unwrap_or_else(|e| e.raise()));
+    const { assert!(NDIM > 0, "with_r_array needs at least one dimension") };
+    let slab_count = dims[NDIM - 1];
     // A zero extent makes the whole array empty even when earlier extents
     // alone would overflow.
     let total_len = if dims.contains(&0) {
         0
     } else {
-        dims.iter()
-            .try_fold(1usize, |acc, &d| acc.checked_mul(d))
-            .expect("with_r_array: dimension product overflow")
+        dims.iter().fold(1usize, |acc, &d| acc.saturating_mul(d))
     };
-
-    let r_len = crate::R_xlen_t::try_from(total_len)
-        .expect("with_r_array: total length exceeds R_xlen_t maximum");
+    let r_len = r_length(total_len).unwrap_or_else(|e| e.raise());
 
     super::parallel::ensure_pool();
 
@@ -651,8 +617,8 @@ where
         let (dim_sexp, dim_s) = crate::into_r::alloc_r_vector_unchecked::<i32>(NDIM);
         crate::sys::Rf_protect_unchecked(dim_sexp);
 
-        for (slot, &d) in dim_s.iter_mut().zip(dims.iter()) {
-            slot.write(i32::try_from(d).expect("dimension exceeds i32"));
+        for (slot, d) in dim_s.iter_mut().zip(dims_i32) {
+            slot.write(d);
         }
 
         sexp.set_attr_unchecked(SEXP::dim_symbol(), dim_sexp);
@@ -1388,8 +1354,7 @@ pub trait ParCollectR: rayon::iter::IndexedParallelIterator + Sized {
     {
         super::parallel::ensure_pool();
         let len = self.len();
-        let r_len =
-            crate::R_xlen_t::try_from(len).expect("collect_r: length exceeds R_xlen_t maximum");
+        let r_len = r_length(len).unwrap_or_else(|e| e.raise());
 
         // Allocate and protect on the R main thread; the vector stays
         // protected until the fill is done.

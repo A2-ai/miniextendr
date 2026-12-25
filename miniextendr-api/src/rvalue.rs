@@ -82,7 +82,7 @@ impl IntoR for RValue {
             // SAFETY: R runs this closure on its main thread. The destination
             // and its optional names stay protected throughout construction.
             RValue::List(pairs) => crate::with_r_thread(|| unsafe {
-                let n = isize::try_from(pairs.len()).expect("R list is too long");
+                let n = isize::try_from(pairs.len()).expect("a Vec of pairs fits in isize");
                 let list =
                     crate::OwnedProtect::new(crate::sys::Rf_allocVector(SEXPTYPE::VECSXP, n));
                 let names = pairs.iter().any(|(name, _)| name.is_some()).then(|| {
@@ -192,12 +192,7 @@ impl RValue {
                         // SAFETY: a non-NA CHARSXP element of the names.
                         let name =
                             unsafe { crate::from_r::try_charsxp_to_str(names.string_elt(i)) }
-                                .map_err(|e| {
-                                    crate::from_r::name_refusal(
-                                        usize::try_from(i).expect("a list index is non-negative"),
-                                        &e,
-                                    )
-                                })?;
+                                .map_err(|e| crate::from_r::name_refusal(i.unsigned_abs(), &e))?;
                         (!name.is_empty()).then(|| name.to_string())
                     };
                     pairs.push((
@@ -300,7 +295,7 @@ macro_rules! impl_tuple_rvalue {
                 let mut fields = fields.into_iter();
                 let mut errors = crate::from_r::ElementErrors::default();
                 let partial = ($(
-                    match $T::try_from(fields.next().unwrap().1) {
+                    match $T::try_from(fields.next().expect("the length was checked").1) {
                         Ok(field) => Some(field),
                         Err(error) => {
                             errors.push($idx, error);
@@ -309,8 +304,7 @@ macro_rules! impl_tuple_rvalue {
                     },
                 )+);
                 let partial = errors.into_result(partial, "element")?;
-                // No failure was recorded, so every field is present.
-                Ok(($(partial.$idx.unwrap(),)+))
+                Ok(($(partial.$idx.expect("a field without an error has a value"),)+))
             }
         }
     };
@@ -504,16 +498,13 @@ macro_rules! try_from_scalar_opt {
             fn try_from(value: RValue) -> Result<Self, SexpError> {
                 match value {
                     RValue::$variant(xs) => {
-                        if xs.len() != 1 {
-                            return Err(SexpError::Length(SexpLengthError {
+                        let [x] = <[_; 1]>::try_from(xs).map_err(|xs| {
+                            SexpError::Length(SexpLengthError {
                                 expected: 1,
                                 actual: xs.len(),
-                            }));
-                        }
-                        xs.into_iter()
-                            .next()
-                            .unwrap()
-                            .ok_or(SexpError::Na(SexpNaError { sexp_type: $ty }))
+                            })
+                        })?;
+                        x.ok_or(SexpError::Na(SexpNaError { sexp_type: $ty }))
                     }
                     other => Err(wrong_type($ty, &other)),
                 }

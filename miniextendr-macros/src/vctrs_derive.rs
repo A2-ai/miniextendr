@@ -409,8 +409,8 @@ vec_ptype_full.{class} <- function(x, ...) {{
 #' @importFrom vctrs vec_proxy new_data_frame
 #' @export
 vec_proxy.{class} <- function(x, ...) {{
-  data <- unclass(x)
-  vctrs::new_data_frame(data, n = length(data[[1L]]))
+  .mx_fields <- unclass(x)
+  vctrs::new_data_frame(.mx_fields, n = length(.mx_fields[[1L]]))
 }}
 "#
         ));
@@ -502,8 +502,7 @@ vec_ptype2.{class}.{class} <- function(x, y, ...) {{
 #' @importFrom vctrs vec_ptype2 new_list_of vec_ptype_common
 #' @export
 vec_ptype2.{class}.{class} <- function(x, y, ...) {{
-  ptype <- vctrs::vec_ptype_common(attr(x, "ptype"), attr(y, "ptype"))
-  vctrs::new_list_of(list(), ptype = ptype, class = {class_vec})
+  vctrs::new_list_of(list(), ptype = vctrs::vec_ptype_common(attr(x, "ptype"), attr(y, "ptype")), class = {class_vec})
 }}
 "#
         ));
@@ -665,8 +664,8 @@ vec_cast.{class}.{parent} <- function(x, to, ...) {{
 #' @importFrom vctrs vec_proxy_equal new_data_frame
 #' @export
 vec_proxy_equal.{class} <- function(x, ...) {{
-  data <- unclass(x)
-  vctrs::new_data_frame(data, n = length(data[[1L]]))
+  .mx_fields <- unclass(x)
+  vctrs::new_data_frame(.mx_fields, n = length(.mx_fields[[1L]]))
 }}
 "#
             ));
@@ -706,8 +705,8 @@ vec_proxy_equal.{class} <- function(x, ...) {{
 #' @importFrom vctrs vec_proxy_compare new_data_frame
 #' @export
 vec_proxy_compare.{class} <- function(x, ...) {{
-  data <- unclass(x)
-  vctrs::new_data_frame(data, n = length(data[[1L]]))
+  .mx_fields <- unclass(x)
+  vctrs::new_data_frame(.mx_fields, n = length(.mx_fields[[1L]]))
 }}
 "#
             ));
@@ -746,8 +745,8 @@ vec_proxy_compare.{class} <- function(x, ...) {{
 #' @importFrom vctrs vec_proxy_order new_data_frame
 #' @export
 vec_proxy_order.{class} <- function(x, ...) {{
-  data <- unclass(x)
-  vctrs::new_data_frame(data, n = length(data[[1L]]))
+  .mx_fields <- unclass(x)
+  vctrs::new_data_frame(.mx_fields, n = length(.mx_fields[[1L]]))
 }}
 "#
             ));
@@ -816,8 +815,7 @@ vec_arith.{class}.default <- function(op, x, y, ...) {{
 #' @importFrom vctrs vec_arith vec_arith_base new_vctr
 #' @export
 vec_arith.{class}.{class} <- function(op, x, y, ...) {{
-  result <- vctrs::vec_arith_base(op, x, y)
-  vctrs::new_vctr(result, class = {class_vec}, inherit_base_type = {inherit_str})
+  vctrs::new_vctr(vctrs::vec_arith_base(op, x, y), class = {class_vec}, inherit_base_type = {inherit_str})
 }}
 "#
             ));
@@ -830,8 +828,7 @@ vec_arith.{class}.{class} <- function(op, x, y, ...) {{
 #' @importFrom vctrs vec_arith vec_arith_base new_vctr
 #' @export
 vec_arith.{class}.numeric <- function(op, x, y, ...) {{
-  result <- vctrs::vec_arith_base(op, x, y)
-  vctrs::new_vctr(result, class = {class_vec}, inherit_base_type = {inherit_str})
+  vctrs::new_vctr(vctrs::vec_arith_base(op, x, y), class = {class_vec}, inherit_base_type = {inherit_str})
 }}
 "#
             ));
@@ -845,8 +842,7 @@ vec_arith.{class}.numeric <- function(op, x, y, ...) {{
 #' @importFrom vctrs vec_arith.numeric vec_arith_base new_vctr
 #' @export
 vec_arith.numeric.{class} <- function(op, x, y, ...) {{
-  result <- vctrs::vec_arith_base(op, x, y)
-  vctrs::new_vctr(result, class = {class_vec}, inherit_base_type = {inherit_str})
+  vctrs::new_vctr(vctrs::vec_arith_base(op, x, y), class = {class_vec}, inherit_base_type = {inherit_str})
 }}
 "#
             ));
@@ -859,8 +855,7 @@ vec_arith.numeric.{class} <- function(op, x, y, ...) {{
 #' @importFrom vctrs vec_arith vec_arith_base new_vctr
 #' @export
 vec_arith.{class}.MISSING <- function(op, x, y, ...) {{
-  result <- vctrs::vec_arith_base(op, x, y)
-  vctrs::new_vctr(result, class = {class_vec}, inherit_base_type = {inherit_str})
+  vctrs::new_vctr(vctrs::vec_arith_base(op, x, y), class = {class_vec}, inherit_base_type = {inherit_str})
 }}
 "#
             ));
@@ -878,8 +873,7 @@ vec_arith.{class}.MISSING <- function(op, x, y, ...) {{
 #' @importFrom vctrs vec_math vec_math_base new_vctr
 #' @export
 vec_math.{class} <- function(.fn, .x, ...) {{
-  result <- vctrs::vec_math_base(.fn, .x, ...)
-  vctrs::new_vctr(result, class = {class_vec}, inherit_base_type = {inherit_str})
+  vctrs::new_vctr(vctrs::vec_math_base(.fn, .x, ...), class = {class_vec}, inherit_base_type = {inherit_str})
 }}
 "#
             ));
@@ -1122,13 +1116,14 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                             let data = unsafe { __scope.protect(::miniextendr_api::IntoR::into_sexp(self.#data_ident)) };
                             let list = unsafe { List::from_raw(data.get()) };
                             // For list_of, we pass size = list length, ptype = None (handled in R wrapper)
-                            let size = ::core::option::Option::Some(
-                                i32::try_from(list.len()).expect("list_of length exceeds i32::MAX"),
-                            );
+                            let len = list.len();
+                            let size = i32::try_from(len).map_err(|_| {
+                                ::miniextendr_api::vctrs::VctrsBuildError::ListTooLong { len }
+                            })?;
                             ::miniextendr_api::vctrs::new_list_of(
                                 list,
                                 ::core::option::Option::None,  // ptype - handled in R wrapper via attribute
-                                size,
+                                ::core::option::Option::Some(size),
                                 #class_slice_expr,
                                 &attrs,
                             )
