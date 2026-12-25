@@ -389,8 +389,9 @@ alive, which for a projected field can retain the underlying Rust rows.
 A selection of equally spaced distinct rows stores a range or stride, even
 when supplied as indices or discovered by a filter. For irregular matches,
 filters and strictly increasing indices use a bitmap when it takes less
-space than a list of positions. Explicit indices need bits only between the
-first and last selected row. A cumulative count per 512 rows lets a read
+space than a list of positions. Only the span between the first and last
+match needs bits. Filters stage sparse matches after a gap until there are
+enough to justify extending the bitmap. A cumulative count per 512 rows lets a read
 seek to an output position without rescanning the key. Repeated or reordered
 indices stay in a list to preserve their order and multiplicity. Nested frames
 and all slices of an array column share the same selection. Row names and
