@@ -39,8 +39,16 @@ macro_rules! impl_vec_option_try_from_sexp {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                // Type, and for integers not a factor (#1660).
+                // Unlike RVector<Option<i32>>, the bare conversion never
+                // widens its input domain, even for an ALTREP double.
                 crate::from_r::native_slice_type::<$t>(sexp)?;
+                if sexp.is_altrep() {
+                    let _root = unsafe { crate::OwnedProtect::new(sexp) };
+                    let len = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
+                    return crate::rvector::decode_blocks(sexp, 0..len, |v: $t| {
+                        Ok((!v.is_na()).then_some(v))
+                    });
+                }
 
                 let len = sexp.len();
                 let ptr = unsafe { crate::sys::$dataptr(sexp) };
