@@ -68,6 +68,26 @@ An R exit interrupts generation. Neither failure returns a partial array.
 Only the shape and values are generated: the transpose above does not copy
 labels or other attributes from `x`.
 
+### Generate cells on demand
+
+`RArray::indexed_fn` accepts the same coordinates as `from_fn` but does
+not visit cells during construction. R can request any cell first or ask
+again. Capture owned Rust data and return repeatable answers. Use
+`try_indexed_fn` for retryable failures, or `lazy` for a one-pass iterator.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, SexpError};
+
+fn diagonal(n: usize) -> Result<RMatrix<bool>, SexpError> {
+    RMatrix::indexed_fn([n, n], |[i, j]| i == j)
+}
+```
+
+Atomic region reads decode the starting coordinate once, then walk in
+column-major order. Errors within a requested region are grouped by
+one-based linear position. Other cells remain readable.
+
 ### Transfer existing values
 
 Attach dimensions when handing off an owned Rust value. `Altrep` and `Lazy` use the same methods. The return type selects the element reader, so use an annotation when a local binding has no other type context.
