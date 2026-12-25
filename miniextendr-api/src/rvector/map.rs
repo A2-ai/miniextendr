@@ -318,6 +318,39 @@ pub trait Physical: RNativeType {
 pub(super) struct Source(pub(super) SEXP);
 
 impl Source {
+    // Terminal Rust reads already run inside call_r_callback. Keep the
+    // ALTREP guard for genuine panics and R exits, but return provider
+    // failures directly instead of turning them into R errors and back.
+    // SAFETY: x is rooted and checked, start..start+len is in bounds and
+    // dst is private, aligned storage for len physical slots, possibly uninit.
+    pub(super) unsafe fn read_native<S: Physical>(
+        &self,
+        start: usize,
+        dst: *mut S,
+        len: usize,
+    ) -> Option<Result<(), SexpError>> {
+        let x = self.0;
+        if !x.is_altrep()
+            || !unsafe { x.altrep_data2_raw() }.is_nil()
+            || !unsafe { x.altrep_data1_raw() }.is_external_ptr()
+        {
+            return None;
+        }
+        crate::altrep_bridge::guarded_altrep_r_call(|| {
+            let mut result = None;
+            self.with_fill::<S>(|input, fill| {
+                // Form a slice only after initializing every slot. On failure
+                // the caller discards the entire destination, including gaps.
+                for i in 0..len {
+                    unsafe { dst.add(i).write(S::R_NA) };
+                }
+                let slots = unsafe { std::slice::from_raw_parts_mut(dst, len) };
+                result = Some(fill.read(input, start, slots));
+            });
+            result
+        })
+    }
+
     // Rule out compact sequences and published buffers before entering the
     // two callback guards. Only with_map proves class and slot identity.
     // SAFETY: the caller roots x. A callback can replace a wrapper's inner
@@ -621,7 +654,7 @@ pub trait Fill<S>: Any {
     // part of the destination. Only read() may hand values to a consumer.
     fn read_into(&self, source: SEXP, start: usize, dst: &mut [S], report: &mut Report<'_>);
 
-    fn read(&self, source: SEXP, start: usize, dst: &mut [S]) {
+    fn read(&self, source: SEXP, start: usize, dst: &mut [S]) -> Result<(), SexpError> {
         let mut errors = ElementErrors::default();
         self.read_into(
             source,
@@ -629,9 +662,7 @@ pub trait Fill<S>: Any {
             dst,
             &mut Report::Batch(&mut |i, e| errors.push(i, e)),
         );
-        errors
-            .into_result((), "element")
-            .unwrap_or_else(|e| panic!("{e}"));
+        errors.into_result((), "element")
     }
 }
 
@@ -683,7 +714,7 @@ macro_rules! mapped {
         impl $data for $reader<'_> {
             fn elt(&self, i: usize) -> $elt {
                 let mut value = [<$out as RNativeType>::R_NA];
-                self.owner.fill.read($class::source(&self.owner).0, i, &mut value);
+                self.owner.fill.read($class::source(&self.owner).0, i, &mut value).unwrap_or_else(|e| panic!("{e}"));
                 <$elt>::from(value[0])
             }
             fn get_region(&self, start: usize, len: usize, buf: &mut [$slot]) -> usize {
@@ -693,7 +724,7 @@ macro_rules! mapped {
                     // repr(transparent) RLogical wrapper (all bits valid).
                     // All other families use identical types on both sides.
                     let slots = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<$out>(), n) };
-                    self.owner.fill.read($class::source(&self.owner).0, start, slots);
+                    self.owner.fill.read($class::source(&self.owner).0, start, slots).unwrap_or_else(|e| panic!("{e}"));
                 }
                 n
             }

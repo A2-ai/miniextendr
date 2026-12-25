@@ -618,7 +618,7 @@ impl<T: RNativeType + MapElement<Raw = T>> Fill<T> for Gather {
                 continue;
             }
             // Give mapped producers the full contiguous destination so one
-            // diagnostic covers the whole request. copy_native bounds reads
+            // diagnostic covers the whole request. copy_range bounds reads
             // from foreign providers. The reversed case uses the same range.
             let contiguous = match &self.rows {
                 Rows::Run(range) => Some((base + range.start + pos, false)),
