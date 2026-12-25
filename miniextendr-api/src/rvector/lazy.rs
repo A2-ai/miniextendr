@@ -1,5 +1,6 @@
 //! Indexed providers read positions on demand; one-pass sources extend a shared prefix.
-use super::{ElementErrors, IndexedSource, MapOutput, RObject, RString, RVector, RVectorElement};
+use super::map::Report;
+use super::{IndexedSource, MapOutput, RObject, RString, RVector, RVectorElement};
 use crate::{RNativeType, SEXP, SEXPTYPE, SexpError, SexpExt, sys};
 use std::{
     cell::{Cell, RefCell},
@@ -178,16 +179,15 @@ impl<T: MapOutput> Provider for T {
         len: usize,
         decode: impl Fn(S::Item) -> Result<T, E> + 'static,
     ) -> RVector<T> {
-        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot]| {
+        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot], report: &mut Report<'_>| {
             if let [slot] = dst {
-                *slot = T::encode(
-                    decode(source.get(start))
-                        .unwrap_or_else(|e| panic!("element {}: {e}", start + 1)),
-                );
+                match decode(source.get(start)) {
+                    Ok(value) => *slot = T::encode(value),
+                    Err(e) => report(start, e.to_string().into()),
+                }
                 return;
             }
             let end = start + dst.len();
-            let mut errors = ElementErrors::default();
             let mut values = source.region(start..end);
             for (offset, slot) in dst.iter_mut().enumerate() {
                 let value = values.next().unwrap_or_else(|| {
@@ -198,16 +198,13 @@ impl<T: MapOutput> Provider for T {
                 });
                 match decode(value) {
                     Ok(value) => *slot = T::encode(value),
-                    Err(e) => errors.push(start + offset, e.to_string().into()),
+                    Err(e) => report(start + offset, e.to_string().into()),
                 }
             }
             assert!(
                 values.next().is_none(),
                 "indexed region {start}..{end} returned extra values"
             );
-            errors
-                .into_result((), "element")
-                .unwrap_or_else(|e| panic!("{e}"));
         };
         // SAFETY: R's NULL is permanently rooted. The provider owns its data,
         // and the mapped family bounds requests by the checked length.
@@ -238,7 +235,7 @@ impl<T: MapOutput> Provider for T {
             len,
         );
         let reading = Cell::new(false);
-        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot]| {
+        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot], report: &mut Report<'_>| {
             assert!(
                 !reading.replace(true),
                 "recursive read or previously panicked ALTREP iterator"
@@ -247,14 +244,13 @@ impl<T: MapOutput> Provider for T {
                 dst[..values.len()].copy_from_slice(values);
             });
             reading.set(false);
-            let mut errors = ElementErrors::default();
             if let Some(failures) = &failures {
                 for (&index, msg) in failures.borrow().range(start..start + dst.len()) {
-                    errors.push(index, msg.clone().into());
+                    report(index, msg.clone().into());
                 }
             }
             if let Err(n) = result {
-                errors.push(
+                report(
                     n,
                     format!(
                         "ALTREP iterator ended before element {} of its declared length {len}",
@@ -263,9 +259,6 @@ impl<T: MapOutput> Provider for T {
                     .into(),
                 );
             }
-            errors
-                .into_result((), "element")
-                .unwrap_or_else(|e| panic!("{e}"));
         };
         // SAFETY: R's NULL is permanently rooted. Only physical slots are cached.
         unsafe { T::mapped(SEXP::nil(), len, fill) }

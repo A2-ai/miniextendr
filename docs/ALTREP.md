@@ -2568,6 +2568,13 @@ positions with the names vector: reading a selected value does not read its
 name. Repeated positions keep repeated names. An underlying one-pass producer may
 still need to fill its own cache to reach a requested position.
 
+For a selection directly over a fallible atomic producer, `try_copy` and
+`try_copy_to_r` report recoverable element failures together, even across
+separate runs. Positions are one-based in the producer, not the selection.
+Repeated reads of the same failed position appear repeatedly. Skipped
+positions do not contribute errors, even if a one-pass source cached them.
+An R exception or a broken provider contract still interrupts the read.
+
 `select` recognizes equally spaced distinct positions in either direction.
 `filter` recognizes equally spaced matches during the scan. Both use the
 same constant-size descriptor as `project` in those cases. The filter still

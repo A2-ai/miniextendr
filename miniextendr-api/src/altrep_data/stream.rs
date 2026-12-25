@@ -63,7 +63,7 @@ macro_rules! streaming_data {
             fn try_from(stream: $name<F>) -> Result<Self, Self::Error> {
                 let len = stream.len;
                 crate::into_r_error::r_length(len)?;
-                let fill = move |_: crate::SEXP, start: usize, dst: &mut [$ty]| {
+                let fill = move |_: crate::SEXP, start: usize, dst: &mut [$ty], _: &mut (dyn FnMut(usize, crate::SexpError) + '_)| {
                     if let [slot] = dst {
                         *slot = stream.elt(start);
                     } else {
