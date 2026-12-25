@@ -1,7 +1,19 @@
-//! Collection conversions (HashMap, BTreeMap, HashSet, BTreeSet) to R.
+//! Standard collections to R, eager and as `Altrep<C>`.
 //!
-//! - `HashMap<String, V>` / `BTreeMap<String, V>` → named R list
-//! - `HashSet<T>` / `BTreeSet<T>` → unnamed R vector (via Vec intermediary)
+//! - `HashMap<String, V>` / `BTreeMap<String, V>` / `IndexMap<String, V>` →
+//!   named R list
+//! - `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `HashSet<T>`,
+//!   `BTreeSet<T>` → the R vector `Vec<T>` makes
+//!
+//! Every collection keeps its own iteration order; a heap gives its backing
+//! order, not a sorted one.
+//!
+//! # `Altrep<C>`
+//!
+//! The collection moves to R. A deque and a heap keep their allocation; a
+//! list or set moves its elements into a `Vec` once, because it has no
+//! element `i`. A map's names are a lazy character vector and its values
+//! convert when R first reads them ([`IntoR::OUTLIVES_CALL`]).
 //!
 //! # Tradeoff
 //!
@@ -14,18 +26,21 @@
 //!
 //! Inbound counterpart: `crate::from_r::collections`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList, VecDeque};
 
-use crate::SexpExt;
+#[cfg(feature = "indexmap")]
+use indexmap::IndexMap;
+
 use crate::into_r::{IntoR, str_to_charsxp_unchecked};
 use crate::into_r_error::{ElementFailures, IntoRError};
+use crate::{IntoRAltrep, NamedVector, OwnedProtect, SEXP, SexpExt};
 
 macro_rules! impl_map_into_r {
-    ($(#[$meta:meta])* $map_ty:ident) => {
+    ($(#[$meta:meta])* $map_ty:ident $(, $hasher:ident)?) => {
         $(#[$meta])*
-        impl<V: IntoR> IntoR for $map_ty<String, V> {
+        impl<V: IntoR $(, $hasher)?> IntoR for $map_ty<String, V $(,$hasher)?> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = V::OUTLIVES_CALL;
 
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 crate::with_r_thread(|| unsafe {
@@ -45,8 +60,9 @@ macro_rules! impl_map_into_r {
             }
         }
 
-        impl<V: IntoR> IntoR for Option<$map_ty<String, V>> {
+        impl<V: IntoR $(, $hasher)?> IntoR for Option<$map_ty<String, V $(,$hasher)?>> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = V::OUTLIVES_CALL;
 
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 self.map_or_else(|| Ok(crate::SEXP::nil()), IntoR::try_into_sexp)
@@ -67,11 +83,18 @@ macro_rules! impl_map_into_r {
 
 impl_map_into_r!(
     /// Convert HashMap<String, V> to R named list (VECSXP).
-    HashMap
+    HashMap,
+    S
 );
 impl_map_into_r!(
     /// Convert BTreeMap<String, V> to R named list (VECSXP).
     BTreeMap
+);
+#[cfg(feature = "indexmap")]
+impl_map_into_r!(
+    /// Convert IndexMap<String, V> to R named list (VECSXP), in insertion order.
+    IndexMap,
+    S
 );
 
 /// Entries of one named list cell in a borrowed data-frame column. Preserve
@@ -137,79 +160,83 @@ unsafe fn map_to_named_list<K: AsRef<str> + Into<String>, V: IntoR>(
     }
 }
 
-/// Convert `HashSet<T>` to R vector.
-impl<T> IntoR for HashSet<T>
-where
-    T: crate::RNativeType + Eq + Hash,
-{
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        let vec: Vec<T> = self.into_iter().collect();
-        vec.into_sexp()
-    }
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        let vec: Vec<T> = self.into_iter().collect();
-        unsafe { vec.into_sexp_unchecked() }
-    }
-}
-
-/// Convert `BTreeSet<T>` to R vector.
-impl<T> IntoR for BTreeSet<T>
-where
-    T: crate::RNativeType + Ord,
-{
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        let vec: Vec<T> = self.into_iter().collect();
-        vec.into_sexp()
-    }
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        let vec: Vec<T> = self.into_iter().collect();
-        unsafe { vec.into_sexp_unchecked() }
-    }
-}
-
-macro_rules! impl_set_string_into_r {
-    ($(#[$meta:meta])* $set_ty:ident) => {
-        $(#[$meta])*
-        impl IntoR for $set_ty<String> {
-            type Error = crate::into_r_error::IntoRError;
-            fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(self.into_sexp())
+// A consumed heap already owns the desired allocation in traversal order.
+// A deque can reuse its allocation, including when the ring wraps. Node
+// collections need one move per element to provide random access, never
+// iter().nth(i) per callback. Keep eager conversion delegated to Vec so
+// fallible elements and factor metadata follow exactly the same policy.
+macro_rules! sequence {
+    ({$($gen:tt)*} $collection:ty, $this:ident => $values:expr) => {
+        impl<$($gen)*> IntoR for Option<$collection> where Vec<T>: IntoR {
+            type Error = <Vec<T> as IntoR>::Error;
+            const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
+            fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+                self.map_or_else(|| Ok(SEXP::nil()),IntoR::try_into_sexp)
             }
-            unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+        }
+        impl<$($gen)*> IntoR for $collection where Vec<T>: IntoR {
+            type Error = <Vec<T> as IntoR>::Error;
+            const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
+            fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+                let $this = self;
+                let values: Vec<T> = $values;
+                values.try_into_sexp()
             }
-            fn into_sexp(self) -> crate::SEXP {
-                let vec: Vec<String> = self.into_iter().collect();
-                vec.into_sexp()
-            }
-            unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-                let vec: Vec<String> = self.into_iter().collect();
-                unsafe { vec.into_sexp_unchecked() }
+            unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
+                let $this = self;
+                let values: Vec<T> = $values;
+                unsafe { values.try_into_sexp_unchecked() }
             }
         }
     };
 }
+sequence!({T} VecDeque<T>, deque => deque.into());
+sequence!({T} BinaryHeap<T>, heap => heap.into_vec());
+sequence!({T} LinkedList<T>, list => list.into_iter().collect());
+sequence!({T} BTreeSet<T>, set => set.into_iter().collect());
+sequence!({T, S} HashSet<T, S>, set => set.into_iter().collect());
 
-impl_set_string_into_r!(
-    /// Convert `HashSet<String>` to R character vector.
-    HashSet
-);
-impl_set_string_into_r!(
-    /// Convert `BTreeSet<String>` to R character vector.
-    BTreeSet
-);
-// endregion
+impl<T> IntoRAltrep for BinaryHeap<T>
+where
+    Vec<T>: IntoRAltrep,
+{
+    fn into_sexp_altrep(self) -> SEXP {
+        self.into_vec().into_sexp_altrep()
+    }
+}
+macro_rules! indexed {
+    ({$($gen:tt)*} $collection:ty) => {
+        impl<$($gen)*> IntoRAltrep for $collection where Vec<T>: IntoRAltrep {
+            fn into_sexp_altrep(self) -> SEXP {
+                self.into_iter().collect::<Vec<_>>().into_sexp_altrep()
+            }
+        }
+    };
+}
+indexed!({T} LinkedList<T>);
+indexed!({T} BTreeSet<T>);
+indexed!({T, S} HashSet<T, S>);
+
+// A present i32::MIN can change the R type. Reuse the Vec scan after
+// rotating the ring in its existing allocation.
+impl IntoRAltrep for VecDeque<Option<i32>> {
+    fn into_sexp_altrep(self) -> SEXP {
+        Vec::from(self).into_sexp_altrep()
+    }
+}
+
+// Names and values must come from the *same* traversal. Moving String
+// handles retains their buffers. No CHARSXP conversion or key lookup here.
+impl<M, V> IntoRAltrep for NamedVector<M>
+where
+    M: IntoIterator<Item = (String, V)>,
+    Vec<V>: IntoRAltrep,
+{
+    fn into_sexp_altrep(self) -> SEXP {
+        let (names, values): (Vec<_>, Vec<_>) = self.0.into_iter().unzip();
+        let values = unsafe { OwnedProtect::new(values.into_sexp_altrep()) };
+        let names = unsafe { OwnedProtect::new(names.into_sexp_altrep()) };
+        values.get().set_names(names.get());
+        values.get()
+    }
+}

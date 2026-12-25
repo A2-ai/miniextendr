@@ -25,11 +25,12 @@ because:
 
 ## How miniextendr Handles It
 
-miniextendr uses a two-type strategy:
+The parameter type decides:
 
 | Parameter type | Receives ALTREP? | What happens |
 |---|---|---|
-| **Typed** (`Vec<i32>`, `&[f64]`, `String`, etc.) | Yes | Auto-materializes via `DATAPTR_RO` during conversion. Safe and transparent. |
+| **`RVector<T>`** | Yes | Reads elements and bounded blocks when asked. No buffer is built. `!Send + !Sync`. |
+| **Typed** (`Vec<i32>`, `&[f64]`, etc.) | Yes | Auto-materializes via `DATAPTR_RO` during conversion. R keeps the buffer. Safe and transparent. |
 | **`SEXP`** | Yes | Auto-materializes via `ensure_materialized` before the function body runs. |
 | **`AltrepSexp`** | Only ALTREP | Wraps the ALTREP vector without materializing. `!Send + !Sync`. |
 | **`extern "C-unwind"` with raw `SEXP`** | Yes (raw) | No conversion: receives the raw SEXP as-is, including ALTREP. |
@@ -50,10 +51,11 @@ sum_integers(1:1000000)  # Works - 1:N is ALTREP, auto-materialized
 sum_integers(c(1L, 2L))  # Works - regular vector
 ```
 
-Typed conversions (`Vec<T>`, `&[T]`, scalar types) go through their own
-`TryFromSexp` implementations which call `DATAPTR_RO` internally. This triggers
-materialization for ALTREP vectors as a side effect, producing a stable data
-pointer.
+Conversions to `&[T]` and to a `Vec<T>` of native elements call `DATAPTR_RO`
+internally. This materializes an ALTREP vector as a side effect, producing a
+stable data pointer. A function that reads a few elements, stops early or wants
+to leave the vector lazy takes `RVector<T>`, described in
+[Choosing a Vector Input](TYPE_CONVERSIONS.md#choosing-a-vector-input).
 
 ### SEXP Parameters: Auto-Materialization
 
@@ -197,8 +199,11 @@ pub fn bad_parallel(x: AltrepSexp) {
 What parameter type should I use?
 
 Need the actual data? (sum, transform, filter)
-├─ Yes → Use typed parameter: Vec<i32>, &[f64], etc.
+├─ Yes, all of it → Use typed parameter: Vec<i32>, &[f64], etc.
 │        ✅ Simplest. Handles ALTREP transparently.
+│
+├─ Yes, part of it, or in blocks → Use RVector<T>
+│        ✅ Reads on demand. Leaves a lazy vector lazy.
 │
 └─ No, need the SEXP handle
    │

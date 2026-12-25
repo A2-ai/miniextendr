@@ -205,6 +205,9 @@ impl SEXP {
     /// Create a CHARSXP from a Rust `&str` (UTF-8).
     #[inline]
     pub fn charsxp(s: &str) -> SEXP {
+        if s.is_empty() {
+            return Self::blank_string();
+        }
         let len: i32 = s.len().try_into().expect("string exceeds i32::MAX bytes");
         unsafe { Rf_mkCharLenCE(s.as_ptr().cast(), len, CE_UTF8) }
     }

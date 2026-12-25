@@ -156,6 +156,7 @@ impl<T: IntoList> From<T> for AsList<T> {
 
 impl<T: IntoList> IntoR for AsList<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = T::OUTLIVES_CALL;
 
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -428,6 +429,7 @@ impl<T: TypedExternal> From<T> for AsExternalPtr<T> {
 
 impl<T: TypedExternal> IntoR for AsExternalPtr<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {

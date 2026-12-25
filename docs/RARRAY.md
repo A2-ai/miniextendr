@@ -25,7 +25,7 @@ data with zero overhead (the wrapper is `#[repr(transparent)]` over a single SEX
 
 | Alias | Type | R Equivalent |
 |-------|------|--------------|
-| `RVector<T>` | `RArray<T, 1>` | `vector` (with dim attribute) |
+| `RArray1D<T>` | `RArray<T, 1>` | `vector` (with dim attribute) |
 | `RMatrix<T>` | `RArray<T, 2>` | `matrix` |
 | `RArray3D<T>` | `RArray<T, 3>` | `array(..., dim=c(a,b,c))` |
 
@@ -80,7 +80,7 @@ column_means(m)
 other threads because the underlying R APIs (`DATAPTR_RO`, etc.) must be called on
 the R main thread.
 
-Functions that accept `RArray`, `RMatrix`, or `RVector` parameters run on R's
+Functions that accept `RArray`, `RMatrix`, or `RArray1D` parameters run on R's
 main thread, like every `#[miniextendr]` function. No attribute is required:
 
 ```rust

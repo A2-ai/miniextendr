@@ -1,10 +1,12 @@
 //! ALTREP vectors read from a slice field: what `#[derive(Altrep)]` builds.
 //!
 //! `#[derive(Altrep)]` on a struct with one array, `Vec<T>`, `Box<[T]>` or
-//! `&'static [T]` field, or an `Rc`/`Arc` slice or vector, implements
-//! [`AltrepSlice`] for it: the struct names the slice and its element type.
-//! Everything else comes from the impls here, one per ALTREP trait, chosen
-//! by the element's [`AltrepElement::Family`]:
+//! `&'static [T]` field, a shared (`Rc` / `Arc` / `Cow`) slice, a `VecDeque`
+//! or a `BinaryHeap` implements [`AltrepSlice`] for it: the struct names the
+//! field and its element type. A field without positions (a list, set or
+//! map) implements [`Walk`] instead, and [`Indexed`] makes it an
+//! `AltrepSlice`. Everything else comes from the impls here, one per ALTREP
+//! trait, chosen by the element's [`AltrepElement::Family`]:
 //!
 //! | Element | R vector | `Family` |
 //! |---|---|---|
@@ -44,6 +46,7 @@ use crate::{RLogical, RNativeType, Rcomplex, SEXP};
 #[doc(hidden)]
 pub enum SliceValues<'a, T: AltrepElement> {
     Field(&'a [T]),
+    Deque(&'a std::collections::VecDeque<T>),
     Frozen(&'a [<T::Family as AltrepFamily>::Owned]),
 }
 
@@ -51,6 +54,7 @@ impl<'a, T: AltrepElement> SliceValues<'a, T> {
     fn len(&self) -> usize {
         match self {
             Self::Field(values) => values.len(),
+            Self::Deque(values) => values.len(),
             Self::Frozen(values) => values.len(),
         }
     }
@@ -58,6 +62,7 @@ impl<'a, T: AltrepElement> SliceValues<'a, T> {
     fn get(&self, i: usize) -> <T::Family as AltrepFamily>::Value<'a> {
         match *self {
             Self::Field(values) => values[i].altrep_value(),
+            Self::Deque(values) => values[i].altrep_value(),
             Self::Frozen(values) => T::Family::read(&values[i]),
         }
     }
@@ -80,6 +85,12 @@ pub trait AltrepSlice: TypedExternal + Sized {
     /// Duplicates share only the source and copy any existing cache.
     const SNAPSHOT: bool = false;
 
+    /// The number of elements. [`Indexed`] counts the collection instead, so
+    /// that R can read the length without building the index.
+    fn source_len(&self) -> usize {
+        self.with_slice(|values| values.len())
+    }
+
     /// Read a slice under a temporary borrow, without publishing an address.
     fn with_slice<R>(&self, read: impl FnOnce(SliceValues<'_, Self::Element>) -> R) -> R {
         read(self.altrep_slice())
@@ -99,6 +110,123 @@ pub trait AltrepSlice: TypedExternal + Sized {
     fn altrep_slice_mut(&mut self) -> Option<&mut [Self::Element]>;
 }
 
+/// The R value of an element `E` borrowed for `'a`.
+#[doc(hidden)]
+pub type ValueOf<'a, E> = <<E as AltrepElement>::Family as AltrepFamily>::Value<'a>;
+
+/// A struct whose vector is walked, not indexed: its field is a list, set or
+/// map, which has no element `i`. `Part` is what the walk gives, [`Elements`]
+/// or a map's [`Names`]; both walk the field in its own order, so they line
+/// up. The derives implement it.
+#[doc(hidden)]
+pub trait Walk<Part: 'static>: TypedExternal + Sized {
+    /// Picks the R vector, as [`AltrepSlice::Element`] does.
+    type Element: AltrepElement;
+
+    /// The R values, in the field's own order.
+    fn walk(&self) -> impl ExactSizeIterator<Item = ValueOf<'_, Self::Element>>;
+}
+
+/// The elements of a [`Walk`] field: a map's values.
+#[doc(hidden)]
+pub struct Elements;
+
+/// The keys of a map [`Walk`] field.
+#[doc(hidden)]
+pub struct Names;
+
+/// Positions for a [`Walk`] field. The first element read walks the field
+/// once and keeps the R value of each element; the length never does.
+///
+/// The index is Rust memory because R calls `Elt` where it expects no
+/// allocation of its own, so filling an R vector there could collect an
+/// object the caller still uses. A pointer request copies the index into an R
+/// vector, as for any snapshot. R duplicates share the struct and the index.
+///
+/// `source` is an external pointer to the struct, so its `Ref` accessor and
+/// sidecar fields work as for every other struct.
+#[doc(hidden)]
+pub struct Indexed<T: Walk<Part>, Part: 'static = Elements> {
+    pub source: crate::ExternalPtr<T>,
+    index:
+        core::cell::OnceCell<Vec<<<T::Element as AltrepElement>::Family as AltrepFamily>::Owned>>,
+}
+
+impl<T: Walk<Elements>> From<T> for Indexed<T> {
+    fn from(value: T) -> Self {
+        Self {
+            source: crate::ExternalPtr::new(value),
+            index: core::cell::OnceCell::new(),
+        }
+    }
+}
+
+impl<T: Walk<Part>, Part: 'static> TypedExternal for Indexed<T, Part> {
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+    const TYPE_NAME_CSTR: &'static [u8] = T::TYPE_NAME_CSTR;
+    const TYPE_ID_CSTR: &'static [u8] = T::TYPE_ID_CSTR;
+}
+
+impl<T: Walk<Part>, Part: 'static> AltrepSlice for Indexed<T, Part> {
+    type Element = T::Element;
+    const SNAPSHOT: bool = true;
+
+    fn source_len(&self) -> usize {
+        self.source.borrow().walk().len()
+    }
+
+    fn altrep_slice(&self) -> SliceValues<'_, Self::Element> {
+        SliceValues::Frozen(self.index.get_or_init(|| {
+            // An element's conversion is user code: release the borrow on an
+            // R exit too, so that the next read can walk again.
+            super::core::with_data_borrow(self.source.borrow(), |source| {
+                source
+                    .walk()
+                    .map(<FamilyOf<Self> as AltrepFamily>::freeze)
+                    .collect()
+            })
+        }))
+    }
+
+    fn source_slice(&self) -> Option<&[Self::Element]> {
+        None
+    }
+
+    fn altrep_slice_mut(&mut self) -> Option<&mut [Self::Element]> {
+        None
+    }
+}
+
+// The struct's own derive registers the class over its elements.
+impl<T: Walk<Names>> crate::altrep::RegisterAltrep for Indexed<T, Names> {
+    fn get_or_init_class() -> R_altrep_class_t {
+        crate::altrep::generic_altrep_class::<Self>(|| core::any::type_name::<Self>().to_owned())
+    }
+}
+
+/// Name a new vector over a map field by the map's keys. The names are a
+/// lazy character vector over the same struct: no key is copied before R
+/// reads a name.
+///
+/// # Safety
+/// `x` is a new ALTREP over an `Indexed<T>`, on R's main thread. It is
+/// protected here.
+#[doc(hidden)]
+pub unsafe fn set_map_altrep_names<T: Walk<Elements> + Walk<Names>>(x: SEXP) {
+    use crate::{IntoR, SexpExt};
+
+    unsafe {
+        let x = crate::OwnedProtect::new(x);
+        let source = Indexed::<T>::with_altrep_data(x.get(), |data| data.source.same_object());
+        let names = Indexed::<T, Names> {
+            source,
+            index: core::cell::OnceCell::new(),
+        };
+        let names = crate::OwnedProtect::new(crate::Altrep(names).into_sexp());
+        x.get().set_names(names.get());
+    }
+}
+
 // These owners never expose their Rust representation as R storage. R
 // duplicates can share the original values, not the writable R cache.
 trait Converted: AltrepElement {}
@@ -111,11 +239,16 @@ impl Converted for Option<bool> {}
 
 macro_rules! converted_owner {
     ({$($gen:tt)*} $owner:ty, $element:ty) => {
+        converted_owner!({$($gen)*} $owner, $element,
+            fn source_slice(&self) -> Option<&[Self::Element]> { Some(self) }
+        );
+    };
+    ({$($gen:tt)*} $owner:ty, $element:ty, $($reads:item)+) => {
         impl<$($gen)*> AltrepSlice for $owner {
             type Element = $element;
             const SNAPSHOT: bool = true;
 
-            fn source_slice(&self) -> Option<&[Self::Element]> { Some(self) }
+            $($reads)+
             fn altrep_slice_mut(&mut self) -> Option<&mut [Self::Element]> { None }
         }
 
@@ -136,6 +269,21 @@ converted_owner!({T: Converted, const N: usize} [T; N], T);
 // Vec<Option<String>> already has a serializable built-in class.
 converted_owner!({} Box<[Option<String>]>, Option<String>);
 converted_owner!({const N: usize} [Option<String>; N], Option<String>);
+
+// A deque keeps its ring: element `i` is in one of its two segments.
+macro_rules! converted_ring {
+    ({$($gen:tt)*} $element:ty) => {
+        converted_owner!({$($gen)*} std::collections::VecDeque<$element>, $element,
+            fn source_slice(&self) -> Option<&[Self::Element]> { None }
+            fn altrep_slice(&self) -> SliceValues<'_, Self::Element> { SliceValues::Deque(self) }
+        );
+    };
+}
+converted_ring!({T: Converted} T);
+converted_ring!({} String);
+converted_ring!({} bool);
+converted_ring!({} RLogical);
+converted_ring!({} Option<String>);
 
 /// The R form of one element of a `#[derive(Altrep)]` slice.
 ///
@@ -511,7 +659,7 @@ optional_element!(String, None);
 
 impl<T: AltrepSlice> AltrepLen for T {
     fn altrep_len(&self) -> usize {
-        self.with_slice(|values| values.len())
+        self.source_len()
     }
 }
 

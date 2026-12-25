@@ -3041,8 +3041,8 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// # Attributes
 ///
 /// - `#[altrep(class = "Name")]` names the ALTREP class. The default is the struct name.
-/// - `#[altrep(field = "field_name")]` - Read length and elements from a slice field
-///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`); only needed with several
+/// - `#[altrep(field = "field_name")]` - Read length and elements from a slice or
+///   collection field, as [`Altrep`](derive@Altrep) lists them; only needed with several
 /// - `#[altrep(len = "field_name")]` - Specify length field (auto-detects "len" or "length")
 /// - `#[altrep(elt = "field_name")]` - For constant vectors, specify which field provides elements
 /// - `#[altrep(elt_delegate = "data")]` reads element `i` with `AltIntegerData::elt(&self.data, i)`.
@@ -3194,11 +3194,18 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
         .into()
 }
 
-/// Derive an ALTREP vector from a struct's slice field.
+/// Derive an ALTREP vector from a struct's slice or collection field.
 ///
-/// The struct has one field the derive reads as a slice (`[T; N]`,
-/// `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`;
-/// a tuple struct's `.0` works), and the element type picks the R vector:
+/// The struct has one field the derive reads (a tuple struct's `.0` works):
+///
+/// - a slice: `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`,
+///   `Cow<'static, [T]>`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`
+/// - a collection: `VecDeque<T>`, `BinaryHeap<T>` (backing order),
+///   `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`
+/// - a map with `String` keys: `BTreeMap`, `HashMap`, `IndexMap`. The values
+///   are the elements and the keys the names.
+///
+/// The element type picks the R vector:
 ///
 /// | Element | R vector |
 /// |---|---|
@@ -3212,11 +3219,16 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// target) for the element and use the family derive
 /// ([`AltrepInteger`](derive@AltrepInteger), ...) instead.
 ///
-/// R writes through the pointer to an owned field of a native element; a
-/// `&'static [T]` field is copied before R writes. `Rc`/`Arc` fields are
-/// snapshots: R duplicates share the immutable source, never writable storage.
-/// The first pointer request, even read-only, creates a private R cache. Only
-/// the `Ref` accessor is generated; it sees the source, not later R writes.
+/// R writes through the pointer to an owned array, `Vec` or boxed slice of a
+/// native element; a `&'static [T]` field is copied before R writes. Every
+/// other field is a snapshot: R duplicates share the immutable source, never
+/// writable storage. The first pointer request, even read-only, creates a
+/// private R cache. Only the `Ref` accessor is generated; it sees the source,
+/// not later R writes.
+///
+/// A list, set or map has no element `i`. Its first element read walks the
+/// collection once and keeps the R values; the length needs no walk, and a
+/// map's keys become R strings only when R reads a name.
 ///
 /// Generic structs (const and type parameters) get one R class per
 /// instantiation, named by the
@@ -3229,7 +3241,7 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// # Attributes
 ///
 /// - `#[altrep(class = "Name")]` — custom ALTREP class name (defaults to struct name)
-/// - `#[altrep(field = "name")]` — the slice field, when there are several (a tuple index works)
+/// - `#[altrep(field = "name")]` — the field to read, when there are several (a tuple index works)
 /// - `#[altrep(manual)]` — registration only, for a struct that implements
 ///   the low-level ALTREP traits itself
 ///

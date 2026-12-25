@@ -64,13 +64,14 @@ A struct with one `[T; N]`, `Vec<T>`, `Box<[T]>` or `&'static [T]` field (a tupl
 - Writes: an owned native field is written in place; a `&'static [T]` field or non-native elements are copied into data2 first.
 - Generic structs (const and type params, every derive): one class per instantiation (`Dice_5`), registered lazily by `generic_altrep_class` (TypeId-keyed); `serialize` refused (#2364); lifetime params refused (`ExternalPtr` needs `'static`).
 - Registration only (what a bare `#[derive(Altrep)]` used to mean): `#[derive(Altrep)] #[altrep(manual)]`.
-- Other std collections (VecDeque, BinaryHeap, sets, LinkedList, shared slices): #2368.
+- Collection fields work the same way (bare and family derives). `Rc`/`Arc`/`Cow<'static>` slices, `VecDeque` and `BinaryHeap` implement `AltrepSlice` as snapshots. `LinkedList`, the sets and maps with `String` keys have no element `i`: the derive emits `Walk<Elements>` (and `Walk<Names>` for a map), data1 holds `Indexed<Self>`, and the first element read walks the field once. Those take only `class`, `field`, `dataptr`.
+- A map field is a named *atomic* vector; `Altrep(map)` is a named *list* (`into_r/lazy_list.rs`): data1 owns the unread values, data2 is the R list of the read ones. `IntoR::OUTLIVES_CALL` has to be `true` for the value type; otherwise it is a compile error (a `const` assertion, so `cargo check` misses it).
 
 ### `#[altrep(...)]` attribute keys
 
 | Key | Description |
 |-----|-------------|
-| `field = "name"` | The slice field the vector reads (array, `Vec`, `Box<[T]>`, `&'static [T]`); needed only with several. A tuple index works. Conflicts with `len` / `elt` / `elt_delegate` / `manual`. |
+| `field = "name"` | The slice or collection field the vector reads; needed only with several. A tuple index works. Conflicts with `len` / `elt` / `elt_delegate` / `manual`. |
 | `len = "field"` | Field holding the vector length. Auto-detected if named `len` or `length`. A tuple index works. |
 | `elt = "field"` | Field to return as element value (constant-value vector). |
 | `elt_delegate = "field"` | Field whose `.elt(i)` method is called (delegation pattern). |
@@ -255,7 +256,8 @@ Never enable `dataptr` and `subset` together — they are mutually exclusive by 
 - `miniextendr-macros/src/altrep_derive.rs` — derive macro implementation, `AltrepAttrs` parser, `AltrepFamilyConfig`, `SliceFamily` (the family derives' slice path).
 - `miniextendr-macros/src/altrep_derive/shape.rs` — slice-field detection, `field` / `len` selectors (tuple indices), generics (lifetime refusal, `'static` bounds).
 - `miniextendr-macros/src/altrep.rs` — the bare `#[derive(Altrep)]` and registration (`generic_altrep_class` for generic structs).
-- `miniextendr-api/src/altrep_data/slice.rs` — `AltrepSlice`, `AltrepElement`, the families and the one blanket impl per ALTREP trait.
+- `miniextendr-api/src/altrep_data/slice.rs` — `AltrepSlice`, `AltrepElement`, the families and the one blanket impl per ALTREP trait; `Walk` / `Indexed` for fields without positions.
+- `miniextendr-api/src/into_r/{collections,lazy_list}.rs` — standard collections as eager and `Altrep(..)` returns.
 - `miniextendr-api/src/ffi_guard.rs` — `guarded_ffi_call` and `guarded_ffi_call_with_fallback` (used by `guarded_altrep_call`).
 - `docs/SPARSE_ITERATOR_ALTREP.md` — compute-on-access iterator pattern guide.
 

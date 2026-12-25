@@ -287,26 +287,12 @@ fn extract_names_strict(sexp: SEXP) -> Result<Vec<String>, SexpError> {
 
 // region: IntoR impls
 
-impl<V: AtomicElement> IntoR for NamedVector<HashMap<String, V>> {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-    fn into_sexp(self) -> SEXP {
-        let (keys, values): (Vec<String>, Vec<V>) = self.0.into_iter().unzip();
-        let sexp = V::vec_to_sexp(values);
-        unsafe {
-            let guard = OwnedProtect::new(sexp);
-            set_names_on_sexp(guard.get(), &keys);
-        }
-        sexp
-    }
-}
-
-impl<V: AtomicElement> IntoR for NamedVector<BTreeMap<String, V>> {
+/// A named atomic vector, in the map's own order.
+impl<M, V> IntoR for NamedVector<M>
+where
+    M: IntoIterator<Item = (String, V)>,
+    V: AtomicElement,
+{
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())

@@ -1,0 +1,150 @@
+//! Rooted, type-directed access to R vectors (#2391).
+use crate::factor_tests::Color;
+use crate::match_arg_tests::Mode;
+use miniextendr_api::{MatchArg, RObject, RVector, SexpError, miniextendr};
+
+type Doubles = RVector<f64>;
+
+#[miniextendr(noexport)]
+pub fn rvector_read(x: Doubles, index: usize) -> Result<f64, SexpError> {
+    x.get(index)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_copy(x: RVector<f64>, start: usize, end: usize) -> Result<Vec<f64>, SexpError> {
+    x.try_copy(start..end)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_owned(x: RVector<f64>) -> Result<Vec<f64>, SexpError> {
+    x.try_to_vec()
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_return(x: RVector<i32>) -> RVector<i32> {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_child(x: RVector<RObject>, i: usize) -> Result<RObject, SexpError> {
+    let child = x.get(i)?;
+    drop(x);
+    unsafe { miniextendr_api::sys::R_gc() };
+    Ok(child)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_children(x: RVector<RObject>) -> Result<usize, SexpError> {
+    let children = x.try_to_vec()?;
+    Ok(children.iter().filter(|v| !v.is_null()).count())
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_color(x: RVector<Color>, index: usize) -> Result<String, SexpError> {
+    Ok(x.get(index)?.to_choice().to_owned())
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_red_count(x: RVector<Color>) -> Result<i32, SexpError> {
+    x.try_with_slice(|values| {
+        i32::try_from(values.iter().filter(|v| matches!(v, Color::Red)).count()).unwrap()
+    })
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_mode_names(x: RVector<Mode>) -> Result<Vec<String>, SexpError> {
+    x.try_with_slice(|values| values.iter().map(|v| v.to_choice().to_owned()).collect())
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_strings(x: RVector<Option<String>>) -> Result<Vec<Option<String>>, SexpError> {
+    x.try_to_vec()
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_flags(x: RVector<bool>) -> Result<Vec<bool>, SexpError> {
+    x.try_to_vec()
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_optional_colors(
+    x: RVector<Option<Color>>,
+) -> Result<Vec<Option<String>>, SexpError> {
+    let one_by_one = x.iter().collect::<Result<Vec<_>, _>>();
+    let colors = x.try_to_vec()?;
+    assert_eq!(one_by_one?, colors);
+    Ok(colors
+        .iter()
+        .map(|color| color.as_ref().map(|v| v.to_choice().to_owned()))
+        .collect())
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_optional_modes(x: RVector<Option<Mode>>) -> Result<Vec<Option<String>>, SexpError> {
+    Ok(x.try_to_vec()?
+        .iter()
+        .map(|mode| mode.as_ref().map(|v| v.to_choice().to_owned()))
+        .collect())
+}
+
+/// Integers as doubles, so the result shows `i32::MIN` and `NA` apart.
+#[miniextendr(noexport)]
+pub fn rvector_optional_integers(x: RVector<Option<i32>>) -> Result<Vec<Option<f64>>, SexpError> {
+    Ok(x.try_to_vec()?
+        .into_iter()
+        .map(|value| value.map(f64::from))
+        .collect())
+}
+
+/// Name what each element is, or say that there is no vector.
+#[miniextendr(noexport)]
+pub fn rvector_describe(x: Option<RVector<Option<f64>>>) -> Result<Vec<String>, SexpError> {
+    let Some(x) = x else {
+        return Ok(vec!["no vector".to_owned()]);
+    };
+    x.iter()
+        .map(|value| {
+            Ok(match value? {
+                None => "missing".to_owned(),
+                Some(v) if v.is_nan() => "not a number".to_owned(),
+                Some(v) => v.to_string(),
+            })
+        })
+        .collect()
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_complete(#[miniextendr(no_na)] x: RVector<f64>) -> usize {
+    x.len()
+}
+
+/// Sum in blocks while a drop sentinel is live, so an R error in the
+/// provider must unwind it.
+#[miniextendr(noexport)]
+pub fn rvector_guarded_sum(x: RVector<f64>) -> Result<f64, SexpError> {
+    let _sentinel = crate::quoted_tests::DropSentinel;
+    let mut total = 0.0;
+    x.try_for_each_region(|block| {
+        total += block.iter().sum::<f64>();
+        Ok(())
+    })?;
+    Ok(total)
+}
+
+/// Write to `y` while `x` can still be read.
+#[miniextendr(noexport)]
+pub fn rvector_beside_slice(x: RVector<f64>, y: &mut [f64]) -> Result<f64, SexpError> {
+    if let Some(first) = y.first_mut() {
+        *first += 1.0;
+    }
+    x.get(0)
+}
+
+/// Write to `y` while a list that might hold it can still be read.
+#[miniextendr(noexport)]
+pub fn robject_beside_slice(y: &mut [f64], x: RObject) -> Result<usize, SexpError> {
+    if let Some(first) = y.first_mut() {
+        *first += 1.0;
+    }
+    Ok(x.vector::<RObject>()?.len())
+}

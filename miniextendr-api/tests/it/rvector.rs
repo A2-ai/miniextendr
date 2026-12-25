@@ -1,0 +1,390 @@
+//! The same consumer reads ordinary vectors and lazy sources (#2391).
+use crate::r_test_utils;
+use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep as AltrepLength};
+use miniextendr_api::expression::{RCall, r_eval_str_global};
+use miniextendr_api::{
+    Altrep, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix, RNativeType, RObject, RVector,
+    RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp, sys,
+};
+use std::fmt::Debug;
+
+// region: One reader, every source
+
+/// Every accessor must read `expected` from `x`, and give `x` itself back.
+fn reads<T: RVectorElement + Clone + PartialEq + Debug>(x: SEXP, expected: &[T]) {
+    let v = RVector::<T>::try_from_sexp(x).unwrap();
+    let n = expected.len();
+    assert_eq!(v.len(), n);
+    assert_eq!(v.is_empty(), n == 0);
+    assert_eq!(v.is_altrep(), x.is_altrep());
+    assert_eq!(v.iter().collect::<Result<Vec<_>, _>>().unwrap(), expected);
+    let mut reversed = v.iter().rev().collect::<Result<Vec<_>, _>>().unwrap();
+    reversed.reverse();
+    assert_eq!(reversed, expected);
+    assert_eq!(v.try_to_vec().unwrap(), expected);
+    for (start, end) in [(0, 0), (n, n), (n / 3, n), (n / 3, n - n / 4)] {
+        assert_eq!(v.try_copy(start..end).unwrap(), expected[start..end]);
+    }
+    for (start, end) in [(0, n + 1), (n + 1, n + 1), (1, 0), (usize::MAX, 0)] {
+        assert!(v.try_copy(start..end).is_err(), "{start}..{end}");
+    }
+    assert!(v.get(n).is_err());
+    assert!(v.get(usize::MAX).is_err());
+    assert_eq!(v.clone().into_sexp(), x);
+}
+
+fn native_reads<T: RNativeType + RVectorElement + PartialEq + Debug>(x: SEXP, expected: &[T]) {
+    reads(x, expected);
+    let mut seen = Vec::new();
+    let v = RVector::<T>::try_from_sexp(x).unwrap();
+    v.try_for_each_region(|block| {
+        assert!((1..=256).contains(&block.len()));
+        seen.extend_from_slice(block);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, expected);
+}
+
+/// `x` with one more attribute. R wraps a vector this long rather than copy it.
+fn wrapped(x: SEXP) -> OwnedProtect {
+    let y = unsafe {
+        let call = RCall::new("structure").arg(x).named_value("tag", "a");
+        OwnedProtect::new(call.eval(sys::R_BaseEnv).unwrap())
+    };
+    assert!(y.get().is_altrep());
+    y
+}
+
+fn r(code: &str) -> OwnedProtect {
+    unsafe { OwnedProtect::new(r_eval_str_global(code).unwrap()) }
+}
+
+#[test]
+fn every_native_family_reads_the_same_from_every_source() {
+    r_test_utils::with_r_thread(|| {
+        macro_rules! check {
+            ($t:ty, $element:expr) => {{
+                let values: Vec<$t> = (0..600).map($element).collect();
+                let ordinary = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
+                assert!(!ordinary.get().is_altrep());
+                let lazy = unsafe { OwnedProtect::new(Altrep(values.clone()).into_sexp()) };
+                assert!(lazy.get().is_altrep());
+                for x in [&ordinary, &lazy] {
+                    let wrapped = wrapped(x.get());
+                    for x in [x.get(), wrapped.get()] {
+                        native_reads::<$t>(x, &values);
+                    }
+                }
+                let empty = unsafe { OwnedProtect::new(Vec::<$t>::new().into_sexp()) };
+                native_reads::<$t>(empty.get(), &[]);
+                let empty = unsafe { OwnedProtect::new(Altrep(Vec::<$t>::new()).into_sexp()) };
+                native_reads::<$t>(empty.get(), &[]);
+            }};
+        }
+        check!(i32, |i| if i % 7 == 0 { i32::MIN } else { i });
+        check!(f64, |i| f64::from(i) / 4.0);
+        check!(RLogical, |i| [
+            RLogical::TRUE,
+            RLogical::NA,
+            RLogical::FALSE
+        ][i % 3]);
+        check!(u8, |i: i32| u8::try_from(i % 256).unwrap());
+        check!(Rcomplex, |i| Rcomplex {
+            r: f64::from(i),
+            i: -f64::from(i),
+        });
+
+        let ints: Vec<i32> = (1..=600).collect();
+        native_reads::<i32>(r("1:600").get(), &ints);
+        let doubles: Vec<f64> = (1..=600).map(f64::from).collect();
+        native_reads::<f64>(r("as.double(1:600)").get(), &doubles);
+        assert!(r("as.double(1:600)").get().is_altrep());
+    });
+}
+
+#[test]
+fn strings_and_lists_read_the_same_from_every_source() {
+    r_test_utils::with_r_thread(|| {
+        let text: Vec<String> = (1..=600).map(|i| i.to_string()).collect();
+        let deferred = r("as.character(1:600)");
+        assert!(deferred.get().is_altrep());
+        let ordinary = unsafe { OwnedProtect::new(text.clone().into_sexp()) };
+        for x in [&deferred, &ordinary] {
+            reads(x.get(), &text);
+            reads(wrapped(x.get()).get(), &text);
+        }
+        reads::<String>(r("character()").get(), &[]);
+        let optional: Vec<_> = vec![Some("\u{3b1}".to_owned()), None, Some(String::new())];
+        reads(r("c('\\u03b1', NA, '')").get(), &optional);
+
+        let items = r("lapply(1:100, function(i) c(i, i))");
+        for x in [items.get(), wrapped(items.get()).get()] {
+            let v = RVector::<RObject>::try_from_sexp(x).unwrap();
+            assert_eq!(v.len(), 100);
+            for (i, item) in v.iter().enumerate() {
+                let i = i32::try_from(i + 1).unwrap();
+                let item = item.unwrap().vector::<i32>().unwrap();
+                assert_eq!(item.try_to_vec().unwrap(), [i, i]);
+            }
+        }
+        assert!(
+            RVector::<RObject>::try_from_sexp(r("list()").get())
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+/// R's own region accessor asks a wrapper for a buffer first, and since
+/// R 4.6.2 the wrapper then duplicates the vector it shares.
+#[test]
+fn bulk_reads_leave_a_wrapped_compact_vector_compact() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = r("structure(seq_len(100000L), tag = 'a')");
+        let x = x.get();
+        assert!(x.is_altrep());
+        let compact = sys::R_altrep_data1(x);
+        let v = RVector::<i32>::try_from_sexp(x).unwrap();
+        assert_eq!(v.get(99_999).unwrap(), 100_000);
+        assert_eq!(v.try_copy(50_000..50_002).unwrap(), [50_001, 50_002]);
+        let mut total = 0_i64;
+        v.try_for_each_region(|block| {
+            total += block.iter().copied().map(i64::from).sum::<i64>();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(total, 5_000_050_000);
+        assert_eq!(v.try_to_vec().unwrap().len(), 100_000);
+        let matrix = r("structure(seq_len(100000L), dim = c(50000L, 2L))");
+        let column = RMatrix::<i32>::try_from_sexp(matrix.get())
+            .unwrap()
+            .copy_column_to_r(1)
+            .unwrap();
+        assert_eq!(column.as_sexp().integer_elt(0), 50_001);
+        for wrapper in [x, matrix.get()] {
+            let inside = sys::R_altrep_data1(wrapper);
+            assert!(inside.is_altrep() && sys::INTEGER_OR_NULL(inside).is_null());
+        }
+        assert_eq!(sys::R_altrep_data1(x), compact);
+    });
+}
+
+// endregion
+
+// region: Missing and invalid elements
+
+#[test]
+fn a_missing_element_a_nan_and_null_are_three_things() {
+    r_test_utils::with_r_thread(|| {
+        let x = r("c(NA, NaN, 1)");
+        let v = RVector::<Option<f64>>::try_from_sexp(x.get()).unwrap();
+        for values in [
+            v.try_to_vec().unwrap(),
+            v.iter().collect::<Result<_, _>>().unwrap(),
+        ] {
+            assert_eq!(values[0], None);
+            assert!(values[1].unwrap().is_nan());
+            assert_eq!(values[2], Some(1.0));
+        }
+        reads(
+            r("c(NA, TRUE, FALSE)").get(),
+            &[None, Some(true), Some(false)],
+        );
+        type Optional = Option<RVector<Option<f64>>>;
+        assert!(Optional::try_from_sexp(SEXP::nil()).unwrap().is_none());
+        assert_eq!(Optional::try_from_sexp(x.get()).unwrap().unwrap().len(), 3);
+        assert!(RVector::<f64>::try_from_sexp(SEXP::nil()).is_err());
+        let list = RVector::<RObject>::try_from_sexp(r("list(NULL, NA)").get()).unwrap();
+        assert!(list.get(0).unwrap().is_null());
+        assert!(!list.get(1).unwrap().is_null());
+    });
+}
+
+#[test]
+fn a_range_reports_every_invalid_position_as_r_numbers_it() {
+    r_test_utils::with_r_thread(|| {
+        let x = r("c(NA, TRUE, NA, FALSE, NA)");
+        let flags = RVector::<bool>::try_from_sexp(x.get()).unwrap();
+        // One bad element does not stop a read of another.
+        assert!(flags.get(1).unwrap());
+        assert!(flags.get(2).is_err());
+        assert_eq!(flags.try_copy(3..4).unwrap(), [false]);
+        let message = flags.try_copy(1..5).unwrap_err().to_string();
+        assert!(message.contains("elements 3, 5"), "{message}");
+
+        let x = r("c('a', NA, 'b', NA)");
+        let text = RVector::<String>::try_from_sexp(x.get()).unwrap();
+        let message = text.try_to_vec().unwrap_err().to_string();
+        assert!(message.contains("elements 2, 4"), "{message}");
+    });
+}
+
+/// `Option<i32>` also reads a double vector: R has no integer for
+/// `i32::MIN`, so an optional integer column holding it widens (#2722).
+#[test]
+fn optional_integers_read_the_widened_minimum() {
+    r_test_utils::with_r_thread(|| {
+        let expected = [Some(i32::MIN), None, Some(i32::MAX), Some(-1)];
+        reads(r("c(-2147483648, NA, 2147483647, -1)").get(), &expected);
+        reads(r("c(NA, 2147483647L)").get(), &[None, Some(i32::MAX)]);
+        let lazy = Altrep(vec![-2_147_483_648.0, f64::R_NA]).into_sexp();
+        reads(lazy, &[Some(i32::MIN), None]);
+
+        let x = r("c(1, 1.5, 2147483648, NaN, -2147483649, Inf)");
+        let v = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(v.get(0).unwrap(), Some(1));
+        for i in 1..6 {
+            assert!(v.get(i).is_err(), "{i}");
+        }
+        let message = v.try_to_vec().unwrap_err().to_string();
+        for position in 2..=6 {
+            assert!(message.contains(&position.to_string()), "{message}");
+        }
+        // Positions count from the start of the vector, not of a block.
+        let mut values = vec![1.0; 700];
+        (values[299], values[599]) = (0.5, f64::NAN);
+        let x = unsafe { OwnedProtect::new(Altrep(values).into_sexp()) };
+        let v = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+        for (range, positions) in [
+            (0..700, [true; 2]),
+            (290..310, [true, false]),
+            (598..700, [false, true]),
+        ] {
+            let message = v.try_copy(range).unwrap_err().to_string();
+            let named = ["element 300", "element 600"].map(|position| message.contains(position));
+            assert_eq!(named, positions, "{message}");
+        }
+        assert_eq!(v.try_copy(300..599).unwrap(), vec![Some(1); 299]);
+        assert!(RVector::<Option<i32>>::try_from_sexp(r("'1'").get()).is_err());
+        assert!(RVector::<i32>::try_from_sexp(r("1").get()).is_err());
+        assert!(RVector::<Option<i32>>::try_from_sexp(r("factor('a')").get()).is_err());
+    });
+}
+
+/// What Rust returns lazily, the same element type reads back.
+#[test]
+fn lazy_optional_output_round_trips() {
+    r_test_utils::with_r_thread(|| {
+        macro_rules! check {
+            ($($values:expr),+ $(,)?) => {$({
+                let values = $values;
+                let x = unsafe { OwnedProtect::new(Altrep(values.clone()).into_sexp()) };
+                assert!(x.get().is_altrep());
+                reads(x.get(), &values);
+            })+};
+        }
+        check!(
+            vec![Some(1_i32), None, Some(i32::MAX)],
+            // No R integer holds this one, so the vector is a double.
+            vec![Some(i32::MIN), None, Some(7)],
+            vec![Some(1.5_f64), None, Some(-0.0)],
+            vec![Some(true), None, Some(false)],
+            vec![Some("a".to_owned()), None, Some(String::new())],
+        );
+    });
+}
+
+// endregion
+
+// region: Providers
+
+#[test]
+fn bounded_scan_can_reenter_r_or_stop_early() {
+    r_test_utils::with_r_thread(|| {
+        let x = Altrep((0_i32..600).collect::<Vec<_>>()).into_sexp();
+        let v = RVector::<i32>::try_from_sexp(x).unwrap();
+        let mut seen = Vec::new();
+        v.try_for_each_region(|chunk| {
+            unsafe { sys::R_gc() };
+            assert_eq!(chunk[0], v.get(seen.len())?);
+            seen.extend_from_slice(chunk);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, (0..600).collect::<Vec<_>>());
+        let mut visited = 0;
+        assert!(
+            v.try_for_each_region(|chunk| {
+                visited += chunk.len();
+                Err(SexpError::InvalidValue("stop".into()))
+            })
+            .is_err()
+        );
+        assert!(visited > 0 && visited < v.len());
+    });
+}
+
+/// Claims to have filled more slots than it was asked for.
+#[derive(miniextendr_api::AltrepInteger)]
+#[altrep(manual, no_lowlevel, class = "OversizedRegions")]
+struct OversizedRegions;
+
+impl AltrepLength for OversizedRegions {
+    fn length(_: SEXP) -> R_xlen_t {
+        10
+    }
+}
+impl AltVec for OversizedRegions {}
+impl AltInteger for OversizedRegions {
+    const HAS_ELT: bool = true;
+    fn elt(_: SEXP, i: R_xlen_t) -> i32 {
+        i32::try_from(i).unwrap()
+    }
+    const HAS_GET_REGION: bool = true;
+    fn get_region(_: SEXP, _: R_xlen_t, n: R_xlen_t, _: &mut [i32]) -> R_xlen_t {
+        n + 1
+    }
+}
+miniextendr_api::impl_inferbase_integer!(OversizedRegions);
+
+#[test]
+fn a_provider_that_claims_too_much_is_refused() {
+    r_test_utils::with_r_thread(|| {
+        let x = unsafe { OwnedProtect::new(OversizedRegions.into_sexp()) };
+        let v = RVector::<i32>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(v.get(9).unwrap(), 9);
+        // Decoded elements are copied by region too, not one read each.
+        let optional = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(optional.get(9).unwrap(), Some(9));
+        for message in [
+            optional.try_to_vec().unwrap_err().to_string(),
+            v.try_copy(0..4).unwrap_err().to_string(),
+            v.try_for_each_region(|_| Ok(())).unwrap_err().to_string(),
+            v.try_to_vec().unwrap_err().to_string(),
+        ] {
+            assert!(message.contains("values for a request of"), "{message}");
+        }
+    });
+}
+
+/// A provider may hand out a fresh object at every read and keep none of them.
+#[test]
+fn uncached_children_outlive_their_list() {
+    r_test_utils::with_r_thread(|| {
+        let v = RVector::<RObject>::try_from_sexp(crate::rooted_lists::TransientList.into_sexp())
+            .unwrap();
+        let children = v.try_to_vec().unwrap();
+        let first = v.get(0).unwrap().vector::<i32>().unwrap();
+        drop(v);
+        for _ in 0..3 {
+            unsafe { sys::R_gc() };
+            for _ in 0..1_000 {
+                vec![-1_i32, -1].into_sexp();
+            }
+        }
+        assert_eq!(first.try_to_vec().unwrap(), [0, 10]);
+        for (i, child) in children.iter().enumerate() {
+            let i = i32::try_from(i).unwrap();
+            let child = child.vector::<i32>().unwrap();
+            assert_eq!(child.try_to_vec().unwrap(), [i, i + 10]);
+        }
+
+        let x = unsafe { OwnedProtect::new(crate::rooted_strings::TransientStrings.into_sexp()) };
+        let text = RVector::<String>::try_from_sexp(x.get()).unwrap();
+        assert!(text.get(0).unwrap().starts_with("borrowed-"));
+        assert_eq!(text.try_to_vec().unwrap().len(), 1);
+    });
+}
+
+// endregion

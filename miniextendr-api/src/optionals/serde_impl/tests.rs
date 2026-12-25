@@ -293,18 +293,26 @@ fn json_number_fits_i32_excludes_na_integer() {
 }
 // endregion
 
-// region: json_discriminant
-
+#[cfg(not(miri))]
 #[test]
-fn discriminant_coverage() {
-    assert_eq!(json_discriminant(&JsonValue::Null), 0);
-    assert_eq!(json_discriminant(&JsonValue::Bool(true)), 1);
-    assert_eq!(json_discriminant(&serde_json::json!(42)), 2);
-    assert_eq!(json_discriminant(&serde_json::json!("hi")), 3);
-    assert_eq!(json_discriminant(&serde_json::json!([1])), 4);
-    assert_eq!(json_discriminant(&serde_json::json!({"a": 1})), 5);
+fn string_runs_stay_character_and_mixed_arrays_stay_lists() {
+    crate::tests::with_r_thread(|| unsafe {
+        let values = ["é", "é", "", "λ"].map(|s| JsonValue::String(s.into()));
+        let text = OwnedProtect::new(json_array_to_sexp(&values));
+        let mixed = OwnedProtect::new(json_array_to_sexp(&[
+            values[0].clone(),
+            JsonValue::Bool(true),
+        ]));
+        crate::sys::R_gc();
+        assert_eq!(text.get().type_of(), SEXPTYPE::STRSXP);
+        assert_eq!(text.get().string_elt(0), text.get().string_elt(1));
+        assert_eq!(text.get().string_elt_str(2), Some(""));
+        assert_eq!(text.get().string_elt_str(3), Some("λ"));
+        assert_eq!(mixed.get().type_of(), SEXPTYPE::VECSXP);
+        assert_eq!(mixed.get().vector_elt(0).string_elt_str(0), Some("é"));
+        assert_eq!(mixed.get().vector_elt(1).logical_elt(0), 1);
+    });
 }
-// endregion
 
 // region: RJsonBridge roundtrip tests
 

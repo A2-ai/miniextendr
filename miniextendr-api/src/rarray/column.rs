@@ -66,49 +66,9 @@ unsafe fn copy_column<T: RNativeType>(
     } else {
         // A non-empty vector: the pointer is R's real storage.
         let dst = unsafe { T::dataptr_mut(out) };
-        let input = unsafe { T::dataptr_or_null(src) };
-        if input.is_null() {
-            unsafe { copy_regions(src, start, count, dst) }
-        } else {
-            // No R call intervenes between obtaining the exposed buffer and
-            // copying. Destination is fresh and distinct from the input.
-            unsafe { std::ptr::copy_nonoverlapping(input.offset(start), dst, rows) };
-            Ok(())
-        }
+        unsafe { crate::rvector::copy_native(src, start, dst, count) }
     };
     let result = result.map(|()| Preserved::new(out));
     unsafe { sys::Rf_unprotect(1) };
     result
-}
-
-unsafe fn copy_regions<T: RNativeType>(
-    src: SEXP,
-    start: R_xlen_t,
-    count: R_xlen_t,
-    dst: *mut T,
-) -> Result<(), SexpError> {
-    // Called only from the main-thread unwind trampoline. The scratch is
-    // initialized, so a provider may expose its destination as a `&mut [T]`.
-    let mut scratch = [T::R_NA; 256];
-    let block_len = R_xlen_t::try_from(scratch.len()).expect("bounded scratch length");
-    let mut done = 0;
-    while done < count {
-        let wanted = (count - done).min(block_len);
-        let got = unsafe { T::get_region(src, start + done, wanted, scratch.as_mut_ptr()) };
-        if !(1..=wanted).contains(&got) {
-            return Err(SexpError::InvalidValue(format!(
-                "ALTREP column reader returned {got} values for a request of {wanted}"
-            )));
-        }
-        // The reader filled got slots, and done + got <= count.
-        unsafe {
-            std::ptr::copy_nonoverlapping(
-                scratch.as_ptr(),
-                dst.offset(done),
-                usize::try_from(got).expect("positive region length"),
-            );
-        }
-        done += got;
-    }
-    Ok(())
 }

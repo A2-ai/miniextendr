@@ -16,6 +16,7 @@
 //!
 //! | Parameter type | ALTREP handling |
 //! |---|---|
+//! | [`RVector<T>`](crate::RVector) | Read on demand, element by element or in blocks |
 //! | Typed (`Vec<i32>`, `&[f64]`) | Auto-materialized via `DATAPTR_RO` in `TryFromSexp` |
 //! | `SEXP` | Auto-materialized via [`ensure_materialized`] in `TryFromSexp` |
 //! | [`AltrepSexp`] | Wrapped without materializing. `!Send + !Sync`. |

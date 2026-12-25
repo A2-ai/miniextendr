@@ -806,6 +806,11 @@ pub use named::*;
 
 /// Convert things into an R list.
 pub trait IntoList {
+    /// Whether the list can be built after the call that made `self`, as
+    /// [`IntoR::OUTLIVES_CALL`] describes. `#[derive(IntoList)]` sets it from
+    /// the fields.
+    const OUTLIVES_CALL: bool = false;
+
     /// Convert `self` into an R list wrapper.
     fn into_list(self) -> List;
 }

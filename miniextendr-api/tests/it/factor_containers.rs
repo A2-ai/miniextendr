@@ -311,12 +311,21 @@ fn lazy_enum_vec_keeps_the_allocation_and_round_trips_without_copy_or_clone() {
         assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
         assert_eq!(x.get().integer_elt(0), 2);
         assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+        let vector = miniextendr_api::RVector::<Rank>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(vector.try_with_slice(|s| s.as_ptr()).unwrap(), original);
+        assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
         let ranks = <[Rank; 2]>::try_from_sexp(x.get()).unwrap();
         let eager = OwnedProtect::new(ranks.as_slice().into_sexp());
         assert_eq!(ranks, [Rank::Silver, Rank::Gold]);
         assert_eq!(codes_and_levels(eager.get()).0, [2, 1]);
         let y = OwnedProtect::new(ranks.into_sexp_unchecked());
         assert_eq!(codes_and_levels(y.get()).1, ["Gold", "Silver"]);
+
+        x.get().set_integer_elt(0, 1);
+        assert_eq!(vector.get(0).unwrap(), Rank::Gold);
+        vector
+            .try_with_slice(|s| assert_eq!(s, [Rank::Gold, Rank::Gold]))
+            .unwrap();
 
         let modes = vec![Speed::Fast, Speed::Slow];
         let ptr = modes.as_ptr();
@@ -333,6 +342,12 @@ fn lazy_enum_vec_keeps_the_allocation_and_round_trips_without_copy_or_clone() {
         let eager = OwnedProtect::new(modes.as_slice().into_sexp());
         assert_eq!(modes, [Speed::Fast, Speed::Slow]);
         assert_eq!(eager.get().string_elt_str(0), Some("Fast"));
+        let vector = miniextendr_api::RVector::<Speed>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(vector.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+        x.get().set_string_elt(0, eager.get().string_elt(1));
+        vector
+            .try_with_slice(|s| assert_eq!(s, [Speed::Slow, Speed::Slow]))
+            .unwrap();
         let empty = OwnedProtect::new(Vec::<Rank>::new().into_sexp_altrep());
         assert_eq!(codes_and_levels(empty.get()).1, ["Gold", "Silver"]);
         assert_eq!(<[Rank; 0]>::try_from_sexp(empty.get()).unwrap(), []);

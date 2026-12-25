@@ -63,29 +63,6 @@ unsafe fn duplicate_with_source(x: crate::SEXP, source: crate::SEXP) -> crate::S
     }
 }
 
-// region: Checked string-to-CHARSXP helper
-
-/// Create a CHARSXP from a Rust string, with checked length conversion.
-///
-/// # Safety
-///
-/// Must be called from R's main thread.
-///
-/// # Panics
-///
-/// Panics if `s.len() > i32::MAX`.
-#[inline]
-pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
-    let _len = i32::try_from(s.len()).unwrap_or_else(|_| {
-        panic!(
-            "string length {} exceeds i32::MAX for Rf_mkCharLenCE",
-            s.len()
-        )
-    });
-    crate::SEXP::charsxp(s)
-}
-// endregion
-
 // region: String ALTREP element cache
 
 /// Return a bridge string ALTREP's data2 element cache, allocating it on first use.
@@ -195,7 +172,7 @@ where
     let value = unsafe {
         T::with_altrep_data(x, |data| {
             data.with_elt(index, |s| match s {
-                Some(s) => checked_mkchar(s),
+                Some(s) => crate::SEXP::charsxp(s),
                 None => crate::SEXP::na_string(),
             })
         })

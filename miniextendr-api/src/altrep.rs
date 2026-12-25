@@ -111,6 +111,16 @@ pub trait RegisterAltrep {
     ///    [`generic_altrep_class`] for a generic one
     fn get_or_init_class() -> R_altrep_class_t;
 
+    /// The value data1 owns: `self`, or for a field without positions the
+    /// index over it (`altrep_data::Indexed`).
+    #[doc(hidden)]
+    fn into_storage(self) -> impl crate::TypedExternal
+    where
+        Self: crate::TypedExternal + Sized,
+    {
+        self
+    }
+
     /// Attach class-specific attributes before returning a fresh vector to R.
     ///
     /// # Safety
@@ -168,6 +178,12 @@ pub(crate) fn clear_class_caches() {
     REGISTERED_CLASS_NAMES.with_borrow_mut(HashSet::clear);
 }
 
+/// Look up a generic class in this DLL without registering a new one when
+/// inspecting an unrelated or foreign ALTREP.
+pub(crate) fn registered_generic_class<T: 'static>() -> Option<R_altrep_class_t> {
+    GENERIC_CLASSES.with_borrow(|classes| classes.get(&core::any::TypeId::of::<T>()).copied())
+}
+
 /// The ALTREP class of one instantiation of a generic type, registered on
 /// its first use under the name `name()` returns.
 ///
@@ -192,7 +208,7 @@ where
 {
     crate::with_r_thread(|| {
         let key = core::any::TypeId::of::<T>();
-        if let Some(class) = GENERIC_CLASSES.with_borrow(|classes| classes.get(&key).copied()) {
+        if let Some(class) = registered_generic_class::<T>() {
             return class;
         }
         let c_name = std::ffi::CString::new(name()).expect("ALTREP class name contains no NUL");

@@ -92,18 +92,106 @@ reads as `None` for every row, `Option<i32>` and `Option<String>` included, as
 [CONVERSION_MATRIX.md](CONVERSION_MATRIX.md#the-absence-contract-what-none-becomes-in-r)
 for every return-type category, including the `Result` side.
 
-### ALTREP-Aware Types
+### Choosing a Vector Input
 
-R frequently passes ALTREP vectors (e.g., `1:10`, `seq_len(N)`) to Rust. All
-parameter types handle this transparently:
+R often passes ALTREP vectors, which hold no buffer until something asks for
+one: `1:10`, `seq_len(n)`, `as.character(1:n)`, or a vector a Rust function
+returned as `Altrep(...)`. Every type below accepts them. They differ in what
+they hold and in what they make R build.
 
-| Rust Type | ALTREP Handling |
-|-----------|-----------------|
-| `Vec<i32>`, `&[f64]`, etc. | Auto-materialized during conversion |
-| `SEXP` | Auto-materialized via `ensure_materialized` |
-| `AltrepSexp` | Accepted only if ALTREP, `!Send + !Sync` |
+| Rust type | What the function gets | An ALTREP input |
+|-----------|------------------------|-----------------|
+| `RVector<T>` | A rooted handle that reads elements when asked | Requests elements or blocks of at most 256; the provider may materialize |
+| `Vec<T>` | Its own copy, free to change and send to a thread | A native `T` (`i32`, `f64`, `u8`, `RLogical`, `Rcomplex`): R builds the whole buffer and keeps it with the vector, then it is copied. Any other `T` reads the elements |
+| `&[T]`, `&mut [T]` | A borrow of R's contiguous buffer | R builds the whole buffer and keeps it with the vector |
+| `RArray1D<T>` | A vector with a one-element `dim`, and slices of it | R builds the buffer when a slice is taken |
+| `SEXP` | The object | R builds the buffer (`ensure_materialized`) |
+| `AltrepSexp` | The object, refused if it is not ALTREP | Unchanged until a `materialize_*` call |
 
-See [Receiving ALTREP from R](ALTREP_SEXP.md) for details.
+`Altrep<C>` goes the other way. It returns a Rust value to R as a lazy vector.
+
+Take `RVector<T>` when a function reads part of a vector, stops early, hands
+the vector back, or keeps it in a struct. Take `Vec<T>` for an owned copy and
+`&[T]` for the fastest pass over a whole vector. `x.try_to_vec()` on an
+`RVector<T>` also makes an owned copy, without requiring an R buffer. It can be
+slower than `Vec<T>` on a long lazy vector (6 ms against 1 ms for ten million
+integers of `1:n`), so choose it to save memory.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, RVector, SexpError, miniextendr};
+
+/// The first value above `limit`. Reads nothing after it.
+#[miniextendr]
+pub fn first_above(x: RVector<f64>, limit: f64) -> Result<Option<f64>, SexpError> {
+    for value in x.iter() {
+        let value = value?;
+        if value > limit {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+/// Add up a vector of any length in blocks of at most 256.
+#[miniextendr]
+pub fn block_sum(x: RVector<f64>) -> Result<f64, SexpError> {
+    let mut total = 0.0;
+    x.try_for_each_region(|block| {
+        total += block.iter().sum::<f64>();
+        Ok(())
+    })?;
+    Ok(total)
+}
+
+/// The integer vectors in a list, each read only as far as its length.
+#[miniextendr]
+pub fn integer_lengths(items: RVector<RObject>) -> Result<Vec<i32>, SexpError> {
+    let mut lengths = Vec::new();
+    for item in items.iter() {
+        if let Ok(ints) = item?.vector::<i32>() {
+            lengths.push(i32::try_from(ints.len()).unwrap_or(i32::MAX));
+        }
+    }
+    Ok(lengths)
+}
+```
+
+`T` decides how an element reads:
+
+| `T` | R vector | `NA` |
+|-----|----------|------|
+| `i32`, `f64`, `RLogical`, `Rcomplex`, `u8` | The same storage type | Read as R stores it |
+| `bool`, `String` | logical, character | An error at that element |
+| `Option<f64>`, `Option<bool>`, `Option<String>`, ... | As without `Option` | `None`. A `NaN` that is not `NA` stays `Some` |
+| `Option<i32>` | integer, or double holding whole numbers | `None`. The double `-2147483648` is `Some(i32::MIN)` |
+| An `RFactor` enum, or `Option` of one | A factor with exactly that enum's levels | An error, or `None` |
+| A `MatchArg` enum, or `Option` of one | character, or a factor of its choices | An error unless `NA` is a choice, or `None` |
+| `RObject` | A list | A `NULL` element is an object (`is_null()`) |
+
+A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
+takes `NULL` as `None`.
+
+- `get(i)` and `iter()` read one element at a time and report its error alone.
+- `try_copy(range)` and `try_to_vec()` copy, and one error names every invalid
+  position in the range, counted as R counts them.
+- `try_for_each_region` (native `T`) calls the closure with a block of Rust
+  memory, so the closure may call R.
+- `try_with_slice` (enum `T`) lends the enum values. A vector that this package
+  made from a `Vec` of the enum lends that allocation. After R writes to it,
+  and for any other input, the values are decoded into a temporary `Vec`.
+
+The handle roots the original object, so returning it gives R back the same
+vector with its attributes. A list element read as `RObject` has its own root
+and outlives the list. Both stay on R's main thread (`!Send + !Sync`).
+
+A range read probes for an existing buffer but never demands one. The class
+decides how it answers. It may allocate for each read, or build its data and
+keep it. The vectors R wraps when it sets an attribute (`structure(1:n, a = 1)`)
+would do that for a block read from R 4.6.2 on, so `RVector` reads the vector
+inside the wrapper instead.
+
+See [Receiving ALTREP from R](ALTREP_SEXP.md) for `SEXP` and `AltrepSexp`.
 
 ---
 
@@ -1206,6 +1294,17 @@ this protection because the parent need not keep its children alive.
 An undecided arm or custom converter that would still need to fetch a
 borrowed child after the check is refused. Pass an ordinary list instead.
 Borrowing a native ALTREP vector directly does not require this list step.
+
+`RVector<T>` and `RObject` hold no pointer, but they read during the call, so
+they are checked against every mutable borrow: `f(x, x)` with
+`x: RVector<f64>, y: &mut [f64]` is refused, and so is a list that contains
+the vector `y` borrows, at any depth. The check does not make a lazy argument
+build a buffer. The elements of an ALTREP list are unknown until they are
+read, so such a list is refused beside a non-empty mutable slice. An ALTREP
+class that computes its values from another argument's vector without exposing
+a buffer (`as.character(y)` before R expands it) can't be recognized: don't
+write to `y` while reading it. The same goes for a handle kept in a struct
+from an earlier call.
 
 The wrapper checks object identity first. When a distinct ALTREP vector is
 involved, it compares the byte ranges the native conversions will borrow.

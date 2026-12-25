@@ -111,6 +111,30 @@ fn metadata_avoids_unneeded_walks_and_preserves_length_rules() {
     assert!(!NativeBorrow::slice(SEXPTYPE::INTSXP, true).accepts_length(0));
 }
 
+/// A lazy handle reads during the call, so it meets only a mutable borrow. It
+/// roots what it reads, so it never asks a wrapper to retain list elements.
+#[test]
+fn lazy_metadata_conflicts_only_with_mutable_borrows() {
+    use crate::{RObject, RVector};
+    let lazy = Some(NativeBorrow::lazy());
+    assert_eq!(RObject::NATIVE_BORROW, lazy);
+    assert_eq!(<RVector<f64>>::NATIVE_BORROW, lazy);
+    assert_eq!(<Option<RVector<String>>>::NATIVE_BORROW, lazy);
+    assert_eq!(<crate::Missing<RObject>>::NATIVE_BORROW, lazy);
+    assert!(!needs_check(&[lazy, lazy, <&[f64]>::NATIVE_BORROW]));
+    assert!(!needs_guard(&[lazy, lazy]));
+    assert!(!NativeBorrow::may_prepare(lazy));
+    for mutable in [
+        <&mut f64>::NATIVE_BORROW,
+        <&mut [f64]>::NATIVE_BORROW,
+        <Vec<&mut [f64]>>::NATIVE_BORROW,
+        <(i32, &mut [u8])>::NATIVE_BORROW,
+    ] {
+        assert!(needs_check(&[lazy, mutable]));
+        assert!(needs_check(&[mutable, lazy]));
+    }
+}
+
 #[test]
 fn tuple_metadata_keeps_field_shapes_and_owned_positions() {
     type Pair = (&'static mut i32, &'static i32);

@@ -54,6 +54,7 @@ impl<T> From<Option<T>> for Nullable<T> {
 
 impl<T: IntoR> IntoR for Nullable<T> {
     type Error = T::Error;
+    const OUTLIVES_CALL: bool = T::OUTLIVES_CALL;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         match self.0 {

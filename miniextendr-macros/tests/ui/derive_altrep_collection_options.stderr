@@ -1,0 +1,23 @@
+error: `serialize` is not available on a list or set field, which has no element `i` and is read through an index miniextendr builds; R already saves the plain vector
+ --> tests/ui/derive_altrep_collection_options.rs:7:10
+  |
+7 | #[altrep(serialize)]
+  |          ^^^^^^^^^
+
+error: `duplicate` is not available on a list or set field, which has no element `i` and is read through an index miniextendr builds; R duplicates already stay ALTREP and share the index
+  --> tests/ui/derive_altrep_collection_options.rs:11:22
+   |
+11 | #[altrep(duplicate = "clone")]
+   |                      ^^^^^^^
+
+error: `subset` is not available on a map field, which has no element `i` and is read through an index miniextendr builds; R already subsets through the index
+  --> tests/ui/derive_altrep_collection_options.rs:15:10
+   |
+15 | #[altrep(subset)]
+   |          ^^^^^^
+
+error: `rust_unwind` is not available on a list or set field, which has no element `i` and is read through an index miniextendr builds; its callbacks always run under `r_unwind`
+  --> tests/ui/derive_altrep_collection_options.rs:19:10
+   |
+19 | #[altrep(rust_unwind)]
+   |          ^^^^^^^^^^^

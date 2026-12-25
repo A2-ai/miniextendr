@@ -1,0 +1,63 @@
+error[E0277]: the trait bound `i64: miniextendr_api::MatchArg` is not satisfied
+ --> tests/ui/rvector_element.rs:7:16
+  |
+7 | pub fn wide(x: RVector<i64>) -> bool {
+  |                ^^^^^^^^^^^^ the trait `miniextendr_api::MatchArg` is not implemented for `i64`
+  |
+help: the trait `TryFromSexp` is conditionally implemented for `RVector<T>`
+ --> $WORKSPACE/miniextendr-api/src/rvector.rs
+  |
+  | impl<T: RVectorElement> TryFromSexp for RVector<T> {
+  | ^^^^^^^^--------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |         |
+  |         unsatisfied requirement introduced here: `i64: RVectorElement`
+  = note: required for `i64` to implement `RVectorElement`
+  = note: required for `RVector<i64>` to implement `TryFromSexp`
+
+error[E0277]: `i64` is not an element type of `RVector`
+ --> tests/ui/rvector_element.rs:7:16
+  |
+7 | pub fn wide(x: RVector<i64>) -> bool {
+  |                ^^^^^^^ the trait `miniextendr_api::MatchArg` is not implemented for `i64`
+  |
+  = note: an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in `Option` to accept `NA`
+help: the trait `TryFromSexp` is conditionally implemented for `RVector<T>`
+ --> $WORKSPACE/miniextendr-api/src/rvector.rs
+  |
+  | impl<T: RVectorElement> TryFromSexp for RVector<T> {
+  | ^^^^^^^^--------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |         |
+  |         unsatisfied requirement introduced here: `i64: RVectorElement`
+  = note: required for `i64` to implement `RVectorElement`
+  = note: required for `RVector<i64>` to implement `TryFromSexp`
+
+error[E0277]: `i64` is not an element type of `RVector`
+  --> tests/ui/rvector_element.rs:13:16
+   |
+13 |     x.vector::<i64>()?;
+   |       ------   ^^^ the trait `miniextendr_api::MatchArg` is not implemented for `i64`
+   |       |
+   |       required by a bound introduced by this call
+   |
+   = note: an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in `Option` to accept `NA`
+help: the following other types implement trait `RVectorElement`
+  --> $WORKSPACE/miniextendr-api/src/rvector.rs
+   |
+   |         impl RVectorElement for $t {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |         |
+   |         `f64`
+   |         `i32`
+   |         `u8`
+...
+   | native!(i32, f64, RLogical, u8, Rcomplex);
+   | ----------------------------------------- in this macro invocation
+   = note: required for `i64` to implement `RVectorElement`
+note: required by a bound in `RObject::vector`
+  --> $WORKSPACE/miniextendr-api/src/rvector.rs
+   |
+   | impl RObject {
+...
+   |     pub fn vector<T: RVectorElement>(&self) -> Result<RVector<T>, SexpError> {
+   |                      ^^^^^^^^^^^^^^ required by this bound in `RObject::vector`
+   = note: this error originates in the macro `native` (in Nightly builds, run with -Z macro-backtrace for more info)

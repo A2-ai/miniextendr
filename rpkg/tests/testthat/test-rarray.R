@@ -8,7 +8,7 @@ test_that("RMatrix len returns total elements", {
   expect_identical(rarray_matrix_len(m * 1.0), 12L)
 })
 
-test_that("RVector sum returns correct total", {
+test_that("RArray1D sum returns correct total", {
   expect_equal(rarray_vector_sum(c(1.0, 2.0, 3.0, 4.0)), 10.0)
   expect_equal(rarray_vector_sum(numeric(0)), 0.0)
 })

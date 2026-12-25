@@ -7505,3 +7505,102 @@ pub fn gc_stress_owner_projection() -> SEXP {
     );
     scores.get()
 }
+
+/// The selected list child must survive independent of the parent and of
+/// the first clone of the vector handle, including during ALTREP reads.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector() {
+    use miniextendr_api::{Altrep, RObject, RVector, TryFromSexp};
+    let raw = miniextendr_api::list!(vec![31_i32, 32]).into_sexp();
+    let parent = RVector::<RObject>::try_from_sexp(raw).unwrap();
+    let child = parent.get(0).unwrap().vector::<i32>().unwrap();
+    let last = child.clone();
+    drop(child);
+    drop(parent);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(last.try_to_vec().unwrap(), [31, 32]);
+
+    // Forward a rooted input through a lazy map. Neither the original call
+    // nor the map keeps the selected child alive after the last read.
+    let selected = {
+        let map = std::collections::BTreeMap::from([(String::from("child"), last)]);
+        let parent = RVector::<RObject>::try_from_sexp(Altrep(map).into_sexp()).unwrap();
+        unsafe { miniextendr_api::sys::R_gc() };
+        parent.get(0).unwrap()
+    };
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(
+        selected.vector::<i32>().unwrap().try_to_vec().unwrap(),
+        [31, 32]
+    );
+
+    // A provider that keeps none of the elements it hands out.
+    let lazy = RVector::<RObject>::try_from_sexp(GcTransientBorrowList.into_sexp()).unwrap();
+    let children = lazy.try_to_vec().unwrap();
+    drop(lazy);
+    for (index, child) in children.iter().enumerate() {
+        let child = child.vector::<i32>().unwrap();
+        assert_eq!(
+            child.try_to_vec().unwrap(),
+            [i32::try_from(index).unwrap(); 3]
+        );
+    }
+    let text = RVector::<Option<String>>::try_from_sexp(GcTransientBorrowString.into_sexp());
+    let text = text.unwrap().try_to_vec().unwrap();
+    assert!(text[0].as_deref().unwrap().starts_with("borrowed-"));
+
+    // The handle is the only root of a fresh provider across its reads.
+    let fresh = || Altrep(vec![1.5_f64; 600]).into_sexp();
+    let vector = RVector::<f64>::try_from_sexp(fresh()).unwrap();
+    assert_eq!(vector.try_to_vec().unwrap(), [1.5; 600]);
+    let vector = RVector::<Option<f64>>::try_from_sexp(fresh()).unwrap();
+    assert_eq!(vector.try_copy(300..302).unwrap(), [Some(1.5); 2]);
+}
+
+/// Read, edit, copy and drop lazy collections with a collection between the
+/// steps: the children R has read stay alive through the list, and a child
+/// stays alive without it.
+#[miniextendr(noexport)]
+pub fn gc_stress_altrep_collections() -> SEXP {
+    use crate::altrep_collection_tests::{
+        Suit, altrep_large_list, altrep_named_counts, altrep_prices, altrep_suits,
+    };
+
+    let collect = || unsafe { miniextendr_api::sys::R_gc() };
+    let names = ["pear", "fig"].map(String::from).to_vec();
+    unsafe {
+        let list = OwnedProtect::new(altrep_large_list(12).into_sexp());
+        collect();
+        let first = list.get().vector_elt(0);
+        collect();
+        assert_eq!(list.get().vector_elt(0), first);
+        assert!(list.get().vector_elt(9).is_nil());
+        let edited = OwnedProtect::new(names.clone().into_sexp());
+        list.get().set_vector_elt(1, edited.get());
+        collect();
+        let copy = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(list.get()));
+
+        // The child outlives the only list that has it.
+        let child = {
+            let list = OwnedProtect::new(altrep_large_list(3).into_sexp());
+            list.get().vector_elt(2)
+        };
+        let child = OwnedProtect::new(child);
+        collect();
+
+        let counts = OwnedProtect::new(altrep_named_counts(3).into_sexp());
+        let prices = OwnedProtect::new(altrep_prices(names, vec![1.5, 2.5]).into_sexp());
+        let suits = altrep_suits(vec![Suit::Spades, Suit::Clubs]).into_sexp();
+        let suits = OwnedProtect::new(suits);
+        collect();
+        miniextendr_api::List::from_raw_values(vec![
+            list.get(),
+            copy.get(),
+            child.get(),
+            counts.get(),
+            prices.get(),
+            suits.get(),
+        ])
+        .into_sexp()
+    }
+}

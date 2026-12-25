@@ -49,10 +49,8 @@ pub use tabled::settings::object::Columns;
 pub use tabled::settings::{Alignment, Modify, Style, Width};
 pub use tabled::{Table, Tabled};
 
-use crate::gc_protect::OwnedProtect;
+use crate::SEXP;
 use crate::into_r::IntoR;
-use crate::sys::Rf_allocVector;
-use crate::{SEXP, SEXPTYPE, SexpExt};
 
 // region: Helper functions
 
@@ -205,15 +203,7 @@ impl IntoR for Table {
     }
     /// Convert a Table to an R character scalar.
     fn into_sexp(self) -> SEXP {
-        let s = self.to_string();
-        unsafe {
-            // Protect sexp before checked_mkchar which can trigger GC
-            let sexp = OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, 1));
-            let charsxp = crate::altrep_impl::checked_mkchar(&s);
-            sexp.get().set_string_elt(0, charsxp);
-            // Return the SEXP - guard drops and unprotects
-            sexp.get()
-        }
+        self.to_string().into_sexp()
     }
 }
 // endregion

@@ -1372,28 +1372,28 @@ pub unsafe fn from_r_array<T: RNativeType>(
 // 2. RArray is !Send + !Sync, ensuring it stays on the R main thread
 // 3. The lifetime of views is bounded by the RArray reference
 
-use crate::rarray::{RArray, RArray3D, RMatrix, RVector};
+use crate::rarray::{RArray, RArray1D, RArray3D, RMatrix};
 // endregion
 
 // region: Zero-copy view conversions
 
-/// Convert `&RVector<T>` to `ArrayView1<T>` without copying.
+/// Convert `&RArray1D<T>` to `ArrayView1<T>` without copying.
 ///
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::rarray::RVector;
+/// use miniextendr_api::rarray::RArray1D;
 /// use ndarray::ArrayView1;
 ///
 /// #[miniextendr]
-/// fn vector_sum(v: RVector<f64>) -> f64 {
+/// fn vector_sum(v: RArray1D<f64>) -> f64 {
 ///     let view: ArrayView1<f64> = (&v).into();
 ///     view.sum()
 /// }
 /// ```
-impl<'a, T: RNativeType> From<&'a RVector<T>> for ArrayView1<'a, T> {
+impl<'a, T: RNativeType> From<&'a RArray1D<T>> for ArrayView1<'a, T> {
     #[inline]
-    fn from(arr: &'a RVector<T>) -> Self {
+    fn from(arr: &'a RArray1D<T>) -> Self {
         // SAFETY: RArray is constructed from a valid SEXP and is !Send+!Sync.
         // For 1D, ArrayView1::from(slice) is already optimal.
         let slice = unsafe { arr.as_slice() };
@@ -1454,7 +1454,7 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
 
 // region: Copy-to-owned conversions
 
-/// Copy `&RVector<T>` into an owned `Array1<T>`.
+/// Copy `&RArray1D<T>` into an owned `Array1<T>`.
 ///
 /// The resulting array owns its data and can outlive the RArray.
 /// Useful for passing data to worker threads.
@@ -1462,18 +1462,18 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::rarray::RVector;
+/// use miniextendr_api::rarray::RArray1D;
 /// use ndarray::Array1;
 ///
 /// #[miniextendr]
-/// fn double_vector(v: RVector<f64>) -> Array1<f64> {
+/// fn double_vector(v: RArray1D<f64>) -> Array1<f64> {
 ///     let arr: Array1<f64> = (&v).into();
 ///     arr * 2.0
 /// }
 /// ```
-impl<T: RNativeType + Clone> From<&RVector<T>> for Array1<T> {
+impl<T: RNativeType + Clone> From<&RArray1D<T>> for Array1<T> {
     #[inline]
-    fn from(arr: &RVector<T>) -> Self {
+    fn from(arr: &RArray1D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
         Array1::from_vec(slice.to_vec())
     }

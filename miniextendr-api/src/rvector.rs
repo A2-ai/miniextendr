@@ -1,0 +1,594 @@
+//! Rooted, type-directed access to ordinary and ALTREP vectors.
+//!
+//! [`RVector`] does not borrow a pointer. Its accessors read the R value,
+//! including edits made after a Rust producer handed off its storage.
+use std::{marker::PhantomData, ops::Range, rc::Rc};
+
+use crate::externalptr::PoolRoot;
+use crate::from_r::{ElementErrors, NativeBorrow, native_slice_type, try_charsxp_to_cow};
+use crate::unwind_protect::call_r_callback;
+use crate::{
+    IntoR, IsNA, MatchArg, OwnedProtect, R_xlen_t, RLogical, RNativeType, Rcomplex, SEXP, SEXPTYPE,
+    SexpError, SexpExt, SexpNaError, SexpTypeError, TryFromSexp, sys,
+};
+
+/// One independently rooted R object. A list element can outlive the list,
+/// including when a lazy provider allocates the element on demand. Clones
+/// share one pool slot. A handle stays on R's thread:
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<miniextendr_api::RObject>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn assert_sync<T: Sync>() {}
+/// assert_sync::<miniextendr_api::RVector<f64>>();
+/// ```
+#[derive(Clone)]
+pub struct RObject(Rc<PoolRoot>);
+
+impl RObject {
+    fn root(x: SEXP) -> Self {
+        // SAFETY: conversion and list access run on R's thread. The pool
+        // protects a fresh child before growing its backing list.
+        Self(Rc::new(unsafe { PoolRoot::new(x) }))
+    }
+
+    /// Check storage and semantic type without requesting a data pointer.
+    pub fn vector<T: RVectorElement>(&self) -> Result<RVector<T>, SexpError> {
+        let x = self.0.get();
+        T::check(x)?;
+        let len = if x.is_altrep() {
+            unsafe { call_r_callback(|| x.len())? }
+        } else {
+            x.len()
+        };
+        Ok(RVector {
+            object: self.clone(),
+            len,
+            marker: PhantomData,
+        })
+    }
+
+    /// Whether this is R's NULL (distinct from a missing vector element).
+    pub fn is_null(&self) -> bool {
+        self.0.get().is_nil()
+    }
+
+    /// R storage tag, without forcing a promise or reading the payload.
+    pub fn sexptype(&self) -> SEXPTYPE {
+        self.0.get().type_of()
+    }
+}
+
+impl TryFromSexp for RObject {
+    type Error = SexpError;
+    // Its elements are read while the call's other borrows are live.
+    const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::lazy());
+    crate::owned_sexp!();
+    fn try_from_sexp(x: SEXP) -> Result<Self, Self::Error> {
+        Ok(Self::root(x))
+    }
+}
+
+impl IntoR for RObject {
+    type Error = std::convert::Infallible;
+    // The pool root belongs to this handle, not to the current R call.
+    const OUTLIVES_CALL: bool = true;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        Ok(self.0.get())
+    }
+}
+
+/// A read-only R vector, ordinary or ALTREP. Cloning and returning the
+/// handle preserve the original object, attributes and storage. Indices are
+/// zero-based; an array is read in its underlying column-major order.
+///
+/// `i32`, `f64`, `RLogical`, `Rcomplex` and `u8` read exact native slots
+/// (including missing sentinels). `bool` and `String` reject missing elements;
+/// use `Option<bool>` or `Option<String>` to keep them. A factor needs its
+/// matching `RFactor` enum, not `i32`. `RVector<RObject>` reads a list.
+///
+/// A root gives reachability, not an exclusive borrow. No accessor hands out
+/// a reference to R storage. Do not change the vector's shape or semantic
+/// class behind a live handle.
+pub struct RVector<T> {
+    object: RObject,
+    len: usize,
+    marker: PhantomData<T>,
+}
+
+impl<T> Clone for RVector<T> {
+    fn clone(&self) -> Self {
+        Self {
+            object: self.object.clone(),
+            len: self.len,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<T: RVectorElement> TryFromSexp for RVector<T> {
+    type Error = SexpError;
+    const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::lazy());
+    crate::owned_sexp!();
+    fn try_from_sexp(x: SEXP) -> Result<Self, Self::Error> {
+        RObject::root(x).vector()
+    }
+}
+
+/// `NULL` is `None`. A missing element is not: `RVector<Option<T>>` reads
+/// that one as `None`.
+impl<T: RVectorElement> TryFromSexp for Option<RVector<T>> {
+    type Error = SexpError;
+    const NATIVE_BORROW: Option<NativeBorrow> = RVector::<T>::NATIVE_BORROW;
+    crate::owned_sexp!();
+    fn try_from_sexp(x: SEXP) -> Result<Self, Self::Error> {
+        if x.is_nil() {
+            return Ok(None);
+        }
+        RVector::try_from_sexp(x).map(Some)
+    }
+}
+
+impl<T> IntoR for RVector<T> {
+    type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = RObject::OUTLIVES_CALL;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        self.object.try_into_sexp()
+    }
+}
+
+impl<T: RVectorElement> RVector<T> {
+    /// Number of elements at admission, without visiting them.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    /// True for a zero-length vector.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    /// Whether R represents the object as ALTREP (not a materialization test).
+    pub fn is_altrep(&self) -> bool {
+        self.object.0.get().is_altrep()
+    }
+
+    /// Read one element, without examining other elements.
+    pub fn get(&self, index: usize) -> Result<T, SexpError> {
+        if index >= self.len {
+            return Err(SexpError::InvalidValue(format!(
+                "index {index} out of bounds for a vector of length {}",
+                self.len
+            )));
+        }
+        let x = self.object.0.get();
+        // A live ALTREP provider may have shortened the vector since admission.
+        let i = isize::try_from(index).expect("index below XLENGTH");
+        // SAFETY: x stays rooted by self. No Rust borrow of its data survives
+        // a provider call. The bridge catches R exits before dropping roots.
+        unsafe {
+            let read = || {
+                if x.is_altrep() && i >= x.xlength() {
+                    return Err(SexpError::InvalidValue(
+                        "vector shortened after admission".into(),
+                    ));
+                }
+                T::read(x, i)
+            };
+            if x.is_altrep() || T::MAY_CALL_R {
+                call_r_callback(read)?
+            } else {
+                read()
+            }
+        }
+    }
+
+    /// Lazy, fallible element reads. Stopping early does not read the tail.
+    pub fn iter(
+        &self,
+    ) -> impl ExactSizeIterator<Item = Result<T, SexpError>> + DoubleEndedIterator + '_ {
+        (0..self.len).map(|i| self.get(i))
+    }
+
+    /// Copy an independent range into Rust. Native vectors use bulk or
+    /// bounded region reads. Decoded values report all failing positions.
+    pub fn try_copy(&self, range: Range<usize>) -> Result<Vec<T>, SexpError> {
+        if range.start > range.end || range.end > self.len {
+            return Err(SexpError::InvalidValue(format!(
+                "range {range:?} out of bounds for a vector of length {}",
+                self.len
+            )));
+        }
+        T::copy(self, range)
+    }
+
+    /// Read all values into independent Rust storage.
+    pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
+        self.try_copy(0..self.len)
+    }
+}
+
+impl<T: RNativeType + RVectorElement> RVector<T> {
+    /// Visit the vector in bounded scratch space. The visitor runs outside
+    /// the provider call, with a Rust-owned slice, never a pointer into R.
+    /// Returning an error stops the scan without reading the remaining blocks.
+    pub fn try_for_each_region(
+        &self,
+        visit: impl FnMut(&[T]) -> Result<(), SexpError>,
+    ) -> Result<(), SexpError> {
+        for_each_block(self.object.0.get(), 0..self.len, visit)
+    }
+}
+
+impl<T: MatchArg + crate::altrep_data::AltrepElement> RVector<T> {
+    /// Use the original private enum allocation when possible. A plain R
+    /// vector, a foreign class or a vector with possible R writes is decoded
+    /// into a temporary instead. The slice cannot escape `read`.
+    ///
+    /// This does not lend native R memory: enum data is never exposed through
+    /// DATAPTR, and the owner is borrowed for the duration of the closure.
+    pub fn try_with_slice<U>(&self, read: impl FnOnce(&[T]) -> U) -> Result<U, SexpError> {
+        let x = self.object.0.get();
+        if self.is_altrep()
+            && let Some(class) = crate::altrep::registered_generic_class::<Vec<T>>()
+            // SAFETY: this rooted object belongs to this DLL's snapshot class
+            // before either slot is inspected. Even a partial cache can
+            // contain writes. Never inspect foreign slots.
+            && unsafe { class.inherits(x) }
+            && !unsafe { crate::altrep_data::altrep_values_written(x) }
+        {
+            return Ok(unsafe {
+                <Vec<T> as crate::AltrepExtract>::with_altrep_data(x, |values| read(values))
+            });
+        }
+        Ok(read(&self.try_to_vec()?))
+    }
+}
+
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
+
+/// What one element of an [`RVector`] reads as. Implemented for the seven R
+/// vector families and for enums that derive `MatchArg` or `RFactor`, which
+/// is how a package adds its own element type. Sealed otherwise: how a type
+/// reads decides whether the read needs R's error handling around it.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an element type of `RVector`",
+    note = "an `RVector` reads `i32`, `f64`, `RLogical`, `bool`, `u8`, `Rcomplex`, `String`, \
+            `RObject` (a list) or an enum that derives `MatchArg` or `RFactor`; wrap the type in \
+            `Option` to accept `NA`"
+)]
+pub trait RVectorElement: sealed::Sealed + Sized + 'static {
+    /// A conventional vector can itself contain a lazy child, e.g. factor levels.
+    #[doc(hidden)]
+    const MAY_CALL_R: bool = true;
+    #[doc(hidden)]
+    fn check(x: SEXP) -> Result<(), SexpError>;
+    /// # Safety
+    /// `x` passed `check`, is rooted on R's thread and `i` is in bounds.
+    /// Do not hold Rust resources across R operations which can longjmp.
+    #[doc(hidden)]
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError>;
+    #[doc(hidden)]
+    fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+        let mut values = Vec::with_capacity(range.len());
+        let mut errors = ElementErrors::default();
+        for i in range {
+            match v.get(i) {
+                Ok(value) => values.push(value),
+                Err(error) => errors.push(i, error),
+            }
+        }
+        errors.into_result(values, "element")
+    }
+}
+
+macro_rules! native {
+    ($($t:ty),*) => {$(
+        impl sealed::Sealed for $t {}
+        impl RVectorElement for $t {
+            const MAY_CALL_R: bool = false;
+            fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<Self>(x) }
+            unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
+            fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
+                let mut out = Vec::with_capacity(range.len());
+                // SAFETY: `try_copy` checked the range. An error leaves `out`
+                // empty; success wrote every slot.
+                unsafe {
+                    copy_range(v.object.0.get(), range.start, out.as_mut_ptr(), range.len())?;
+                    out.set_len(range.len());
+                }
+                Ok(out)
+            }
+        }
+    )*};
+}
+native!(i32, f64, RLogical, u8, Rcomplex);
+
+macro_rules! optional_native {
+    ($($t:ty => $some:ty, $decode:expr;)*) => {$(
+        impl sealed::Sealed for Option<$some> {}
+        impl RVectorElement for Option<$some> {
+            const MAY_CALL_R: bool = false;
+            fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
+            unsafe fn read(x: SEXP, i: isize) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
+            fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>,SexpError> {
+                decode_blocks(v.object.0.get(), range, |x: $t| Ok($decode(x)))
+            }
+        }
+    )*};
+}
+optional_native!(
+    f64 => f64, |x: f64| (!x.is_na()).then_some(x);
+    RLogical => RLogical, |x: RLogical| (!x.is_na()).then_some(x);
+    Rcomplex => Rcomplex, |x: Rcomplex| (!x.is_na()).then_some(x);
+    RLogical => bool, |x: RLogical| x.to_option_bool();
+);
+
+impl sealed::Sealed for Option<i32> {}
+impl RVectorElement for Option<i32> {
+    const MAY_CALL_R: bool = false;
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        if x.type_of() == SEXPTYPE::REALSXP {
+            Ok(())
+        } else {
+            native_slice_type::<i32>(x)
+        }
+    }
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+        if x.type_of() == SEXPTYPE::INTSXP {
+            let n = x.integer_elt(i);
+            return Ok((!n.is_na()).then_some(n));
+        }
+        narrow(x.real_elt(i))
+    }
+    fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+        let x = v.object.0.get();
+        if x.type_of() == SEXPTYPE::INTSXP {
+            return decode_blocks(x, range, |n: i32| Ok((!n.is_na()).then_some(n)));
+        }
+        decode_blocks(x, range, narrow)
+    }
+}
+
+/// #2722: an optional integer vector widens when a *present* value equals R's
+/// integer sentinel. Preserve NA and reject fractional data.
+fn narrow(n: f64) -> Result<Option<i32>, SexpError> {
+    if n.is_na() {
+        Ok(None)
+    } else if n == f64::from(i32::MIN) {
+        Ok(Some(i32::MIN))
+    } else {
+        crate::from_r::coerce_value(n).map(Some)
+    }
+}
+
+fn expect(x: SEXP, expected: SEXPTYPE) -> Result<(), SexpError> {
+    let actual = x.type_of();
+    if actual != expected {
+        return Err(SexpTypeError { expected, actual }.into());
+    }
+    Ok(())
+}
+
+impl sealed::Sealed for RObject {}
+impl RVectorElement for RObject {
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        expect(x, SEXPTYPE::VECSXP)
+    }
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+        Ok(Self::root(x.vector_elt(i)))
+    }
+}
+
+impl sealed::Sealed for Option<String> {}
+impl RVectorElement for Option<String> {
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        expect(x, SEXPTYPE::STRSXP)
+    }
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+        let ch = x.string_elt(i);
+        if ch.is_na_string() {
+            return Ok(None);
+        }
+        // ALTSTRING need not retain the child across translation.
+        let _child = unsafe { OwnedProtect::new(ch) };
+        Ok(Some(unsafe { try_charsxp_to_cow(ch)? }.into_owned()))
+    }
+}
+
+macro_rules! present {
+    ($t:ty, $kind:ident $(, $copy:item)?) => {
+        impl sealed::Sealed for $t {}
+        impl RVectorElement for $t {
+            const MAY_CALL_R: bool = Option::<Self>::MAY_CALL_R;
+            fn check(x: SEXP) -> Result<(), SexpError> {
+                Option::<Self>::check(x)
+            }
+            unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+                unsafe { Option::<Self>::read(x, i)? }.ok_or_else(|| {
+                    SexpNaError {
+                        sexp_type: SEXPTYPE::$kind,
+                    }
+                    .into()
+                })
+            }
+            $($copy)?
+        }
+    };
+}
+present!(String, STRSXP);
+present!(
+    bool,
+    LGLSXP,
+    fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
+        decode_blocks(v.object.0.get(), range, |x: RLogical| {
+            x.to_option_bool().ok_or_else(|| {
+                SexpNaError {
+                    sexp_type: SEXPTYPE::LGLSXP,
+                }
+                .into()
+            })
+        })
+    }
+);
+
+const BLOCK: usize = 256;
+
+/// Visit `range` of a vector of `T` slots in initialized blocks of Rust
+/// storage. The caller checked the storage type, the range against the length
+/// at admission, and roots `x`.
+fn for_each_block<T: RNativeType>(
+    x: SEXP,
+    range: Range<usize>,
+    mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
+) -> Result<(), SexpError> {
+    let mut block = [T::R_NA; BLOCK];
+    for start in range.clone().step_by(BLOCK) {
+        let block = &mut block[..BLOCK.min(range.end - start)];
+        // SAFETY: the caller's contract; `block` bounds the writes.
+        unsafe { copy_range(x, start, block.as_mut_ptr(), block.len())? };
+        visit(block)?;
+    }
+    Ok(())
+}
+
+/// Decode `range` of a vector of `S` slots block by block, with one error for
+/// every position that fails. The contract is [`for_each_block`]'s.
+fn decode_blocks<S: RNativeType, T>(
+    x: SEXP,
+    range: Range<usize>,
+    decode: impl Fn(S) -> Result<T, SexpError>,
+) -> Result<Vec<T>, SexpError> {
+    let mut values = Vec::with_capacity(range.len());
+    let mut errors = ElementErrors::default();
+    let mut index = range.start;
+    for_each_block(x, range, |block| {
+        for &slot in block {
+            match decode(slot) {
+                Ok(value) => values.push(value),
+                Err(error) => errors.push(index, error),
+            }
+            index += 1;
+        }
+        Ok(())
+    })?;
+    errors.into_result(values, "element")
+}
+
+/// [`copy_native`] while Rust callers hold live values: an ALTREP read runs
+/// where an R exit unwinds them.
+///
+/// # Safety
+/// As for [`copy_native`].
+unsafe fn copy_range<T: RNativeType>(
+    x: SEXP,
+    start: usize,
+    dst: *mut T,
+    count: usize,
+) -> Result<(), SexpError> {
+    let start = R_xlen_t::try_from(start).expect("index below XLENGTH");
+    let count = R_xlen_t::try_from(count).expect("bounded by XLENGTH");
+    let copy = || unsafe { copy_native(x, start, dst, count) };
+    if x.is_altrep() {
+        unsafe { call_r_callback(copy)? }
+    } else {
+        copy()
+    }
+}
+
+/// The vector inside base R's wrapper class, or `x` itself for anything else.
+/// `structure()` and attribute replacement wrap a long shared vector instead
+/// of copying it.
+///
+/// Every `*_GET_REGION` first asks its vector for a buffer. From R 4.6.2 a
+/// wrapper answers by duplicating data it shares, which expands a compact
+/// sequence in full (#2391). The wrapped vector answers for itself, and the
+/// wrapper stays as it was. `R_altrep_class_name` arrived in R 4.6.0, and
+/// before 4.6.2 a wrapper has nothing to avoid.
+///
+/// # Safety
+/// `x` is rooted, on R's main thread. The result is reachable only through
+/// `x`, whose provider can replace it: root it before calling back into R.
+pub(crate) unsafe fn unwrapped(x: SEXP) -> SEXP {
+    #[cfg(r_4_6)]
+    if x.is_altrep()
+        && unsafe { sys::R_altrep_class_package(x) }
+            .printname()
+            .r_char_str()
+            == Some("base")
+        && unsafe { sys::R_altrep_class_name(x) }
+            .printname()
+            .r_char_str()
+            .is_some_and(|name| name.starts_with("wrap_"))
+    {
+        let data = unsafe { sys::R_altrep_data1(x) };
+        if data.type_of() == x.type_of() {
+            // A wrapper around a wrapper is possible, if rare.
+            return unsafe { unwrapped(data) };
+        }
+    }
+    x
+}
+
+/// Write `src[start..start + count]` to `dst`. One copy if the vector is
+/// ordinary or already has a buffer. Any other ALTREP vector is asked for
+/// bounded regions, never for `DATAPTR`, which would make it build one. A
+/// short answer is continued, and one that makes no progress or claims too
+/// much is an error.
+///
+/// # Safety
+/// On R's main thread, with `src` rooted and checked to hold `T` slots, and
+/// `start + count` within its length at admission. `dst` is valid for `count`
+/// writes, need not be initialized, and is no part of `src`. After an error
+/// its contents are unspecified. An ALTREP `src` can leave by an R jump: call
+/// this inside [`call_r_callback`]. Nothing here needs dropping.
+pub(crate) unsafe fn copy_native<T: RNativeType>(
+    src: SEXP,
+    start: R_xlen_t,
+    dst: *mut T,
+    count: R_xlen_t,
+) -> Result<(), SexpError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let x = unsafe { unwrapped(src) };
+    // A provider callback can make a wrapper drop the vector it holds.
+    unsafe { sys::Rf_protect(x) };
+    let result = 'copy: {
+        if count > x.xlength() - start {
+            break 'copy Err(SexpError::InvalidValue(
+                "vector shortened after admission".into(),
+            ));
+        }
+        let buffer = unsafe { T::dataptr_or_null(x) };
+        if !buffer.is_null() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(buffer.offset(start), dst, count.unsigned_abs());
+            }
+            break 'copy Ok(());
+        }
+        let block = R_xlen_t::try_from(BLOCK).expect("a small constant");
+        let (mut done, mut initialized) = (0, 0);
+        while done < count {
+            let wanted = (count - done).min(block);
+            // A Rust provider views its destination as `&mut [T]`.
+            while initialized < done + wanted {
+                unsafe { dst.offset(initialized).write(T::R_NA) };
+                initialized += 1;
+            }
+            let got = unsafe { T::get_region(x, start + done, wanted, dst.offset(done)) };
+            if !(1..=wanted).contains(&got) {
+                break 'copy Err(SexpError::InvalidValue(format!(
+                    "ALTREP region reader returned {got} values for a request of {wanted}"
+                )));
+            }
+            done += got;
+        }
+        Ok(())
+    };
+    unsafe { sys::Rf_unprotect(1) };
+    result
+}

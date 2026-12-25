@@ -670,6 +670,12 @@ unsafe extern "C-unwind" {
 
     // Issue #112 cat. 6: pub(crate) — no AltrepSexpExt method yet; available for future callers
     pub(crate) fn ALTREP_CLASS(x: SEXP) -> SEXP;
+    /// The symbol an ALTREP class was registered under.
+    #[cfg(r_4_6)]
+    pub(crate) fn R_altrep_class_name(x: SEXP) -> SEXP;
+    /// The symbol of the package that registered an ALTREP class.
+    #[cfg(r_4_6)]
+    pub(crate) fn R_altrep_class_package(x: SEXP) -> SEXP;
     pub fn R_altrep_data1(x: SEXP) -> SEXP;
     pub fn R_altrep_data2(x: SEXP) -> SEXP;
     pub fn R_set_altrep_data1(x: SEXP, v: SEXP);

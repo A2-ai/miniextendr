@@ -25,7 +25,9 @@ use miniextendr_api::protect_headroom::{
 use miniextendr_api::rcall_value::RCallValue;
 use miniextendr_api::rvalue::RValue;
 use miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise;
-use miniextendr_api::{DataFrameRow, IntoList, List, NamedListBuilder, Preserved, SEXP, sys};
+use miniextendr_api::{
+    Altrep, DataFrameRow, IntoList, List, NamedListBuilder, OwnedProtect, Preserved, SEXP, sys,
+};
 
 // region: R setup and error capture
 
@@ -482,6 +484,36 @@ fn into_r_for_collections() {
             under_headroom(|| map_of_vecs.into_sexp().xlength()),
             N as isize
         );
+    });
+}
+
+/// A list whose children wait for a read.
+#[test]
+fn lazy_named_lists() {
+    with_r(|| {
+        let waiting: BTreeMap<String, Vec<i32>> = named_ints()
+            .into_iter()
+            .map(|(name, value)| (name, vec![value]))
+            .collect();
+        let untouched = waiting.clone();
+        let count = under_headroom(|| unsafe {
+            let list = OwnedProtect::new(Altrep(untouched).into_sexp());
+            // Materializing a list before any element read must root every child
+            // in the list itself, not consume one protection slot per child.
+            let data = sys::DATAPTR_RO(list.get()).cast::<SEXP>();
+            std::slice::from_raw_parts(data, N)
+                .iter()
+                .filter(|x| x.len() == 1)
+                .count()
+        });
+        assert_eq!(count, N);
+        let read = under_headroom(|| {
+            let list = unsafe { OwnedProtect::new(Altrep(waiting).into_sexp()) };
+            (0..N.cast_signed())
+                .filter(|&i| list.get().vector_elt(i).len() == 1)
+                .count()
+        });
+        assert_eq!(read, N);
     });
 }
 

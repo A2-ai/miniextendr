@@ -1253,7 +1253,9 @@ pub use optionals::datafusion_impl;
 
 /// N-dimensional R arrays with const generic dimension count.
 pub mod rarray;
-pub use rarray::{RArray, RArray3D, RMatrix, RVector};
+pub mod rvector;
+pub use rarray::{RArray, RArray1D, RArray3D, RMatrix};
+pub use rvector::{RObject, RVector, RVectorElement};
 
 /// Direct R serialization via serde (no JSON intermediate).
 ///

@@ -122,6 +122,10 @@ pub trait MatchArg: Sized + 'static {
     /// Convert the enum variant to its canonical choice string.
     fn to_choice(&self) -> &'static str;
 
+    /// Decode the storage codes of an exact factor, not choice labels.
+    #[doc(hidden)]
+    const __MX_FACTOR_READER: Option<fn(i32) -> Option<Self>> = None;
+
     /// How `Vec<Self>` converts to R, through the
     /// [`IntoRVecElement`](crate::newtype::IntoRVecElement) bridge below:
     /// a character vector of the choices ([`match_arg_vec_into_sexp`]).
@@ -1240,6 +1244,8 @@ pub fn match_arg_elements_into_sexp<T: MatchArg>(values: &[T]) -> SEXP {
 /// *second* `impl<T: …> IntoR for Vec<T>` blanket would conflict directly; this
 /// indirection is what avoids that.
 impl<T: MatchArg> crate::newtype::IntoRVecElement for T {
+    const OUTLIVES_CALL: bool = true;
+
     fn elements_into_sexp(values: Vec<Self>) -> SEXP {
         T::__mx_vec_into_sexp(values)
     }
@@ -1263,6 +1269,80 @@ fn choice_labels<T: MatchArg>(
             (!charsxp.is_na_string()).then(|| choice_label(charsxp))
         }
     })
+}
+
+// Type selection happens once, not once per label. A factor derive
+// requires its own ordered levels; a choice enum accepts factor labels.
+impl<T: MatchArg> crate::rvector::sealed::Sealed for Option<T> {}
+impl<T: MatchArg> crate::RVectorElement for Option<T> {
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        if T::__MX_FACTOR_READER.is_some() {
+            return unsafe {
+                crate::unwind_protect::call_r_callback(|| {
+                    crate::factor::validate_factor_levels(x, T::CHOICES)
+                })?
+            };
+        }
+        if x.type_of() == SEXPTYPE::STRSXP
+            || (unsafe { crate::from_r::checked_is_factor(x)? }
+                && x.get_levels().type_of() == SEXPTYPE::STRSXP)
+        {
+            return Ok(());
+        }
+        Err(SexpError::InvalidValue(
+            "expected a character vector or a factor".into(),
+        ))
+    }
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+        if let Some(decode) = T::__MX_FACTOR_READER {
+            let code = x.integer_elt(i);
+            if code == i32::MIN {
+                return Ok(None);
+            }
+            return decode(code).map(Some).ok_or_else(|| {
+                SexpError::InvalidValue(format!("code {code} is not a level of the factor"))
+            });
+        }
+        let ch = if x.type_of() == SEXPTYPE::STRSXP {
+            x.string_elt(i)
+        } else {
+            let code = x.integer_elt(i);
+            if code == i32::MIN {
+                return Ok(None);
+            }
+            let levels = x.get_levels();
+            if code < 1 || i64::from(code) > i64::try_from(levels.len()).unwrap() {
+                return Err(SexpError::InvalidValue(format!(
+                    "code {code} is not a level of the factor"
+                )));
+            }
+            levels.string_elt(isize::try_from(code - 1).unwrap())
+        };
+        if ch.is_na_string() {
+            return Ok(None);
+        }
+        let _child = unsafe { crate::OwnedProtect::new(ch) };
+        match_choice::<T>(&choice_label(ch))
+            .map(Some)
+            .map_err(Into::into)
+    }
+}
+
+impl<T: MatchArg> crate::rvector::sealed::Sealed for T {}
+impl<T: MatchArg> crate::RVectorElement for T {
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        Option::<T>::check(x)
+    }
+    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+        match unsafe { Option::<T>::read(x, i)? } {
+            Some(v) => Ok(v),
+            None if T::__MX_FACTOR_READER.is_some() => Err(crate::from_r::SexpNaError {
+                sexp_type: SEXPTYPE::INTSXP,
+            }
+            .into()),
+            None => match_na::<T>().map_err(Into::into),
+        }
+    }
 }
 
 /// A fixed array has no omitted-argument default. It accepts a typed empty

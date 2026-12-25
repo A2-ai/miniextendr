@@ -1026,7 +1026,7 @@ fn contains_unrooted_r_view(ty: &syn::Type) -> bool {
             };
             match segment.ident.to_string().as_str() {
                 "SEXP" | "List" | "ListMut" | "NamedList" | "DataFrame" | "StrVec" | "RCow"
-                | "RArray" | "RVector" | "RMatrix" | "RArray3D" | "Factor" | "FactorMut" => true,
+                | "RArray" | "RArray1D" | "RMatrix" | "RArray3D" | "Factor" | "FactorMut" => true,
                 "Option" | "Nullable" | "Result" | "Vec" | "VecDeque" | "LinkedList"
                 | "BinaryHeap" | "HashSet" | "BTreeSet" | "HashMap" | "BTreeMap" | "Box" | "Rc"
                 | "Arc" | "Cow" | "Cell" | "RefCell" | "Mutex" | "RwLock" | "OnceCell"
@@ -2724,6 +2724,8 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
 
     quote::quote! {
         impl #impl_generics ::miniextendr_api::IntoRVecElement for #name #ty_generics #where_clause {
+            const OUTLIVES_CALL: bool = true;
+
             #[inline]
             fn elements_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
                 ::miniextendr_api::externalptr::ExternalPtr::<Self>::collect_into_r_list(values)
