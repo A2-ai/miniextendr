@@ -149,15 +149,10 @@ pub fn first_above(x: RVector<f64>, limit: f64) -> Result<Option<f64>, SexpError
     Ok(None)
 }
 
-/// Add up a vector of any length in blocks of at most 256.
+/// Sum non-missing values in order, reading up to 256 slots at a time.
 #[miniextendr]
-pub fn block_sum(x: RVector<f64>) -> Result<f64, SexpError> {
-    let mut total = 0.0;
-    x.try_for_each_region(|block| {
-        total += block.iter().sum::<f64>();
-        Ok(())
-    })?;
-    Ok(total)
+pub fn block_sum(x: RVector<Option<f64>>) -> Result<f64, SexpError> {
+    x.try_fold(0.0, |sum, value| Ok(sum + value.unwrap_or_default()))
 }
 
 /// The integer vectors in a list, each read only as far as its length.
@@ -561,6 +556,15 @@ reads and returns `NULL` as `None`. An empty vector is still `Some`.
   the first three, `2..=4` for positions 3 through 5 in R. Out-of-bounds
   requests fail rather than clipping. A provider may still choose to build
   its own buffer, but the copy never asks it for a full pointer.
+- `try_fold(init, reduce)` passes each decoded numeric, logical, raw or
+  complex value to `reduce` in order. It accepts the same element types as
+  `map`, including nullable values. It reads up to 256 slots at a time and
+  never requests a full pointer. A reducer error stops further calls, but
+  the provider may already have supplied the rest of the block. A failed
+  block is not visited. If a slot cannot be decoded, the fold stops calling
+  the reducer and reports all invalid slots together. Use
+  `x.iter().try_fold(init, |acc, item| ...)` to read just one element at a
+  time; the closure then receives a `Result` for each element.
 - `try_for_each_region` (native `T`) calls the closure with a block of Rust
   memory, so the closure may call R.
 - `try_with_slice` calls a closure once with contiguous `&[T]` values, or
