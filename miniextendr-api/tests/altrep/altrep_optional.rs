@@ -28,9 +28,12 @@ fn lazy_method_moves_the_original_allocation_and_then_returns_null() {
     // across them and the vector is rooted before any other R operation.
     r_test_utils::with_r_thread(move || unsafe {
         let owner = OwnedProtect::new(SampleBuffer(Some(values)).into_sexp());
-        let x = C_altrep_SampleBuffer__take(SEXP::nil(), owner.get());
-        let x = RVector::<i32>::try_from_sexp(x).unwrap();
+        let result = C_altrep_SampleBuffer__take(SEXP::nil(), owner.get());
+        let x = RVector::<i32>::try_from_sexp(result).unwrap();
         assert!(x.is_altrep());
+        // A temporary read-back Vec can reuse the address of a freed owner.
+        // Check R's own storage while the rooted vector is still alive.
+        assert_eq!(sys::DATAPTR_RO(result).addr(), address);
         assert!(C_altrep_SampleBuffer__take(SEXP::nil(), owner.get()).is_nil());
         x.try_with_slice(|data| {
             assert_eq!(data.as_ptr().addr(), address);
