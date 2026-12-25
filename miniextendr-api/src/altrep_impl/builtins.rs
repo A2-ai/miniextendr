@@ -22,28 +22,35 @@ macro_rules! impl_register_altrep_builtin {
 
 pub(crate) use impl_register_altrep_builtin;
 
-// These owners never expose their Rust strings for mutation. Both Set_elt
-// and Dataptr write to R's private cache, even for an otherwise unique Rc/Arc.
-// Do not apply this policy to arbitrary AltStringData implementations.
-macro_rules! string_snapshot {
-    ({$($gen:tt)*} $ty:ty) => {
+// These built-ins only expose writable pointers to R's private cache. Sharing
+// their immutable source is safe even for an otherwise unique Rc or Arc.
+macro_rules! snapshot {
+    ($family:ident, {$($gen:tt)*} $ty:ty) => {
         crate::__impl_altrep_base!({$($gen)*} $ty {}, RUnwind, extra = {
             const HAS_DUPLICATE: bool = true;
             fn duplicate(x: crate::SEXP, _deep: bool) -> crate::SEXP {
                 unsafe { crate::altrep_impl::duplicate_altrep_snapshot(x) }
             }
         });
+        super::builtins::snapshot!(@$family {$($gen)*} $ty);
+    };
+    (@string {$($gen:tt)*} $ty:ty) => {
         crate::__impl_altvec_string_dataptr!({$($gen)*} $ty {});
         crate::__impl_altstring_methods!({$($gen)*} $ty {});
         crate::impl_inferbase_string!({$($gen)*} $ty {});
     };
-    ($ty:ty, $name:literal) => {
-        string_snapshot!({} $ty);
-        impl_register_altrep_builtin!($ty, $name);
+    (@logical {$($gen:tt)*} $ty:ty) => {
+        crate::__impl_altvec_materializing_dataptr!({$($gen)*} $ty {}, crate::RLogical);
+        crate::__impl_altlogical_methods!({$($gen)*} $ty {});
+        crate::impl_inferbase_logical!({$($gen)*} $ty {});
+    };
+    ($family:ident, $ty:ty, $name:literal) => {
+        super::builtins::snapshot!($family, {} $ty);
+        super::builtins::impl_register_altrep_builtin!($ty, $name);
     };
 }
 
-pub(super) use string_snapshot;
+pub(super) use snapshot;
 
 // Keep each class name and its callbacks together.
 macro_rules! builtin {
@@ -61,12 +68,12 @@ builtin!(
     impl_altlogical_from_data,
     dataptr
 );
-builtin!(Vec<bool>, "Vec_bool", impl_altlogical_from_data);
+snapshot!(logical, Vec<bool>, "Vec_bool");
 builtin!(Vec<u8>, "Vec_u8", impl_altraw_from_data, dataptr);
-string_snapshot!(Vec<String>, "Vec_String");
-string_snapshot!(Vec<Option<String>>, "Vec_Option_String");
-string_snapshot!(Vec<Cow<'static, str>>, "Vec_Cow_str");
-string_snapshot!(Vec<Option<Cow<'static, str>>>, "Vec_Option_Cow_str");
+snapshot!(string, Vec<String>, "Vec_String");
+snapshot!(string, Vec<Option<String>>, "Vec_Option_String");
+snapshot!(string, Vec<Cow<'static, str>>, "Vec_Cow_str");
+snapshot!(string, Vec<Option<Cow<'static, str>>>, "Vec_Option_Cow_str");
 builtin!(
     Vec<crate::Rcomplex>,
     "Vec_Rcomplex",
@@ -81,9 +88,9 @@ builtin!(
     impl_altlogical_from_data,
     dataptr
 );
-builtin!(Box<[bool]>, "Box_bool", impl_altlogical_from_data);
+snapshot!(logical, Box<[bool]>, "Box_bool");
 builtin!(Box<[u8]>, "Box_u8", impl_altraw_from_data, dataptr);
-string_snapshot!(Box<[String]>, "Box_String");
+snapshot!(string, Box<[String]>, "Box_String");
 builtin!(
     Box<[crate::Rcomplex]>,
     "Box_Rcomplex",
@@ -134,15 +141,17 @@ builtin!(
     impl_altcomplex_from_data,
     dataptr
 );
-string_snapshot!(Vec<Box<str>>, "Vec_Box_str");
-string_snapshot!(Vec<Option<Box<str>>>, "Vec_Option_Box_str");
-string_snapshot!(Vec<Rc<str>>, "Vec_Rc_str");
-string_snapshot!(Vec<Option<Rc<str>>>, "Vec_Option_Rc_str");
-string_snapshot!(Vec<Arc<str>>, "Vec_Arc_str");
-string_snapshot!(Vec<Option<Arc<str>>>, "Vec_Option_Arc_str");
+snapshot!(string, Vec<Box<str>>, "Vec_Box_str");
+snapshot!(string, Vec<Option<Box<str>>>, "Vec_Option_Box_str");
+snapshot!(string, Vec<Rc<str>>, "Vec_Rc_str");
+snapshot!(string, Vec<Option<Rc<str>>>, "Vec_Option_Rc_str");
+snapshot!(string, Vec<Arc<str>>, "Vec_Arc_str");
+snapshot!(string, Vec<Option<Arc<str>>>, "Vec_Option_Arc_str");
 
-string_snapshot!(Rc<[String]>, "Rc_String");
-string_snapshot!(Arc<[String]>, "Arc_String");
+snapshot!(logical, Rc<[bool]>, "Rc_bool");
+snapshot!(logical, Arc<[bool]>, "Arc_bool");
+snapshot!(string, Rc<[String]>, "Rc_String");
+snapshot!(string, Arc<[String]>, "Arc_String");
 
 // The wasm snapshot refers to the reader by Rust path, not by a C export.
 macro_rules! range_reader {

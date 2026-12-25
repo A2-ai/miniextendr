@@ -16,8 +16,8 @@ crate::impl_altreal_from_data_generic!({const N: usize} [f64; N] {}, dataptr);
 crate::impl_altraw_from_data_generic!({const N: usize} [u8; N] {}, dataptr);
 crate::impl_altcomplex_from_data_generic!({const N: usize} [crate::Rcomplex; N] {}, dataptr);
 crate::impl_altlogical_from_data_generic!({const N: usize} [crate::RLogical; N] {}, dataptr);
-crate::impl_altlogical_from_data_generic!({const N: usize} [bool; N] {});
-super::builtins::string_snapshot!({const N: usize} [String; N]);
+super::builtins::snapshot!(logical, {const N: usize} [bool; N]);
+super::builtins::snapshot!(string, {const N: usize} [String; N]);
 
 macro_rules! register_array_family {
     ($elem:ty, $name:literal) => {

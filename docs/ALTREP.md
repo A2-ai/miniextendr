@@ -1398,7 +1398,12 @@ pointer to the whole buffer is different, because R may write through it:
 
 `bool` and `String` vectors keep R's values in data2 (a logical vector, or the
 string element cache). `Duplicate` copies data2's current values, NA included;
-string copies use the same immutable source even for a unique owner. All shared slices save the current values as ordinary R
+both share their immutable source even for a unique owner. Duplicating a fresh
+`Altrep(Vec<bool>)` does not expand either copy into R logical slots. The same
+applies to boxed, `Rc`, `Arc`, array and explicit `Altrep(&'static [bool])`
+inputs. Ordinary borrowed boolean slices still convert eagerly.
+
+All shared slices save the current values as ordinary R
 vectors, including partially cached strings and R-written missing values.
 
 The owner is only safe to share while R can't write through it. Don't clone or
