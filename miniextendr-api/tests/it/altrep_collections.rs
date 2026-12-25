@@ -632,3 +632,46 @@ fn an_edit_made_while_a_child_converts_is_kept() {
         assert_eq!(x.get().vector_elt(0), child);
     });
 }
+
+#[test]
+fn a_conversion_error_cannot_replace_a_reentrant_edit() {
+    use miniextendr_api::condition::RError;
+    struct Edits(Rc<Cell<Option<SEXP>>>, usize);
+    impl IntoR for Edits {
+        type Error = RError;
+        const OUTLIVES_CALL: bool = true;
+        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+            let list = self.0.get().unwrap();
+            let replacement = unsafe {
+                OwnedProtect::new(if self.1 == 0 {
+                    123_i32.into_sexp()
+                } else {
+                    SEXP::nil()
+                })
+            };
+            list.set_vector_elt(isize::try_from(self.1).unwrap(), replacement.get());
+            Err(RError::new("bad old value").class("pkg_error_old"))
+        }
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let list = Rc::new(Cell::new(None));
+        let x = OwnedProtect::new(
+            Altrep(BTreeMap::from([
+                ("a".to_owned(), Edits(list.clone(), 0)),
+                ("b".to_owned(), Edits(list.clone(), 1)),
+            ]))
+            .into_sexp(),
+        );
+        list.set(Some(x.get()));
+        check_in_r(
+            x.get(),
+            "for(i in 1:2) {
+            e <- tryCatch(x[[i]], pkg_error_old = identity)
+            stopifnot(identical(e$kind, 'result_err'), identical(e$errors[[1]]$key, names(x)[i]))
+            gc()
+        }
+        stopifnot(identical(x[[1]], 123L), is.null(x[[2]]),
+                  identical(unserialize(serialize(x, NULL)), list(a = 123L, b = NULL)))",
+        );
+    });
+}
