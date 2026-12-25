@@ -36,9 +36,11 @@ code and read back first:
 let out = columns.into_list().set_class(&["my_result", "list"]);
 ```
 
-There is no bare-`List` finish. `into_data_frame()` validates all column
-lengths against the first, reports every mismatch in one error, and sets
-compact row names. An empty builder produces `names = character(0)` for every
+There is no bare-`List` finish. `into_data_frame()` validates column row
+counts against the first, reports every mismatch in one error, and sets
+compact row names. As with R's `NROW`, a 3 × 2 matrix contributes three
+rows, not six; a nested data frame contributes its row count, not the
+number of its columns. Plain arrays need no cell reads. An empty builder produces `names = character(0)` for every
 finish; its zero-column frame is identical to `data.frame()`.
 
 ### Lazy fields from one row allocation
