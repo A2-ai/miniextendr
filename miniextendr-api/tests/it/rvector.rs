@@ -3202,6 +3202,84 @@ fn contiguous_selection_reports_the_whole_failed_source_region() {
 }
 
 #[test]
+fn scattered_reads_batch_selected_failures_across_runs_only() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let calls = reads.clone();
+        let input = RVector::try_from(0..600).unwrap().try_map(move |v| {
+            calls.borrow_mut().push(v);
+            match v {
+                3 | 401 | 590 | 591 => Err("refused"),
+                580 => Err("skipped"),
+                _ => Ok(v),
+            }
+        });
+        for (positions, expected) in [
+            ((1..600).step_by(2).collect::<Vec<_>>(), "4, 402, 592"),
+            (
+                (0..600).filter(|i| i % 3 != 1).collect(),
+                "4, 402, 591, 592",
+            ),
+            ((0..600).filter(|&i| i != 580).collect(), "4, 402, 591, 592"),
+            (vec![401, 3, 590, 401, 0, 591], "402, 4, 591, 402, 592"),
+        ] {
+            let y = input.select(&positions).unwrap();
+            let requested: Vec<_> = positions
+                .into_iter()
+                .map(|i| i32::try_from(i).unwrap())
+                .collect();
+            for to_r in [false, true] {
+                reads.borrow_mut().clear();
+                let error = if to_r {
+                    y.try_copy_to_r(..).err().unwrap()
+                } else {
+                    y.try_copy(..).unwrap_err()
+                };
+                let msg = error.to_string();
+                assert!(
+                    msg.contains(&format!("refused (elements {expected})")),
+                    "{msg}"
+                );
+                assert!(!msg.contains("skipped"));
+                assert_eq!(*reads.borrow(), requested);
+                assert!(unsafe { sys::DATAPTR_OR_NULL(y.as_sexp()) }.is_null());
+            }
+        }
+        assert_eq!(input.get(0).unwrap(), 0);
+    });
+}
+
+#[test]
+fn nested_selections_batch_indexed_and_cached_source_errors() {
+    r_test_utils::with_r_thread(|| {
+        let value = |i| match i {
+            1 | 5 | 7 => Err("bad"),
+            3 => Err("skipped"),
+            _ => Ok(i32::try_from(i).unwrap()),
+        };
+        for x in [
+            RVector::try_indexed_fn(8, value).unwrap(),
+            RVector::try_lazy((0..8).map(value)).unwrap(),
+        ] {
+            let y = x
+                .select(&[7, 0, 1, 3, 5, 6])
+                .unwrap()
+                .select(&[0, 2, 4, 5])
+                .unwrap();
+            drop(x);
+            unsafe { sys::R_gc() };
+            for _ in 0..2 {
+                let msg = y.try_copy(..).unwrap_err().to_string();
+                assert!(msg.contains("bad (elements 8, 2, 6)"), "{msg}");
+                assert!(!msg.contains("skipped"));
+                assert_eq!(y.get(3).unwrap(), 6);
+            }
+        }
+    });
+}
+
+#[test]
 fn projection_matches_standard_adapters_at_both_ends_and_across_blocks() {
     r_test_utils::with_r_thread(|| {
         let values = RVector::<i32>::try_from_sexp(r("1:1201").get()).unwrap();

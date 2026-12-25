@@ -581,7 +581,13 @@ impl Gather {
 }
 
 impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
-    fn read(&self, src: SEXP, mut start: usize, mut dst: &mut [T]) {
+    fn read_into(
+        &self,
+        src: SEXP,
+        mut start: usize,
+        mut dst: &mut [T],
+        report: &mut super::map::Report<'_>,
+    ) {
         let rows = self.rows.len();
         let source = Source(src);
         // Split only at axis boundaries. No division or rank search per row.
@@ -630,20 +636,28 @@ impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
                 } => Some((base + first + 1 - pos - out.len(), true)),
                 _ => None,
             };
-            if let Some((offset, reverse)) = contiguous {
-                if out.len() == 1 {
-                    out[0] = source.one(offset);
-                } else {
-                    source.read_region::<T>(offset, out);
+            // Resolve once per axis. Reentrant code can publish a buffer
+            // between runs, after which the R values take precedence.
+            let mut gather = |producer: Option<(SEXP, &dyn Fill<T>)>| {
+                let mut read = |offset, chunk: &mut [T]| {
+                    if let Some((input, fill)) = producer
+                        && unsafe { src.altrep_data2_raw() }.is_nil()
+                    {
+                        fill.read_into(input, offset, chunk, report);
+                    } else if let [slot] = chunk {
+                        *slot = source.one(offset);
+                    } else {
+                        source.read_region::<T>(offset, chunk);
+                    }
+                };
+                if let Some((offset, reverse)) = contiguous {
+                    read(offset, out);
                     if reverse {
                         out.reverse();
                     }
+                    return;
                 }
-                continue;
-            }
-            // Resolve a mapped producer once per region, not once per run.
-            // Never fetch skipped values: even one can raise an R condition.
-            let mut gather = |producer: Option<(SEXP, &dyn Fill<T>)>| {
+                // Never fetch skipped values: even one can raise an R condition.
                 let mut selected = self.rows.positions(pos).take(out.len()).peekable();
                 let mut offset = 0;
                 while let Some(row) = selected.next() {
@@ -651,18 +665,7 @@ impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
                     while n < BLOCK && selected.next_if_eq(&(row + n)).is_some() {
                         n += 1;
                     }
-                    let chunk = &mut out[offset..offset + n];
-                    // A previous run could have re-entered R and published a
-                    // buffer. From then on the R values take precedence.
-                    if let Some((input, fill)) = producer
-                        && unsafe { src.altrep_data2_raw() }.is_nil()
-                    {
-                        fill.read(input, base + row, chunk);
-                    } else if n == 1 {
-                        chunk[0] = source.one(base + row);
-                    } else {
-                        source.read_region::<T>(base + row, chunk);
-                    }
+                    read(base + row, &mut out[offset..offset + n]);
                     offset += n;
                 }
             };

@@ -69,17 +69,13 @@ impl<T: MapInput> RVector<T> {
             U::mapped(
                 self.as_sexp(),
                 self.len(),
-                move |x, start, dst: &mut [U::Slot]| {
-                    let mut errors = ElementErrors::default();
+                move |x, start, dst: &mut [U::Slot], report: &mut Report<'_>| {
                     Source(x).visit::<T, _>(start, dst, |i, value, slot| {
                         match value.and_then(|v| f(v).map_err(|e| e.to_string().into())) {
                             Ok(v) => *slot = U::encode(v),
-                            Err(e) => errors.push(i, e),
+                            Err(e) => report(i, e),
                         }
                     });
-                    errors
-                        .into_result((), "element")
-                        .unwrap_or_else(|e| panic!("{e}"));
                 },
             )
         }
@@ -134,24 +130,23 @@ impl<T: MapInput> RVector<T> {
         let left_scalar = self.len() == 1;
         let right_scalar = other.len() == 1;
         let shared = TypeId::of::<T>() == TypeId::of::<V>() && self.as_sexp() == other.as_sexp();
-        self.map_pair(other, len, move |x, y, start, dst| {
+        self.map_pair(other, len, move |x, y, start, dst, report| {
             // Keep one diagnostic for the entire requested region, not one
             // per scratch block. Neither failed input masks the other.
-            let mut errors = ElementErrors::default();
             let mut pair = |i,
                             a: &Result<T, SexpError>,
                             b: &Result<V, SexpError>,
                             slot: &mut U::Slot| match (a, b) {
                 (Ok(a), Ok(b)) => match f(*a, *b) {
                     Ok(v) => *slot = U::encode(v),
-                    Err(e) => errors.push(i, e.to_string().into()),
+                    Err(e) => report(i, e.to_string().into()),
                 },
                 _ => {
                     if let Err(e) = a {
-                        errors.push(i, format!("left input: {}", e.r_reason(false)).into());
+                        report(i, format!("left input: {}", e.r_reason(false)).into());
                     }
                     if let Err(e) = b {
-                        errors.push(i, format!("right input: {}", e.r_reason(false)).into());
+                        report(i, format!("right input: {}", e.r_reason(false)).into());
                     }
                 }
             };
@@ -185,9 +180,6 @@ impl<T: MapInput> RVector<T> {
                     }
                 }
             }
-            errors
-                .into_result((), "element")
-                .unwrap_or_else(|e| panic!("{e}"));
         })
     }
 
@@ -197,7 +189,7 @@ impl<T: MapInput> RVector<T> {
         &self,
         other: &RVector<V>,
         len: usize,
-        read: impl Fn(Source, Source, usize, &mut [U::Slot]) + 'static,
+        read: impl Fn(Source, Source, usize, &mut [U::Slot], &mut Report<'_>) + 'static,
     ) -> Result<RVector<U>, SexpError> {
         let same = self.as_sexp() == other.as_sexp();
         let inputs;
@@ -213,13 +205,13 @@ impl<T: MapInput> RVector<T> {
             inputs.get().set_vector_elt(1, other.as_sexp());
             inputs.get()
         };
-        let fill = move |source: SEXP, start, dst: &mut [U::Slot]| {
+        let fill = move |source: SEXP, start, dst: &mut [U::Slot], report: &mut Report<'_>| {
             let (x, y) = if same {
                 (source, source)
             } else {
                 (source.vector_elt(0), source.vector_elt(1))
             };
-            read(Source(x), Source(y), start, dst);
+            read(Source(x), Source(y), start, dst, report);
         };
         // SAFETY: self or inputs roots the source until the sidecar adopts
         // it. The private fill uses the same representation chosen above.
@@ -246,22 +238,18 @@ impl<T: MapOutput> RVector<T> {
         // Two admitted R lengths fit usize even on 32-bit R (2 * INT_MAX).
         let len = split + other.len();
         crate::into_r_error::r_length(len)?;
-        self.map_pair(other, len, move |x, y, start, dst| {
+        self.map_pair(other, len, move |x, y, start, dst, report| {
             let (left, right) = dst.split_at_mut(split.saturating_sub(start).min(dst.len()));
-            let mut errors = ElementErrors::default();
             for (source, base, out) in [(x, 0, left), (y, split, right)] {
                 if !out.is_empty() {
                     source.visit::<T, _>(start.saturating_sub(base), out, |i, value, slot| {
                         match value {
                             Ok(v) => *slot = T::encode(v),
-                            Err(e) => errors.push(base + i, e),
+                            Err(e) => report(base + i, e),
                         }
                     });
                 }
             }
-            errors
-                .into_result((), "element")
-                .unwrap_or_else(|e| panic!("{e}"));
         })
     }
 }
@@ -426,15 +414,28 @@ impl crate::TryFromSexp for Source {
     }
 }
 
+pub(super) type Report<'a> = dyn FnMut(usize, SexpError) + 'a;
+
 // Keep the concrete producer behind the same Rc as a closure. A selection
 // can recognize another Gather without an extra allocation or side table.
 pub trait Fill<S>: Any {
-    fn read(&self, source: SEXP, start: usize, dst: &mut [S]);
+    // A gather can split a single request into many runs, including scalar
+    // reads. Report failures in producer coordinates without committing any
+    // part of the destination. Only read() may hand values to a consumer.
+    fn read_into(&self, source: SEXP, start: usize, dst: &mut [S], report: &mut Report<'_>);
+
+    fn read(&self, source: SEXP, start: usize, dst: &mut [S]) {
+        let mut errors = ElementErrors::default();
+        self.read_into(source, start, dst, &mut |i, e| errors.push(i, e));
+        errors
+            .into_result((), "element")
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
 }
 
-impl<S, F: Fn(SEXP, usize, &mut [S]) + 'static> Fill<S> for F {
-    fn read(&self, source: SEXP, start: usize, dst: &mut [S]) {
-        self(source, start, dst);
+impl<S, F: Fn(SEXP, usize, &mut [S], &mut Report<'_>) + 'static> Fill<S> for F {
+    fn read_into(&self, source: SEXP, start: usize, dst: &mut [S], report: &mut Report<'_>) {
+        self(source, start, dst, report);
     }
 }
 
