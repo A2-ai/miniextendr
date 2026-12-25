@@ -326,6 +326,151 @@ fn try_map_r_can_catch_an_error_and_read_the_same_chain_again() {
 }
 
 #[test]
+fn try_zip_map_batches_both_inputs_and_closure_across_blocks() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<Option<i32>>::try_from_sexp(
+            r("replace(as.double(1:700), c(280, 281), 1.5)").get(),
+        )
+        .unwrap();
+        let y = RVector::<Option<i32>>::try_from_sexp(
+            r("replace(as.double(1:700), c(280, 539), 2.5)").get(),
+        )
+        .unwrap();
+        let output = x
+            .try_zip_map(&y, |a, b| match (a, b) {
+                (Some(25 | 540), _) => Err("rejected pair"),
+                (Some(i), Some(j)) => Ok(i + j),
+                _ => Ok(0),
+            })
+            .unwrap();
+        for message in [
+            output.try_copy(24..540).unwrap_err().to_string(),
+            output.try_copy_to_r(24..540).err().unwrap().to_string(),
+        ] {
+            for reason in [
+                "left input: precision loss (elements 280, 281)",
+                "right input: precision loss (elements 280, 539)",
+                "rejected pair (elements 25, 540)",
+            ] {
+                assert!(message.contains(reason), "{message}");
+            }
+        }
+        assert_eq!(output.get(281).unwrap(), 564);
+        let plain = x
+            .zip_map(&y, |a, b| a.unwrap_or_default() + b.unwrap_or_default())
+            .unwrap();
+        let message = plain.try_copy(24..540).unwrap_err().to_string();
+        assert!(
+            message.contains("elements 280, 281") && message.contains("elements 280, 539"),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn try_zip_map_reads_a_broadcast_scalar_once_per_request_on_either_side() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let scalar = RVector::from_fn(1, |_| 42).unwrap().map({
+            let reads = reads.clone();
+            move |v| {
+                reads.set(reads.get() + 1);
+                v
+            }
+        });
+        let x = RVector::<i32>::try_from_sexp(r("1:700").get()).unwrap();
+        let diff = |a: i32, b: i32| if a == b { Err("equal") } else { Ok(a - b) };
+        let left = scalar.try_zip_map(&x, diff).unwrap();
+        let right = x.try_zip_map(&scalar, diff).unwrap();
+        assert_eq!(reads.get(), 0);
+        assert_eq!(left.try_copy(100..700).unwrap()[599], -658);
+        assert_eq!(right.try_copy(100..700).unwrap()[599], 658);
+        assert_eq!(reads.get(), 2);
+        for out in [left, right] {
+            let msg = out.get(41).unwrap_err().to_string();
+            assert!(msg.contains("equal (element 42)"), "{msg}");
+        }
+        assert_eq!(reads.get(), 4);
+        let bad = RVector::<Option<i32>>::try_from_sexp(r("1.5").get()).unwrap();
+        let out = x
+            .try_zip_map(&bad, |_, _| -> Result<i32, &str> {
+                panic!("invalid input reached closure")
+            })
+            .unwrap();
+        let msg = out.try_copy(15..17).unwrap_err().to_string();
+        assert!(
+            msg.contains("right input: precision loss (elements 16, 17)"),
+            "{msg}"
+        );
+    });
+}
+
+#[test]
+fn array_try_zip_map_checks_shape_before_reads_and_keeps_left_labels() {
+    r_test_utils::with_r_thread(|| {
+        let x = RMatrix::<i32>::try_from_sexp(
+            r("matrix(1:6, 2, dimnames = list(c('x','y'), NULL))").get(),
+        )
+        .unwrap();
+        let wrong = RMatrix::from_fn([3, 2], |_| 1)
+            .unwrap()
+            .map(|_| -> i32 { panic!("shape mismatch must not read") });
+        let ratio = |a: i32, b: i32| {
+            if b == 0 {
+                Err("zero divisor")
+            } else {
+                Ok(f64::from(a) / f64::from(b))
+            }
+        };
+        assert!(x.try_zip_map(&wrong, ratio).is_err());
+        let y = RMatrix::from_fn([2, 3], |ij| if ij == [1, 1] { 0 } else { 2 }).unwrap();
+        let result = x.try_zip_map(&y, ratio).unwrap();
+        assert_eq!(result.dims(), [2, 3]);
+        // SAFETY: both arrays root their attributes on the R thread.
+        assert!(unsafe {
+            RCall::from_cstr(c"identical")
+                .arg(result.as_sexp().get_dimnames())
+                .arg(x.as_sexp().get_dimnames())
+                .eval_base_as::<bool>()
+                .unwrap()
+        });
+        let msg = result.get([1, 1]).unwrap_err().to_string();
+        assert!(msg.contains("zero divisor (element 4)"), "{msg}");
+        assert_eq!(result.get([0, 2]).unwrap(), 2.5);
+    });
+}
+
+#[test]
+fn try_zip_map_r_replays_bad_pairs_after_gc_and_preserves_na() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let env = r("new.env()");
+        let x = RVector::<Option<f64>>::try_from_sexp(r("c(2, 4, NA, 12)").get()).unwrap();
+        let y = RVector::<Option<f64>>::try_from_sexp(r("c(2, 0, 1, 3)").get()).unwrap();
+        let result = x
+            .try_zip_map(&y, |a, b| match a.zip(b) {
+                Some((_, 0.0)) => Err("zero divisor"),
+                pair => Ok(pair.map(|(a, b)| a / b)),
+            })
+            .unwrap();
+        sys::Rf_defineVar(sys::Rf_install(c"z".as_ptr()), result.as_sexp(), env.get());
+        drop((x, y, result));
+        let ok = OwnedProtect::new(
+            r_eval_str(
+                "gc(); first <- tryCatch(z[[2]], error = conditionMessage); gc();
+             second <- tryCatch(z[[2]], error = conditionMessage);
+             identical(first, second) && grepl('zero divisor', first) &&
+             grepl('element 2', first) && identical(z[[3]], NA_real_) &&
+             identical(z[[1]], 1) && identical(z[[4]], 4)",
+                env.get(),
+            )
+            .unwrap(),
+        );
+        assert!(bool::try_from_sexp(ok.get()).unwrap());
+    });
+}
+
+#[test]
 fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {

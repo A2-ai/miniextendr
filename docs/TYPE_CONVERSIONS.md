@@ -214,7 +214,7 @@ integer vector converts `NA_integer_` to the number −2147483648.
 `bool` maps to logical slots and rejects missing inputs.
 To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
 `Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of
-`map`, `try_map` or `zip_map`. The closure receives **every requested slot**, including
+`map`, `try_map`, `zip_map` or `try_zip_map`. The closure receives **every requested slot**, including
 `None`: use `Option::map` to propagate it, or `unwrap_or` to replace it.
 Ordinary double `NaN` is `Some(NaN)`, not `None`. Outer `Option` means `NULL`:
 
@@ -291,6 +291,33 @@ pub fn differences(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, Sex
     x.zip_map(&y, |a, b| a - b)
 }
 ```
+
+`try_zip_map` checks the same length rules at construction, but the closure
+can reject individual pairs. The example below returns `NA` if either value
+is missing and raises an error for a zero divisor in a complete pair. Reading
+another position does not evaluate the rejected pair. Repeating a read can
+run the closure again.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn ratios(
+    x: RVector<Option<f64>>,
+    y: RVector<Option<f64>>,
+) -> Result<RVector<Option<f64>>, SexpError> {
+    x.try_zip_map(&y, |a, b| match a.zip(b) {
+        Some((_, 0.0)) => Err("zero divisor"),
+        pair => Ok(pair.map(|(a, b)| a / b)),
+    })
+}
+```
+
+A region read groups closure failures and slot decoding failures by one-based
+output position. If either slot cannot be decoded, the closure skips that
+pair. The diagnostic distinguishes the left and right inputs. An error from
+an upstream provider that cannot supply a region still stops that read.
 
 As with `map`, the vector result has no attributes. Use [array maps](RARRAY.md)
 to preserve shape and axis labels.

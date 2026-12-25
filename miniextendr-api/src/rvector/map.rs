@@ -9,6 +9,8 @@ use crate::altrep_data::{
 use crate::externalptr::Sidecar;
 use crate::{IntoR, OwnedProtect, RLogical, RNativeType, Rcomplex, SEXP, SexpError, SexpExt};
 use std::any::{Any, TypeId};
+use std::convert::Infallible;
+use std::fmt::Display;
 use std::rc::Rc;
 
 impl<T: MapInput> RVector<T> {
@@ -39,7 +41,7 @@ impl<T: MapInput> RVector<T> {
     /// }
     /// ```
     pub fn map<U: MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RVector<U> {
-        self.try_map(move |value| Ok::<_, std::convert::Infallible>(f(value)))
+        self.try_map(move |value| Ok::<_, Infallible>(f(value)))
     }
 
     /// Transform only requested positions, reporting errors when R reads them.
@@ -57,7 +59,7 @@ impl<T: MapInput> RVector<T> {
     ///     x.try_map(|v| if v < 0.0 { Err("negative input") } else { Ok(v.sqrt()) })
     /// }
     /// ```
-    pub fn try_map<U: MapOutput, E: std::fmt::Display>(
+    pub fn try_map<U: MapOutput, E: Display>(
         &self,
         f: impl Fn(T) -> Result<U, E> + 'static,
     ) -> RVector<U> {
@@ -68,7 +70,16 @@ impl<T: MapInput> RVector<T> {
                 self.as_sexp(),
                 self.len(),
                 move |x, start, dst: &mut [U::Slot]| {
-                    Source(x).apply::<T, U>(start, dst, |v| f(v).map_err(|e| e.to_string().into()));
+                    let mut errors = ElementErrors::default();
+                    Source(x).visit::<T, _>(start, dst, |i, value, slot| {
+                        match value.and_then(|v| f(v).map_err(|e| e.to_string().into())) {
+                            Ok(v) => *slot = U::encode(v),
+                            Err(e) => errors.push(i, e),
+                        }
+                    });
+                    errors
+                        .into_result((), "element")
+                        .unwrap_or_else(|e| panic!("{e}"));
                 },
             )
         }
@@ -89,6 +100,27 @@ impl<T: MapInput> RVector<T> {
         &self,
         other: &RVector<V>,
         f: impl Fn(T, V) -> U + 'static,
+    ) -> Result<RVector<U>, SexpError> {
+        self.try_zip_map(other, move |a, b| Ok::<_, Infallible>(f(a, b)))
+    }
+
+    /// Pair by position or broadcast a scalar, as in [`Self::zip_map`].
+    /// A length mismatch fails immediately. Only requested pairs run `f`;
+    /// failures are reported at one-based output positions when read, not as NA.
+    /// The closure must be replayable; see [`Self::try_map`].
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// fn ratio(x: &RVector<f64>, y: &RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    ///     x.try_zip_map(y, |a, b| {
+    ///         if b == 0.0 { Err("zero divisor") } else { Ok(a / b) }
+    ///     })
+    /// }
+    /// ```
+    pub fn try_zip_map<V: MapInput, U: MapOutput, E: Display>(
+        &self,
+        other: &RVector<V>,
+        f: impl Fn(T, V) -> Result<U, E> + 'static,
     ) -> Result<RVector<U>, SexpError> {
         let len = match (self.len(), other.len()) {
             (1, n) | (n, 1) => n,
@@ -113,17 +145,34 @@ impl<T: MapInput> RVector<T> {
         let fill = move |pair: SEXP, start: usize, dst: &mut [U::Slot]| {
             let x = Source(pair.vector_elt(0));
             let y = Source(pair.vector_elt(1));
-            if dst.len() == 1 {
-                dst[0] = U::encode(f(
-                    x.one(if left_scalar { 0 } else { start }),
-                    y.one(if right_scalar { 0 } else { start }),
-                ));
-            } else if left_scalar {
-                let a = x.one(0);
-                y.apply::<V, U>(start, dst, |b| Ok(f(a, b)));
+            // Keep one diagnostic for the entire requested region, not one
+            // per scratch block. Neither failed input masks the other.
+            let mut errors = ElementErrors::default();
+            let mut pair = |i,
+                            a: &Result<T, SexpError>,
+                            b: &Result<V, SexpError>,
+                            slot: &mut U::Slot| match (a, b) {
+                (Ok(a), Ok(b)) => match f(*a, *b) {
+                    Ok(v) => *slot = U::encode(v),
+                    Err(e) => errors.push(i, e.to_string().into()),
+                },
+                _ => {
+                    if let Err(e) = a {
+                        errors.push(i, format!("left input: {}", e.r_reason(false)).into());
+                    }
+                    if let Err(e) = b {
+                        errors.push(i, format!("right input: {}", e.r_reason(false)).into());
+                    }
+                }
+            };
+            if left_scalar {
+                let a = x.try_one(0);
+                y.visit::<V, _>(start, dst, |i, b, slot| pair(i, &a, &b, slot));
             } else if right_scalar {
-                let b = y.one(0);
-                x.apply::<T, U>(start, dst, |a| Ok(f(a, b)));
+                let b = y.try_one(0);
+                x.visit::<T, _>(start, dst, |i, a, slot| pair(i, &a, &b, slot));
+            } else if dst.len() == 1 {
+                pair(start, &x.try_one(start), &y.try_one(start), &mut dst[0]);
             } else {
                 let mut lhs = [T::Raw::R_NA; BLOCK];
                 let mut rhs = [V::Raw::R_NA; BLOCK];
@@ -131,22 +180,14 @@ impl<T: MapInput> RVector<T> {
                     let offset = start + chunk * BLOCK;
                     x.read_block::<T>(offset, &mut lhs[..out.len()]);
                     y.read_block::<V>(offset, &mut rhs[..out.len()]);
-                    let mut errors = ElementErrors::default();
                     for (i, slot) in out.iter_mut().enumerate() {
-                        match (T::decode(lhs[i]), V::decode(rhs[i])) {
-                            (Ok(a), Ok(b)) => *slot = U::encode(f(a, b)),
-                            (a, b) => {
-                                for e in [a.err(), b.err()].into_iter().flatten() {
-                                    errors.push(offset + i, e);
-                                }
-                            }
-                        }
+                        pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
                     }
-                    errors
-                        .into_result((), "element")
-                        .unwrap_or_else(|e| panic!("{e}"));
                 }
             }
+            errors
+                .into_result((), "element")
+                .unwrap_or_else(|e| panic!("{e}"));
         };
         // SAFETY: pair stays rooted until the sidecar adopts it; the private
         // fill only accesses the two fixed, typed entries above.
@@ -204,11 +245,16 @@ pub(super) struct Source(pub(super) SEXP);
 
 impl Source {
     pub(super) fn one<T: MapInput>(&self, i: usize) -> T {
+        self.try_one(i)
+            .unwrap_or_else(|e| panic!("element {}: {e}", i + 1))
+    }
+
+    fn try_one<T: MapInput>(&self, i: usize) -> Result<T, SexpError> {
         // A type-changing scalar read needs only one physical input slot.
         // Keep the R encoding boundary (including NA) even on the direct path.
         let mut raw = T::Raw::R_NA;
         if self.with_fill(|input, fill| fill.read(input, i, std::slice::from_mut(&mut raw))) {
-            return T::decode(raw).unwrap_or_else(|e| panic!("element {}: {e}", i + 1));
+            return T::decode(raw);
         }
         let x = self.0;
         let read = || {
@@ -223,7 +269,6 @@ impl Source {
         } else {
             read()
         }
-        .unwrap_or_else(|e| panic!("element {}: {e}", i + 1))
     }
 
     // Resolve the producer on each read. A writable pointer obtained even
@@ -252,30 +297,26 @@ impl Source {
         }
     }
 
-    fn apply<T: MapInput, U: MapOutput>(
+    // Unary transforms and the varying side of broadcasts use the same
+    // in-place producer path. The visitor owns error reporting for both.
+    fn visit<T: MapInput, S: RNativeType>(
         &self,
         start: usize,
-        dst: &mut [U::Slot],
-        f: impl Fn(T) -> Result<U, SexpError>,
+        dst: &mut [S],
+        mut visit: impl FnMut(usize, Result<T, SexpError>, &mut S),
     ) {
         // A matching producer writes the exact intermediate R slots straight
         // into our destination. Decode them in place: a native NA, e.g., must
         // become None when the next map reads it as an optional element.
-        let same = TypeId::of::<T::Raw>() == TypeId::of::<U::Slot>();
-        let mut errors = ElementErrors::default();
-        let mut transform =
-            |i, value: Result<T, SexpError>, slot: &mut U::Slot| match value.and_then(&f) {
-                Ok(v) => *slot = U::encode(v),
-                Err(e) => errors.push(start + i, e),
-            };
+        let same = TypeId::of::<T::Raw>() == TypeId::of::<S>();
         if dst.len() == 1 {
-            transform(0, Ok(self.one(start)), &mut dst[0]);
+            visit(start, self.try_one(start), &mut dst[0]);
         } else if same && self.with_fill(|input, fill| fill.read(input, start, dst)) {
             for (i, slot) in dst.iter_mut().enumerate() {
                 // Monomorphization folds the exact-type check. No bit casts
                 // between same-sized but differently interpreted R types.
                 let raw = *(&*slot as &dyn Any).downcast_ref::<T::Raw>().unwrap();
-                transform(i, T::decode(raw), slot);
+                visit(start + i, T::decode(raw), slot);
             }
         } else {
             let mut raw = [T::Raw::R_NA; BLOCK];
@@ -292,13 +333,10 @@ impl Source {
                     self.read_block::<T>(start + offset, input);
                 }
                 for (i, (&value, slot)) in input.iter().zip(out).enumerate() {
-                    transform(offset + i, T::decode(value), slot);
+                    visit(start + offset + i, T::decode(value), slot);
                 }
             }
         }
-        errors
-            .into_result((), "element")
-            .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 
