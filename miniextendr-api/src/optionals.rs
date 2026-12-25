@@ -583,6 +583,7 @@ pub mod arrow_impl;
 pub use arrow_impl::{
     Array as ArrowArray, ArrayRef, BooleanArray, DataType, Date32Array, DictionaryArray, Field,
     Float64Array, Int32Array, RecordBatch, Schema, StringArray, StringDictionaryArray,
+    TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
     TimestampSecondArray, UInt8Array,
 };
 // endregion

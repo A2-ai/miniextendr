@@ -27,6 +27,12 @@ pub fn test_collect_empty() -> Collect<std::vec::IntoIter<f64>> {
     Collect(Vec::new().into_iter())
 }
 
+/// An iterator that borrows the argument, whose type has no name.
+#[miniextendr(noexport)]
+pub fn test_collect_borrowed(x: &[i32]) -> Collect<impl ExactSizeIterator<Item = f64>> {
+    Collect(x.iter().map(|&x| f64::from(x).powi(2)))
+}
+
 // endregion
 
 // region: CollectStrings — ExactSizeIterator<Item = String> → R character vector

@@ -27,7 +27,7 @@
 //! ```
 
 use miniextendr_api::vctrs::{IntoVctrs, VctrsClass};
-use miniextendr_api::{AsVctrs, PreferVctrs, Vctrs, miniextendr};
+use miniextendr_api::{AsVctrs, AsVctrsExt, PreferVctrs, Vctrs, miniextendr};
 
 // region: Simple vctr: Percent backed by doubles
 
@@ -82,6 +82,16 @@ pub fn new_derived_percent(x: Vec<f64>) -> Result<miniextendr_api::SEXP, String>
 #[miniextendr]
 pub fn new_derived_percent_as_vctrs(x: Vec<f64>) -> AsVctrs<DerivedPercent> {
     AsVctrs(DerivedPercent::new(x))
+}
+
+/// Create a derived_percent vector with the extension method
+/// `AsVctrsExt::wrap_vctrs`, which returns the same `AsVctrs` wrapper.
+///
+/// @param x Numeric values (as proportions).
+/// @return A derived_percent vector.
+#[miniextendr]
+pub fn new_derived_percent_wrapped(x: Vec<f64>) -> AsVctrs<DerivedPercent> {
+    DerivedPercent::new(x).wrap_vctrs()
 }
 
 /// Create a derived_percent vector by returning the type directly (via `#[derive(PreferVctrs)]`).

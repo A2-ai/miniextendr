@@ -36,17 +36,17 @@
 //! }
 //! ```
 //!
-//! ## 3. `#[miniextendr(return = "...")]` Attribute
+//! ## 3. `#[miniextendr(prefer = "...")]` Attribute
 //!
 //! Use this when you want to control conversion for a specific `#[miniextendr]` function
 //! without modifying the type itself:
 //!
-//! - `return = "list"`: Wrap result in `AsList`
-//! - `return = "externalptr"`: Wrap result in `AsExternalPtr`
-//! - `return = "native"`: Wrap result in `AsRNative`
+//! - `prefer = "list"`: Wrap result in `AsList`
+//! - `prefer = "externalptr"`: Wrap result in `AsExternalPtr`
+//! - `prefer = "native"`: Wrap result in `AsRNative`
 //!
 //! ```ignore
-//! #[miniextendr(return = "list")]
+//! #[miniextendr(prefer = "list")]
 //! fn get_as_list() -> MyStruct {
 //!     MyStruct { x: 1 }
 //! }
@@ -57,8 +57,8 @@
 //! | Situation | Recommended Approach |
 //! |-----------|---------------------|
 //! | Type should *always* convert one way | `Prefer*` derive |
-//! | Override conversion for one function | `As*` wrapper or `return` attribute |
-//! | Type has multiple valid representations | Don't use `Prefer*`; use `As*` or `return` |
+//! | Override conversion for one function | `As*` wrapper or `prefer` attribute |
+//! | Type has multiple valid representations | Don't use `Prefer*`; use `As*` or `prefer` |
 //!
 //! ## A note on the `Collect*` adapters (naming-convention boundary)
 //!

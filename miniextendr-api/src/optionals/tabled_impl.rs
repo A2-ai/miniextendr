@@ -46,7 +46,7 @@
 
 pub use tabled::builder::Builder;
 pub use tabled::settings::object::Columns;
-pub use tabled::settings::{Alignment, Modify, Style, Width};
+pub use tabled::settings::{Alignment, Concat, Modify, Span, Style, Width};
 pub use tabled::{Table, Tabled};
 
 use crate::gc_protect::OwnedProtect;

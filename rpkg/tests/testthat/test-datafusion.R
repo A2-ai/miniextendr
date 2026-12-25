@@ -33,6 +33,40 @@ test_that("DataFusion SQL aggregation works", {
   expect_equal(result$total, 150.0)
 })
 
+test_that("a POSIXct column keeps its fraction and time zone through SQL", {
+  df <- data.frame(id = 1:3, at = .POSIXct(c(0.5, NA, 90.25), tz = "UTC"))
+  result <- miniextendr:::test_df_sql_query(
+    df,
+    "SELECT id, at FROM df WHERE at > TIMESTAMP '1970-01-01 00:00:01'"
+  )
+  expect_identical(result, data.frame(id = 3L, at = .POSIXct(90.25, tz = "UTC")))
+})
+
+test_that("SQL computes with the values of an integer64 column", {
+  # 3 and 4 as bit64 stores them: the bits of an int64 in a double.
+  bits <- readBin(as.raw(c(3, rep(0, 7), 4, rep(0, 7))), "double", n = 2L, endian = "little")
+  df <- list(id = structure(bits, class = "integer64"))
+  result <- miniextendr:::test_df_sql_query(df, "SELECT SUM(id) AS total FROM df WHERE id > 2")
+  expect_identical(result, data.frame(total = 7))
+})
+
+test_that("the types SQL computes return as R values", {
+  df <- data.frame(id = 1:2, at = .POSIXct(c(0.5, 90.25), tz = "UTC"))
+  result <- miniextendr:::test_df_sql_query(
+    df,
+    "SELECT
+       CAST(SUM(id) AS BIGINT UNSIGNED) AS total,
+       CAST(1.25 AS DECIMAL(10, 2)) AS dose,
+       MAX(at) - MIN(at) AS span,
+       arrow_cast('x', 'Utf8View') AS label
+     FROM df"
+  )
+  expect_identical(
+    result,
+    data.frame(total = 3, dose = 1.25, span = as.difftime(89.75, units = "secs"), label = "x")
+  )
+})
+
 # endregion
 
 # region: RDataFrame operations

@@ -1559,6 +1559,10 @@ pub fn double_constant_int(x: ConstantIntDataMut) {
 }
 ```
 
+A vector of any other class is an argument error. The classes miniextendr
+defines itself have these types too, such as `JiffTimestampVecRef` and
+`JiffZonedVecMut`.
+
 ---
 
 ## Low-Level Trait Macros
@@ -1603,6 +1607,15 @@ miniextendr_api::impl_altinteger_from_data_generic!(
 Every family has a matching `_generic!` macro. Prefer the derive path for
 concrete types; use this explicit form when a low-level implementation itself
 must stay generic.
+
+What the macros implement is one trait per layer of R's class hierarchy:
+`Altrep` (length, duplication, serialization), `AltVec` (the data pointer and
+subsetting), and one of `AltInteger`, `AltReal`, `AltLogical`, `AltRaw`,
+`AltComplex`, `AltString` and `AltList` for the elements. Their methods take the
+ALTREP `SEXP` itself. Its `data1` slot holds the Rust value, which
+`AltrepExtract` reads, and the extension trait `AltrepSexpExt` reads and sets
+its `data2` slot, the cache. Registration takes the class's name and its family,
+an `RBase` value, from `AltrepClass`, which the derives implement too.
 
 | Option | What it does | Requires |
 |--------|--------------|----------|
@@ -2260,7 +2273,10 @@ arbitrary growth or ring rearrangement.
 
 ## Iterator-Backed ALTREP
 
-miniextendr provides two iterator-backed ALTREP variants.
+miniextendr provides three iterator-backed ALTREP variants: one caches the
+prefix it has read (`IterState`), one caches only the elements that were asked
+for (`SparseIterState`), and one keeps a moving window for a single forward pass
+(`WindowedIterState`).
 
 The `*Data` types below are **data adaptors**: they implement only the
 data-level traits (`AltrepLen` + the matching `Alt*Data` trait) and cannot back
@@ -2276,7 +2292,11 @@ methods to the inner adaptor — see the wrapper walkthrough in
 `into_altrep_data_exact()` constructor uses `ExactSizeIterator::len()`;
 `into_altrep_data(n)` declares a finite prefix without consuming the source.
 `AltrepIteratorItem` selects the data family for `i32`, `f64`, `u8`,
-`Rcomplex`, `RLogical`, `bool` and `String`. For `Option<T>`,
+`Rcomplex`, `RLogical`, `bool` and `String`. Both logical types make an R
+logical vector: `IterLogicalData` reads `bool`, which has no missing value, and
+`IterRLogicalData` reads `RLogical`, which does. Items of another integer type
+or `bool` can become R integers through `IterIntCoerceData` and
+`IterIntFromBoolData`. For `Option<T>`,
 `NullableIteratorItem::Slot` selects storage before the first read:
 
 - `Option<i32>` always uses doubles. A one-pass source cannot be scanned for

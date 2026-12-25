@@ -612,10 +612,42 @@ test_that("bitflags_complement inverts flags", {
 
 test_that("bitflags_names returns set flag names", {
   skip_if_missing_feature("bitflags")
-  names <- bitflags_names(5L)  # READ|EXECUTE
-  expect_true("READ" %in% names)
-  expect_true("EXECUTE" %in% names)
-  expect_false("WRITE" %in% names)
+  expect_identical(bitflags_names(5L), c("READ", "EXECUTE"))
+  expect_identical(bitflags_names(7L), c("READ", "WRITE", "EXECUTE"))
+  expect_identical(bitflags_names(0L), character())
+})
+
+test_that("bitflags are read from their names", {
+  skip_if_missing_feature("bitflags")
+  expect_identical(bitflags_parse("READ | EXECUTE"), 5L)
+  expect_identical(bitflags_parse("WRITE"), 2L)
+  expect_identical(bitflags_parse("READ|READ"), 1L)
+  expect_identical(bitflags_parse(""), 0L)
+  # Every subset survives the trip through its names.
+  for (bits in 0:7) {
+    expect_identical(bitflags_parse(paste(bitflags_names(bits), collapse = " | ")), bits)
+    expect_identical(bitflags_from_names(bitflags_names(bits)), bits)
+  }
+})
+
+test_that("text that names no flag is an error", {
+  skip_if_missing_feature("bitflags")
+  expect_error(
+    bitflags_parse("READ | DELETE"),
+    'can\'t read "READ | DELETE" as permissions: unrecognized named flag',
+    fixed = TRUE
+  )
+  # Names are case-sensitive, and an empty part is not an empty set.
+  expect_error(bitflags_parse("read"), "unrecognized named flag")
+  expect_error(bitflags_parse("READ | "), "encountered empty flag")
+  # The strict reader takes names only, never raw bits.
+  expect_error(bitflags_parse("0x8"), "invalid hex flag")
+  expect_error(
+    bitflags_from_names(c("READ", "DELETE", "write")),
+    'unknown flags: "DELETE", "write"',
+    fixed = TRUE
+  )
+  expect_identical(bitflags_from_names(character()), 0L)
 })
 
 test_that("bitflags_count counts set bits", {
@@ -938,6 +970,28 @@ test_that("aho_test_unicode matches unicode patterns", {
   expect_false(aho_test_unicode(c("\u00e9"), "cafe"))
 })
 
+test_that("every RAhoCorasickOps method reads the same matches", {
+  skip_if_missing_feature("aho-corasick")
+  text <- "a\u00e9bc\u00e9"
+  out <- aho_ops_via_trait(c("\u00e9", "bc"), text, "-")
+  expect_identical(out$patterns, 2L)
+  expect_true(out$match)
+  expect_identical(out$count, 3L)
+  # Pattern, first and last byte; an accented letter takes two.
+  expect_identical(out$bytes, c(1L, 2L, 3L, 2L, 4L, 5L, 1L, 6L, 7L))
+  expect_identical(out$first, c(1L, 2L, 3L))
+  # The same in characters, which substring() takes.
+  spans <- matrix(out$chars, nrow = 3)
+  expect_identical(substring(text, spans[2, ], spans[3, ]), c("\u00e9", "bc", "\u00e9"))
+  expect_identical(out$replaced, "a---")
+
+  none <- aho_ops_via_trait("z", text, "-")
+  expect_false(none$match)
+  expect_identical(none[c("count", "bytes", "chars", "first", "replaced")], list(
+    count = 0L, bytes = integer(), chars = integer(), first = integer(), replaced = text
+  ))
+})
+
 test_that("aho_test_replace_empty deletes matched patterns", {
   skip_if_missing_feature("aho-corasick")
   result <- aho_test_replace_empty(c("world"), "hello world")
@@ -1008,6 +1062,57 @@ test_that("toml_mixed_types handles bool, int, and string", {
   expect_true(grepl("flag", result))
   expect_true(grepl("count", result))
   expect_true(grepl("name", result))
+})
+
+test_that("TOML enum values in every form decode and serialize to JSON", {
+  skip_if_missing_feature("toml")
+  skip_if_missing_feature("serde_json")
+  input <- '
+items = [
+  "Plain",
+  { Plain = {} },
+  { Tuple = { 0 = 123, 1 = true } },
+  { NewType = "value" },
+  { Struct = { value = -5 } },
+]'
+  expect_identical(
+    toml_enums_to_json(input),
+    paste0(
+      '{"items":["Plain","Plain",{"Tuple":[123,true]},',
+      '{"NewType":"value"},{"Struct":{"value":-5}}]}'
+    )
+  )
+  expect_identical(toml_enums_to_json("items = []"), '{"items":[]}')
+  expect_error(toml_enums_to_json('items = ["Other"]'), "unknown variant `Other`")
+  expect_error(toml_enums_to_json("items = [{ Tuple = { 0 = 1 } }]"), "tuple")
+  expect_error(toml_enums_to_json("other = 1"), "missing field `items`")
+})
+
+test_that("a TOML document converts to JSON text", {
+  skip_if_missing_feature("toml")
+  skip_if_missing_feature("serde_json")
+  input <- '
+name = "caf\u00e9"
+count = 9223372036854775807
+rate = 0.5
+on = true
+day = 2024-02-29
+at = 2024-02-29T12:30:00Z
+[[items]]
+id = 1
+[[items]]
+id = 2'
+  expect_identical(
+    jsonlite::fromJSON(toml_to_json(input), bigint_as_char = TRUE),
+    list(
+      at = "2024-02-29T12:30:00Z", count = "9223372036854775807", day = "2024-02-29",
+      items = data.frame(id = 1:2), name = "caf\u00e9", on = TRUE, rate = 0.5
+    )
+  )
+  expect_identical(toml_to_json(""), "{}")
+  # JSON has no spelling for these numbers.
+  expect_error(toml_to_json("x = nan"), "JSON can't represent NaN", fixed = TRUE)
+  expect_error(toml_to_json("x = [1.0, -inf]"), "JSON can't represent -inf", fixed = TRUE)
 })
 
 test_that("toml_decode_config extracts typed fields", {
@@ -1145,10 +1250,36 @@ test_that("tabled_compact builds simple table from vectors", {
 
 test_that("tabled_concat_horizontal merges columns", {
   skip_if_missing_feature("tabled")
-  result <- tabled_concat_horizontal(c("x", "y"), c("10", "20"))
-  expect_type(result, "character")
-  expect_true(grepl("Key", result))
-  expect_true(grepl("Value", result))
+  cells <- function(x) {
+    rows <- grep("^\\|", strsplit(x, "\n", fixed = TRUE)[[1]], value = TRUE)
+    lapply(strsplit(rows, "|", fixed = TRUE), function(row) trimws(row[-1]))
+  }
+  expect_identical(
+    cells(tabled_concat_horizontal(c("x", "y"), c("10", "20"))),
+    list(c("Key", "Value"), c("x", "10"), c("y", "20"))
+  )
+  # The shorter table is filled with empty cells, and no row is lost.
+  expect_identical(
+    cells(tabled_concat_horizontal(c("x", "y"), "10")),
+    list(c("Key", "Value"), c("x", "10"), c("y", ""))
+  )
+})
+
+test_that("a tabled title cell spans the columns below it", {
+  skip_if_missing_feature("tabled")
+  lines <- function(x) strsplit(x, "\n", fixed = TRUE)[[1]]
+  spanned <- lines(tabled_column_span("Languages", 2L))
+  plain <- lines(tabled_column_span("Languages", 1L))
+  # The title covers the cell next to it, and the rows below keep two cells.
+  expect_false(any(grepl("hidden", spanned, fixed = TRUE)))
+  expect_match(spanned[[2]], "^\\| Languages +\\|$")
+  expect_match(spanned[[4]], "^\\| name +\\| year +\\|$")
+  expect_match(spanned[[6]], "^\\| Rust +\\| 2010 +\\|$")
+  expect_length(unique(nchar(spanned)), 1L)
+  # A span of one is an ordinary row.
+  expect_match(plain[[2]], "^\\| Languages \\| hidden \\|$")
+  # The span no longer widens the first column.
+  expect_lt(nchar(spanned[[1]]), nchar(plain[[1]]))
 })
 
 # =============================================================================
@@ -1291,6 +1422,45 @@ test_that("nalgebra_scale_matrix builds a diagonal scaling matrix", {
   skip_if_missing_feature("nalgebra")
   result <- nalgebra_scale_matrix(2.5)
   expect_equal(result, diag(c(2.5, 2.5)), tolerance = 1e-10)
+})
+
+test_that("a static matrix argument takes exactly its dimensions", {
+  skip_if_missing_feature("nalgebra")
+  m <- matrix(c(1.5, NA, -3, 4, NaN, 6, Inf, 8, 9), nrow = 3)
+  expect_identical(nalgebra_smatrix3_roundtrip(m), m)
+  expect_error(nalgebra_smatrix3_roundtrip(diag(2)), "expected 3x3 matrix, got 2x2")
+  expect_error(nalgebra_smatrix3_roundtrip(matrix(0, 3, 0)), "expected 3x3 matrix, got 3x0")
+  # Nine numbers without dimensions are a 9x1 column, not a 3x3 matrix.
+  expect_error(nalgebra_smatrix3_roundtrip(as.numeric(1:9)), "expected 3x3 matrix, got 9x1")
+  expect_error(nalgebra_smatrix3_roundtrip(array(0, c(3, 3, 1))), "expected length 2, got length 3")
+  expect_error(nalgebra_smatrix3_roundtrip(matrix(1:9, 3)), "expected numeric, got integer")
+})
+
+test_that("a static matrix keeps rows and columns apart", {
+  skip_if_missing_feature("nalgebra")
+  m <- matrix(1:6, nrow = 2)
+  expect_identical(nalgebra_smatrix_transpose(m), t(m))
+  expect_error(nalgebra_smatrix_transpose(t(m)), "expected 2x3 matrix, got 3x2")
+})
+
+test_that("a static vector is read from a vector or a column and returned as a column", {
+  skip_if_missing_feature("nalgebra")
+  x <- c(1, 0, 0)
+  y <- c(0, 1, 0)
+  z <- matrix(c(0, 0, 1), ncol = 1)
+  expect_identical(nalgebra_svector_cross(x, y), z)
+  expect_identical(nalgebra_svector_cross(matrix(y), x), -z)
+  expect_error(nalgebra_svector_cross(x, c(0, 1)), "expected 3x1 matrix, got 2x1")
+  expect_error(nalgebra_svector_cross(t(x), y), "expected 3x1 matrix, got 1x3")
+})
+
+test_that("an optional static matrix is NULL in both directions", {
+  skip_if_missing_feature("nalgebra")
+  m <- matrix(c(2, 0, 0, 4), nrow = 2)
+  expect_identical(nalgebra_smatrix2_inverse(m), diag(c(0.5, 0.25)))
+  expect_null(nalgebra_smatrix2_inverse(matrix(1, 2, 2)))
+  expect_null(nalgebra_smatrix2_inverse(NULL))
+  expect_error(nalgebra_smatrix2_inverse(diag(3)), "expected 2x2 matrix, got 3x3")
 })
 
 # =============================================================================
@@ -1610,6 +1780,33 @@ test_that("borsh_hashmap_roundtrip preserves HashMap", {
 test_that("borsh_vec_bool_roundtrip preserves bool vector", {
   skip_if_missing_feature("borsh")
   expect_true(borsh_vec_bool_roundtrip())
+})
+
+test_that("a JSON value survives Borsh inside a derived struct", {
+  skip_if_missing_feature("borsh")
+  skip_if_missing_feature("serde_json")
+  # Objects come back in key order, so the input is written in key order.
+  json <- paste0(
+    '{"array":[0,-1,1.5,[],[null,true]],"big":18446744073709551615,',
+    '"empty":{},"low":-9223372036854775808,"text":"h\u00e9llo"}'
+  )
+  bytes <- borsh_json_write("settings", json)
+  expect_type(bytes, "raw")
+  expect_identical(borsh_json_read(bytes), c("settings", json))
+  # Name length and text, then the tag of a boolean and its value.
+  expect_identical(borsh_json_write("x", "true"), as.raw(c(1, 0, 0, 0, 0x78, 1, 1)))
+  expect_identical(borsh_json_write("", "null"), as.raw(c(0, 0, 0, 0, 0)))
+})
+
+test_that("bytes that are no JSON document are refused", {
+  skip_if_missing_feature("borsh")
+  skip_if_missing_feature("serde_json")
+  bytes <- borsh_json_write("x", "true")
+  expect_error(borsh_json_read(head(bytes, -1)), "borsh deserialization failed")
+  expect_error(borsh_json_read(c(bytes, as.raw(0))), "borsh deserialization failed")
+  expect_error(borsh_json_read(as.raw(c(0, 0, 0, 0, 9))), "9 is not a JSON tag")
+  expect_error(borsh_json_read(raw()), "borsh deserialization failed")
+  expect_error(borsh_json_write("x", "{"), "EOF while parsing")
 })
 
 # =============================================================================
@@ -2092,6 +2289,58 @@ test_that("bigint_ops_via_trait drives RBigIntOps methods", {
     res,
     c("-12", "-1", "4", "12", "12", "-7", "-60", "144")
   )
+})
+
+test_that("bigint_bit_ops agrees with R's bitwise functions", {
+  skip_if_missing_feature("num-bigint")
+  for (x in c(-12L, -1L, 0L, 1L, 10L)) {
+    for (y in c(-7L, 0L, 6L)) {
+      out <- bigint_bit_ops(as.character(x), as.character(y), 3L)
+      expect_identical(
+        out[c("and", "or", "xor", "not")],
+        c(
+          and = as.character(bitwAnd(x, y)), or = as.character(bitwOr(x, y)),
+          xor = as.character(bitwXor(x, y)), not = as.character(bitwNot(x))
+        )
+      )
+    }
+  }
+  # Shifts round toward minus infinity, and a negative number has infinitely
+  # many leading ones. Counts use the absolute value.
+  expect_identical(
+    bigint_bit_ops("-12", "0", 3L)[c("shl", "shr", "set", "clear", "bit", "ones", "zeros")],
+    c(
+      shl = "-96", shr = "-2", set = "-4", clear = "-12", bit = "false",
+      ones = "2", zeros = "2"
+    )
+  )
+  expect_identical(bigint_bit_ops("-1", "0", 200L)[["bit"]], "true")
+  expect_identical(bigint_bit_ops("0", "0", 0L)[["zeros"]], "none")
+})
+
+test_that("bit operations work past the range of a double", {
+  skip_if_missing_feature("num-bigint")
+  two_100 <- "1267650600228229401496703205376"
+  expected <- c(
+    shr = "1", clear = "0", bit = "true", ones = "1", zeros = "100",
+    or = "1267650600228229401496703205377"
+  )
+  expect_identical(bigint_bit_ops(two_100, "1", 100L)[names(expected)], expected)
+  expect_identical(biguint_bit_ops(two_100, "1", 100L)[names(expected)], expected)
+})
+
+test_that("biguint_bit_ops covers the unsigned operations", {
+  skip_if_missing_feature("num-bigint")
+  expect_identical(
+    biguint_bit_ops("12", "6", 2L),
+    c(
+      and = "4", or = "14", xor = "10", shl = "48", shr = "3", set = "12",
+      clear = "8", bit = "true", ones = "2", zeros = "2"
+    )
+  )
+  expect_error(biguint_bit_ops("12", "-1", 0L), "invalid digit found in string")
+  expect_error(biguint_bit_ops("-12", "1", 0L), "invalid")
+  expect_error(bigint_bit_ops("12", "x", 0L), "invalid digit found in string")
 })
 
 test_that("bigint_ops_bytes returns byte-length of both endiannesses", {

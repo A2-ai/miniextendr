@@ -4453,6 +4453,85 @@ pub fn gc_stress_datafusion_global_aggregate() {
     assert_eq!(out.vector_elt(2).integer_elt(0), 3);
 }
 
+/// Convert a batch whose columns become nested R objects: a list of character
+/// vectors, a data frame of a factor and a `POSIXct`, and a list of raw
+/// vectors. Each element is allocated while the list or data frame it goes
+/// into and the batch's own data frame are held, so those must be protected.
+///
+/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn gc_stress_arrow_nested_columns() {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        BinaryArray, StructArray,
+        builder::{LargeListBuilder, StringBuilder},
+        types::Int8Type,
+    };
+    use miniextendr_api::arrow_impl::arrow_buffer::NullBuffer;
+    use miniextendr_api::arrow_impl::{
+        ArrayRef, DictionaryArray, RecordBatch, TimestampMicrosecondArray,
+    };
+    use miniextendr_api::expression::{RCall, r_eval_str_global};
+    use std::sync::Arc;
+
+    let words: ArrayRef = {
+        let mut lists = LargeListBuilder::new(StringBuilder::new());
+        lists.append_value([Some("one"), None, Some("three")]);
+        lists.append_null();
+        lists.append_value([Some("four")]);
+        Arc::new(lists.finish())
+    };
+    let visit: ArrayRef = {
+        let arm: DictionaryArray<Int8Type> = ["b", "a", "b"].into_iter().collect();
+        let at = TimestampMicrosecondArray::from(vec![1_500_000, 2_000_000, 0]);
+        let columns = StructArray::try_from(vec![
+            ("arm", Arc::new(arm) as ArrayRef),
+            ("at", Arc::new(at.with_timezone("Asia/Tokyo")) as ArrayRef),
+        ])
+        .expect("two columns of three rows");
+        let (fields, columns, _) = columns.into_parts();
+        let nulls = NullBuffer::from(vec![true, true, false]);
+        Arc::new(StructArray::new(fields, columns, Some(nulls)))
+    };
+    let blob: ArrayRef = Arc::new(BinaryArray::from(vec![
+        Some(&b"\x01\x02"[..]),
+        None,
+        Some(b""),
+    ]));
+
+    let out = RecordBatch::try_from_iter_with_nullable([
+        ("words", words, true),
+        ("visit", visit, true),
+        ("blob", blob, true),
+    ])
+    .expect("columns of three rows")
+    .into_sexp();
+    let out = unsafe { OwnedProtect::new(out) };
+    let expected = unsafe {
+        r_eval_str_global(
+            r#"structure(
+                list(
+                    words = list(c("one", NA, "three"), NULL, "four"),
+                    visit = data.frame(
+                        arm = factor(c("b", "a", NA), levels = c("b", "a")),
+                        at = .POSIXct(c(1.5, 2, NA), tz = "Asia/Tokyo")
+                    ),
+                    blob = list(as.raw(1:2), NULL, raw())
+                ),
+                class = "data.frame", row.names = 1:3
+            )"#,
+        )
+    };
+    let expected = unsafe { OwnedProtect::new(expected.expect("a valid expression")) };
+    let shown = unsafe { RCall::new("deparse").arg(out.get()).eval_base() };
+    let shown = unsafe { OwnedProtect::new(shown.expect("deparse() runs")) };
+    assert!(
+        out.get().is_identical(expected.get()),
+        "got {:?}",
+        <Vec<String> as miniextendr_api::TryFromSexp>::try_from_sexp(shown.get())
+    );
+}
+
 /// An R-backed values buffer under a new null mask comes back as a copy with
 /// R's NA in the null slots, not as the source vector.
 ///

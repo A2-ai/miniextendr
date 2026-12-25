@@ -20,6 +20,18 @@ test_that("AltrepSexp materializes compact real", {
   expect_equal(altrep_sexp_materialize_real(x), as.numeric(1:10))
 })
 
+test_that("AltrepSexp reads logical, raw and complex vectors", {
+  # R's own wrapper class makes an ALTREP vector of any atomic type.
+  wrap <- function(x) .Internal(wrap_meta(x, NA_integer_, TRUE))
+  for (x in list(c(TRUE, FALSE, TRUE), as.raw(c(1, 0, 255)), c(1+2i, -3i))) {
+    wrapped <- wrap(x)
+    expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(wrapped))
+    expected <- if (is.logical(x)) as.integer(x) else x
+    expect_identical(altrep_sexp_materialize_other(wrapped), expected)
+  }
+  expect_error(altrep_sexp_materialize_other(1:10), "no typed pointer for INTSXP")
+})
+
 test_that("materialize_real errors on wrong SEXPTYPE", {
   expect_error(altrep_sexp_materialize_real(1:10), "expected REALSXP")
 })

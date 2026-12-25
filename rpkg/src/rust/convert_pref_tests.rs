@@ -4,7 +4,10 @@
 //! (ExternalPtr, IntoList, RNativeType) to ensure the wrapper forces the
 //! desired representation.
 
-use miniextendr_api::convert::{AsDataFrame, AsExternalPtr, AsList, AsRNative};
+use miniextendr_api::convert::{
+    AsDataFrame, AsDataFrameExt, AsExternalPtr, AsExternalPtrExt, AsList, AsListExt, AsRNative,
+    AsRNativeExt,
+};
 use miniextendr_api::miniextendr;
 
 #[repr(transparent)]
@@ -193,5 +196,61 @@ pub fn pref_rows_as_data_frame() -> AsDataFrame<Vec<PrefRow>> {
             label: "b".to_string(),
         },
     ])
+}
+// endregion
+
+// region: extension methods (`value.wrap_list()` for `AsList(value)`)
+
+#[miniextendr]
+/// @title Wrap a value with an extension method
+/// @rdname convert_pref_tests
+/// @description `value.wrap_list()` is `AsList(value)`.
+/// @examples
+/// wrapped_as_list(1L)
+pub fn wrapped_as_list(x: i32) -> AsList<Hybrid> {
+    Hybrid(x).wrap_list()
+}
+
+#[miniextendr]
+/// @title Wrap a value with an extension method
+/// @rdname convert_pref_tests
+/// @description `value.wrap_external_ptr()` is `AsExternalPtr(value)`.
+/// @examples
+/// wrapped_as_ptr(1L)
+pub fn wrapped_as_ptr(x: i32) -> AsExternalPtr<Hybrid> {
+    Hybrid(x).wrap_external_ptr()
+}
+
+#[miniextendr]
+/// @title Wrap a value with an extension method
+/// @rdname convert_pref_tests
+/// @description `value.wrap_r_native()` is `AsRNative(value)`.
+/// @examples
+/// wrapped_as_native(1L)
+pub fn wrapped_as_native(x: i32) -> AsRNative<Hybrid> {
+    Hybrid(x).wrap_r_native()
+}
+
+/// Read the value behind a `Hybrid` pointer, however it was wrapped.
+/// @param ptr Pointer from `hybrid_as_ptr()` or `wrapped_as_ptr()`.
+#[miniextendr]
+pub fn hybrid_ptr_value(ptr: &Hybrid) -> i32 {
+    ptr.0
+}
+
+#[miniextendr]
+/// @title Wrap rows with an extension method
+/// @rdname convert_pref_tests
+/// @description `rows.wrap_data_frame()` is `AsDataFrame(rows)`.
+/// @param id Integer column.
+/// @param label Character column.
+/// @examples
+/// wrapped_as_data_frame(1:2, c("a", "b"))
+pub fn wrapped_as_data_frame(id: Vec<i32>, label: Vec<String>) -> AsDataFrame<Vec<PrefRow>> {
+    id.into_iter()
+        .zip(label)
+        .map(|(id, label)| PrefRow { id, label })
+        .collect::<Vec<_>>()
+        .wrap_data_frame()
 }
 // endregion

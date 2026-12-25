@@ -3196,12 +3196,6 @@ unsafe extern "C-unwind" {
     #[doc(alias = "GetOptionDigits")]
     pub fn Rf_GetOptionDigits() -> ::std::os::raw::c_int;
 
-    /// Get the `width` option.
-    ///
-    /// Returns the value of `getOption("width")`.
-    #[doc(alias = "GetOptionWidth")]
-    pub(crate) fn Rf_GetOptionWidth() -> ::std::os::raw::c_int;
-
     // Factor functions
 
     /// Check if a factor is ordered.

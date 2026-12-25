@@ -59,6 +59,19 @@ internally), we now do:
 This preserves control over when the mainloop setup happens, and avoids the
 double-setup crash.
 
+`REngine::build()` returns an `REngineBuilder`, whose options hold for the
+whole process:
+
+| Option | Default | Effect |
+|---|---|---|
+| `with_args(&[..])` | `["R", "--quiet", "--vanilla"]` | R's command line, program name first |
+| `interactive(bool)` | `false` | what `interactive()` returns |
+| `signal_handlers(bool)` | `false` | whether R installs its own handlers, for Ctrl+C and others |
+
+`init()` is `unsafe`: call it once, on the thread that will run R. It returns an
+`REngineError` when R is already running, `R_HOME` can't be found, an argument
+holds a NUL byte, or R itself refuses to start.
+
 ### 3) `R_HOME` is set when missing
 
 Embedding fails with “R home directory is not defined” unless `R_HOME` is set.

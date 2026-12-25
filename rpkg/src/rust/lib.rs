@@ -146,6 +146,7 @@ mod alias_fixtures;
 mod all_equal_tests;
 mod altrep_condition_tests;
 mod altrep_container_tests;
+mod altrep_iterator_tests;
 mod altrep_manual_fixture;
 mod altrep_no_lowlevel_fixture;
 mod altrep_ownership_tests;
@@ -160,6 +161,8 @@ mod argument_message_tests;
 mod arrow_adapter_tests;
 #[cfg(feature = "arrow")]
 mod arrow_na_tests;
+#[cfg(feature = "arrow")]
+mod arrow_source_tests;
 mod as_character_tests;
 mod backtrace_tests;
 #[cfg(feature = "num-bigint")]
@@ -199,6 +202,8 @@ mod condition_class_system_tests;
 mod condition_demo;
 mod condition_sidecar_tests;
 mod condition_tests;
+#[cfg(feature = "connections")]
+mod connection_state_tests;
 #[cfg(feature = "connections")]
 mod connection_tests;
 mod console_output_tests;
@@ -283,6 +288,10 @@ mod into_r_as_tests;
 mod into_r_error_tests;
 #[cfg(feature = "jiff")]
 mod jiff_adapter_tests;
+#[cfg(feature = "jiff")]
+mod jiff_trait_tests;
+#[cfg(feature = "serde_json")]
+mod json_bridge_tests;
 #[cfg(feature = "serde_json")]
 mod json_string_tests;
 mod lazy_dots_tests;
@@ -313,6 +322,8 @@ mod missing_tests;
 mod multi_para_doc_demo;
 #[cfg(feature = "nalgebra")]
 mod nalgebra_adapter_tests;
+#[cfg(feature = "nalgebra")]
+mod nalgebra_static_tests;
 mod native_borrow_bench_fixtures;
 mod native_sexp_altrep_fixture;
 #[cfg(feature = "ndarray")]
@@ -338,11 +349,15 @@ mod owner_projection_tests;
 mod panic_location_tests;
 mod panic_telemetry_tests;
 mod panic_tests;
+#[cfg(feature = "rayon")]
+mod par_collect_tests;
 mod param_check_tests;
 mod pipe_builder_tests;
 mod plain_na_argument_tests;
 mod precondition_bench_fixtures;
 mod precondition_marker_tests;
+#[cfg(feature = "connections")]
+mod progress_bar_tests;
 mod property_condition_tests;
 mod protect_headroom_fixtures;
 mod protect_pool_tests;
@@ -353,12 +368,16 @@ mod r6_noexport_field_tests;
 mod r6_tests;
 #[cfg(all(feature = "nalgebra", feature = "ndarray"))]
 mod r_backed_tests;
+mod r_coerce_target_tests;
 mod r_coerce_tests;
 mod r_wrapper_attrs;
 #[cfg(feature = "rand")]
 mod rand_adapter_tests;
+mod rarray3d_tests;
 mod rarray_tests;
 mod raw_ident_tests;
+#[cfg(feature = "raw_conversions")]
+mod raw_value_tests;
 #[cfg(feature = "rayon")]
 mod rayon_tests;
 mod rdata_fallback_tests;
@@ -454,6 +473,7 @@ mod unwind_protect_tests;
 mod url_adapter_tests;
 #[cfg(feature = "uuid")]
 mod uuid_adapter_tests;
+mod value_trait_tests;
 mod vec_externalptr_tests;
 mod visibility_tests;
 mod wide_integer_tests;
@@ -2303,6 +2323,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "time") {
         features.push("time");
     }
+    if cfg!(feature = "jiff") {
+        features.push("jiff");
+    }
     if cfg!(feature = "regex") {
         features.push("regex");
     }
@@ -2314,6 +2337,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "serde_json") {
         features.push("serde_json");
+    }
+    if cfg!(feature = "satellite") {
+        features.push("satellite");
     }
     if cfg!(feature = "num-bigint") {
         features.push("num-bigint");
@@ -2381,6 +2407,12 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "zstd") {
         features.push("zstd");
     }
+    if cfg!(feature = "arrow") {
+        features.push("arrow");
+    }
+    if cfg!(feature = "datafusion") {
+        features.push("datafusion");
+    }
     if cfg!(feature = "tabled") {
         features.push("tabled");
     }
@@ -2404,6 +2436,15 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "borsh") {
         features.push("borsh");
+    }
+    if cfg!(feature = "arrow") {
+        features.push("arrow");
+    }
+    if cfg!(feature = "datafusion") {
+        features.push("datafusion");
+    }
+    if cfg!(feature = "log") {
+        features.push("log");
     }
     if cfg!(feature = "indicatif") {
         features.push("indicatif");

@@ -488,6 +488,12 @@ pub fn convert_from_r(sexp: SEXP) -> Vec<i32> {
 }
 ```
 
+Behind them are three serde implementations, which code generic over
+`Serializer` or `Deserializer` meets as `S` and `D`: `RSerializer` writes an R
+object, `RDeserializer` reads one, and `RValueSerializer` writes the owned tree
+of the next section, through one accumulator per compound shape (`RValueSeq`,
+`RValueMap`, `RValueStruct`, `RValueTupleVariant` and `RValueStructVariant`).
+
 ### Owned serde values
 
 `to_r` allocates a `SEXP`, so it needs the R main thread. When a value has to
@@ -778,6 +784,14 @@ Without `grow_schema()`, the first row fixes the schema and a later row with a
 field it lacks, nested or not, is an error. With it, a new top-level field is
 appended as the last column and a new nested field joins its parent's columns.
 
+### Rows that borrow from the frame
+
+A row type with `&str` fields can read a character column without copying it,
+as long as the frame stays reachable. `with_dataframe_rows(df, |rows| ...)`
+lends the rows to a closure. `dataframe_to_vec_borrowed(df)` returns them as
+`BorrowedRows<'_, Row>`, a `Vec<Row>` that keeps the frame rooted and that the
+rows can't outlive.
+
 ### Results and enum output shapes
 
 `result_to_dataframe` turns `&[Result<T, E>]` into a typed `DataFrameShape`:
@@ -808,9 +822,11 @@ fn results_df(rows: Vec<Result<Row, ErrorRow>>) -> Result<DataFrameShape, String
 }
 ```
 
-Every frame inside `DataFrameShape` is a rooted `BuiltDataFrame`. When an
-all-error split uses a caller-supplied sentinel, the shape keeps it alive in a
-`Preserved` handle until `IntoR` consumes the result. The shape is therefore safe
+Every frame inside `DataFrameShape` is a rooted `BuiltDataFrame`. The `results`
+slot of a split is a `SplitResults`: `Some(frame)`, or `None(sentinel)` when
+every row is an error and the caller supplied a value for that case. The shape
+keeps the sentinel alive in a `Preserved` handle until `IntoR` consumes the
+result. The shape is therefore safe
 to hold across intervening R allocations; it is not a convert-immediately view.
 `DataFrameShape` is shared with the `#[derive(DataFrameRow)]` enum split
 (`rows.into_dataframe_split()`), so it lives in `miniextendr_api::dataframe`

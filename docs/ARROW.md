@@ -120,8 +120,8 @@ pub fn doubled_rcow(mut x: RCow<'_, f64>) -> RCow<'_, f64> {
 }
 ```
 
-A borrowed `RCow` can only be produced by reading an R vector (its fields are
-private), so — unlike `Cow::Borrowed(&slice[2..5])` — it can never be a
+A borrowed `RCow` (its `RBorrow` arm) can only be produced by reading an R
+vector (its fields are private), so — unlike `Cow::Borrowed(&slice[2..5])` — it can never be a
 sub-slice. That structural invariant is what makes returning the stored SEXP
 sound. Slice it via `Deref` to get a plain `&[T]`; use `to_mut()` /
 `into_owned()` when you need to mutate or keep the data past the call.
@@ -137,7 +137,8 @@ sound. Slice it via `Deref` to get a plain `&[T]`; use `to_mut()` /
 | Copy | `Copy` | `!Copy` |
 | GC protection | Borrows a root (call argument, `ProtectScope`, owner) | Preserved until drop |
 | Borrow lifetime | The view's `'a` | Borrow of `&self` |
-| Iterator | `StrVecIter<'a>` | `ProtectedStrVecIter<'a>` |
+| `iter()` | `StrVecIter<'a>` | `ProtectedStrVecIter<'a>` |
+| `iter_cow()`, which also reads strings that need translation | `StrVecCowIter<'a>` | `ProtectedStrVecCowIter<'a>` |
 
 `ProtectedStrVec` keeps its source alive across `.Call` boundaries and supports
 arbitrary drop order. Its accessors tie strings and views to `&self`:
@@ -232,10 +233,81 @@ pub fn arrow_filter_positive(x: Int32Array) -> Int32Array {
 | `Float64Array`, `Int32Array` | double, integer | NA is a null slot in both directions |
 | `UInt8Array` | raw | Raw has no NA, so a null slot returns as `00` |
 | `BooleanArray`, `StringArray` | logical, character | NA is a null slot in both directions |
-| `Date32Array` | `Date` | NA is a null slot in both directions. Fractional days are dropped, and a number without the class is refused |
-| `TimestampSecondArray` | `POSIXct` (return-only) | A null slot returns as NA; the array's time zone becomes `tzone`. To read a `POSIXct`, call `posixct_to_timestamp()`, which drops fractional seconds |
-| `ArrayRef` | double, integer, logical, character or raw | Picks the array from the R type and refuses any other, `NULL` included |
-| `RecordBatch` | data frame, or a named list of equal-length columns | Each column follows the rows above, and a factor column becomes a dictionary array, a `POSIXct` column a timestamp array; a field is nullable when its column holds an NA. Returns as a data frame |
+| `StringDictionaryArray` | factor | NA is a null slot in both directions. A returned dictionary needs string values |
+| `Date32Array` | `Date`, double or integer | NA and NaN are null slots, a null slot returns as NA. A fractional day takes the floor, the day R prints. An infinite date, one outside the `i32` range and a number without the class are refused |
+| `TimestampSecondArray`, `TimestampMillisecondArray`, `TimestampMicrosecondArray`, `TimestampNanosecondArray` | `POSIXct` (return-only) | A null slot returns as NA; the array's time zone becomes `tzone`. To read a `POSIXct`, call `posixct_to_timestamp()` |
+| `ArrayRef` | double, integer, logical, character or raw | Picks the array [from the class, then the R type](#an-arrayref-or-column-follows-the-class), and refuses any other type, `NULL` included. Returns [by its Arrow type](#arrow-types-and-their-r-equivalents) |
+| `RecordBatch` | data frame, or a named list of equal-length columns | Each column converts as an `ArrayRef` does. A field is nullable when its column holds an NA. Returns as a data frame, [column by column](#arrow-types-and-their-r-equivalents) |
+
+`posixct_to_timestamp()` returns a `TimestampMicrosecondArray`. It rounds each
+time to the nearest microsecond, reads integer-backed times as well as doubles,
+and keeps the time zone in `tzone` unless that is empty. A double holds a time
+of today to about a quarter of a microsecond, so a time that came from whole
+microseconds returns unchanged. An infinite time, or one past the year 294247,
+is refused.
+
+A refusal lists the positions, and for a `RecordBatch` every refused column:
+
+```text
+column 'day': infinite date (elements 2, 5); column 'time': infinite time (element 1)
+```
+
+### An ArrayRef or column follows the class
+
+Some classes give a vector's numbers another meaning, so an `ArrayRef` argument
+and a data frame column look at the class first:
+
+| Class | Array |
+|-------|-------|
+| factor | `StringDictionaryArray` |
+| `Date` | `Date32Array` |
+| `POSIXct` | `TimestampMicrosecondArray` |
+| `integer64` (bit64) | `Int64Array`. The vector is a double one whose elements hold int64 bits, so its doubles mean nothing. `NA_integer64_` is a null slot |
+
+A vector without one of these classes keeps the array of its R type, without a
+copy for double, integer and raw. Any other class is ignored, so a `difftime`
+gives its numbers without their units.
+
+The way back is not symmetric for `integer64`: an `Int64Array` returns as a
+plain double vector, rounded beyond 2^53, because base R has no 64-bit integer.
+
+### Arrow types and their R equivalents
+
+The columns of a returned `RecordBatch`, and a returned `ArrayRef`, convert by
+their Arrow type:
+
+| Arrow type | R value | Null slot |
+|------------|---------|-----------|
+| `Boolean` | logical | `NA` |
+| `Null` | logical | `NA` |
+| `Int8`, `Int16`, `Int32`, `UInt16` | integer | `NA` |
+| `UInt8` | raw | `00`, since raw has no NA |
+| `Float16`, `Float32`, `Float64` | double | `NA` |
+| `Int64`, `UInt32`, `UInt64` | double, rounded beyond 2^53 | `NA` |
+| `Decimal32`, `Decimal64`, `Decimal128`, `Decimal256` | double, the nearest one | `NA` |
+| `Utf8`, `LargeUtf8`, `Utf8View` | character | `NA` |
+| `Dictionary`, any integer key, string values | factor | `NA` |
+| `Binary`, `LargeBinary`, `BinaryView`, `FixedSizeBinary` | list of raw vectors | `NULL` |
+| `Date32`, `Date64` | `Date` | `NA` |
+| `Timestamp`, any unit | `POSIXct`, the time zone as `tzone` | `NA` |
+| `Time32`, `Time64`, `Duration`, any unit | `difftime` in seconds | `NA` |
+| `List`, `LargeList`, `FixedSizeList` | list with one converted vector per row | `NULL` |
+| `Struct` | nested data frame | `NA` in every field |
+
+A dictionary that repeats a string gives one factor level for it, and a null
+in the dictionary itself is `NA`.
+
+Any other type is an error, never a column of `NA`: a dictionary with other
+values, `Interval`, `Map`, `Union`, run-end encoded arrays and list views. The
+error names every such column of the batch, a field of a struct as
+`struct$field`:
+
+```text
+no R conversion for column 'gap' of Arrow type Interval(DayTime), column 's$m' of Arrow type Interval(YearMonth)
+```
+
+Cast such a column to a type of the table before returning it. In DataFusion SQL
+that is `CAST(x AS DOUBLE)` or `arrow_cast(x, 'Utf8')`.
 
 ### Arrow → R (automatic SEXP recovery)
 
@@ -340,6 +412,18 @@ pub fn string_lengths(x: RStringArray) -> Vec<i32> {
     x.iter().map(|opt| opt.map(|s| s.len() as i32).unwrap_or(-1)).collect()
 }
 ```
+
+`RPrimitive<T>` does the same for a primitive array: `RPrimitive<Float64Type>`,
+`RPrimitive<Int32Type>` and `RPrimitive<UInt8Type>` read a double, integer or
+raw vector. A plain `Float64Array` already returns the vector its buffer came
+from. The wrapper also does so for an empty vector and an ALTREP vector, whose
+buffers name no vector, so their attributes survive too.
+
+Both wrappers dereference to the Arrow array and implement `RSourced`:
+`r_source()` is the R vector, and `nulls_from_sentinels()` says whether the
+nulls are R's own `NA`s. The vector stays alive as long as the wrapper does, in
+an `ExternalPtr` as well. `from_arrow(array)` wraps a computed array, which has
+no source and is copied when it returns to R.
 
 ### ALTREP for Cow string vectors
 

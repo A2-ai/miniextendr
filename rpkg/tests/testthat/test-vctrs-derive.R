@@ -35,6 +35,7 @@ test_that("AsVctrs wrapper and PreferVctrs derive match the manual into_vctrs pa
   # `into_vctrs().map_err(...)` return.
   expect_identical(as_vctrs, manual)
   expect_identical(prefer, manual)
+  expect_identical(new_derived_percent_wrapped(vals), manual)
   expect_s3_class(as_vctrs, "derived_percent")
   expect_s3_class(prefer, "derived_percent")
 })

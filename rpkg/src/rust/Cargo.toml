@@ -78,7 +78,7 @@ tabled = ["miniextendr-api/tabled"]
 raw_conversions = ["miniextendr-api/raw_conversions"]
 vctrs = ["miniextendr-api/vctrs"]
 tinyvec = ["miniextendr-api/tinyvec"]
-borsh = ["miniextendr-api/borsh"]
+borsh = ["miniextendr-api/borsh", "dep:borsh"]
 arrow = ["miniextendr-api/arrow"]
 datafusion = ["miniextendr-api/datafusion-sql"]
 log = ["miniextendr-api/log", "dep:log"]
@@ -107,6 +107,7 @@ full = [
 [dependencies]
 miniextendr-api = { git = "https://github.com/A2-ai/miniextendr" }
 log = { version = "0.4", optional = true }
+borsh = { version = "1", default-features = false, features = ["derive", "std"], optional = true }
 # miniextendr-free satellite crate (serde-only). Bridged to R via src/rust/satellite_bridge.rs.
 satellite = { path = "satellite", optional = true }
 

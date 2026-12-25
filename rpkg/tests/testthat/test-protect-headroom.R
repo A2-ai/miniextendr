@@ -246,4 +246,12 @@ test_that("Exact maps with n keys", {
   expect_identical(fits_headroom(function() serde_exact_echo_counts(x)), x)
 })
 
+test_that("Arrow list, binary and dictionary columns of n rows", {
+  skip_if_missing_feature("arrow")
+  df <- fits_headroom(function() miniextendr:::protect_headroom_arrow_lists(n))
+  expect_identical(df$lists[[n]], c(n - 1L, n - 1L))
+  expect_identical(nlevels(df$levels), n)
+  expect_identical(rawToChar(df$bytes[[n]]), paste0("n", n - 1L))
+})
+
 # endregion
