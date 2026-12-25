@@ -10,6 +10,69 @@ use miniextendr_api::{
 use std::fmt::Debug;
 
 #[test]
+fn borrowed_readers_check_storage_now_and_values_only_on_demand() {
+    r_test_utils::with_r_thread(|| {
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let calls = reads.clone();
+        let x = RVector::try_from(0..100_000).unwrap().map(move |n: i32| {
+            calls.set(calls.get() + 1);
+            match n {
+                0 => 0.5,
+                1 => f64::from(i32::MIN),
+                2 => miniextendr_api::altrep_traits::NA_REAL,
+                _ => f64::from(n),
+            }
+        });
+        assert!(RVector::<i32>::try_from(&x).is_err());
+        let view = RVector::<Option<i32>>::try_from(&x).unwrap();
+        assert_eq!(view.as_sexp(), x.as_sexp());
+        assert_eq!(view.len(), x.len());
+        assert_eq!(reads.get(), 0);
+        drop(x);
+        unsafe { sys::R_gc() };
+        assert_eq!(view.get(99_999).unwrap(), Some(99_999));
+        assert_eq!(reads.get(), 1);
+        assert!(view.get(0).is_err());
+        assert_eq!(view.try_copy(1..3).unwrap(), [Some(i32::MIN), None]);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(view.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn borrowed_array_reader_keeps_dimensions_and_detaches_on_edit() {
+    r_test_utils::with_r_thread(|| {
+        let x = RMatrix::<i32>::try_from_sexp(
+            r("matrix(c(NA_integer_,2:6),2,dimnames=list(c('x','y'),NULL))").get(),
+        )
+        .unwrap();
+        let mut view = RMatrix::<Option<i32>>::try_from(&x).unwrap();
+        assert!(RMatrix::<f64>::try_from(&x).is_err());
+        assert_eq!(view.as_sexp(), x.as_sexp());
+        assert_eq!(view.dims(), [2, 3]);
+        assert_eq!(view.get([0, 0]).unwrap(), None);
+        view.update(|n| Some(n.unwrap_or(42))).unwrap();
+        assert_ne!(view.as_sexp(), x.as_sexp());
+        assert_eq!(view.get([0, 0]).unwrap(), Some(42));
+        assert_eq!(x.get([0, 0]).unwrap(), i32::MIN);
+        let original = view.as_sexp();
+        let object = RObject::from(view);
+        assert_eq!(object.as_sexp(), original);
+        let restored: RMatrix<Option<i32>> = object.vector().unwrap().array().unwrap();
+        drop(object);
+        unsafe { sys::R_gc() };
+        assert_eq!(restored.get([0, 0]).unwrap(), Some(42));
+        assert_eq!(
+            restored
+                .as_sexp()
+                .get_dimnames()
+                .vector_elt(0)
+                .string_elt(1),
+            SEXP::charsxp("y")
+        );
+    });
+}
+
+#[test]
 fn streaming_owners_keep_scalar_cache_and_direct_bulk_reads() {
     use miniextendr_api::{StreamingIntData, StreamingRealData};
     use std::{cell::RefCell, rc::Rc};
@@ -39,7 +102,7 @@ fn streaming_owners_keep_scalar_cache_and_direct_bulk_reads() {
             1
         });
         let y = RVector::try_from(fixed).unwrap();
-        let nullable = RVector::<Option<f64>>::try_from_sexp(y.as_sexp()).unwrap();
+        let nullable = RVector::<Option<f64>>::try_from(&y).unwrap();
         assert_eq!(nullable.get(3).unwrap(), None);
         assert_eq!(
             nullable.try_copy(3..9).unwrap(),
@@ -1327,7 +1390,7 @@ fn shared_zip_preserves_both_diagnostics_and_distinct_slot_interpretations() {
         let raw = RVector::<f64>::try_from_sexp(r("c(2, 1.5, NA_real_)").get())
             .unwrap()
             .map(std::convert::identity);
-        let x = RVector::<Option<i32>>::try_from_sexp(raw.as_sexp()).unwrap();
+        let x = RVector::<Option<i32>>::try_from(&raw).unwrap();
         let same = x.zip_map(&x, |a, b| a.zip(b).map(|(i, j)| i + j)).unwrap();
         let mixed = raw.zip_map(&x, |a, b| a.is_na() && b.is_none()).unwrap();
         let msg = same.get(1).unwrap_err().to_string();
@@ -3394,6 +3457,10 @@ fn typed_collection_preserves_missingness_factor_levels_and_children() {
         assert!(factor.as_sexp().is_factor());
         assert_eq!(factor.as_sexp().get_levels().len(), 3);
         assert_eq!(factor.try_to_vec().unwrap(), [Some(Shade::Dark), None]);
+        assert!(RVector::<i32>::try_from(&factor).is_err());
+        let required = RVector::<Shade>::try_from(&factor).unwrap();
+        assert_eq!(required.get(0).unwrap(), Shade::Dark);
+        assert!(required.get(1).is_err());
         let empty = RVector::<Shade>::try_from_iter([]).unwrap();
         assert_eq!(empty.as_sexp().get_levels().len(), 3);
         let choices: RVector<_> = [Mode::First, Mode::Last].into_iter().collect();
@@ -3401,10 +3468,7 @@ fn typed_collection_preserves_missingness_factor_levels_and_children() {
         assert_eq!(choices.try_to_vec().unwrap(), [Mode::First, Mode::Last]);
         let list: RVector<_> = (0..21)
             .filter(|_| true)
-            .map(|i| {
-                let item = RVector::from_fn(1, |_| i).unwrap();
-                RObject::try_from_sexp(item.as_sexp()).unwrap()
-            })
+            .map(|i| RObject::from(RVector::from_fn(1, |_| i).unwrap()))
             .collect();
         let child = list.get(20).unwrap();
         drop(list);
@@ -3567,7 +3631,7 @@ fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
             _ => f64::from(i32::try_from(i).unwrap()),
         })
         .unwrap();
-        let mut values = RVector::<Option<i32>>::try_from_sexp(source.as_sexp()).unwrap();
+        let mut values = RVector::<Option<i32>>::try_from(&source).unwrap();
         let mut visits = 0;
         let result = values.try_update(|v| {
             visits += 1;

@@ -752,6 +752,31 @@ changes to shared objects such as environments, are not rolled back.
 
 ### Reading a typed vector
 
+To use a different reader for an existing vector or array, borrow it:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, RVector, SexpError};
+
+fn nullable(x: &RMatrix<i32>) -> Result<RMatrix<Option<i32>>, SexpError> {
+    RMatrix::try_from(x)
+}
+
+fn checked(x: &RVector<f64>) -> Result<RVector<Option<i32>>, SexpError> {
+    RVector::try_from(x)
+}
+```
+
+This shares the root, length and any dimensions. The result can outlive the
+original handle. It checks storage and class, not individual values: `checked`
+accepts double storage, but reading a fraction fails at that position. No
+coercion or new buffer is involved. Editing either handle detaches it.
+
+For a list child, move a vector or array into `RObject` with `x.into()`.
+Use `x.clone().into()` to keep the original handle too. This transfers or
+shares the root without stripping attributes. `child.vector::<T>()?` opens
+the stored object again with a checked reader.
+
 `T` decides how an element reads:
 
 | `T` | R vector | `NA` |
