@@ -2568,6 +2568,11 @@ positions with the names vector: reading a selected value does not read its
 name. Repeated positions keep repeated names. An underlying one-pass producer may
 still need to fill its own cache to reach a requested position.
 
+`select` recognizes equally spaced distinct positions in either direction.
+`filter` recognizes equally spaced matches during the scan. Both use the
+same constant-size descriptor as `project` in those cases. The filter still
+visits every input; it never replays the predicate.
+
 Chaining regular projections over the same axis combines their indices. For
 example, `x.project(|i| i.step_by(2))?.project(|i| i.rev())?` reads directly
 from `x`. If the intermediate view already has an R buffer, the next view

@@ -7,6 +7,8 @@ mod map;
 mod scoped;
 mod selection;
 mod string;
+#[cfg(all(test, not(miri)))]
+mod tests;
 pub use lazy::LazyElement;
 pub(crate) use map::{Family, with_map};
 pub use map::{MapInput, MapOutput};
@@ -1236,8 +1238,10 @@ impl map::Input for Option<i32> {
         // Unlike the other inputs there are two possible R storage types.
         // Normalize integer NA before widening. Never read an INTSXP as f64.
         if x.type_of() == SEXPTYPE::INTSXP {
-            return fold_blocks::<i32, _>(x, start..start + dst.len(), (), |(), slots| {
-                for (value, &n) in dst.iter_mut().zip(slots) {
+            let range = start..start + dst.len();
+            let mut values = dst.iter_mut();
+            return fold_blocks::<i32, _>(x, range, (), |(), slots| {
+                for (&n, value) in slots.iter().zip(&mut values) {
                     *value = if n.is_na() { f64::R_NA } else { f64::from(n) };
                 }
                 Ok(())

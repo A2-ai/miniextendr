@@ -865,6 +865,13 @@ fn indexed_region_override_uses_absolute_ranges_and_borrows_the_owner() {
         assert_eq!(copy.try_to_vec().unwrap(), (101..701).collect::<Vec<_>>());
         assert_eq!(regions.borrow_mut().pop(), Some(101..701));
         assert!(regions.borrow().is_empty());
+        let descending = x.select(&(100..300).rev().collect::<Vec<_>>()).unwrap();
+        assert_eq!(
+            descending.try_copy(10..110).unwrap(),
+            (190..290).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(regions.borrow_mut().pop(), Some(190..290));
+        assert!(regions.borrow().is_empty());
         let dup = RVector::<i32>::try_from_sexp(sys::Rf_duplicate(x.as_sexp())).unwrap();
         let dependent = dup.map(|v| v + 1);
         *i32::dataptr_mut(dup.as_sexp()).add(11) = 77;
@@ -3174,6 +3181,27 @@ fn projection_reads_only_requested_positions_after_source_drop() {
 }
 
 #[test]
+fn contiguous_selection_reports_the_whole_failed_source_region() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_from(0..600).unwrap().try_map(|v| {
+            if matches!(v, 3 | 401 | 590 | 591) {
+                Err("refused")
+            } else {
+                Ok(v)
+            }
+        });
+        for (y, first) in [
+            (x.project(|i| i).unwrap(), 0),
+            (x.select(&(0..600).rev().collect::<Vec<_>>()).unwrap(), 599),
+        ] {
+            let e = y.try_copy(1..599).unwrap_err().to_string();
+            assert!(e.contains("4, 402, 591, 592"), "{e}");
+            assert_eq!(y.get(0).unwrap(), first);
+        }
+    });
+}
+
+#[test]
 fn projection_matches_standard_adapters_at_both_ends_and_across_blocks() {
     r_test_utils::with_r_thread(|| {
         let values = RVector::<i32>::try_from_sexp(r("1:1201").get()).unwrap();
@@ -3598,6 +3626,46 @@ fn filtering_a_frame_scans_only_the_key_and_retains_only_selected_sources() {
         assert_eq!(key.get(), 1000);
         assert_eq!(col.try_copy(..3).unwrap(), [5, 10, 15]);
         assert_eq!(other.get(), 4);
+    });
+}
+
+#[test]
+fn regular_positions_keep_their_order_when_the_step_breaks() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_from(0..4099).unwrap();
+        for indices in [
+            &[7, 5, 3, 1][..],
+            &[7, 5, 3, 5],
+            &[1, 3, 1],
+            &[1, 1, 1],
+            &[3, 1, 1],
+            &[1, 4, 7, 11],
+        ] {
+            let selected = x.select(indices).unwrap();
+            assert!(
+                selected
+                    .try_to_vec()
+                    .unwrap()
+                    .into_iter()
+                    .map(|v| usize::try_from(v).unwrap())
+                    .eq(indices.iter().copied())
+            );
+        }
+        // Both sparse and bitmap fallbacks after a non-unit regular prefix.
+        for step in [2, 513] {
+            for extra in [false, true] {
+                let mut visits = 0;
+                let filtered = x
+                    .filter(|i| {
+                        visits += 1;
+                        i % step == 1 || (extra && *i == 4098)
+                    })
+                    .unwrap();
+                assert_eq!(visits, 4099);
+                let expected = (0..4099).filter(|i| i % step == 1 || (extra && *i == 4098));
+                assert!(filtered.try_to_vec().unwrap().into_iter().eq(expected));
+            }
+        }
     });
 }
 
