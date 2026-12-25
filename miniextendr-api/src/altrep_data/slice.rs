@@ -47,6 +47,8 @@ use crate::{RLogical, RNativeType, Rcomplex, SEXP};
 pub enum SliceValues<'a, T: AltrepElement> {
     Field(&'a [T]),
     Deque(&'a std::collections::VecDeque<T>),
+    // A field of a row is indexed but never a contiguous &[T].
+    Rows(usize, &'a dyn std::ops::Index<usize, Output = T>),
     Frozen(&'a [<T::Family as AltrepFamily>::Owned]),
 }
 
@@ -55,6 +57,7 @@ impl<'a, T: AltrepElement> SliceValues<'a, T> {
         match self {
             Self::Field(values) => values.len(),
             Self::Deque(values) => values.len(),
+            Self::Rows(len, _) => *len,
             Self::Frozen(values) => values.len(),
         }
     }
@@ -63,6 +66,7 @@ impl<'a, T: AltrepElement> SliceValues<'a, T> {
         match *self {
             Self::Field(values) => values[i].altrep_value(),
             Self::Deque(values) => values[i].altrep_value(),
+            Self::Rows(_, values) => values[i].altrep_value(),
             Self::Frozen(values) => T::Family::read(&values[i]),
         }
     }
