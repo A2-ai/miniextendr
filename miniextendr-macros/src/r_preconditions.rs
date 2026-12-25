@@ -24,6 +24,12 @@
 //! checks keep `isTRUE()` so that, for example, a class's `length()` method
 //! returning `NA` still produces the argument error. [`conversion_expectation`]
 //! gives the Rust conversion the same vocabulary for its messages.
+//!
+//! A standalone function whose wrapper passes its frame has fewer of them:
+//! the type and length checks at the end of its guards run in the frame
+//! entry ([`FrameCheck`], `miniextendr_api::frame`, #2851), so the `add`
+//! above is its `.Call()` alone. The guards shown are the ones a method, or a
+//! function without a frame entry, keeps.
 
 use std::collections::{HashMap, HashSet};
 
@@ -66,6 +72,8 @@ struct RAssertion {
     /// Ordered alternatives to the failure message of a positive class check.
     hints: Vec<InheritsHint>,
     skip: Skip,
+    /// Derived from the parameter's Rust type, not named by the author.
+    from_type: bool,
 }
 
 impl RAssertion {
@@ -83,6 +91,7 @@ impl RAssertion {
             message: None,
             hints: Vec::new(),
             skip: Skip::Never,
+            from_type: false,
         }
     }
 
@@ -242,6 +251,10 @@ pub struct PreconditionOptions {
     /// The wrapper can defer the whole-number scan of a plain signed vector
     /// until conversion without changing argument or hook order (#1661).
     pub defer_integer_scan: bool,
+    /// Whether the wrapper passes its frame, so that the frame entry can check
+    /// a formal between forcing it and forcing the next one, and what runs in
+    /// R after the checks (#2851).
+    pub frame: FrameEntry,
     /// Input conversion overrides keyed by R formal.
     pub conversions: HashMap<String, crate::conversion_policy::Conversion>,
     /// Checks the author named per parameter (`inherits`, `not_inherits`,
@@ -256,6 +269,65 @@ pub struct PreconditionOptions {
     /// the Rust name without leading underscores.
     pub formals: crate::r_wrapper_builder::Formals,
 }
+
+// region: which type checks the frame entry makes (#2851)
+
+/// Whether a wrapper has a frame entry, and whether it can take over the type
+/// checks at the end of the wrapper's guards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FrameEntry {
+    /// The wrapper passes its arguments: every type check is an R guard.
+    #[default]
+    None,
+    /// The wrapper runs another R statement after its guards (a choice match,
+    /// `r_post_checks`, the seed prelude), so every guard stays in front of it.
+    StatementsFollow,
+    /// The `.Call()` follows the guards.
+    CallFollows,
+}
+
+/// A type check the frame entry makes right after it forces the formal,
+/// `miniextendr_api::frame::ArgCheck`: the storage and the length the
+/// parameter's conversion reads. A refusal is worded as the conversion words
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameCheck {
+    /// The `frame::Storage` variant.
+    storage: &'static str,
+    /// The value must have length one.
+    scalar: bool,
+    /// The `frame::Absent` variant.
+    absent: &'static str,
+    /// `'<p>' must be <expected>`, the conversion's prefix.
+    prefix: String,
+    /// The Rust type as written, `e$rust_type`.
+    rust_type: String,
+}
+
+impl quote::ToTokens for FrameCheck {
+    fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
+        let FrameCheck {
+            storage,
+            scalar,
+            absent,
+            prefix,
+            rust_type,
+        } = self;
+        let storage = quote::format_ident!("{storage}");
+        let absent = quote::format_ident!("{absent}");
+        tokens.extend(quote::quote! {
+            ::miniextendr_api::frame::ArgCheck {
+                storage: ::miniextendr_api::frame::Storage::#storage,
+                scalar: #scalar,
+                absent: ::miniextendr_api::frame::Absent::#absent,
+                prefix: #prefix,
+                rust_type: #rust_type,
+            }
+        });
+    }
+}
+
+// endregion
 
 // region: which parameters keep their type-derived checks (#1566 §2)
 
@@ -1011,6 +1083,85 @@ impl RTypeCheck {
         }
     }
 
+    /// The storage the parameter's conversion reads, as the variant of
+    /// `miniextendr_api::frame::Storage` that the frame entry tests: the
+    /// storage half of [`RTypeCheck::assertions`]. The values (whole numbers,
+    /// signs) are the conversion's to check.
+    fn frame_storage(&self, strict: bool) -> &'static str {
+        match self {
+            RTypeCheck::ScalarNumeric | RTypeCheck::ScalarNonNeg if strict => "StrictNumeric",
+            RTypeCheck::ScalarNumeric | RTypeCheck::ScalarNonNeg | RTypeCheck::VectorNumeric => {
+                "Numeric"
+            }
+            RTypeCheck::ScalarLogicalOrInteger | RTypeCheck::VectorLogicalOrInteger => {
+                "LogicalOrInteger"
+            }
+            RTypeCheck::VectorIntegerWide | RTypeCheck::VectorNonNegIntegerWide if strict => {
+                "StrictWhole"
+            }
+            RTypeCheck::ScalarIntegerWide
+            | RTypeCheck::VectorIntegerWide
+            | RTypeCheck::VectorNonNegIntegerWide => "Whole",
+            RTypeCheck::VectorIntegerStrict => "Integer",
+            RTypeCheck::Scalar(r_type) | RTypeCheck::Vector(r_type) => match *r_type {
+                "integer" => "Integer",
+                "double" => "Double",
+                "logical" => "Logical",
+                "character" => "Character",
+                "raw" => "Raw",
+                "complex" => "Complex",
+                "atomic" => "Atomic",
+                other => unreachable!("no storage for the R type `{other}`"),
+            },
+            RTypeCheck::ScalarNumericOrText
+            | RTypeCheck::VectorNumericOrText
+            | RTypeCheck::ScalarIntegerOrText
+            | RTypeCheck::VectorIntegerOrText => "NumberOrText",
+            RTypeCheck::Nullable(inner) => inner.frame_storage(strict),
+            RTypeCheck::List => "List",
+            RTypeCheck::Function => "Function",
+        }
+    }
+
+    /// The frame entry's form of this check, on formal `param` of Rust type
+    /// `ty`. `coerced`, `strict` and `strict_elements` say which reader the C
+    /// wrapper picks, so that a refusal has that reader's wording.
+    fn frame_check(
+        &self,
+        param: &str,
+        ty: &syn::Type,
+        coerced: bool,
+        strict: bool,
+        strict_elements: bool,
+    ) -> FrameCheck {
+        let present = match self {
+            RTypeCheck::Nullable(inner) => inner,
+            check => check,
+        };
+        let absent = match self {
+            RTypeCheck::Nullable(inner) if inner.is_scalar() => "NullOrPlainNa",
+            RTypeCheck::Nullable(_) => "Null",
+            _ => "Never",
+        };
+        let expected = if strict {
+            strict_conversion_expectation(ty)
+        } else {
+            conversion_expectation(ty, coerced)
+        }
+        .expect("a type with a type check has an R-facing expectation");
+        FrameCheck {
+            storage: if strict_elements {
+                "IntegerOrDouble"
+            } else {
+                self.frame_storage(strict)
+            },
+            scalar: present.is_scalar(),
+            absent,
+            prefix: format!("'{param}' must be {expected}"),
+            rust_type: crate::type_inspect::type_display(ty),
+        }
+    }
+
     /// Whether the check admits several values: the vector checks and
     /// [`RTypeCheck::List`], through [`RTypeCheck::Nullable`]. Matched
     /// exhaustively, so a new check has to say which it is.
@@ -1437,13 +1588,18 @@ pub struct FallbackParam {
 
 /// Output of precondition analysis for a function's parameters.
 ///
-/// Holds the R-side checks for known types and a list of parameters with
-/// unknown types that were not statically prechecked.
+/// Holds the R-side checks for known types, the checks the frame entry makes
+/// in their place, and a list of parameters with unknown types that were not
+/// statically prechecked.
 pub struct PreconditionOutput {
     /// The checks, in parameter order: each parameter's NA check, its class
     /// checks, then its type checks ([`ExplicitChecks`]). Rendered by
     /// [`PreconditionOutput::guards_with_options`].
     assertions: Vec<RAssertion>,
+    /// The type checks the frame entry makes, by R formal: one for every
+    /// parameter with a type check that no R guard makes. Empty without a
+    /// frame entry ([`PreconditionOptions::frame`]).
+    pub frame_checks: HashMap<String, FrameCheck>,
     /// Parameters with unknown custom types that were not prechecked.
     #[allow(dead_code)] // Read in tests
     pub fallback_params: Vec<FallbackParam>,
@@ -1568,12 +1724,20 @@ fn needs_fallback(ty: &syn::Type) -> bool {
 /// A parameter's [`ExplicitChecks`] are never skipped: its NA check comes
 /// first, then its class checks (`inherits`, then `not_inherits`), then its
 /// type checks, which take the `inherits` message when there is one.
+///
+/// With a frame entry ([`PreconditionOptions::frame`]), the type checks at the
+/// end of the guards are the entry's to make (#2851): it forces a formal,
+/// checks it, then forces the next, so a refusal still comes before a later
+/// argument is evaluated. A type check that another R statement follows stays
+/// an R guard, because the entry runs after the whole R body and that
+/// statement would then report first. So does one with the author's message.
 pub fn build_precondition_checks(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     skip_params: &HashSet<String>,
     opts: &PreconditionOptions,
 ) -> PreconditionOutput {
-    let mut assertions = Vec::new();
+    let mut assertions: Vec<RAssertion> = Vec::new();
+    let mut frame_checks = HashMap::new();
     let mut fallback_params = Vec::new();
 
     for arg in inputs {
@@ -1618,64 +1782,91 @@ pub fn build_precondition_checks(
         assertions.extend(checks.class_assertions(&r_name, pt.ty.as_ref()));
 
         // Type-derived checks: skipped for match_arg params (already validated
-        // by match.arg()) and for the parameters that drop them.
-        if !opts.unchecked.contains(&r_name) && !skip_params.contains(&r_name) {
-            // Preserve the ordinary input domain and include any coercion extensions.
-            if let Some(mut check) = r_check_for_type(pt.ty.as_ref()) {
-                let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
-                // The reader the C wrapper picks for the parameter decides:
-                // a strict one refuses logical and raw storage, so the guard
-                // does too, before later arguments are evaluated.
-                let strict = conversion
-                    .strict_input(opts.strict_all, pt.ty.as_ref(), &pat_ident.ident)
-                    .is_some();
-                let mut type_assertions = if conversion.strict_elements {
-                    // Only the storage, and without `isTRUE()`: neither
-                    // predicate dispatches. The marker's reader checks the
-                    // rest after every argument is evaluated: each element,
-                    // reported together with its position, and R's
-                    // `is.numeric()` for a double object (#2830, #2834).
-                    vec![RAssertion::type_predicate(
-                        &r_name,
-                        "must be integer or whole-number numeric",
-                        &["integer", "double"],
-                    )]
-                } else {
-                    if conversion.coerce(opts.coerce_all) {
-                        check = coerce_widened(check, pt.ty.as_ref());
-                    }
-                    // Scalars still need length checks and unsigned vectors need a
-                    // sign check. Keep those after the whole-number check, and
-                    // preserve the message of any explicit check.
-                    if opts.defer_integer_scan
-                        && explicit.is_none()
-                        && matches!(check, RTypeCheck::VectorIntegerWide)
-                        && let syn::Type::Path(path) = pt.ty.as_ref()
-                        && path.path.segments.last().is_some_and(|s| s.ident == "Vec")
-                    {
-                        vec![wide_integer_assertion(&r_name, true, strict)]
-                    } else {
-                        check.assertions(&r_name, strict)
-                    }
-                };
-                // An `inherits` message covers the type checks too.
-                if let Some(message) = explicit.and_then(ExplicitChecks::type_check_message) {
-                    for a in &mut type_assertions {
-                        a.message = Some(message.clone());
-                    }
-                }
-                assertions.extend(type_assertions);
-            } else if needs_fallback(pt.ty.as_ref()) {
+        // by match.arg()), and no R guard for the parameters that drop them.
+        if skip_params.contains(&r_name) {
+            continue;
+        }
+        // Preserve the ordinary input domain and include any coercion extensions.
+        let Some(mut check) = r_check_for_type(pt.ty.as_ref()) else {
+            if !opts.unchecked.contains(&r_name) && needs_fallback(pt.ty.as_ref()) {
                 // Unknown type → record for potential future validation
-                fallback_params.push(FallbackParam {
-                    r_name: r_name.clone(),
-                });
+                fallback_params.push(FallbackParam { r_name });
+            }
+            continue;
+        };
+        let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
+        // The reader the C wrapper picks for the parameter decides:
+        // a strict one refuses logical and raw storage, so the check
+        // does too, before later arguments are evaluated.
+        let strict = conversion
+            .strict_input(opts.strict_all, pt.ty.as_ref(), &pat_ident.ident)
+            .is_some();
+        let coerced = conversion.coerce(opts.coerce_all);
+        if coerced && !conversion.strict_elements {
+            check = coerce_widened(check, pt.ty.as_ref());
+        }
+        if opts.frame != FrameEntry::None {
+            let frame_check = check.frame_check(
+                &r_name,
+                pt.ty.as_ref(),
+                coerced,
+                strict,
+                conversion.strict_elements,
+            );
+            frame_checks.insert(r_name.clone(), frame_check);
+        }
+        if opts.unchecked.contains(&r_name) {
+            continue;
+        }
+        let mut type_assertions = if conversion.strict_elements {
+            // Only the storage, and without `isTRUE()`: neither
+            // predicate dispatches. The marker's reader checks the
+            // rest after every argument is evaluated: each element,
+            // reported together with its position, and R's
+            // `is.numeric()` for a double object (#2830, #2834).
+            vec![RAssertion::type_predicate(
+                &r_name,
+                "must be integer or whole-number numeric",
+                &["integer", "double"],
+            )]
+        } else if opts.defer_integer_scan
+            && explicit.is_none()
+            && matches!(check, RTypeCheck::VectorIntegerWide)
+            && let syn::Type::Path(path) = pt.ty.as_ref()
+            && path.path.segments.last().is_some_and(|s| s.ident == "Vec")
+        {
+            // Scalars still need length checks and unsigned vectors need a
+            // sign check. Keep those after the whole-number check, and
+            // preserve the message of any explicit check.
+            vec![wide_integer_assertion(&r_name, true, strict)]
+        } else {
+            check.assertions(&r_name, strict)
+        };
+        // An `inherits` message covers the type checks too.
+        let message = explicit.and_then(ExplicitChecks::type_check_message);
+        for a in &mut type_assertions {
+            a.from_type = true;
+            if message.is_some() {
+                a.message = message.cloned();
             }
         }
+        assertions.extend(type_assertions);
     }
+
+    if opts.frame == FrameEntry::CallFollows {
+        while assertions
+            .last()
+            .is_some_and(|a| a.from_type && a.message.is_none())
+        {
+            assertions.pop();
+        }
+    }
+    // A guard left in R has made its check before the frame entry runs.
+    frame_checks.retain(|r_name, _| !assertions.iter().any(|a| a.from_type && a.param == *r_name));
 
     PreconditionOutput {
         assertions,
+        frame_checks,
         fallback_params,
     }
 }

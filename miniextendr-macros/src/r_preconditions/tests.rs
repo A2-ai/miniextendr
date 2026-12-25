@@ -802,6 +802,7 @@ fn optional_numeric_markers_keep_dispatch_and_skip_redundant_plain_na_checks() {
     ] {
         let output = PreconditionOutput {
             assertions: assertions_for(ty, "x"),
+            frame_checks: HashMap::new(),
             fallback_params: Vec::new(),
         };
         let guards = output.guards(Some(".mx_call")).join("\n");
