@@ -20,6 +20,7 @@ pub mod dataframe_enum_split;
 pub mod dataframe_group;
 pub mod dataframe_remote;
 pub mod dataframe_static_names;
+pub mod dataframe_wide_integers;
 pub mod serde_as_serialize;
 pub mod serde_columnar;
 pub mod serde_duplicate_names;

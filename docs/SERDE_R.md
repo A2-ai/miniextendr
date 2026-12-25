@@ -88,7 +88,8 @@ there, and an integer field refuses it. There are two ways out:
 
 - Pass an integer from R: `5L`.
 - With the `serde_json` feature, read the argument with
-  `json_from_sexp_with()` and `WholeNumberHandling::Integer` in `JsonOptions`,
+  `json_from_sexp_with()` and the
+  [`whole_number` option](FEATURES.md#json-options) set to `WholeNumberHandling::Integer`,
   then fill the type with `serde_json::from_value()`.
 
 The [data-frame readers](#columnar-data-frame-assembly) take a whole double for

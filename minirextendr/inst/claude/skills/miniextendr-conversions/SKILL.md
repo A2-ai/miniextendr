@@ -42,6 +42,12 @@ needed; explicit `<'a>` lifetimes are also fine (type/const generics are not).
 Large-integer output without strict mode uses smart widening: fits in i32 →
 `integer()`, otherwise → `double()` (precision loss possible above 2^53).
 
+`i128` and `u128` are exact: they return as decimal text (`character()`,
+always) and read that text or whole numbers, never logicals or raws. Use them
+for IDs and counts past 2^53, and compare them in R as strings. With the
+`num-rational` feature, `Ratio<i64>` does the same for exact fractions as
+`"p/q"`; a fractional double such as `0.5` is refused, so pass `"1/2"`.
+
 ## NA handling — the part everyone trips on
 
 R's NAs are type-specific sentinels, and Rust types must opt in to them:
@@ -92,9 +98,16 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   tagged enum it needs `5L`.
   A list with repeated names is refused for a map, and for a struct when the
   name is one of its fields.
+- For a JSON object, enable `serde_json` and take or return
+  `serde_json::Map<String, serde_json::Value>`: a named list in R, with the
+  keys sorted on the way back. `serde_json::Value` takes any R value. An R
+  double becomes a JSON float (`5` is `5.0`). To get integers, take a `SEXP` and
+  read it with `json_object_from_sexp_with` or `json_from_sexp_with` and
+  `JsonOptions::new().whole_number(WholeNumberHandling::Integer)`, all in
+  `miniextendr_api::serde_impl`.
 - For a value R only stores and passes back, return and accept
-  `miniextendr_api::serde::Exact<T>`. It keeps `i128`, `u128` and maps with
-  keys that are not strings. R code must keep the `serde` attributes on it,
+  `miniextendr_api::serde::Exact<T>`. It keeps any serde value, including
+  128-bit integers inside a struct and maps with keys that are not strings. R code must keep the `serde` attributes on it,
   and a 128-bit integer inside an untagged or internally tagged enum or a
   flattened struct does not read back.
 - `Strict<T>` checks ordinary R numbers (returning 3000000000 as `Strict<i64>` is an error); `Exact<T>` hands any serde value to R in its own encoding (`"3000000000"` with `serde = "int"`) and reads it back.

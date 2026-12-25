@@ -29,6 +29,7 @@ Only `default` features are enabled automatically.
 | `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
+| `num-rational` | Exact fractions (`Ratio<i32>`, `Ratio<i64>`; `BigRational` with `num-bigint`) | num-rational |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
 | `ordered-float` | Order or reject NaN values (`OrderedFloat`, `NotNan`) | ordered-float |
 | `num-complex` | Complex numbers (`Complex<f64>`) | num-complex |
@@ -293,12 +294,75 @@ JSON string serialization via `serde_json`. Implies `serde`.
 
 **Provides:**
 - `RSerialize` / `RDeserialize` traits (JSON-based)
-- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling` configuration
+- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling` configuration ([below](#json-options))
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
+- `serde_json::Map<String, JsonValue>` as an argument and a return type for a
+  named list ([conversion table](CONVERSION_MATRIX.md#json-values-and-objects-feature-gated)), and `json_object_from_sexp_with()` to read one with options
 - `RJsonBridge` converts serializable structs to native R values and back.
   Use `value.to_r_list()?` to propagate serialization errors, including
   unsupported map keys. Both directions return the error message as a string.
+
+#### JSON options
+
+`json_from_sexp_with(sexp, &opts)` gives a `JsonValue` and
+`json_object_from_sexp_with(sexp, &opts)` a `Map`. The conversions of arguments
+use the defaults.
+
+| Option | Applies to | Default | Other choices |
+|---|---|---|---|
+| `na` | `NA` | `NaHandling::Null` | `Error`, `String("NA".into())` |
+| `nan` | `NaN` | `SpecialFloatHandling::Error` | `Null`, `String` (`"NaN"`) |
+| `inf` | `Inf`, `-Inf` | `SpecialFloatHandling::Error` | `Null`, `String` (`"Infinity"`, `"-Infinity"`) |
+| `factor` | factors | `FactorHandling::Label` | `Index` (the 1-based code) |
+| `whole_number` | whole doubles such as `5` | `WholeNumberHandling::Float` (`5.0`) | `Integer` (`5`) |
+
+`JsonOptions::strict()` makes `NA` an error too, and `permissive()` makes `NaN`
+and the infinities `null`. Both keep the defaults of `factor` and
+`whole_number`.
+
+A number typed in R without `L` is a double, so by default an R user's `5`
+reaches JSON code as `5.0`: `value.as_u64()` is `None`, and
+`serde_json::from_value()` refuses it for an integer field.
+`WholeNumberHandling::Integer` writes such a number as an integer:
+
+```rust
+use miniextendr_api::serde_impl::{
+    JsonOptions, JsonValue, WholeNumberHandling, json_object_from_sexp_with, serde_json,
+};
+use miniextendr_api::{SEXP, miniextendr};
+
+#[derive(serde::Deserialize)]
+struct Run { seed: u64, sizes: Vec<u32> }
+
+#[miniextendr]
+pub fn total(settings: SEXP) -> Result<f64, String> {
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    let object = json_object_from_sexp_with(settings, &opts).map_err(|e| e.to_string())?;
+    let run: Run =
+        serde_json::from_value(JsonValue::Object(object)).map_err(|e| e.to_string())?;
+    Ok(run.seed as f64 + f64::from(run.sizes.iter().sum::<u32>()))
+}
+```
+
+```r
+total(list(seed = 42, sizes = c(10, 20)))
+#> [1] 72
+```
+
+- Only an exact conversion counts: no fractional part and a magnitude below
+  2^53. `2.5`, `1e300` and `-0.0` stay floats.
+- Each element of a vector is decided on its own, so `c(1, 2.5)` is `[1, 2.5]`.
+  A JSON array has no element type, and a count doesn't turn back into a float
+  because another element has a fraction or is `NA`.
+- The class of a double vector is not read. A `Date` is its number of days, a
+  `POSIXct` its number of seconds: whole seconds become integers, a time with a
+  fraction of a second stays a float.
+- Going back to R, an integer becomes an R integer when it fits, so `5` returns
+  as `5L`.
+
+When the target is a Rust type and not JSON, the native serde path needs no
+option for most fields; see [SERDE_R.md](SERDE_R.md#whole-numbers).
 
 The JSON and TOML adapters return `Option<usize>` from `array_len()`.
 An empty array gives `Some(0)`. Other shapes give `None`. Returning the
@@ -431,6 +495,61 @@ bigint_add("12345678901234567890", "98765432109876543210")
 
 bigint_choose("100", "50")
 #> [1] "100891344545564193334812497256"
+```
+
+### `num-rational`
+
+Exact fractions as text.
+
+| Rust Type | R Type | Conversion |
+|-----------|--------|------------|
+| `Ratio<i32>`, `Ratio<i64>` | `character(1)` | `"p/q"`, or `"p"` for a whole number |
+| `BigRational` (`Ratio<BigInt>`, also needs `num-bigint`) | `character(1)` | Same, of any size |
+
+`Option<T>`, `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>` and `[T; N]` convert too,
+with `NA` as `None`. A returned fraction is always character, in lowest terms
+as the arithmetic of `num-rational` leaves it. Text is read as `"p/q"` or
+`"p"` and reduced. Integers and whole doubles are read as `p/1`. A fractional
+double is refused, because `1/3` computed in R is not exactly a third: write
+`"1/3"`. A zero denominator, and a fraction whose reduced form does not fit the
+integer type, are argument errors.
+
+The feature adds conversions only. Use `num_rational`'s own methods for the
+arithmetic; `Ratio<i64>` arithmetic overflows as `i64` does, and `BigRational`
+doesn't.
+
+#### Example
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::prelude::*;
+
+#[miniextendr]
+pub fn add_fractions(a: Ratio<i64>, b: Ratio<i64>) -> Ratio<i64> {
+    a + b
+}
+
+#[miniextendr]
+pub fn total(x: Vec<BigRational>) -> Option<BigRational> {
+    x.into_iter().reduce(|a, b| a + b)
+}
+```
+
+In R:
+
+```r
+add_fractions("1/3", "1/6")
+#> [1] "1/2"
+
+add_fractions("1/3", 1L)
+#> [1] "4/3"
+
+add_fractions("1/3", 0.5)
+# Error: 'b' must be a single whole number or "p/q" string: not a whole number,
+#   write a fraction as text such as "1/3"
+
+total(c("1/2", "1/3", "1/6"))
+#> [1] "1"
 ```
 
 ### `rust_decimal`

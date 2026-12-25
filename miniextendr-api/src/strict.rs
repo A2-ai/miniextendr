@@ -617,7 +617,7 @@ where
 /// Generic strict scalar conversion: only INTSXP and REALSXP allowed (a
 /// double object only when R calls it numeric), of length 1 and not `NA`.
 #[inline]
-fn checked_try_from_sexp_numeric_scalar<T>(sexp: SEXP) -> Result<T, SexpError>
+pub(crate) fn checked_try_from_sexp_numeric_scalar<T>(sexp: SEXP) -> Result<T, SexpError>
 where
     i32: TryCoerce<T>,
     f64: TryCoerce<T>,
@@ -648,7 +648,7 @@ where
 /// allowed (a double object only when R calls it numeric), as in the scalar
 /// reader; an `NA` element is an error, like any other element that does not
 /// convert.
-fn checked_vec_try_from_sexp_numeric<T>(sexp: SEXP) -> Result<Vec<T>, SexpError>
+pub(crate) fn checked_vec_try_from_sexp_numeric<T>(sexp: SEXP) -> Result<Vec<T>, SexpError>
 where
     i32: TryCoerce<T>,
     f64: TryCoerce<T>,
@@ -676,7 +676,9 @@ where
 /// Mirrors [`checked_vec_try_from_sexp_numeric`] but maps R's NA sentinel
 /// (`NA_INTEGER` for INTSXP, `NA_REAL` for REALSXP) to `None` instead of
 /// erroring — missingness is orthogonal to the input-type gate.
-fn checked_vec_option_try_from_sexp_numeric<T>(sexp: SEXP) -> Result<Vec<Option<T>>, SexpError>
+pub(crate) fn checked_vec_option_try_from_sexp_numeric<T>(
+    sexp: SEXP,
+) -> Result<Vec<Option<T>>, SexpError>
 where
     i32: TryCoerce<T>,
     f64: TryCoerce<T>,

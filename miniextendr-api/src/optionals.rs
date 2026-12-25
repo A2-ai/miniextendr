@@ -17,6 +17,7 @@
 //! | `ndarray` | `ndarray_impl` | N-dimensional array conversions |
 //! | `nalgebra` | `nalgebra_impl` | Linear algebra type conversions |
 //! | `num-bigint` | `num_bigint_impl` | Big integer support |
+//! | `num-rational` | `num_rational_impl` | Exact fraction support |
 //! | `rust_decimal` | `rust_decimal_impl` | Decimal number support |
 //! | `ordered-float` | `ordered_float_impl` | Order or reject NaN values |
 //! | `uuid` | `uuid_impl` | UUID conversions |
@@ -258,6 +259,19 @@ pub use num_bigint_impl::{
     BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps,
 };
 
+/// Integration with the `num-rational` crate.
+///
+/// Provides conversions for `Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`,
+/// `BigRational` via R character vectors (`"p/q"`).
+///
+/// Enable with `features = ["num-rational"]`.
+#[cfg(feature = "num-rational")]
+pub mod num_rational_impl;
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use num_rational_impl::BigRational;
+#[cfg(feature = "num-rational")]
+pub use num_rational_impl::Ratio;
+
 /// Integration with the `rust_decimal` crate.
 ///
 /// Provides conversions for `Decimal` via R character vectors.
@@ -418,8 +432,9 @@ pub mod serde_impl;
 #[cfg(feature = "serde_json")]
 pub use serde_impl::{
     FactorHandling, JsonOptions, JsonValue, NaHandling, RDeserialize, RJsonBridge, RJsonValueOps,
-    RSerialize, SpecialFloatHandling, json_from_sexp, json_from_sexp_permissive,
-    json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    RSerialize, SpecialFloatHandling, WholeNumberHandling, json_from_sexp,
+    json_from_sexp_permissive, json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    json_object_from_sexp_with,
 };
 
 /// Integration with the `borsh` crate for binary serialization.

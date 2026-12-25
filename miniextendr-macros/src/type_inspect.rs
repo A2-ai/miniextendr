@@ -1327,9 +1327,8 @@ pub(crate) fn r_value_noun(ty: &syn::Type) -> String {
                     "List" | "ListMut" | "NamedList" | "HashMap" | "BTreeMap" => Some("a list"),
                     "String" | "str" | "char" | "PathBuf" | "Path" => Some("a string"),
                     "f64" | "f32" => Some("a number"),
-                    "i8" | "i16" | "i32" | "i64" | "isize" | "u16" | "u32" | "u64" | "usize" => {
-                        Some("an integer")
-                    }
+                    "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u16" | "u32" | "u64"
+                    | "u128" | "usize" => Some("an integer"),
                     "bool" | "Rbool" | "Rboolean" => Some("TRUE or FALSE"),
                     "Rcomplex" => Some("a complex number"),
                     "ExternalPtr" => Some("an external pointer"),
@@ -1351,9 +1350,8 @@ fn vector_noun(elem: &syn::Type) -> Option<&'static str> {
     let seg = tp.path.segments.last()?;
     match seg.ident.to_string().as_str() {
         "f64" | "f32" => Some("a numeric vector"),
-        "i8" | "i16" | "i32" | "i64" | "isize" | "u16" | "u32" | "u64" | "usize" => {
-            Some("an integer vector")
-        }
+        "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u16" | "u32" | "u64" | "u128"
+        | "usize" => Some("an integer vector"),
         "String" | "str" => Some("a character vector"),
         "bool" | "Rbool" | "Rboolean" => Some("a logical vector"),
         "u8" => Some("a raw vector"),
