@@ -56,39 +56,44 @@ unsafe fn duplicate_with_source(x: crate::SEXP, source: crate::SEXP) -> crate::S
     unsafe {
         let class = crate::sys::altrep::R_altrep_class_t::from_sexp(crate::sys::ALTREP_CLASS(x));
         let out = crate::OwnedProtect::new(class.new_altrep_unchecked(source, crate::SEXP::nil()));
-        if let Some(cache) = crate::altrep_data::materialized_altrep_data2(x) {
-            out.get().set_altrep_data2(duplicate_altrep_data2(cache));
-        }
+        duplicate_altrep_data2(x, out.get());
         out.get()
     }
 }
 
 // region: String ALTREP element cache
 
-/// Return a bridge string ALTREP's data2 element cache, allocating it on first use.
-///
-/// Slots not computed yet hold C `NULL`, as in R's own deferred string class
-/// (`altclasses.c`). `NA_character_` is therefore an ordinary cached value, so
-/// an NA that R writes through `Set_elt` or `Dataptr` stays NA. Every CHARSXP
-/// handed to R stays reachable from `x`, as R code expects of `STRING_ELT`.
-///
-/// # Safety
-///
-/// `x` must be a live ALTSTRING using the bridge's data2 convention, on R's
-/// main thread.
-unsafe fn altstring_cache(x: crate::SEXP, n: crate::R_xlen_t) -> crate::SEXP {
-    use crate::SexpExt;
-    use crate::altrep_ext::AltrepSexpExt;
+// A read allocates only the path to one STRSXP leaf. At R's maximum
+// length (2^52) this takes at most six vectors, each at most 512 slots.
+const STRING_PAGE: crate::R_xlen_t = 512;
 
-    let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
-    if !data2.is_null_ptr() && data2.type_of() == crate::SEXPTYPE::STRSXP {
-        return data2;
+/// How many strings one slot of the root covers. One means a STRSXP leaf.
+fn string_span(n: crate::R_xlen_t) -> crate::R_xlen_t {
+    let mut span = 1;
+    while (n - 1) / span >= STRING_PAGE {
+        span *= STRING_PAGE;
     }
+    span
+}
+
+/// Return the flat cache for a pointer request or short vector. The tree
+/// stays reachable through `x` until all cached CHARSXPs have moved.
+unsafe fn altstring_cache(x: crate::SEXP, n: crate::R_xlen_t) -> crate::SEXP {
+    use crate::{OwnedProtect, SEXPTYPE, SexpExt};
     unsafe {
-        let cache = new_altstring_cache(n);
-        // Attaching the cache allocates nothing, so it needs no protection.
-        AltrepSexpExt::set_altrep_data2(&x, cache);
-        cache
+        let root = x.altrep_data2_raw();
+        if !root.is_null_ptr() && root.type_of() == SEXPTYPE::STRSXP {
+            return root;
+        }
+        let cache = OwnedProtect::new(new_altstring_cache(n));
+        if !root.is_null_ptr() && root.type_of() == SEXPTYPE::VECSXP {
+            copy_string_slots(root, cache.get(), string_span(n), 0);
+            if altstring_cache_written(root) {
+                mark_altstring_written(cache.get());
+            }
+        }
+        x.set_altrep_data2(cache.get());
+        cache.get()
     }
 }
 
@@ -115,41 +120,121 @@ unsafe fn new_altstring_cache(n: crate::R_xlen_t) -> crate::SEXP {
     }
 }
 
-/// Copy a bridge ALTREP's data2 for a `Duplicate` callback.
-///
-/// A string cache can hold C `NULL` slots, which `Rf_duplicate` can't copy:
-/// it stores every slot with `SET_STRING_ELT`. Its copy keeps those slots
-/// empty, so the new vector computes them from its own Rust data, and keeps
-/// the written mark. Any other data2 (a materialized vector) goes through
-/// `Rf_duplicate`.
-///
-/// # Safety
-///
-/// `data2` is a live ALTREP's data2, kept reachable by the caller, on R's
-/// main thread. The result is unprotected.
-pub(crate) unsafe fn duplicate_altrep_data2(data2: crate::SEXP) -> crate::SEXP {
-    use crate::SexpExt;
-
-    if data2.type_of() != crate::SEXPTYPE::STRSXP {
-        return unsafe { crate::sys::Rf_duplicate_unchecked(data2) };
-    }
-    unsafe {
-        let n = data2.xlength();
-        let copy = crate::OwnedProtect::new(new_altstring_cache(n));
-        for i in 0..n {
-            let value = data2.string_elt(i);
+/// Copy only populated slots. A flat destination promotes a tree; a list
+/// destination duplicates it without visiting absent pages. Rf_duplicate
+/// cannot copy STRSXP leaves containing C NULL (distinct from NA).
+unsafe fn copy_string_slots(
+    from: crate::SEXP,
+    to: crate::SEXP,
+    span: crate::R_xlen_t,
+    start: crate::R_xlen_t,
+) {
+    use crate::{SEXPTYPE, SexpExt};
+    if from.type_of() == SEXPTYPE::STRSXP {
+        for i in 0..from.xlength() {
+            let value = from.string_elt(i);
             if !value.is_null_ptr() {
-                copy.get().set_string_elt(i, value);
+                to.set_string_elt(start + i, value);
             }
         }
-        if altstring_cache_written(data2) {
-            mark_altstring_written(copy.get());
+        return;
+    }
+    for i in 0..from.xlength() {
+        let child = from.vector_elt(i);
+        if child.is_nil() {
+            continue;
         }
-        copy.get()
+        unsafe {
+            if to.type_of() == SEXPTYPE::STRSXP {
+                copy_string_slots(child, to, span / STRING_PAGE, start + i * span);
+            } else {
+                let copy = if child.type_of() == SEXPTYPE::STRSXP {
+                    new_altstring_cache(child.xlength())
+                } else {
+                    crate::sys::Rf_allocVector_unchecked(SEXPTYPE::VECSXP, child.xlength())
+                };
+                to.set_vector_elt(i, copy);
+                copy_string_slots(child, copy, span / STRING_PAGE, 0);
+            }
+        }
     }
 }
 
-/// Read cache slot `i`, computing it from the Rust data on first use.
+/// Duplicate the bridge cache between two rooted ALTREPs on R's thread.
+unsafe fn duplicate_altrep_data2(x: crate::SEXP, out: crate::SEXP) {
+    use crate::{OwnedProtect, SEXPTYPE, SexpExt};
+    unsafe {
+        if x.type_of() != SEXPTYPE::STRSXP {
+            if let Some(cache) = crate::altrep_data::materialized_altrep_data2(x) {
+                out.set_altrep_data2(crate::sys::Rf_duplicate_unchecked(cache));
+            }
+            return;
+        }
+        let root = x.altrep_data2_raw();
+        if root.is_null_ptr() || root.is_nil() {
+            return;
+        }
+        let copy = OwnedProtect::new(match root.type_of() {
+            SEXPTYPE::STRSXP => new_altstring_cache(root.xlength()),
+            SEXPTYPE::VECSXP => {
+                crate::sys::Rf_allocVector_unchecked(SEXPTYPE::VECSXP, root.xlength())
+            }
+            _ => return,
+        });
+        copy_string_slots(root, copy.get(), string_span(x.xlength()), 0);
+        if altstring_cache_written(root) {
+            mark_altstring_written(copy.get());
+        }
+        out.set_altrep_data2(copy.get());
+    }
+}
+
+/// Find the leaf holding `i`. Attach each new node to its R parent before
+/// any further allocation. A short last page never rounds up to full size.
+unsafe fn string_slot(
+    x: crate::SEXP,
+    n: crate::R_xlen_t,
+    i: crate::R_xlen_t,
+) -> (crate::SEXP, crate::R_xlen_t) {
+    use crate::{SEXPTYPE, SexpExt};
+    unsafe {
+        let mut node = x.altrep_data2_raw();
+        if !node.is_null_ptr() && node.type_of() == SEXPTYPE::STRSXP {
+            return (node, i);
+        }
+        if n <= STRING_PAGE {
+            return (altstring_cache(x, n), i);
+        }
+        let mut span = string_span(n);
+        if node.is_null_ptr() || node.type_of() != SEXPTYPE::VECSXP {
+            node = crate::sys::Rf_allocVector_unchecked(SEXPTYPE::VECSXP, 1 + (n - 1) / span);
+            x.set_altrep_data2(node);
+        }
+        let mut offset = i;
+        while span > 1 {
+            let slot = offset / span;
+            offset %= span;
+            let mut child = node.vector_elt(slot);
+            if child.is_nil() {
+                let len = span.min(n - (i - offset));
+                child = if span == STRING_PAGE {
+                    new_altstring_cache(len)
+                } else {
+                    crate::sys::Rf_allocVector_unchecked(
+                        SEXPTYPE::VECSXP,
+                        1 + (len - 1) / (span / STRING_PAGE),
+                    )
+                };
+                node.set_vector_elt(slot, child);
+            }
+            node = child;
+            span /= STRING_PAGE;
+        }
+        (node, offset)
+    }
+}
+
+/// Read `slot` in a cache leaf, computing logical element `i` on first use.
 ///
 /// # Safety
 ///
@@ -157,6 +242,7 @@ pub(crate) unsafe fn duplicate_altrep_data2(data2: crate::SEXP) -> crate::SEXP {
 unsafe fn altstring_cached_elt<T>(
     x: crate::SEXP,
     cache: crate::SEXP,
+    slot: crate::R_xlen_t,
     i: crate::R_xlen_t,
 ) -> crate::SEXP
 where
@@ -165,7 +251,7 @@ where
 {
     use crate::SexpExt;
 
-    let cached = cache.string_elt(i);
+    let cached = cache.string_elt(slot);
     if !cached.is_null_ptr() {
         return cached;
     }
@@ -178,7 +264,19 @@ where
             })
         })
     };
-    cache.set_string_elt(i, value);
+    // A provider can re-enter R and promote the tree while computing this
+    // value. Never store through a detached leaf or overwrite an R edit.
+    let current = unsafe { x.altrep_data2_raw() };
+    let (cache, slot) = if current.type_of() == crate::SEXPTYPE::STRSXP {
+        (current, i)
+    } else {
+        (cache, slot)
+    };
+    let prior = cache.string_elt(slot);
+    if !prior.is_null_ptr() {
+        return prior;
+    }
+    cache.set_string_elt(slot, value);
     value
 }
 
@@ -198,8 +296,8 @@ where
     // error on a negative index instead of using the clamped one (#1190).
     let i = i.max(0);
     unsafe {
-        let cache = altstring_cache(x, T::length(x));
-        altstring_cached_elt::<T>(x, cache, i)
+        let (cache, slot) = string_slot(x, T::length(x), i);
+        altstring_cached_elt::<T>(x, cache, slot, i)
     }
 }
 
@@ -222,7 +320,7 @@ where
         let n = T::length(x);
         let cache = altstring_cache(x, n);
         for i in 0..n {
-            altstring_cached_elt::<T>(x, cache, i);
+            altstring_cached_elt::<T>(x, cache, i, i);
         }
         if writable {
             mark_altstring_written(cache);
@@ -247,9 +345,9 @@ where
         // R disables GC around Set_elt, but a direct caller may not: keep `v`
         // live across the cache allocation.
         let v = crate::OwnedProtect::new(v);
-        let cache = altstring_cache(x, T::length(x));
-        mark_altstring_written(cache);
-        cache.set_string_elt(i, v.get());
+        let (page, slot) = string_slot(x, T::length(x), i);
+        mark_altstring_written(x.altrep_data2_raw());
+        page.set_string_elt(slot, v.get());
     }
 }
 

@@ -447,6 +447,29 @@ pub fn gc_stress_altrep_clone_cache() -> SEXP {
     use miniextendr_api::altrep_traits::{AltString, AltVec};
     type Data = GcStressCloneCache;
 
+    // Reach both sides of a page boundary and a short final page under
+    // gctorture, then edit the duplicate without changing the source.
+    let mut sparse = vec![None; 1025];
+    sparse[511] = Some("left".into());
+    sparse[1024] = Some("last".into());
+    unsafe {
+        let source = OwnedProtect::new(GcStressCloneCache(sparse).into_sexp());
+        let last = <Data as AltString>::elt(source.get(), 1024);
+        assert_eq!(
+            <Data as AltString>::elt(source.get(), 512),
+            SEXP::na_string()
+        );
+        let left = <Data as AltString>::elt(source.get(), 511);
+        let copy = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(source.get()));
+        <Data as AltString>::set_elt(copy.get(), 1024, SEXP::na_string());
+        assert_eq!(<Data as AltString>::elt(source.get(), 1024), last);
+        assert_eq!(
+            <Data as AltString>::elt(copy.get(), 1024),
+            SEXP::na_string()
+        );
+        assert_eq!(<Data as AltString>::elt(copy.get(), 511), left);
+    }
+
     let values: Vec<Option<String>> = (0..24)
         .map(|i| (i % 5 != 0).then(|| format!("cache-{i}")))
         .collect();
