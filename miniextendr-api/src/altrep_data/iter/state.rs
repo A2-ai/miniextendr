@@ -9,7 +9,7 @@
 //! See the iterator-adaptor section in the [`altrep_data`](crate::altrep_data)
 //! module docs for how to expose
 //! these adaptors to R: they implement only the data-level traits
-//! ([`AltrepLen`] + `Alt*Data`) and must be wrapped in a concrete
+//! ([`AltrepLen`](crate::altrep_data::AltrepLen) + `Alt*Data`) and must be wrapped in a concrete
 //! `#[derive(Altrep*)]` + `#[altrep(manual)]` struct to back a live ALTREP
 //! vector.
 
@@ -17,9 +17,7 @@ use super::macros::define_iter_data;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
-use crate::altrep_data::{
-    AltIntegerData, AltLogicalData, AltRawData, AltRealData, AltrepLen, Logical,
-};
+use crate::altrep_data::{AltIntegerData, AltLogicalData, AltRawData, AltRealData, Logical};
 
 /// Core state for iterator-backed ALTREP vectors.
 ///
@@ -127,27 +125,59 @@ where
         Some(cache[i])
     }
 
-    /// Advance once to the last requested slot, then copy the entire region.
-    /// A short iterator reports the length of the stable prefix it produced.
-    pub(crate) fn copy_region(&self, start: usize, dst: &mut [T]) -> Result<(), usize>
+    /// Advance once, then lend the requested part of the prefix to the writer.
+    /// A short source still supplies its available slots and reports the first
+    /// missing position, even when it precedes the requested region.
+    pub(crate) fn read_region(
+        &self,
+        start: usize,
+        n: usize,
+        write: impl FnOnce(&[T]),
+    ) -> Result<(), usize>
     where
         T: Copy,
     {
-        if dst.is_empty() {
+        if n == 0 {
             return Ok(());
         }
-        let end = start + dst.len();
+        let end = start + n;
         let Some(last) = self.get_element(end - 1) else {
-            return Err(self.cache.borrow().len());
+            let cache = self.cache.borrow();
+            write(cache.get(start..).unwrap_or_default());
+            return Err(cache.len());
         };
-        if dst.len() == 1 {
-            dst[0] = last;
+        if n == 1 {
+            write(std::slice::from_ref(&last));
         } else if let Some(full) = self.materialized.get() {
-            dst.copy_from_slice(&full[start..end]);
+            write(&full[start..end]);
         } else {
-            dst.copy_from_slice(&self.cache.borrow()[start..end]);
+            write(&self.cache.borrow()[start..end]);
         }
         Ok(())
+    }
+
+    // Data adapters use their scalar missing value for a short source. The
+    // fallible RVector reader instead reports the position from read_region.
+    pub(super) fn get_region<U: crate::RNativeType>(
+        &self,
+        start: usize,
+        len: usize,
+        out: &mut [U],
+        encode: impl Fn(T) -> U,
+    ) -> usize
+    where
+        T: Copy,
+    {
+        let n = len.min(out.len()).min(self.len.saturating_sub(start));
+        let result = self.read_region(start, n, |src| {
+            for (slot, &value) in out.iter_mut().zip(src) {
+                *slot = encode(value);
+            }
+        });
+        if let Err(missing) = result {
+            out[missing.saturating_sub(start)..n].fill(U::R_NA);
+        }
+        n
     }
 
     /// Materialize exactly the declared prefix, including already cached elements.
@@ -230,7 +260,7 @@ define_iter_data! {
 /// Iterator-backed integer vector data adaptor.
 ///
 /// Wraps an iterator producing `i32` values and implements the data-level
-/// traits ([`AltrepLen`] + [`AltIntegerData`]) for backing an ALTREP integer
+/// traits ([`AltrepLen`](crate::altrep_data::AltrepLen) + [`AltIntegerData`]) for backing an ALTREP integer
 /// vector. To expose it to R, wrap it in a `#[derive(AltrepInteger)]` +
 /// `#[altrep(manual)]` struct (see the iterator module documentation).
 ///
@@ -255,13 +285,18 @@ impl<I: Iterator<Item = i32>> AltIntegerData for IterIntData<I> {
     fn as_slice(&self) -> Option<&[i32]> {
         self.state.as_materialized()
     }
+
+    fn get_region(&self, start: usize, len: usize, out: &mut [i32]) -> usize {
+        self.state
+            .get_region(start, len, out, std::convert::identity)
+    }
 }
 
 define_iter_data! {
 /// Iterator-backed real (f64) vector data adaptor.
 ///
 /// Wraps an iterator producing `f64` values and implements the data-level
-/// traits ([`AltrepLen`] + [`AltRealData`]) for backing an ALTREP real vector.
+/// traits ([`AltrepLen`](crate::altrep_data::AltrepLen) + [`AltRealData`]) for backing an ALTREP real vector.
 /// To expose it to R, wrap it in a `#[derive(AltrepReal)]` +
 /// `#[altrep(manual)]` struct (see the iterator module documentation).
 IterRealData, f64
@@ -277,13 +312,18 @@ impl<I: Iterator<Item = f64>> AltRealData for IterRealData<I> {
     fn as_slice(&self) -> Option<&[f64]> {
         self.state.as_materialized()
     }
+
+    fn get_region(&self, start: usize, len: usize, out: &mut [f64]) -> usize {
+        self.state
+            .get_region(start, len, out, std::convert::identity)
+    }
 }
 
 define_iter_data! {
 /// Iterator-backed logical vector data adaptor.
 ///
 /// Wraps an iterator producing `bool` values and implements the data-level
-/// traits ([`AltrepLen`] + [`AltLogicalData`]) for backing an ALTREP logical
+/// traits ([`AltrepLen`](crate::altrep_data::AltrepLen) + [`AltLogicalData`]) for backing an ALTREP logical
 /// vector. To expose it to R, wrap it in a `#[derive(AltrepLogical)]` +
 /// `#[altrep(manual)]` struct (see the iterator module documentation).
 IterLogicalData, bool
@@ -296,13 +336,17 @@ impl<I: Iterator<Item = bool>> AltLogicalData for IterLogicalData<I> {
             .map(Logical::from_bool)
             .unwrap_or(Logical::Na)
     }
+
+    fn get_region(&self, start: usize, len: usize, out: &mut [i32]) -> usize {
+        self.state.get_region(start, len, out, i32::from)
+    }
 }
 
 define_iter_data! {
 /// Iterator-backed raw (u8) vector data adaptor.
 ///
 /// Wraps an iterator producing `u8` values and implements the data-level
-/// traits ([`AltrepLen`] + [`AltRawData`]) for backing an ALTREP raw vector.
+/// traits ([`AltrepLen`](crate::altrep_data::AltrepLen) + [`AltRawData`]) for backing an ALTREP raw vector.
 /// To expose it to R, wrap it in a `#[derive(AltrepRaw)]` +
 /// `#[altrep(manual)]` struct (see the iterator module documentation).
 IterRawData, u8
@@ -315,6 +359,11 @@ impl<I: Iterator<Item = u8>> AltRawData for IterRawData<I> {
 
     fn as_slice(&self) -> Option<&[u8]> {
         self.state.as_materialized()
+    }
+
+    fn get_region(&self, start: usize, len: usize, out: &mut [u8]) -> usize {
+        self.state
+            .get_region(start, len, out, std::convert::identity)
     }
 }
 
@@ -338,12 +387,8 @@ impl<I: Iterator<Item = crate::RLogical>> AltLogicalData for IterRLogicalData<I>
     }
 
     fn get_region(&self, start: usize, len: usize, out: &mut [i32]) -> usize {
-        crate::altrep_data::fill_region(start, len, self.altrep_len(), out, |i| {
-            self.state
-                .get_element(i)
-                .unwrap_or(crate::RLogical::NA)
-                .to_i32()
-        })
+        self.state
+            .get_region(start, len, out, crate::RLogical::to_i32)
     }
 }
 

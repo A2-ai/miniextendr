@@ -177,6 +177,10 @@ where
             .map(|val| val.coerce())
             .unwrap_or(crate::altrep_traits::NA_INTEGER)
     }
+
+    fn get_region(&self, start: usize, len: usize, out: &mut [i32]) -> usize {
+        self.state.get_region(start, len, out, i32::from)
+    }
 }
 
 /// Iterator-backed character data. Reading `i` generates through `i` only.
@@ -342,5 +346,10 @@ where
 
     fn as_slice(&self) -> Option<&[crate::Rcomplex]> {
         self.state.as_materialized()
+    }
+
+    fn get_region(&self, start: usize, len: usize, out: &mut [crate::Rcomplex]) -> usize {
+        self.state
+            .get_region(start, len, out, std::convert::identity)
     }
 }

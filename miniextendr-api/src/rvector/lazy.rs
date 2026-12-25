@@ -204,7 +204,9 @@ impl<T: MapOutput> Provider for T {
                 !reading.replace(true),
                 "recursive read or previously panicked ALTREP iterator"
             );
-            let result = state.copy_region(start, dst);
+            let result = state.read_region(start, dst.len(), |values| {
+                dst[..values.len()].copy_from_slice(values);
+            });
             reading.set(false);
             let mut errors = ElementErrors::default();
             if let Some(failures) = &failures {

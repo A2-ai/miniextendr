@@ -128,3 +128,57 @@ fn a_panicking_iterator_cannot_shift_later_items_into_the_failed_slot() {
     assert_eq!(prefix.try_materialize_all(), Err(1));
     assert_eq!(sparse.iterator_position(), None);
 }
+
+#[test]
+fn regions_advance_only_to_the_clamped_end_and_reuse_the_prefix() {
+    use crate::altrep_data::{AltIntegerData, IterIntData};
+    use std::cell::Cell;
+
+    let reads = Cell::new(0);
+    let data = IterIntData::from_iter((0..).inspect(|_| reads.set(reads.get() + 1)), 12);
+    let mut out = [-1; 4];
+    assert_eq!(data.get_region(usize::MAX, usize::MAX, &mut out), 0);
+    assert_eq!(data.get_region(5, 0, &mut out), 0);
+    assert_eq!(data.get_region(5, 1, &mut []), 0);
+    assert_eq!(reads.get(), 0);
+    assert_eq!(data.get_region(3, usize::MAX, &mut out), 4);
+    assert_eq!(out, [3, 4, 5, 6]);
+    assert_eq!(reads.get(), 7);
+    assert!(data.as_slice().is_none());
+    assert_eq!(data.get_region(1, 2, &mut out), 2);
+    assert_eq!(out, [1, 2, 5, 6]);
+    assert_eq!(reads.get(), 7);
+    assert_eq!(data.get_region(11, 4, &mut out), 1);
+    assert_eq!(out, [11, 2, 5, 6]);
+    assert_eq!(reads.get(), 12);
+    assert_eq!(data.as_slice().unwrap().len(), 12);
+}
+
+#[test]
+fn short_regions_retain_available_values_and_fill_only_the_missing_suffix() {
+    use crate::RLogical;
+    use crate::altrep_data::{
+        AltIntegerData, AltLogicalData, AltRawData, IterIntFromBoolData, IterLogicalData,
+        IterRLogicalData, IterRawData,
+    };
+    let bits =
+        IterRLogicalData::from_iter([RLogical::FALSE, RLogical::from_i32(42)].into_iter(), 5);
+    let mut out = [-1; 5];
+    assert_eq!(bits.get_region(1, 3, &mut out), 3);
+    assert_eq!(out, [42, i32::MIN, i32::MIN, -1, -1]);
+    assert_eq!(bits.get_region(4, 5, &mut out), 1);
+    assert_eq!(out, [i32::MIN, i32::MIN, i32::MIN, -1, -1]);
+    assert_eq!(bits.get_region(0, 5, &mut out), 5);
+    assert_eq!(out, [0, 42, i32::MIN, i32::MIN, i32::MIN]);
+    let logical = IterLogicalData::from_iter([true, false].into_iter(), 3);
+    let integer = IterIntFromBoolData::from_iter([true, false].into_iter(), 3);
+    let mut other = out;
+    assert_eq!(logical.get_region(0, 5, &mut out), 3);
+    assert_eq!(integer.get_region(0, 5, &mut other), 3);
+    assert_eq!(out, [1, 0, i32::MIN, i32::MIN, i32::MIN]);
+    assert_eq!(other, out);
+    let raw = IterRawData::from_iter([255].into_iter(), 2);
+    let mut bytes = [99; 3];
+    assert_eq!(raw.get_region(0, 3, &mut bytes), 2);
+    assert_eq!(bytes, [255, 0, 99]);
+}
