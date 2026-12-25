@@ -185,6 +185,38 @@ test_that("ArrayRef roundtrip works for character", {
   expect_equal(arrow_arrayref_roundtrip(v), v)
 })
 
+# 5, NA, -1 and 2^53 + 1 as bit64 stores them: the bits of an int64 in a double.
+integer64_bits <- structure(
+  readBin(
+    as.raw(c(5, rep(0, 7), rep(0, 7), 128, rep(255, 8), 1, 0, 0, 0, 0, 0, 32, 0)),
+    "double",
+    n = 4L,
+    endian = "little"
+  ),
+  class = "integer64"
+)
+
+test_that("ArrayRef reads the class of a factor, date, time and integer64", {
+  f <- factor(c("b", NA, "a"), levels = c("b", "a", "c"))
+  expect_identical(arrow_arrayref_type_name(f), "Dictionary(Int32, Utf8)")
+  expect_identical(arrow_arrayref_roundtrip(f), f)
+  day <- as.Date(c("2024-01-01", NA))
+  expect_identical(arrow_arrayref_type_name(day), "Date32")
+  expect_identical(arrow_arrayref_roundtrip(day), day)
+  time <- .POSIXct(c(1.75, NA), tz = "UTC")
+  expect_identical(arrow_arrayref_type_name(time), "Timestamp(\u00b5s, \"UTC\")")
+  expect_identical(arrow_arrayref_roundtrip(time), time)
+  expect_identical(arrow_arrayref_type_name(integer64_bits), "Int64")
+  # Base R has no 64-bit integer, so an Int64 returns as a double.
+  expect_identical(arrow_arrayref_roundtrip(integer64_bits), c(5, NA, -1, 2^53))
+})
+
+test_that("ArrayRef ignores a class without an Arrow type of its own", {
+  span <- as.difftime(c(5, NA), units = "mins")
+  expect_identical(arrow_arrayref_type_name(span), "Float64")
+  expect_identical(arrow_arrayref_roundtrip(span), span)
+})
+
 test_that("ArrayRef length correct", {
   expect_equal(arrow_arrayref_len(c(1, 2, 3)), 3L)
   expect_equal(arrow_arrayref_len(1:5), 5L)
@@ -352,6 +384,16 @@ test_that("RecordBatch keeps fractional times and both kinds of dates", {
   expect_identical(result$day, as.Date(c(19000, -1, NA)))
   expect_identical(format(result$day), format(df$day))
   expect_identical(result$counted, as.Date(c(18000, NA, 0)))
+})
+
+test_that("RecordBatch reads an integer64 column by its values", {
+  df <- list(id = integer64_bits, n = 1:4)
+  expect_identical(
+    miniextendr:::arrow_recordbatch_types(df),
+    list(id = "Int64", n = "Int32")
+  )
+  result <- arrow_recordbatch_typed_roundtrip(df)
+  expect_identical(result$id, c(5, NA, -1, 2^53))
 })
 
 test_that("RecordBatch names every column it refuses, with the rows", {

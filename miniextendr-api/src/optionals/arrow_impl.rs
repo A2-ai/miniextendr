@@ -20,7 +20,11 @@
 //! | `factor` | `StringDictionaryArray` | Levels become the dictionary |
 //! | `Date` | `Date32Array` | A fractional day takes the floor, as R prints it |
 //! | `POSIXct` | `TimestampMicrosecondArray` | Read by `posixct_to_timestamp()`, rounded to the microsecond |
+//! | `integer64` (bit64) | `ArrayRef` holding an `Int64Array` | The int64 values, not the doubles that hold their bits |
 //! | `data.frame` | `RecordBatch` | Column-wise conversion |
+//!
+//! An `ArrayRef` and the columns of a `RecordBatch` pick the array from the
+//! vector's class first. A class not listed here is ignored.
 //!
 //! An integer-backed `Date` or `POSIXct` reads like a double one. An infinite
 //! date or time, or one outside Arrow's range, is an error that lists the
@@ -36,7 +40,7 @@
 //! | `Int8`, `Int16`, `Int32`, `UInt16` | integer |
 //! | `UInt8` | raw (a null becomes `00`) |
 //! | `Float16`, `Float32`, `Float64` | double |
-//! | `Int64`, `UInt32`, `UInt64`, `Decimal128`, `Decimal256` | double (rounded when it needs more than 53 bits) |
+//! | `Int64`, `UInt32`, `UInt64`, decimals | double (rounded when it needs more than 53 bits) |
 //! | `Utf8`, `LargeUtf8`, `Utf8View` | character |
 //! | `Dictionary` with string values and any integer key | factor |
 //! | `Binary`, `LargeBinary`, `BinaryView`, `FixedSizeBinary` | list of raw vectors, `NULL` for a null |
@@ -77,7 +81,7 @@ pub use arrow_buffer;
 pub use arrow_schema::{self, DataType, Field, Schema};
 
 use arrow_array::types::{self, ArrowDictionaryKeyType, ArrowPrimitiveType};
-use arrow_array::{ArrayAccessor, downcast_dictionary_array};
+use arrow_array::{ArrayAccessor, Int64Array, downcast_dictionary_array};
 use arrow_buffer::ArrowNativeType;
 use arrow_schema::TimeUnit;
 
@@ -741,6 +745,11 @@ fn is_posixct(sexp: SEXP) -> bool {
         && sexp.inherits_class(c"POSIXct")
 }
 
+/// Check if an R SEXP is a bit64 `integer64`: int64 bits in a REALSXP.
+fn is_integer64(sexp: SEXP) -> bool {
+    sexp.type_of() == SEXPTYPE::REALSXP && sexp.inherits_class(c"integer64")
+}
+
 /// Convert R factor to Arrow `DictionaryArray<Int32Type>` with string values.
 ///
 /// R factors are INTSXP with 1-based indices into a "levels" character vector.
@@ -1048,89 +1057,7 @@ impl_timestamp_into_r!(
 
 // endregion
 
-// region: TryFromSexp — RecordBatch from data.frame (class-aware dispatch)
-
-/// Convert a single R column SEXP to an Arrow ArrayRef.
-///
-/// Dispatches on R class attributes first (factor, Date, POSIXct), then
-/// falls back to TYPEOF for plain vectors.
-fn sexp_column_to_arrow(col_sexp: SEXP, col_name: &str) -> Result<(Field, ArrayRef), SexpError> {
-    // Check class-based types first (before plain TYPEOF dispatch)
-    if is_factor(col_sexp) {
-        let arr = StringDictionaryArray::try_from_sexp(col_sexp)?;
-        let nullable = arr.logical_null_count() > 0;
-        return Ok((
-            Field::new(
-                col_name,
-                DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
-                nullable,
-            ),
-            Arc::new(arr),
-        ));
-    }
-    if is_date(col_sexp) {
-        let arr = Date32Array::try_from_sexp(col_sexp)?;
-        let nullable = arr.null_count() > 0;
-        return Ok((
-            Field::new(col_name, DataType::Date32, nullable),
-            Arc::new(arr),
-        ));
-    }
-    if is_posixct(col_sexp) {
-        let arr = posixct_to_timestamp(col_sexp)?;
-        let nullable = arr.null_count() > 0;
-        return Ok((
-            Field::new(col_name, arr.data_type().clone(), nullable),
-            Arc::new(arr),
-        ));
-    }
-
-    // Plain TYPEOF dispatch
-    let (field, array): (Field, ArrayRef) = match col_sexp.type_of() {
-        SEXPTYPE::REALSXP => {
-            let arr = Float64Array::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Float64, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::INTSXP => {
-            let arr = Int32Array::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Int32, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::LGLSXP => {
-            let arr = BooleanArray::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Boolean, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::STRSXP => {
-            let arr = StringArray::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Utf8, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::RAWSXP => {
-            let arr = UInt8Array::try_from_sexp(col_sexp)?;
-            (Field::new(col_name, DataType::UInt8, false), Arc::new(arr))
-        }
-        other => {
-            return Err(SexpError::InvalidValue(format!(
-                "unsupported column type for Arrow conversion: {other:?}"
-            )));
-        }
-    };
-    Ok((field, array))
-}
+// region: TryFromSexp — RecordBatch from data.frame
 
 impl TryFromSexp for RecordBatch {
     const R_EXPECTATION: Option<&'static str> = Some("a list of equal-length columns");
@@ -1169,9 +1096,10 @@ impl TryFromSexp for RecordBatch {
         let mut rows: Vec<usize> = Vec::new();
         for (i, name) in names.iter().enumerate() {
             let col_sexp = sexp.vector_elt(i as R_xlen_t);
-            match sexp_column_to_arrow(col_sexp, name) {
-                Ok((field, array)) => {
-                    fields.push(field);
+            match ArrayRef::try_from_sexp(col_sexp) {
+                Ok(array) => {
+                    let nullable = array.logical_null_count() > 0;
+                    fields.push(Field::new(name, array.data_type().clone(), nullable));
                     columns.push(array);
                 }
                 Err(e) => {
@@ -1223,6 +1151,10 @@ impl TryFromSexp for RecordBatch {
 
 // region: TryFromSexp — ArrayRef dynamic dispatch
 
+/// Picks the array from the vector's class, then from its R type: the values
+/// of a factor, a `Date`, a `POSIXct` and a bit64 `integer64` mean something
+/// their storage type alone doesn't say. Any other class is ignored. The
+/// columns of a [`RecordBatch`] convert the same way.
 impl TryFromSexp for ArrayRef {
     const R_EXPECTATION: Option<&'static str> =
         Some("a double, integer, logical, character or raw vector");
@@ -1230,6 +1162,27 @@ impl TryFromSexp for ArrayRef {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        if sexp.is_object() {
+            if is_factor(sexp) {
+                return Ok(Arc::new(StringDictionaryArray::try_from_sexp(sexp)?));
+            }
+            if is_date(sexp) {
+                return Ok(Arc::new(Date32Array::try_from_sexp(sexp)?));
+            }
+            if is_posixct(sexp) {
+                return Ok(Arc::new(posixct_to_timestamp(sexp)?));
+            }
+            if is_integer64(sexp) {
+                // Each double holds the bits of an int64, the smallest one for NA.
+                let slice: &[f64] = unsafe { sexp.as_slice() };
+                let values: Int64Array = slice
+                    .iter()
+                    .map(|v| v.to_bits().cast_signed())
+                    .map(|v| (v != i64::MIN).then_some(v))
+                    .collect();
+                return Ok(Arc::new(values));
+            }
+        }
         match sexp.type_of() {
             SEXPTYPE::REALSXP => Ok(Arc::new(Float64Array::try_from_sexp(sexp)?)),
             SEXPTYPE::INTSXP => Ok(Arc::new(Int32Array::try_from_sexp(sexp)?)),
@@ -1752,6 +1705,8 @@ fn arrow_array_to_sexp(array: &ArrayRef) -> Result<SEXP, ArrowToRError> {
             primitive_to_sexp(array.as_primitive::<types::Float32Type>(), f64::from)
         }
         DataType::Float64 => array.as_primitive::<Float64Type>().clone().into_sexp(),
+        DataType::Decimal32(_, scale) => decimal_to_sexp::<types::Decimal32Type>(array, *scale),
+        DataType::Decimal64(_, scale) => decimal_to_sexp::<types::Decimal64Type>(array, *scale),
         DataType::Decimal128(_, scale) => decimal_to_sexp::<types::Decimal128Type>(array, *scale),
         DataType::Decimal256(_, scale) => decimal_to_sexp::<types::Decimal256Type>(array, *scale),
 

@@ -3,13 +3,14 @@
 use super::check;
 use miniextendr_api::IntoR;
 use miniextendr_api::arrow_impl::arrow_array::{
-    Array, ArrowPrimitiveType, BinaryArray, BinaryViewArray, Date64Array, Decimal128Array,
-    Decimal256Array, DurationMicrosecondArray, DurationMillisecondArray, DurationNanosecondArray,
-    DurationSecondArray, FixedSizeBinaryArray, FixedSizeListArray, Float16Array, Float32Array,
-    Int8Array, Int16Array, Int64Array, LargeBinaryArray, LargeListArray, LargeStringArray,
-    ListArray, NullArray, PrimitiveArray, StringViewArray, StructArray, Time32MillisecondArray,
-    Time32SecondArray, Time64MicrosecondArray, Time64NanosecondArray, UInt16Array, UInt32Array,
-    UInt64Array, new_null_array, types,
+    Array, ArrowPrimitiveType, BinaryArray, BinaryViewArray, Date64Array, Decimal32Array,
+    Decimal64Array, Decimal128Array, Decimal256Array, DurationMicrosecondArray,
+    DurationMillisecondArray, DurationNanosecondArray, DurationSecondArray, FixedSizeBinaryArray,
+    FixedSizeListArray, Float16Array, Float32Array, Int8Array, Int16Array, Int64Array,
+    LargeBinaryArray, LargeListArray, LargeStringArray, ListArray, NullArray, PrimitiveArray,
+    StringViewArray, StructArray, Time32MillisecondArray, Time32SecondArray,
+    Time64MicrosecondArray, Time64NanosecondArray, UInt16Array, UInt32Array, UInt64Array,
+    new_null_array, types,
 };
 use miniextendr_api::arrow_impl::arrow_buffer::{NullBuffer, OffsetBuffer, i256};
 use miniextendr_api::arrow_impl::arrow_schema::{IntervalUnit, TimeUnit};
@@ -20,6 +21,7 @@ use miniextendr_api::arrow_impl::{
     posixct_to_timestamp,
 };
 use miniextendr_api::condition::RConditionData;
+use miniextendr_api::from_r::TryFromSexp;
 use std::sync::Arc;
 
 #[test]
@@ -294,6 +296,28 @@ fn arrow_types_to_r() {
                     Some(f32::INFINITY),
                 ])),
                 "c(0.5, NA, NaN, Inf)",
+            ),
+            (
+                Arc::new(
+                    Decimal32Array::from(vec![Some(15), None, Some(-999_999_999), Some(0)])
+                        .with_precision_and_scale(9, 2)
+                        .unwrap(),
+                ),
+                "c(0.15, NA, -9999999.99, 0)",
+            ),
+            // `10^18 - 1` is past 2^53.
+            (
+                Arc::new(
+                    Decimal64Array::from(vec![
+                        Some(15),
+                        None,
+                        Some(999_999_999_999_999_999),
+                        Some(-1),
+                    ])
+                    .with_precision_and_scale(18, 1)
+                    .unwrap(),
+                ),
+                "c(1.5, NA, 1e17, -0.1)",
             ),
             // The last value has more digits than a double: it is the nearest
             // one, `123456789012345678901234567.89`.
@@ -646,7 +670,7 @@ fn unsupported_types() {
                 DataType::Struct(
                     vec![
                         Field::new("a", DataType::Int32, true),
-                        Field::new("b", DataType::Decimal32(5, 2), true),
+                        Field::new("b", DataType::Interval(IntervalUnit::YearMonth), true),
                     ]
                     .into(),
                 ),
@@ -668,7 +692,7 @@ fn unsupported_types() {
                 .map(|_| ())
                 .map_err(|e| e.message());
             let message = "no R conversion for column 'gap' of Arrow type Interval(DayTime), \
-                 column 's$b' of Arrow type Decimal32(5, 2), \
+                 column 's$b' of Arrow type Interval(YearMonth), \
                  column 'l' of Arrow type List(Interval(DayTime))";
             if refused != Err(message.to_string()) {
                 c.failures
@@ -686,7 +710,84 @@ fn unsupported_types() {
     });
 }
 
-/// `ArrayRef` picks the array from the R vector's type.
+/// Four `integer64` values, built from their bits as bit64 stores them: 5, NA,
+/// -1 and `2^53 + 1`, which no double holds.
+const INTEGER64: &str = "structure(readBin(as.raw(c(5, rep(0, 7), rep(0, 7), 128, \
+     rep(255, 8), 1, 0, 0, 0, 0, 0, 32, 0)), 'double', 4L, endian = 'little'), \
+     class = 'integer64')";
+
+/// `ArrayRef` reads a class that changes what the numbers mean, as a column does.
+#[test]
+fn classed_arrays() {
+    check(|c| {
+        let int64 = || Int64Array::from(vec![Some(5), None, Some(-1), Some((1 << 53) + 1)]);
+        let cases: [(&str, ArrayRef); 7] = [
+            (
+                "factor(c('b', NA, 'a'), levels = c('b', 'a', 'c'))",
+                Arc::new(StringDictionaryArray::new(
+                    Int32Array::from(vec![Some(0), None, Some(1)]),
+                    Arc::new(StringArray::from(vec!["b", "a", "c"])),
+                )),
+            ),
+            (
+                "structure(c(-0.5, NA), class = 'Date')",
+                Arc::new(Date32Array::from(vec![Some(-1), None])),
+            ),
+            (
+                "structure(18000L, class = c('IDate', 'Date'))",
+                Arc::new(Date32Array::from(vec![18000])),
+            ),
+            (
+                ".POSIXct(c(1.75, NA), tz = 'UTC')",
+                Arc::new(
+                    TimestampMicrosecondArray::from(vec![Some(1_750_000), None])
+                        .with_timezone("UTC"),
+                ),
+            ),
+            (INTEGER64, Arc::new(int64())),
+            (
+                "structure(double(), class = 'integer64')",
+                Arc::new(Int64Array::from(Vec::<i64>::new())),
+            ),
+            // A class without an array of its own is ignored.
+            (
+                "as.difftime(c(5, NA), units = 'mins')",
+                Arc::new(Float64Array::from(vec![Some(5.0), None])),
+            ),
+        ];
+        for (src, array) in cases {
+            c.reads(src, &array);
+            let nullable = array.logical_null_count() > 0;
+            let field = Field::new("x", array.data_type().clone(), nullable);
+            c.reads(
+                &format!("list(x = {src})"),
+                &RecordBatch::try_new(Arc::new(Schema::new(vec![field])), vec![array]).unwrap(),
+            );
+        }
+        // An int64 returns as a double, 2^53 + 1 as its neighbour.
+        c.returns(Arc::new(int64()) as ArrayRef, "c(5, NA, -1, 2^53)");
+        c.refuses::<ArrayRef>(
+            "structure(c(0, Inf), class = 'Date')",
+            "invalid value: infinite date (element 2)",
+        );
+
+        // Any other vector still returns as the object it came from.
+        for src in [
+            "c(1.5, NA)",
+            "c(1L, NA)",
+            "as.raw(1:2)",
+            "as.difftime(5, units = 'mins')",
+        ] {
+            let input = super::eval(src);
+            let array = <ArrayRef as TryFromSexp>::try_from_sexp(input.get()).unwrap();
+            if array.into_sexp() != input.get() {
+                c.failures.push(format!("`{src}` was copied"));
+            }
+        }
+    });
+}
+
+/// `ArrayRef` picks the array from an unclassed R vector's type.
 #[test]
 fn dynamic_arrays() {
     check(|c| {
@@ -799,7 +900,7 @@ fn record_batches() {
              t = .POSIXct(c(1e300, 0)), l = list(1, 2))",
             "invalid value: column 'd': infinite date (element 2); \
              column 't': time outside the range of an Arrow microsecond timestamp (element 1); \
-             column 'l': unsupported column type for Arrow conversion: VECSXP",
+             column 'l': unsupported R type for Arrow conversion: VECSXP",
         );
     });
 }
