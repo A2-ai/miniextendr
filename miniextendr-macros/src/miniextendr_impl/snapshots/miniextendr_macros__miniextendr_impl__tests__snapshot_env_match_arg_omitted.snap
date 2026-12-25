@@ -14,9 +14,8 @@ Picker <- new.env(parent = emptyenv())
 Picker$new <- function() {
   .val <- .Call(C_miniextendr_macros_Picker__new, .call = sys.call())
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Picker"
-  self
+  class(.val) <- "Picker"
+  .val
 }
 
 # Picker::pick (<unspecified>:1:1)

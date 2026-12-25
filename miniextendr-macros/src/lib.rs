@@ -218,8 +218,9 @@ mod r_macro;
 // reexport! proc-macro implementation
 mod reexport;
 
-// vctrs support
-#[cfg(feature = "vctrs")]
+// vctrs support. The unit tests, this module's and `r_shadowing`'s scan of the
+// generated R text, run without the feature too.
+#[cfg(any(feature = "vctrs", test))]
 mod vctrs_derive;
 mod vctrs_generics;
 

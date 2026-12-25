@@ -755,7 +755,7 @@ fn env_wrapper_full_snapshot() {
     // Verify constructor
     assert!(wrapper.contains("Counter$new <- function(value)"));
     assert!(wrapper.contains(".Call(C_miniextendr_macros_Counter__new"));
-    assert!(wrapper.contains("class(self) <- \"Counter\""));
+    assert!(wrapper.contains("class(.val) <- \"Counter\""));
 
     // Verify instance methods
     assert!(wrapper.contains("Counter$get <- function()"));
@@ -805,7 +805,7 @@ fn env_wrapper_with_custom_class_name() {
 
     assert!(wrapper.contains("RCounter <- new.env(parent = emptyenv())"));
     assert!(wrapper.contains("RCounter$new <- function()"));
-    assert!(wrapper.contains("class(self) <- \"RCounter\""));
+    assert!(wrapper.contains("class(.val) <- \"RCounter\""));
 }
 
 /// Method-level `inherits(p(class = ..., message = ...))` /
@@ -4555,9 +4555,8 @@ fn vctrs_wrapper_vctr_full_snapshot() {
     // Verify constructor (vctrs convention: new_<class>)
     assert!(wrapper.contains("new_percent <- function(x)"));
     assert!(wrapper.contains(".val <- .Call(C_miniextendr_macros_Percent__new"));
-    assert!(wrapper.contains("data <- .val"));
     assert!(
-        wrapper.contains("vctrs::new_vctr(data, class = \"Percent\", inherit_base_type = FALSE)")
+        wrapper.contains("vctrs::new_vctr(.val, class = \"Percent\", inherit_base_type = FALSE)")
     );
 
     // Verify vec_ptype_abbr
@@ -4601,7 +4600,7 @@ fn vctrs_wrapper_rcrd_full_snapshot() {
 
     // Verify constructor uses new_rcrd
     assert!(wrapper.contains("new_rational <- function(n, d)"));
-    assert!(wrapper.contains("vctrs::new_rcrd(data, class = \"Rational\")"));
+    assert!(wrapper.contains("vctrs::new_rcrd(.val, class = \"Rational\")"));
 
     // Verify vec_ptype_abbr
     assert!(wrapper.contains("vec_ptype_abbr.Rational <- function(x, ...) \"rat\""));
@@ -4642,7 +4641,7 @@ fn vctrs_wrapper_list_of_full_snapshot() {
 
     // Verify constructor uses new_list_of with ptype
     assert!(wrapper.contains("new_intlist <- function(data)"));
-    assert!(wrapper.contains("vctrs::new_list_of(data, class = \"IntList\", ptype = integer())"));
+    assert!(wrapper.contains("vctrs::new_list_of(.val, class = \"IntList\", ptype = integer())"));
 
     // Verify vec_ptype_abbr
     assert!(wrapper.contains("vec_ptype_abbr.IntList <- function(x, ...) \"int[]\""));
@@ -10535,7 +10534,7 @@ fn env_field_methods() {
     // `.DollarNames` lists the fields, then the class's methods, since `$`
     // reaches both; it follows `[[` (and ends the wrapper in the
     // getters-only form, so no trailing newline is expected).
-    let dollar_names = "  obj\n}\n#' @rdname Engine\n#' @param x An object.\n#' @param pattern A regular expression; the names matching it are the completions.\n#' @exportS3Method utils::.DollarNames\n.DollarNames.Engine <- function(x, pattern = \"\") {\n  grep(pattern, c(.rdata_fields_Engine, ls(Engine)), value = TRUE)\n}";
+    let dollar_names = "  .mx_member\n}\n#' @rdname Engine\n#' @param x An object.\n#' @param pattern A regular expression; the names matching it are the completions.\n#' @exportS3Method utils::.DollarNames\n.DollarNames.Engine <- function(x, pattern = \"\") {\n  grep(pattern, c(.rdata_fields_Engine, ls(Engine)), value = TRUE)\n}";
     assert!(wrapper.contains(dollar_names), "{wrapper}");
     insta::assert_snapshot!(wrapper);
 
@@ -10805,7 +10804,7 @@ fn env_field_methods_with_a_fallback() {
         "env(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
     let lookup = format!(
-        "  obj <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(obj)) {{\n    if (.rdata_every_read_Engine) {{\n      .val <- .rdata_live_Engine(self, TRUE)\n      if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n    }}\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  obj\n}}\n",
+        "  .mx_member <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(.mx_member)) {{\n    if (.rdata_every_read_Engine) {{\n      .val <- .rdata_live_Engine(self, TRUE)\n      if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n    }}\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  .mx_member\n}}\n",
         fallback_read("self", "name", "      ")
     );
     assert!(wrapper.contains(&lookup), "{wrapper}");

@@ -103,9 +103,8 @@ Counter$new <- function(initial) {
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_mypkg_Counter__new, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Counter"
-  self
+  class(.val) <- "Counter"
+  .val
 }
 
 Counter$value <- function() {

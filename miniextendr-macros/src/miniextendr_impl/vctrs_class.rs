@@ -111,7 +111,6 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         }
         lines.push(format!("  .val <- {}", ctx.static_call()));
         lines.extend(ctx.condition_check_lines("  "));
-        lines.push("  data <- .val".to_string());
 
         match vctrs_attrs.kind {
             VctrsKind::Vctr => {
@@ -122,14 +121,14 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     None => "",
                 };
                 lines.push(format!(
-                    "  vctrs::new_vctr(data, class = \"{}\"{})",
+                    "  vctrs::new_vctr(.val, class = \"{}\"{})",
                     class_name, inherit_arg
                 ));
             }
             VctrsKind::Rcrd => {
-                // Record type - data should be a list
+                // Record type: the value should be a list
                 lines.push(format!(
-                    "  vctrs::new_rcrd(data, class = \"{}\")",
+                    "  vctrs::new_rcrd(.val, class = \"{}\")",
                     class_name
                 ));
             }
@@ -141,7 +140,7 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     .map(|p| format!(", ptype = {}", p))
                     .unwrap_or_default();
                 lines.push(format!(
-                    "  vctrs::new_list_of(data, class = \"{}\"{})",
+                    "  vctrs::new_list_of(.val, class = \"{}\"{})",
                     class_name, ptype_arg
                 ));
             }
