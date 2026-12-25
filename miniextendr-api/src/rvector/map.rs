@@ -316,9 +316,50 @@ pub(super) struct Source(pub(super) SEXP);
 // Only failed inputs need storage. In particular, do not infer validity
 // from the slot: an NA may be a perfectly valid output of the producer.
 #[derive(Default)]
-struct Rejected(BTreeMap<usize, SexpError>);
+pub(super) struct Rejected(pub(super) BTreeMap<usize, SexpError>);
 
 impl Rejected {
+    // A decoded Rust consumer spans multiple provider calls. Keep the failed
+    // slots separate from the payload until the consumer has decoded the block.
+    // SAFETY: as for Input::fill. The caller roots x, never a borrowed buffer.
+    pub(super) unsafe fn read<T: Input>(
+        x: SEXP,
+        start: usize,
+        dst: &mut [T::Raw],
+    ) -> Result<Self, SexpError> {
+        // A producer owns an external pointer and publishes its R buffer in
+        // data2. Rule out compact sequences and cached buffers before setting
+        // up a callback. Only with_map can establish the owner and slot type.
+        let inner = unsafe { super::unwrapped(x) };
+        if inner.is_altrep()
+            && unsafe { inner.altrep_data2_raw() }.is_nil()
+            && unsafe { inner.altrep_data1_raw() }.is_external_ptr()
+        {
+            // A reentrant callback could replace the wrapper's inner vector.
+            let root = unsafe { OwnedProtect::new(inner) };
+            let block = std::cell::Cell::new(Some(&mut *dst));
+            // Mirror the R accessor and ALTREP callback boundaries. Only
+            // returned element errors are recoverable; never retry an R exit.
+            let result = unsafe {
+                super::call_r_callback(|| {
+                    crate::altrep_bridge::guarded_altrep_r_call(|| {
+                        let mut failed = Self::default();
+                        failed
+                            .fill(&Source(root.get()), start, block.take().unwrap())
+                            .then_some(failed)
+                    })
+                })?
+            };
+            if let Some(failed) = result {
+                return Ok(failed);
+            }
+        }
+        // Ordinary vectors, published buffers and other classes retain their
+        // checked region path, including malformed-provider diagnostics.
+        unsafe { T::fill(x, start, dst)? };
+        Ok(Self::default())
+    }
+
     fn fill<S: RNativeType>(&mut self, source: &Source, start: usize, dst: &mut [S]) -> bool {
         let mut report = Report::Slots(&mut |slot, e| {
             // A failed pair can report both sides for the same slot.
@@ -355,7 +396,7 @@ impl Rejected {
         source.with_fill(|input, fill| fill.read_into(input, start, dst, &mut report))
     }
 
-    fn decode<T: MapInput>(&mut self, i: usize, raw: T::Raw) -> Result<T, SexpError> {
+    pub(super) fn decode<T: Input>(&mut self, i: usize, raw: T::Raw) -> Result<T, SexpError> {
         match self.0.remove(&i) {
             Some(e) => Err(e),
             None => T::decode(raw),

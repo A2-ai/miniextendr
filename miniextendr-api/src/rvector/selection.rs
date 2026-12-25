@@ -327,10 +327,10 @@ impl Rows {
         for start in (0..v.len()).step_by(BLOCK) {
             let slots = &mut block[..BLOCK.min(v.len() - start)];
             // SAFETY: typed, rooted input and a private, bounded destination.
-            unsafe { T::fill(v.as_sexp(), start, slots)? };
+            let mut failed = unsafe { super::map::Rejected::read::<T>(v.as_sexp(), start, slots)? };
             for (i, &slot) in slots.iter().enumerate() {
                 let row = start + i;
-                let value = match T::decode(slot) {
+                let value = match failed.decode::<T>(row, slot) {
                     Ok(value) => value,
                     Err(e) => {
                         errors.push(row, e);

@@ -209,11 +209,10 @@ impl<T: RNativeType + RVectorElement> MatrixSelection<'_, T> {
         mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
     ) -> Result<(), SexpError> {
         if self.stride == 1 {
-            return crate::rvector::fold_blocks::<T, _>(
+            return crate::rvector::visit_regions(
                 self.values.as_sexp(),
                 self.start..self.start + self.len,
-                (),
-                |(), block| visit(block),
+                visit,
             );
         }
         let mut block = [T::R_NA; crate::rvector::BLOCK];
