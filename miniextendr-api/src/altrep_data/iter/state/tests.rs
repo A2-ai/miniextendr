@@ -2,6 +2,32 @@ use super::IterState;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
+fn unused_and_out_of_bounds_reads_never_reserve_a_prefix() {
+    let state = IterState::new(std::iter::repeat(7), usize::MAX);
+    assert_eq!(state.cache.borrow().capacity(), 0);
+    assert_eq!(state.get_element(usize::MAX), None);
+    assert_eq!(state.cache.borrow().capacity(), 0);
+    assert_eq!(state.get_element(0), Some(7));
+    assert_eq!(state.cache.borrow().len(), 1);
+    assert_eq!(state.get_element(255), Some(7));
+    assert_eq!(state.cache.borrow().len(), 256);
+}
+
+#[test]
+fn jumping_to_the_last_slot_promotes_only_the_requested_prefix() {
+    let mut source = 0..10_000;
+    {
+        let state = IterState::new(&mut source, 5000);
+        assert_eq!(state.get_element(255), Some(255));
+        assert_eq!(state.get_element(4999), Some(4999));
+        assert_eq!(state.as_materialized().unwrap().len(), 5000);
+        assert_eq!(state.cache.borrow().capacity(), 0);
+        assert_eq!(state.get_element(256), Some(256));
+    }
+    assert_eq!(source.next(), Some(5000));
+}
+
+#[test]
 fn materialization_never_probes_past_the_declared_prefix() {
     for len in [0, 3] {
         let source = (0..len)
@@ -37,10 +63,13 @@ fn an_exhausted_source_is_never_polled_again() {
             }
         }
     }
-    let state = IterState::new(Flaky(0), 2);
-    assert_eq!(state.get_element(1), None);
-    assert_eq!(state.get_element(1), None);
-    assert_eq!(state.get_element(0), Some(0));
+    for len in [2, 3] {
+        let state = IterState::new(Flaky(0), len);
+        assert_eq!(state.get_element(1), None);
+        assert_eq!(state.get_element(1), None);
+        assert_eq!(state.get_element(0), Some(0));
+        assert_eq!(state.try_materialize_all(), Err(1));
+    }
 }
 
 #[test]

@@ -33,7 +33,7 @@ use crate::altrep_data::{
 ///
 /// # Design
 ///
-/// - **Lazy:** Elements generated on-demand via `elt(i)`
+/// - **Lazy:** No prefix storage until the first read; `elt(i)` generates through `i`
 /// - **Cached:** Once generated, elements stored in cache for repeat access
 /// - **Materializable:** Can be fully materialized for `Dataptr` or serialization
 /// - **Borrow-checked:** Uses `RefCell` for interior mutability on the R thread
@@ -69,7 +69,7 @@ where
         Self {
             len,
             iter: RefCell::new(Some(iter)),
-            cache: RefCell::new(Vec::with_capacity(len.min(1024))),
+            cache: RefCell::new(Vec::new()),
             materialized: OnceLock::new(),
         }
     }
@@ -99,54 +99,30 @@ where
     where
         T: Copy,
     {
-        // Check bounds
         if i >= self.len {
             return None;
         }
-
-        // If fully materialized, return from materialized vec
         if let Some(vec) = self.materialized.get() {
             return vec.get(i).copied();
         }
-
-        // Otherwise, check cache and advance iterator if needed
-        let mut cache = self.cache.borrow_mut();
-
-        // Already in cache?
-        if i < cache.len() {
-            return Some(cache[i]);
+        if i + 1 == self.len {
+            return self.try_materialize_all().ok()?.last().copied();
         }
 
-        // Need to advance iterator to index i
-        let mut iter_opt = self.iter.borrow_mut();
-        // Fill cache up to and including index i. A source that ends early is
-        // dropped at once: a non-fused iterator could otherwise yield again on
-        // a later call, giving an index that read as missing a value.
-        while cache.len() <= i {
-            match iter_opt.as_mut()?.next() {
-                Some(value) => cache.push(value),
-                None => {
-                    iter_opt.take();
-                    return None;
-                }
+        let mut cache = self.cache.borrow_mut();
+        if i >= cache.len() {
+            // Take bounds both consumption and the size hint used by Vec.
+            // Check the actual length: the source can finish early.
+            let missing = i + 1 - cache.len();
+            let mut iter = self.iter.borrow_mut();
+            cache.extend(iter.as_mut()?.take(missing));
+            if cache.len() <= i {
+                // Do not poll a non-fused iterator after its first None.
+                iter.take();
+                return None;
             }
         }
-
-        let value = cache[i];
-
-        // If we've generated the full vector via random-access, promote the cache
-        // to the materialized storage so `as_slice()` can expose it.
-        if cache.len() == self.len {
-            iter_opt.take();
-
-            let vec = std::mem::take(&mut *cache);
-            drop(cache);
-            drop(iter_opt);
-
-            let _ = self.materialized.set(vec);
-        }
-
-        Some(value)
+        Some(cache[i])
     }
 
     /// Advance once to the last requested slot, then copy the entire region.
@@ -203,13 +179,9 @@ where
 
         let mut cache = self.cache.borrow_mut();
         let mut iter_opt = self.iter.borrow_mut();
-        if let Some(mut iter) = iter_opt.take() {
-            while cache.len() < self.len {
-                let Some(value) = iter.next() else {
-                    break;
-                };
-                cache.push(value);
-            }
+        if let Some(iter) = iter_opt.take() {
+            let missing = self.len - cache.len();
+            cache.extend(iter.take(missing));
         }
         if cache.len() != self.len {
             return Err(cache.len());
