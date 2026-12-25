@@ -73,26 +73,42 @@ fn rmatrix_to_vec(size_idx: usize) {
 
 /// A Rust-owned ALTREP vector that is not a lazy map.
 fn owned_altrep(n: usize) -> miniextendr_api::RVector<f64> {
-    use miniextendr_api::{IntoR, TryFromSexp};
+    use miniextendr_api::IntoR;
     let sexp = miniextendr_api::Altrep(vec![1.0_f64; n]).into_sexp();
     miniextendr_api::RVector::try_from_sexp(sexp).unwrap()
+}
+
+/// Run `f` inside a wrapper's guard, like a function called from R. Outside
+/// one, every guarded read sets up R's `tryCatch`, which takes 10 times longer.
+fn in_wrapper(f: impl FnOnce()) {
+    miniextendr_api::unwind_protect::with_r_unwind_protect(
+        || {
+            f();
+            miniextendr_api::SEXP::nil()
+        },
+        None,
+    );
 }
 
 /// Edit every element of an ALTREP vector.
 #[divan::bench(args = [1usize, 1000], sample_size = 20)]
 fn altrep_edit(bencher: divan::Bencher, n: usize) {
-    let v = owned_altrep(n);
-    bencher.bench_local(|| {
-        let mut v = v.clone();
-        v.try_update(|x| Ok(x + 1.0)).unwrap();
-        v
+    in_wrapper(|| {
+        let v = owned_altrep(n);
+        bencher.bench_local(|| {
+            let mut v = v.clone();
+            v.try_update(|x| Ok(x + 1.0)).unwrap();
+            v
+        });
     });
 }
 
 /// Decode an ALTREP vector into optional values.
 #[divan::bench(args = [1usize, 100_000], sample_size = 20)]
 fn altrep_decode(bencher: divan::Bencher, n: usize) {
-    let v = owned_altrep(n);
-    let v = miniextendr_api::RVector::<Option<f64>>::try_from_sexp(v.as_sexp()).unwrap();
-    bencher.bench_local(|| divan::black_box(&v).try_to_vec().unwrap());
+    in_wrapper(|| {
+        let v = owned_altrep(n);
+        let v = miniextendr_api::RVector::<Option<f64>>::try_from_sexp(v.as_sexp()).unwrap();
+        bencher.bench_local(|| divan::black_box(&v).try_to_vec().unwrap());
+    });
 }
