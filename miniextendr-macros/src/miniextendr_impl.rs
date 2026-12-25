@@ -2191,46 +2191,8 @@ impl ParsedMethod {
 
                     method_attrs.as_coercion = Some(coercion_type);
                 } else if meta.path.is_ident("lifecycle") {
-                    // lifecycle = "stage" or lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    if meta.input.peek(syn::Token![=]) {
-                        // lifecycle = "stage"
-                        let _: syn::Token![=] = meta.input.parse()?;
-                        let value: syn::LitStr = meta.input.parse()?;
-                        let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                            .ok_or_else(|| {
-                                syn::Error::new(
-                                    value.span(),
-                                    "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                                )
-                            })?;
-                        method_attrs.lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                    } else {
-                        // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                        let mut spec = crate::lifecycle::LifecycleSpec::default();
-                        meta.parse_nested_meta(|inner| {
-                            let key = inner.path.get_ident()
-                                .ok_or_else(|| inner.error("expected identifier"))?
-                                .to_string();
-                            let _: syn::Token![=] = inner.input.parse()?;
-                            let value: syn::LitStr = inner.input.parse()?;
-                            match key.as_str() {
-                                "stage" => {
-                                    spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                        .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                                }
-                                "when" => spec.when = Some(value.value()),
-                                "what" => spec.what = Some(value.value()),
-                                "with" => spec.with = Some(value.value()),
-                                "details" => spec.details = Some(value.value()),
-                                "id" => spec.id = Some(value.value()),
-                                _ => return Err(inner.error(
-                                    "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                                )),
-                            }
-                            Ok(())
-                        })?;
-                        method_attrs.lifecycle = Some(spec);
-                    }
+                    method_attrs.lifecycle =
+                        Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
                 } else if meta.path.is_ident("vctrs") {
                     // vctrs protocol method: vctrs(format), vctrs(vec_proxy), etc.
                     meta.parse_nested_meta(|inner| {
@@ -2627,13 +2589,8 @@ impl ParsedMethod {
             }
         }
 
-        // Extract lifecycle from #[deprecated] attribute if not already set via #[miniextendr(lifecycle = ...)]
-        if method_attrs.lifecycle.is_none() {
-            method_attrs.lifecycle = item
-                .attrs
-                .iter()
-                .find_map(crate::lifecycle::parse_rust_deprecated);
-        }
+        method_attrs.lifecycle =
+            crate::lifecycle::LifecycleSpec::resolve(method_attrs.lifecycle.take(), &item.attrs)?;
 
         // Auto-convert regular doc comments to @description for all class systems
         let mut doc_tags =

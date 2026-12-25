@@ -1,31 +1,71 @@
 use super::*;
 
 #[test]
-fn test_stage_from_str() {
+fn test_stage_parse() {
+    let parse = |stage: &str| {
+        LifecycleStage::parse(&syn::LitStr::new(stage, proc_macro2::Span::call_site()))
+    };
+    for stage in [
+        LifecycleStage::Experimental,
+        LifecycleStage::Stable,
+        LifecycleStage::Superseded,
+        LifecycleStage::SoftDeprecated,
+        LifecycleStage::Deprecated,
+        LifecycleStage::Defunct,
+    ] {
+        assert_eq!(parse(&stage.to_string()).unwrap(), stage);
+    }
+    let err = parse("unknown").unwrap_err().to_string();
+    assert!(err.starts_with("invalid lifecycle stage"), "{err}");
+}
+
+/// [`LifecycleSpec::resolve`] on an option and the item's attributes, as the
+/// R line for `old_fn`.
+fn resolved(option: Option<syn::Meta>, attrs: &[syn::Attribute]) -> Result<Option<String>, String> {
+    option
+        .map(|meta| LifecycleSpec::parse_meta(&meta))
+        .transpose()
+        .and_then(|option| LifecycleSpec::resolve(option, attrs))
+        .map(|spec| spec.and_then(|spec| spec.r_prelude("old_fn")))
+        .map_err(|err| err.to_string())
+}
+
+/// `lifecycle(...)` without a `stage` adds its details to the stage
+/// `#[deprecated]` names, before the attribute's own, and is an error on an
+/// item that names no stage: it would document and signal nothing.
+#[test]
+fn details_without_a_stage_need_one() {
+    let details = syn::parse_quote!(lifecycle(with = "new_fn()"));
     assert_eq!(
-        LifecycleStage::from_str("experimental"),
-        Some(LifecycleStage::Experimental)
+        resolved(
+            Some(details),
+            &[syn::parse_quote!(#[deprecated(since = "1.0.0")])]
+        ),
+        Ok(Some(
+            "lifecycle::deprecate_warn(\"1.0.0\", \"old_fn()\", \"new_fn()\")".to_string()
+        ))
     );
+    let details = syn::parse_quote!(lifecycle(when = "2.0.0"));
     assert_eq!(
-        LifecycleStage::from_str("deprecated"),
-        Some(LifecycleStage::Deprecated)
+        resolved(
+            Some(details),
+            &[syn::parse_quote!(#[deprecated(since = "1.0.0")])]
+        ),
+        Ok(Some(
+            "lifecycle::deprecate_warn(\"2.0.0\", \"old_fn()\")".to_string()
+        ))
     );
-    assert_eq!(
-        LifecycleStage::from_str("soft-deprecated"),
-        Some(LifecycleStage::SoftDeprecated)
-    );
-    assert_eq!(LifecycleStage::from_str("unknown"), None);
+    let err = resolved(Some(syn::parse_quote!(lifecycle(when = "2.0.0"))), &[]).unwrap_err();
+    assert!(err.starts_with("`lifecycle(...)` names no stage"), "{err}");
+    assert_eq!(resolved(None, &[]), Ok(None));
 }
 
 #[test]
 fn test_r_prelude_deprecated() {
     let spec = LifecycleSpec {
-        stage: LifecycleStage::Deprecated,
         when: Some("0.4.0".into()),
-        what: None,
         with: Some("new_fn()".into()),
-        details: None,
-        id: None,
+        ..LifecycleSpec::new(LifecycleStage::Deprecated)
     };
     let prelude = spec.r_prelude("old_fn").unwrap();
     assert!(prelude.contains("lifecycle::deprecate_warn"));
@@ -97,12 +137,10 @@ fn test_r_prelude_quotes_operator_names() {
 #[test]
 fn test_r_prelude_escapes_string_arguments() {
     let spec = LifecycleSpec {
-        stage: LifecycleStage::Deprecated,
         when: Some("0.4.0".into()),
-        what: None,
         with: Some("new_fn()".into()),
         details: Some(r#"Use "C:\data" instead."#.into()),
-        id: None,
+        ..LifecycleSpec::new(LifecycleStage::Deprecated)
     };
     let prelude = spec.r_prelude("old_fn").unwrap();
     assert!(
@@ -123,7 +161,7 @@ fn test_r_prelude_experimental() {
 #[test]
 fn test_from_deprecated_note() {
     let spec = LifecycleSpec::from_deprecated(Some("1.0.0"), Some("Use bar() instead"));
-    assert_eq!(spec.stage, LifecycleStage::Deprecated);
+    assert_eq!(spec.stage, Some(LifecycleStage::Deprecated));
     assert_eq!(spec.when, Some("1.0.0".into()));
     assert_eq!(spec.with, Some("bar()".into()));
 }

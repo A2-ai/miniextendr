@@ -29,12 +29,11 @@
 use std::fmt;
 
 /// Lifecycle stage for a function, method, or argument.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LifecycleStage {
     /// Function is experimental and may change.
     Experimental,
     /// Function is stable (no badge/warning needed).
-    #[default]
     Stable,
     /// Function has a better alternative but will be maintained.
     Superseded,
@@ -50,16 +49,20 @@ impl LifecycleStage {
     /// Parse a lifecycle stage from a string.
     ///
     /// Accepts lowercase stage names. Both `"soft-deprecated"` and `"soft_deprecated"`
-    /// are recognized. Returns `None` for unrecognized strings.
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "experimental" => Some(Self::Experimental),
-            "stable" => Some(Self::Stable),
-            "superseded" => Some(Self::Superseded),
-            "soft-deprecated" | "soft_deprecated" => Some(Self::SoftDeprecated),
-            "deprecated" => Some(Self::Deprecated),
-            "defunct" => Some(Self::Defunct),
-            _ => None,
+    /// are recognized.
+    fn parse(value: &syn::LitStr) -> syn::Result<Self> {
+        match value.value().to_lowercase().as_str() {
+            "experimental" => Ok(Self::Experimental),
+            "stable" => Ok(Self::Stable),
+            "superseded" => Ok(Self::Superseded),
+            "soft-deprecated" | "soft_deprecated" => Ok(Self::SoftDeprecated),
+            "deprecated" => Ok(Self::Deprecated),
+            "defunct" => Ok(Self::Defunct),
+            _ => Err(syn::Error::new_spanned(
+                value,
+                "invalid lifecycle stage; expected one of: experimental, stable, superseded, \
+                 soft-deprecated, deprecated, defunct",
+            )),
         }
     }
 
@@ -139,8 +142,11 @@ impl fmt::Display for LifecycleStage {
 /// Full lifecycle specification for a function or method.
 #[derive(Debug, Clone, Default)]
 pub struct LifecycleSpec {
-    /// The lifecycle stage.
-    pub stage: LifecycleStage,
+    /// The lifecycle stage. `None` only between parsing `lifecycle(...)`
+    /// without a `stage` and [`Self::resolve`], which finds it elsewhere.
+    pub stage: Option<LifecycleStage>,
+    /// The `lifecycle` option, for the errors of [`Self::resolve`].
+    span: Option<proc_macro2::Span>,
     /// Version when the lifecycle change occurred (e.g., "0.4.0").
     pub when: Option<String>,
     /// What is being deprecated: `"old_fn"`, `"old_fn()"`, `"old_fn(arg)"` or
@@ -158,7 +164,7 @@ impl LifecycleSpec {
     /// Create a new lifecycle spec with the given stage and no additional metadata.
     pub fn new(stage: LifecycleStage) -> Self {
         Self {
-            stage,
+            stage: Some(stage),
             ..Default::default()
         }
     }
@@ -168,7 +174,7 @@ impl LifecycleSpec {
     /// Maps the `since` field to `when` and attempts to parse the `note` field
     /// for a "use X instead" pattern to populate `with`. The full note is also
     /// stored in `details`.
-    pub fn from_deprecated(since: Option<&str>, note: Option<&str>) -> Self {
+    fn from_deprecated(since: Option<&str>, note: Option<&str>) -> Self {
         let mut spec = Self::new(LifecycleStage::Deprecated);
         spec.when = since.map(String::from);
 
@@ -187,6 +193,95 @@ impl LifecycleSpec {
         spec
     }
 
+    /// Parse a function's `lifecycle = "stage"` or
+    /// `lifecycle(stage = "deprecated", when = "0.4.0", ...)`.
+    pub fn parse_meta(meta: &syn::Meta) -> syn::Result<Self> {
+        let mut spec = Self {
+            span: Some(syn::spanned::Spanned::span(meta)),
+            ..Self::default()
+        };
+        match meta {
+            syn::Meta::NameValue(syn::MetaNameValue {
+                value:
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(stage),
+                        ..
+                    }),
+                ..
+            }) => spec.stage = Some(LifecycleStage::parse(stage)?),
+            syn::Meta::List(list) => list.parse_nested_meta(|entry| spec.set(&entry))?,
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "lifecycle expects `lifecycle = \"stage\"` or `lifecycle(stage = \"stage\", ...)`",
+                ));
+            }
+        }
+        Ok(spec)
+    }
+
+    /// The same two spellings on a method, whose options are read one by one.
+    pub fn parse_nested(meta: &syn::meta::ParseNestedMeta) -> syn::Result<Self> {
+        let mut spec = Self {
+            span: Some(syn::spanned::Spanned::span(&meta.path)),
+            ..Self::default()
+        };
+        if meta.input.peek(syn::Token![=]) {
+            spec.stage = Some(LifecycleStage::parse(&meta.value()?.parse()?)?);
+        } else {
+            meta.parse_nested_meta(|entry| spec.set(&entry))?;
+        }
+        Ok(spec)
+    }
+
+    /// One `key = "value"` entry of `lifecycle(...)`.
+    fn set(&mut self, entry: &syn::meta::ParseNestedMeta) -> syn::Result<()> {
+        let slot = match entry.path.get_ident().map(ToString::to_string).as_deref() {
+            Some("stage") => {
+                self.stage = Some(LifecycleStage::parse(&entry.value()?.parse()?)?);
+                return Ok(());
+            }
+            Some("when") => &mut self.when,
+            Some("what") => &mut self.what,
+            Some("with") => &mut self.with,
+            Some("details") => &mut self.details,
+            Some("id") => &mut self.id,
+            _ => {
+                return Err(entry.error(
+                    "unknown lifecycle option; expected: stage, when, what, with, details, id",
+                ));
+            }
+        };
+        let value: syn::LitStr = entry.value()?.parse()?;
+        *slot = Some(value.value());
+        Ok(())
+    }
+
+    /// The lifecycle of an item from its `lifecycle` option and its
+    /// attributes (`#[deprecated]`), or `None` for an item with neither.
+    /// `lifecycle(...)` without a `stage` adds details to the stage the item
+    /// names elsewhere, and is an error on an item that names none.
+    pub fn resolve(option: Option<Self>, attrs: &[syn::Attribute]) -> syn::Result<Option<Self>> {
+        let deprecated = attrs.iter().find_map(parse_rust_deprecated);
+        let Some(mut spec) = option else {
+            return Ok(deprecated);
+        };
+        if spec.stage.is_none() {
+            let Some(deprecated) = deprecated else {
+                return Err(syn::Error::new(
+                    spec.span.unwrap_or_else(proc_macro2::Span::call_site),
+                    "`lifecycle(...)` names no stage, so its details have nothing to describe: add \
+                     `stage = \"...\"`, or put `#[deprecated]` on the item",
+                ));
+            };
+            spec.stage = deprecated.stage;
+            spec.when = spec.when.or(deprecated.when);
+            spec.with = spec.with.or(deprecated.with);
+            spec.details = spec.details.or(deprecated.details);
+        }
+        Ok(Some(spec))
+    }
+
     /// Generate the R prelude code for lifecycle signaling.
     ///
     /// Returns a single line of R code to insert at the start of the function body,
@@ -196,7 +291,8 @@ impl LifecycleSpec {
     /// For experimental/superseded: `lifecycle::signal_stage("stage", "fn_name()")`.
     /// For deprecated variants: `lifecycle::deprecate_*(when, what, with, details, id)`.
     pub fn r_prelude(&self, fn_name: &str) -> Option<String> {
-        let signal_fn = self.stage.signal_fn()?;
+        let stage = self.stage?;
+        let signal_fn = stage.signal_fn()?;
 
         // Every argument is an R string literal built from user text.
         let esc = crate::naming::r_string_escape;
@@ -217,10 +313,10 @@ impl LifecycleSpec {
             },
         }));
 
-        match self.stage {
+        match stage {
             LifecycleStage::Experimental | LifecycleStage::Superseded => {
                 // lifecycle::signal_stage("experimental", "fn_name()")
-                Some(format!("{}(\"{}\", \"{}\")", signal_fn, self.stage, what))
+                Some(format!("{}(\"{}\", \"{}\")", signal_fn, stage, what))
             }
             LifecycleStage::SoftDeprecated
             | LifecycleStage::Deprecated
@@ -263,11 +359,11 @@ pub fn collect_lifecycle_imports<'a>(
     specs: impl Iterator<Item = &'a LifecycleSpec>,
 ) -> Option<String> {
     let mut fns = std::collections::BTreeSet::new();
-    for spec in specs {
-        if spec.stage.badge().is_some() {
+    for stage in specs.filter_map(|spec| spec.stage) {
+        if stage.badge().is_some() {
             fns.insert("badge");
         }
-        if let Some(fn_name) = spec.stage.import_from_fn() {
+        if let Some(fn_name) = stage.import_from_fn() {
             fns.insert(fn_name);
         }
     }
@@ -283,97 +379,12 @@ pub fn collect_lifecycle_imports<'a>(
     }
 }
 
-/// Parse lifecycle spec from miniextendr attribute arguments.
-///
-/// Supports:
-/// - `lifecycle = "deprecated"` (simple stage)
-/// - `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` (full spec)
-pub fn parse_lifecycle_attr(meta: &syn::Meta) -> syn::Result<Option<LifecycleSpec>> {
-    use syn::spanned::Spanned;
-
-    match meta {
-        syn::Meta::NameValue(nv) if nv.path.is_ident("lifecycle") => {
-            // lifecycle = "stage"
-            if let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(lit),
-                ..
-            }) = &nv.value
-            {
-                let stage = LifecycleStage::from_str(&lit.value()).ok_or_else(|| {
-                    syn::Error::new_spanned(
-                        lit,
-                        "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                    )
-                })?;
-                return Ok(Some(LifecycleSpec::new(stage)));
-            }
-            Err(syn::Error::new_spanned(
-                &nv.value,
-                "lifecycle expects a string literal",
-            ))
-        }
-        syn::Meta::List(list) if list.path.is_ident("lifecycle") => {
-            // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-            let mut spec = LifecycleSpec::default();
-
-            let nested: syn::punctuated::Punctuated<syn::Meta, syn::Token![,]> =
-                list.parse_args_with(syn::punctuated::Punctuated::parse_terminated)?;
-
-            for meta in nested {
-                if let syn::Meta::NameValue(nv) = meta {
-                    let key = nv.path.get_ident().map(|i| i.to_string());
-                    let value = match &nv.value {
-                        syn::Expr::Lit(expr_lit) => {
-                            if let syn::Lit::Str(lit) = &expr_lit.lit {
-                                lit.value()
-                            } else {
-                                return Err(syn::Error::new_spanned(
-                                    &nv.value,
-                                    "expected string literal",
-                                ));
-                            }
-                        }
-                        _ => {
-                            return Err(syn::Error::new_spanned(
-                                &nv.value,
-                                "expected string literal",
-                            ));
-                        }
-                    };
-
-                    match key.as_deref() {
-                        Some("stage") => {
-                            spec.stage = LifecycleStage::from_str(&value).ok_or_else(|| {
-                                syn::Error::new(nv.value.span(), "invalid lifecycle stage")
-                            })?;
-                        }
-                        Some("when") => spec.when = Some(value),
-                        Some("what") => spec.what = Some(value),
-                        Some("with") => spec.with = Some(value),
-                        Some("details") => spec.details = Some(value),
-                        Some("id") => spec.id = Some(value),
-                        _ => {
-                            return Err(syn::Error::new_spanned(
-                                &nv.path,
-                                "unknown lifecycle option; expected: stage, when, what, with, details, id",
-                            ));
-                        }
-                    }
-                }
-            }
-
-            Ok(Some(spec))
-        }
-        _ => Ok(None),
-    }
-}
-
 /// Extract lifecycle info from a `#[deprecated]` attribute.
 ///
 /// Handles all three forms: `#[deprecated]`, `#[deprecated = "msg"]`,
 /// and `#[deprecated(since = "...", note = "...")]`. Returns `None` if the
 /// attribute is not `#[deprecated]`.
-pub fn parse_rust_deprecated(attr: &syn::Attribute) -> Option<LifecycleSpec> {
+fn parse_rust_deprecated(attr: &syn::Attribute) -> Option<LifecycleSpec> {
     if !attr.path().is_ident("deprecated") {
         return None;
     }
@@ -429,7 +440,7 @@ pub fn parse_rust_deprecated(attr: &syn::Attribute) -> Option<LifecycleSpec> {
 /// Modifies the tags in place, prepending the badge to @description if present,
 /// or adding a new @description tag with just the badge.
 pub fn inject_lifecycle_badge(tags: &mut Vec<String>, spec: &LifecycleSpec) {
-    let Some(badge) = spec.stage.badge() else {
+    let Some((stage, badge)) = spec.stage.and_then(|stage| Some((stage, stage.badge()?))) else {
         return;
     };
 
@@ -450,31 +461,31 @@ pub fn inject_lifecycle_badge(tags: &mut Vec<String>, spec: &LifecycleSpec) {
     }
 
     // Add keywords if needed and not present
-    if let Some(keywords) = spec.stage.keywords()
+    if let Some(keywords) = stage.keywords()
         && !tags.iter().any(|t| t.starts_with("@keywords"))
     {
         tags.push(format!("@keywords {}", keywords));
     }
 
     // Add @importFrom for the lifecycle signal function and badge
-    inject_lifecycle_imports(tags, spec);
+    inject_lifecycle_imports(tags, stage);
 }
 
 /// Inject `@importFrom lifecycle` roxygen tags for the signal function and badge.
 ///
 /// Adds the necessary `@importFrom` tag so roxygen2 registers the lifecycle
 /// dependency in NAMESPACE. This is only added if not already present.
-pub fn inject_lifecycle_imports(tags: &mut Vec<String>, spec: &LifecycleSpec) {
+fn inject_lifecycle_imports(tags: &mut Vec<String>, stage: LifecycleStage) {
     // Collect the lifecycle functions we need to import
     let mut fns_to_import = Vec::new();
 
     // The badge inline R code uses lifecycle::badge()
-    if spec.stage.badge().is_some() {
+    if stage.badge().is_some() {
         fns_to_import.push("badge");
     }
 
     // The runtime signal function
-    if let Some(fn_name) = spec.stage.import_from_fn() {
+    if let Some(fn_name) = stage.import_from_fn() {
         fns_to_import.push(fn_name);
     }
 

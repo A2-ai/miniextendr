@@ -1013,7 +1013,10 @@ pub(super) fn extract_methods(
                 skip: attrs.skip,
                 r_name: attrs.r_name,
                 strict: attrs.strict,
-                lifecycle: attrs.lifecycle,
+                lifecycle: crate::lifecycle::LifecycleSpec::resolve(
+                    attrs.lifecycle,
+                    &method.attrs,
+                )?,
                 r_entry: attrs.r_entry,
                 r_post_checks: attrs.r_post_checks,
                 r_on_exit: attrs.r_on_exit,
@@ -1295,45 +1298,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                     Ok(())
                 })?;
             } else if meta.path.is_ident("lifecycle") {
-                if meta.input.peek(syn::Token![=]) {
-                    // lifecycle = "stage"
-                    let _: syn::Token![=] = meta.input.parse()?;
-                    let value: syn::LitStr = meta.input.parse()?;
-                    let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                        .ok_or_else(|| {
-                            syn::Error::new(
-                                value.span(),
-                                "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                            )
-                        })?;
-                    lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                } else {
-                    // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    let mut spec = crate::lifecycle::LifecycleSpec::default();
-                    meta.parse_nested_meta(|inner| {
-                        let key = inner.path.get_ident()
-                            .ok_or_else(|| inner.error("expected identifier"))?
-                            .to_string();
-                        let _: syn::Token![=] = inner.input.parse()?;
-                        let value: syn::LitStr = inner.input.parse()?;
-                        match key.as_str() {
-                            "stage" => {
-                                spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                    .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                            }
-                            "when" => spec.when = Some(value.value()),
-                            "what" => spec.what = Some(value.value()),
-                            "with" => spec.with = Some(value.value()),
-                            "details" => spec.details = Some(value.value()),
-                            "id" => spec.id = Some(value.value()),
-                            _ => return Err(inner.error(
-                                "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                            )),
-                        }
-                        Ok(())
-                    })?;
-                    lifecycle = Some(spec);
-                }
+                lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
             } else if meta.path.is_ident("r_entry") {
                 let _: syn::Token![=] = meta.input.parse()?;
                 let value: syn::LitStr = meta.input.parse()?;

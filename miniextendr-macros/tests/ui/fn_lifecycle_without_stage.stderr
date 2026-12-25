@@ -1,0 +1,5 @@
+error: `lifecycle(...)` names no stage, so its details have nothing to describe: add `stage = "..."`, return a stage marker such as `SoftDeprecated<T>`, or put `#[deprecated]` on the item
+ --> tests/ui/fn_lifecycle_without_stage.rs:6:15
+  |
+6 | #[miniextendr(lifecycle(when = "0.4.0", with = "new_fn()"))]
+  |               ^^^^^^^^^

@@ -1883,12 +1883,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .into();
     }
 
-    // Determine lifecycle: explicit attr > #[deprecated] extraction
-    let lifecycle_spec = lifecycle.or_else(|| {
-        attrs
-            .iter()
-            .find_map(crate::lifecycle::parse_rust_deprecated)
-    });
+    let lifecycle_spec = match lifecycle::LifecycleSpec::resolve(lifecycle, attrs) {
+        Ok(spec) => spec,
+        Err(err) => return err.into_compile_error().into(),
+    };
 
     // Inject lifecycle badge into roxygen tags if present
     if let Some(ref spec) = lifecycle_spec {

@@ -4621,11 +4621,9 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         }
                     } else if nv.path.is_ident("lifecycle") {
                         // lifecycle = "stage"
-                        if let Some(spec) = crate::lifecycle::parse_lifecycle_attr(
-                            &syn::Meta::NameValue(nv.clone()),
-                        )? {
-                            lifecycle = Some(spec);
-                        }
+                        lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_meta(
+                            &syn::Meta::NameValue(nv),
+                        )?);
                     } else if nv.path.is_ident("doc") {
                         doc = Some(parse_lit_str(&nv, "doc")?);
                     } else if nv.path.is_ident("c_symbol") {
@@ -4719,11 +4717,9 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         ));
                     } else if list.path.is_ident("lifecycle") {
                         // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                        if let Some(spec) =
-                            crate::lifecycle::parse_lifecycle_attr(&syn::Meta::List(list.clone()))?
-                        {
-                            lifecycle = Some(spec);
-                        }
+                        lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_meta(
+                            &syn::Meta::List(list),
+                        )?);
                     } else if list.path.is_ident("s3") {
                         // Parse s3(generic = "...", class = "...")
                         list.parse_nested_meta(|meta| {
