@@ -185,6 +185,38 @@ test_that("ArrayRef roundtrip works for character", {
   expect_equal(arrow_arrayref_roundtrip(v), v)
 })
 
+# 5, NA, -1 and 2^53 + 1 as bit64 stores them: the bits of an int64 in a double.
+integer64_bits <- structure(
+  readBin(
+    as.raw(c(5, rep(0, 7), rep(0, 7), 128, rep(255, 8), 1, 0, 0, 0, 0, 0, 32, 0)),
+    "double",
+    n = 4L,
+    endian = "little"
+  ),
+  class = "integer64"
+)
+
+test_that("ArrayRef reads the class of a factor, date, time and integer64", {
+  f <- factor(c("b", NA, "a"), levels = c("b", "a", "c"))
+  expect_identical(arrow_arrayref_type_name(f), "Dictionary(Int32, Utf8)")
+  expect_identical(arrow_arrayref_roundtrip(f), f)
+  day <- as.Date(c("2024-01-01", NA))
+  expect_identical(arrow_arrayref_type_name(day), "Date32")
+  expect_identical(arrow_arrayref_roundtrip(day), day)
+  time <- .POSIXct(c(1.75, NA), tz = "UTC")
+  expect_identical(arrow_arrayref_type_name(time), "Timestamp(\u00b5s, \"UTC\")")
+  expect_identical(arrow_arrayref_roundtrip(time), time)
+  expect_identical(arrow_arrayref_type_name(integer64_bits), "Int64")
+  # Base R has no 64-bit integer, so an Int64 returns as a double.
+  expect_identical(arrow_arrayref_roundtrip(integer64_bits), c(5, NA, -1, 2^53))
+})
+
+test_that("ArrayRef ignores a class without an Arrow type of its own", {
+  span <- as.difftime(c(5, NA), units = "mins")
+  expect_identical(arrow_arrayref_type_name(span), "Float64")
+  expect_identical(arrow_arrayref_roundtrip(span), span)
+})
+
 test_that("ArrayRef length correct", {
   expect_equal(arrow_arrayref_len(c(1, 2, 3)), 3L)
   expect_equal(arrow_arrayref_len(1:5), 5L)
@@ -233,20 +265,57 @@ test_that("Date handles NA", {
   expect_equal(result[3], d[3])
 })
 
+test_that("a fractional Date is the day R prints", {
+  d <- as.Date(c(1.75, -0.5, -1.25, 0))
+  result <- arrow_date_roundtrip(d)
+  expect_identical(format(result), format(d))
+  expect_identical(as.numeric(result), c(1, -1, -2, 0))
+})
+
+test_that("an integer-backed Date converts like a double one", {
+  d <- structure(c(18000L, NA, -1L), class = "Date")
+  expect_identical(arrow_date_roundtrip(d), structure(c(18000, NA, -1), class = "Date"))
+  expect_identical(
+    arrow_date_roundtrip(structure(integer(), class = c("IDate", "Date"))),
+    structure(numeric(), class = "Date")
+  )
+})
+
+test_that("infinite and out-of-range Dates are refused with their positions", {
+  err <- expect_error(arrow_date_roundtrip(as.Date(c(0, Inf, 1e10, -Inf))))
+  expect_match(conditionMessage(err), "infinite date (elements 2, 4)", fixed = TRUE)
+  expect_match(
+    conditionMessage(err),
+    "date outside the range of Arrow's Date32 (element 3)",
+    fixed = TRUE
+  )
+  expect_identical(err$index, 2:4)
+})
+
 test_that("Date length correct", {
   expect_equal(arrow_date_len(Sys.Date() + 0:4), 5L)
 })
 
 # endregion
 
-# region: POSIXct (TimestampSecondArray)
+# region: POSIXct (TimestampMicrosecondArray)
 
-test_that("POSIXct roundtrip preserves values (truncated to seconds)", {
+test_that("POSIXct roundtrip preserves values", {
   t <- as.POSIXct(c("2024-01-01 12:00:00", "2024-06-15 18:30:00"), tz = "UTC")
-  result <- arrow_posixct_roundtrip(t)
-  expect_s3_class(result, "POSIXct")
-  # Timestamps are truncated to seconds
-  expect_equal(as.numeric(result), as.numeric(t), tolerance = 1)
+  expect_identical(arrow_posixct_roundtrip(t), t)
+})
+
+test_that("POSIXct keeps its microseconds", {
+  t <- .POSIXct(c(1766650000.123457, 0.000001, -0.25, NA), tz = "UTC")
+  expect_identical(arrow_posixct_roundtrip(t), t)
+  now <- Sys.time()
+  # Finer than a microsecond is rounded to the nearest one.
+  expect_lte(abs(as.numeric(arrow_posixct_roundtrip(now)) - as.numeric(now)), 6e-7)
+})
+
+test_that("an integer-backed POSIXct converts like a double one", {
+  t <- structure(c(5L, NA), class = c("POSIXct", "POSIXt"), tzone = "UTC")
+  expect_identical(arrow_posixct_roundtrip(t), .POSIXct(c(5, NA), tz = "UTC"))
 })
 
 test_that("POSIXct handles NA", {
@@ -288,6 +357,91 @@ test_that("RecordBatch handles Date columns", {
   expect_s3_class(result$date, "Date")
   expect_equal(result$date, df$date)
   expect_equal(result$value, df$value)
+})
+
+test_that("RecordBatch keeps fractional times and both kinds of dates", {
+  # Whole microseconds, which survive unchanged. round(x, 6) leaves a time of
+  # today as it is: 16 digits are more than it rounds to.
+  now <- floor(as.numeric(Sys.time()) * 1e6) / 1e6
+  df <- data.frame(
+    time = .POSIXct(c(now, now + 0.5, NA), tz = "UTC"),
+    whole = structure(c(5L, NA, 7L), class = c("POSIXct", "POSIXt"), tzone = "UTC"),
+    day = as.Date(c(19000.5, -0.5, NA)),
+    counted = structure(c(18000L, NA, 0L), class = "Date")
+  )
+  expect_identical(
+    miniextendr:::arrow_recordbatch_types(df),
+    list(
+      counted = "Date32",
+      day = "Date32",
+      time = "Timestamp(\u00b5s, \"UTC\")",
+      whole = "Timestamp(\u00b5s, \"UTC\")"
+    )
+  )
+  result <- arrow_recordbatch_typed_roundtrip(df)
+  expect_identical(result$time, df$time)
+  expect_identical(result$whole, .POSIXct(c(5, NA, 7), tz = "UTC"))
+  expect_identical(result$day, as.Date(c(19000, -1, NA)))
+  expect_identical(format(result$day), format(df$day))
+  expect_identical(result$counted, as.Date(c(18000, NA, 0)))
+})
+
+test_that("RecordBatch reads an integer64 column by its values", {
+  df <- list(id = integer64_bits, n = 1:4)
+  expect_identical(
+    miniextendr:::arrow_recordbatch_types(df),
+    list(id = "Int64", n = "Int32")
+  )
+  result <- arrow_recordbatch_typed_roundtrip(df)
+  expect_identical(result$id, c(5, NA, -1, 2^53))
+})
+
+test_that("RecordBatch names every column it refuses, with the rows", {
+  df <- data.frame(
+    id = 1:3,
+    day = as.Date(c(0, Inf, 0)),
+    time = .POSIXct(c(1e300, 0, 0))
+  )
+  err <- expect_error(arrow_recordbatch_typed_roundtrip(df))
+  expect_match(
+    conditionMessage(err),
+    "column 'day': infinite date (element 2); column 'time': time outside",
+    fixed = TRUE
+  )
+  expect_identical(err$index, 1:2)
+})
+
+test_that("integers, strings, lists and structs of other layouts return as R values", {
+  result <- miniextendr:::arrow_converted_types()
+  expect_identical(
+    result,
+    structure(
+      list(
+        count = c(2^40, NA, 3),
+        label = c("a", NA, ""),
+        doses = list(c(1L, NA), NULL, integer()),
+        subject = data.frame(id = c(7L, NA, 9L))
+      ),
+      class = "data.frame",
+      row.names = 1:3
+    )
+  )
+  expect_identical(result[2, "count"], NA_real_)
+})
+
+test_that("a type without an R equivalent is an error naming its column", {
+  err <- expect_error(miniextendr:::arrow_unsupported_types())
+  expect_identical(
+    conditionMessage(err),
+    paste0(
+      "no R conversion for column 'gap' of Arrow type Interval(MonthDayNano), ",
+      "column 'gaps' of Arrow type List(Interval(MonthDayNano))"
+    )
+  )
+})
+
+test_that("nested columns convert under GC pressure", {
+  expect_null(miniextendr:::gc_stress_arrow_nested_columns())
 })
 
 # endregion

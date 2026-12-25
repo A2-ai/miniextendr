@@ -2381,6 +2381,12 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "zstd") {
         features.push("zstd");
     }
+    if cfg!(feature = "arrow") {
+        features.push("arrow");
+    }
+    if cfg!(feature = "datafusion") {
+        features.push("datafusion");
+    }
     if cfg!(feature = "tabled") {
         features.push("tabled");
     }

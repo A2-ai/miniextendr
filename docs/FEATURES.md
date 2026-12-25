@@ -1471,9 +1471,11 @@ Foundation for DataFusion and other Arrow-based tools.
 
 **Supported types (zero-copy where R memory layout matches Arrow):**
 - Scalar arrays: `Float64Array`, `Int32Array`, `BooleanArray`, `StringArray`, etc.
-- `RecordBatch` -- round-trips R data.frames column by column. On return to R,
-  `try_into_sexp()` reports an `RError` before converting columns if the row count
-  exceeds `i32::MAX`, the limit for compact row names.
+- `RecordBatch` -- round-trips R data.frames column by column. Dates, times,
+  factors, decimals, binary, list and struct columns convert too. On return to R,
+  `try_into_sexp()` reports an `RError` if the row count exceeds `i32::MAX`, the
+  limit for compact row names, or if columns have an Arrow type without an R
+  equivalent, naming each of them.
 
 See [ARROW.md](ARROW.md) for the full guide.
 
