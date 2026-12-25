@@ -338,10 +338,6 @@ checks. Keep the call even then, because it forwards R-version cfgs
 from `miniextendr-api` to the package. See `miniextendr-lint/CLAUDE.md`
 for the rule catalogue.
 
-- **MXL106**: non-`pub` function with a hand-written `/// @export` (the tag still exports it) → make it `pub` or drop the tag
-- **MXL110**: parameter name is an R reserved word → codegen will break
-- **MXL111**: `s4_*` method name on `#[miniextendr(s4)]` impl — codegen auto-prepends, you'll get `s4_s4_*`
-- **MXL203**: redundant `internal` + `noexport`
 - **MXL301**: `_unchecked` FFI outside known-safe contexts
 
 ## Common Issues

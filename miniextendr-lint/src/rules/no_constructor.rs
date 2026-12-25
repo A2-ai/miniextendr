@@ -33,16 +33,10 @@ use crate::lint_code::LintCode;
 
 pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
     let mut returned: HashSet<&str> = HashSet::new();
-    let mut marked: HashSet<&str> = HashSet::new();
     let mut blocks: BTreeMap<&str, Vec<(&PathBuf, &InherentImpl)>> = BTreeMap::new();
     for (path, data) in &index.file_data {
         returned.extend(data.returned_types.iter().map(String::as_str));
         returned.extend(data.hand_built_types.iter().map(String::as_str));
-        for (type_name, methods) in &data.impl_methods {
-            if methods.iter().any(|m| m.has_constructor_attr) {
-                marked.insert(type_name);
-            }
-        }
         for block in &data.inherent_impls {
             blocks
                 .entry(&block.type_name)
@@ -53,10 +47,9 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
 
     for (type_name, blocks) in blocks {
         if returned.contains(type_name)
-            || marked.contains(type_name)
-            || blocks
-                .iter()
-                .any(|(_, b)| b.class_system == "vctrs" || b.allows_mxl121)
+            || blocks.iter().any(|(_, b)| {
+                b.class_system == "vctrs" || b.has_constructor_marker || b.allows_mxl121
+            })
         {
             continue;
         }

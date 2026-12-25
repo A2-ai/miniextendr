@@ -390,8 +390,7 @@ test-rpkg *cargo_flags:
 
 # Run miniextendr-lint on rpkg (checks #[miniextendr] consistency)
 # The lint runs as a build script; this command triggers it via cargo check.
-# Lint output appears as cargo warnings. Errors indicate:
-# - Class system incompatibilities between inherent and trait impls
+# Lint output appears as cargo warnings.
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
 lint:
     set -euo pipefail
