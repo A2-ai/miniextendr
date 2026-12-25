@@ -82,3 +82,110 @@ pub fn borsh_vec_bool_roundtrip() -> Result<bool, RError> {
 }
 
 // endregion
+
+// region: serde_json::Value inside a Borsh struct (upstream `serde_json_value.rs`)
+
+#[cfg(feature = "serde_json")]
+mod json_document {
+    use borsh::io::{self, ErrorKind, Read, Write};
+    use borsh::{BorshDeserialize, BorshSerialize};
+    use miniextendr_api::condition::RError;
+    use miniextendr_api::serde_impl::{JsonValue, serde_json::Number};
+    use miniextendr_api::{Borsh, miniextendr};
+
+    /// A JSON value as Borsh: one tag byte, then the value.
+    #[derive(BorshSerialize, BorshDeserialize)]
+    struct Json(#[borsh(serialize_with = "write_json", deserialize_with = "read_json")] JsonValue);
+
+    /// A struct with a JSON field, as a package would store it.
+    #[derive(BorshSerialize, BorshDeserialize)]
+    pub struct Document {
+        name: String,
+        body: Json,
+    }
+
+    fn write_len<W: Write>(len: usize, writer: &mut W) -> io::Result<()> {
+        u32::try_from(len)
+            .map_err(|_| ErrorKind::InvalidData)?
+            .serialize(writer)
+    }
+
+    fn write_json<W: Write>(value: &JsonValue, writer: &mut W) -> io::Result<()> {
+        match value {
+            JsonValue::Null => 0_u8.serialize(writer),
+            JsonValue::Bool(b) => (1_u8, *b).serialize(writer),
+            JsonValue::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    (2_u8, u).serialize(writer)
+                } else if let Some(i) = n.as_i64() {
+                    (3_u8, i).serialize(writer)
+                } else {
+                    let f = n.as_f64().ok_or(ErrorKind::InvalidData)?;
+                    (4_u8, f).serialize(writer)
+                }
+            }
+            JsonValue::String(s) => {
+                5_u8.serialize(writer)?;
+                s.serialize(writer)
+            }
+            JsonValue::Array(items) => {
+                6_u8.serialize(writer)?;
+                write_len(items.len(), writer)?;
+                items.iter().try_for_each(|item| write_json(item, writer))
+            }
+            JsonValue::Object(fields) => {
+                7_u8.serialize(writer)?;
+                write_len(fields.len(), writer)?;
+                fields.iter().try_for_each(|(key, value)| {
+                    key.serialize(writer)?;
+                    write_json(value, writer)
+                })
+            }
+        }
+    }
+
+    fn read_json<R: Read>(reader: &mut R) -> io::Result<JsonValue> {
+        Ok(match u8::deserialize_reader(reader)? {
+            0 => JsonValue::Null,
+            1 => JsonValue::Bool(bool::deserialize_reader(reader)?),
+            2 => JsonValue::Number(u64::deserialize_reader(reader)?.into()),
+            3 => JsonValue::Number(i64::deserialize_reader(reader)?.into()),
+            4 => Number::from_f64(f64::deserialize_reader(reader)?)
+                .map(JsonValue::Number)
+                .ok_or(ErrorKind::InvalidData)?,
+            5 => JsonValue::String(String::deserialize_reader(reader)?),
+            6 => (0..u32::deserialize_reader(reader)?)
+                .map(|_| read_json(reader))
+                .collect::<io::Result<_>>()?,
+            7 => (0..u32::deserialize_reader(reader)?)
+                .map(|_| Ok((String::deserialize_reader(reader)?, read_json(reader)?)))
+                .collect::<io::Result<_>>()
+                .map(JsonValue::Object)?,
+            tag => {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("{tag} is not a JSON tag"),
+                ));
+            }
+        })
+    }
+
+    /// Write a named JSON value as Borsh bytes.
+    /// @param name Name stored next to the value.
+    /// @param json JSON text.
+    #[miniextendr]
+    pub fn borsh_json_write(name: String, json: &str) -> Result<Borsh<Document>, RError> {
+        let body = Json(json.parse::<JsonValue>()?);
+        Ok(Borsh(Document { name, body }))
+    }
+
+    /// Read the bytes of `borsh_json_write()` back, as the name and JSON text.
+    /// @param bytes Raw vector.
+    #[miniextendr]
+    pub fn borsh_json_read(bytes: Borsh<Document>) -> [String; 2] {
+        let Borsh(Document { name, body }) = bytes;
+        [name, body.0.to_string()]
+    }
+}
+
+// endregion
