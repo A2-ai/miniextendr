@@ -5,7 +5,7 @@
 //!
 //!   Each `into_sexp` can allocate. In `vec![(k, a.into_sexp()), (k, b.into_sexp())]`,
 //!   building `b` can collect the unrooted result for `a` before any constructor
-//!   sees the vector. This also applies to `AsNamedList` and generic list builders
+//!   sees the vector. This also applies to `NamedList` and generic list builders
 //!   that still accept raw SEXPs through `IntoR` (#1779).
 //!   This recurred enough (#307, the 2026-05-07 gctorture audit)
 //!   that the `IntoList` / `DataFrameRow` derives now wrap every element in

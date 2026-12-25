@@ -13,7 +13,6 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::dataframe::{DataFrame, DataFrameShape, IntoDataFrame, IntoDataFrameSplit};
 use miniextendr_api::expression::{RCall, eval_with_handlers, r_eval_str_global};
 use miniextendr_api::from_r::TryFromSexp;
@@ -669,11 +668,11 @@ fn lazy_named_lists() {
 }
 
 #[test]
-fn as_named_list() {
+fn collect_borrowed_pairs() {
     with_r(|| {
         let pairs = named_ints();
         assert_eq!(
-            under_headroom(|| AsNamedList(pairs).into_sexp().xlength()),
+            under_headroom(|| pairs.iter().collect::<NamedList>().len()),
             N as isize
         );
     });

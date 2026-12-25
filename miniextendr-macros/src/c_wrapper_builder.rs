@@ -60,7 +60,7 @@ pub enum ReturnHandling {
     /// (#1415, #2088); [`detect_return_handling`] picks it for every `Option<T>` but
     /// the shapes below.
     OptionIntoR,
-    /// Convert only `Some` under explicit class wrapping or `prefer = "lazy"`.
+    /// Convert only `Some` under explicit class wrapping or a payload preference.
     /// Both represent an absent object as `NULL` even when `Option<T>` has no
     /// ordinary `IntoR` implementation.
     OptionPayload,
@@ -211,7 +211,7 @@ pub(crate) fn return_conversion_at(
     conversion_result(&conversion, call)
 }
 
-/// Both ordinary and lazy writers report conversion failures through the
+/// All writers report conversion failures through the
 /// same condition path, with the original call and structured error data.
 fn conversion_result(conversion: &TokenStream, call: &TokenStream) -> TokenStream {
     quote! {
@@ -816,7 +816,7 @@ impl CWrapperContext {
                 }
             }
             ReturnHandling::OptionPayload => {
-                // An explicit class or lazy writer converts the payload, not the Option.
+                // Convert the payload, not the Option.
                 let result_ident = format_ident!("__result");
                 let conversion = self.sexp_conversion_expr(&result_ident, true);
                 quote! {
@@ -934,6 +934,18 @@ impl CWrapperContext {
                     ::miniextendr_api::IntoLazy::into_lazy_sexp(#result_ident)
                 );
                 return conversion_result(&writer, &call);
+            }
+            ReturnPref::NamedList => {
+                return return_conversion(
+                    &quote!(<::miniextendr_api::NamedList as ::core::iter::FromIterator<_>>::from_iter(#result_ident)),
+                    &call,
+                );
+            }
+            ReturnPref::NamedVector => {
+                return return_conversion(
+                    &quote!(::miniextendr_api::NamedVector(#result_ident)),
+                    &call,
+                );
             }
             ReturnPref::List => {
                 return return_conversion(

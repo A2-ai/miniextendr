@@ -562,6 +562,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `preconditions`, `no_preconditions` | Enable or disable the type-derived R argument checks for the function. Individual parameters can override this. |
 /// | `no_coerce`, `no_strict` | Turn off the corresponding crate-wide conversion default for this function. |
 /// | `prefer = "list"` | Choose the return conversion. Other values are `"externalptr"`, `"native"` (also `"vector"`) and `"auto"`. |
+/// | `prefer = "named_list"` | Collect `(key, value)` pairs into an R list, preserving order and duplicate names. Accepts owned or borrowed pairs, including `Some` and `Ok` payloads. |
+/// | `prefer = "named_vector"` | Return pairs as a named atomic R vector, preserving order and duplicates. Accepts the same outer shapes as `named_list`. |
 /// | `prefer = "lazy"` | Move a supported owner into ALTREP or project a vector of rows into lazy columns. Works on functions and inherent methods, including `Some` and `Ok` payloads. |
 /// | `wrap = "r6"` | Return an object wrapped in the named class system. Also accepts `"env"`, `"s3"`, `"s4"`, `"s7"` and `"vctrs"`. |
 /// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
@@ -2318,7 +2320,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
 }
 
 /// A preference chooses the writer, never how to interpret an error.
-/// Only lazy returns also admit an outer Option or Result. Other preferences
+/// Lazy and named-pair returns admit an outer Option or Result. Other preferences
 /// wrap a plain value and retain their existing restrictions.
 fn apply_return_pref(
     shape: c_wrapper_builder::ReturnHandling,
@@ -2343,13 +2345,17 @@ fn apply_return_pref(
     }
     let (pref_name, wrapper_name) = match pref {
         ReturnPref::Auto => unreachable!(),
-        ReturnPref::Lazy => {
+        ReturnPref::Lazy | ReturnPref::NamedList | ReturnPref::NamedVector => {
             return match shape {
                 ReturnHandling::OptionIntoR => Ok(ReturnHandling::OptionPayload),
                 ReturnHandling::ResultIntoR | ReturnHandling::ResultNullOnErr => Ok(shape),
                 _ => Err(syn::Error::new(
                     span,
-                    "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result",
+                    if pref == ReturnPref::Lazy {
+                        "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result"
+                    } else {
+                        "`named_list` and `named_vector` require name/value pairs, optionally inside Option or Result"
+                    },
                 )),
             };
         }

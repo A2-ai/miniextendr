@@ -87,6 +87,14 @@ fn i32_min_is_na_only_in_native_storage() {
             assert_eq!(mixed.real_elt(1), f64::from(i32::MIN));
             assert_eq!(mixed.real_elt(2), 3.);
             assert!(mixed.real_elt(3).is_na());
+
+            let pairs = [("x", None), ("x", Some(i32::MIN)), ("", Some(3))];
+            let named = convert(NamedVector(&pairs[..]), unchecked);
+            assert_eq!(named.type_of(), SEXPTYPE::REALSXP);
+            assert_eq!(extract_names(named), ["x", "x", ""]);
+            assert!(named.real_elt(0).is_na());
+            assert_eq!(named.real_elt(1), f64::from(i32::MIN));
+            assert_eq!(named.real_elt(2), 3.);
         }
     });
 }
@@ -159,10 +167,10 @@ fn test_string_slice() {
     assert_eq!(string_elt_val(sexp, 1), Some("beta".to_string()));
 }
 
-// region: AsNamedList / AsNamedVector tests
+// region: NamedList / NamedVector tests
 
 // SexpExt already imported above
-use miniextendr_api::{AsNamedList, AsNamedListExt, AsNamedVector, AsNamedVectorExt};
+use miniextendr_api::{NamedList, NamedVector};
 
 /// Extract names from an R SEXP as Vec<String>.
 fn extract_names(sexp: SEXP) -> Vec<String> {
@@ -180,7 +188,8 @@ fn extract_names(sexp: SEXP) -> Vec<String> {
 
 fn test_as_named_list_vec() {
     let pairs: Vec<(String, i32)> = vec![("a".into(), 1), ("b".into(), 2), ("c".into(), 3)];
-    let sexp = AsNamedList(pairs).into_sexp();
+    let list: NamedList = pairs.into_iter().collect();
+    let sexp = list.as_list().as_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::VECSXP);
     assert_eq!(sexp.xlength(), 3);
 
@@ -195,7 +204,8 @@ fn test_as_named_list_vec() {
 
 fn test_as_named_list_array() {
     let pairs = [("x", 1.0f64), ("y", 2.0)];
-    let sexp = pairs.wrap_named_list().into_sexp();
+    let list: NamedList = pairs.into_iter().collect();
+    let sexp = list.as_list().as_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::VECSXP);
     assert_eq!(sexp.xlength(), 2);
 
@@ -205,7 +215,7 @@ fn test_as_named_list_array() {
 
 fn test_as_named_vector_vec() {
     let pairs: Vec<(&str, i32)> = vec![("alice", 95), ("bob", 87)];
-    let sexp = AsNamedVector(pairs).into_sexp();
+    let sexp = NamedVector(pairs).into_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
     assert_eq!(sexp.xlength(), 2);
 
@@ -217,7 +227,7 @@ fn test_as_named_vector_vec() {
 
 fn test_as_named_vector_array() {
     let pairs = [("x", 1.0f64), ("y", 2.0), ("z", 3.0)];
-    let sexp = pairs.wrap_named_vector().into_sexp();
+    let sexp = NamedVector(pairs).into_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::REALSXP);
     assert_eq!(sexp.xlength(), 3);
 
@@ -230,7 +240,7 @@ fn test_as_named_vector_array() {
 
 fn test_as_named_vector_option() {
     let pairs: Vec<(&str, Option<i32>)> = vec![("a", Some(1)), ("b", None), ("c", Some(3))];
-    let sexp = AsNamedVector(pairs).into_sexp();
+    let sexp = NamedVector(pairs).into_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
     assert_eq!(sexp.xlength(), 3);
 
@@ -244,8 +254,17 @@ fn test_as_named_vector_option() {
 }
 
 fn test_as_named_list_slice() {
-    let pairs: &[(&str, i32)] = &[("a", 1), ("b", 2)];
-    let sexp = AsNamedList(pairs).into_sexp();
+    struct Key(&'static str);
+    impl AsRef<str> for Key {
+        fn as_ref(&self) -> &str {
+            self.0
+        }
+    }
+    let pairs = [(Key("a"), 1_i32), (Key("b"), 2)];
+    let named = unsafe { miniextendr_api::OwnedProtect::new(NamedVector(&pairs[..]).into_sexp()) };
+    assert_eq!(extract_names(named.get()), ["a", "b"]);
+    let list: NamedList = pairs.iter().collect();
+    let sexp = list.as_list().as_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::VECSXP);
     assert_eq!(sexp.xlength(), 2);
 
@@ -255,7 +274,7 @@ fn test_as_named_list_slice() {
 
 fn test_as_named_vector_slice() {
     let pairs: &[(&str, f64)] = &[("x", 1.0), ("y", 2.0)];
-    let sexp = pairs.wrap_named_vector().into_sexp();
+    let sexp = NamedVector(pairs).into_sexp();
     assert_eq!(sexp.type_of(), SEXPTYPE::REALSXP);
     assert_eq!(sexp.xlength(), 2);
 

@@ -365,8 +365,9 @@ fn prop_named_vector_hashmap_i32_roundtrip() {
 
     run_proptest(10, map_strategy, |vals: HashMap<String, i32>| {
         let sexp = NamedVector(vals.clone()).into_sexp();
-        let recovered: NamedVector<HashMap<String, i32>> = unsafe { protected_roundtrip(sexp) };
-        assert_eq!(vals, recovered.into_inner());
+        let NamedVector(recovered): NamedVector<HashMap<String, i32>> =
+            unsafe { protected_roundtrip(sexp) };
+        assert_eq!(vals, recovered);
     });
 }
 
@@ -383,8 +384,9 @@ fn prop_named_vector_hashmap_f64_roundtrip() {
 
     run_proptest(10, map_strategy, |vals: HashMap<String, f64>| {
         let sexp = NamedVector(vals.clone()).into_sexp();
-        let recovered: NamedVector<HashMap<String, f64>> = unsafe { protected_roundtrip(sexp) };
-        assert_eq!(vals, recovered.into_inner());
+        let NamedVector(recovered): NamedVector<HashMap<String, f64>> =
+            unsafe { protected_roundtrip(sexp) };
+        assert_eq!(vals, recovered);
     });
 }
 
@@ -401,8 +403,9 @@ fn prop_named_vector_btreemap_i32_roundtrip() {
 
     run_proptest(10, map_strategy, |vals: BTreeMap<String, i32>| {
         let sexp = NamedVector(vals.clone()).into_sexp();
-        let recovered: NamedVector<BTreeMap<String, i32>> = unsafe { protected_roundtrip(sexp) };
-        assert_eq!(vals, recovered.into_inner());
+        let NamedVector(recovered): NamedVector<BTreeMap<String, i32>> =
+            unsafe { protected_roundtrip(sexp) };
+        assert_eq!(vals, recovered);
     });
 }
 // endregion

@@ -1,4 +1,4 @@
-//! Named atomic vector wrapper for HashMap/BTreeMap ↔ named R atomic vector conversions.
+//! Named atomic R vectors from ordered pairs or maps.
 //!
 //! By default, `HashMap<String, V>` and `BTreeMap<String, V>` convert to/from named R
 //! lists (VECSXP). This module provides [`NamedVector`] for converting to/from named
@@ -42,141 +42,49 @@ pub trait AtomicElement: Sized {
     fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError>;
 }
 
-// --- Primitive numeric types (delegate to existing IntoR / TryFromSexp) ---
-
-impl AtomicElement for i32 {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::INTSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::INTSXP,
-                actual,
+// All writers use the ordinary Vec conversion, including nullable integer
+// widening. Native numeric inputs require the exact storage type; other
+// readers use their usual logical, text or missing-value decoding.
+macro_rules! atomic_elements {
+    ($($ty:ty $(=> $tag:ident)?),+ $(,)?) => {$(
+        impl AtomicElement for $ty {
+            fn vec_to_sexp(values: Vec<Self>) -> SEXP {
+                values.into_sexp()
             }
-            .into());
-        }
-        // SAFETY: the slice is consumed locally while the input is live.
-        let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
-        Ok(slice.to_vec())
-    }
-}
 
-impl AtomicElement for f64 {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::REALSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::REALSXP,
-                actual,
+            fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
+                atomic_elements!(@read sexp $(, $tag)?)
             }
-            .into());
         }
-        // SAFETY: the slice is consumed locally while the input is live.
-        let slice: &[f64] = unsafe { TryFromSexp::__mx_read(sexp)? };
-        Ok(slice.to_vec())
-    }
-}
-
-impl AtomicElement for u8 {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::RAWSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::RAWSXP,
-                actual,
-            }
-            .into());
+    )+};
+    (@read $sexp:ident) => { Vec::<Self>::try_from_sexp($sexp) };
+    (@read $sexp:ident, $tag:ident) => {{
+        let actual = $sexp.type_of();
+        if actual != SEXPTYPE::$tag {
+            return Err(SexpTypeError { expected: SEXPTYPE::$tag, actual }.into());
         }
-        // SAFETY: the slice is consumed locally while the input is live.
-        let slice: &[u8] = unsafe { TryFromSexp::__mx_read(sexp)? };
+        // SAFETY: the slice is copied while the input is live.
+        let slice: &[Self] = unsafe { TryFromSexp::__mx_read($sexp)? };
         Ok(slice.to_vec())
-    }
+    }};
 }
 
-// --- Bool (non-NA) ---
-
-impl AtomicElement for bool {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        <Vec<bool>>::try_from_sexp(sexp)
-    }
-}
-
-// --- String (non-NA) ---
-
-impl AtomicElement for String {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        <Vec<String>>::try_from_sexp(sexp)
-    }
-}
-
-// --- Option<T> types (NA-aware) ---
-
-impl AtomicElement for Option<i32> {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        <Vec<Option<i32>>>::try_from_sexp(sexp)
-    }
-}
-
-impl AtomicElement for Option<f64> {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        <Vec<Option<f64>>>::try_from_sexp(sexp)
-    }
-}
-
-impl AtomicElement for Option<bool> {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        <Vec<Option<bool>>>::try_from_sexp(sexp)
-    }
-}
-
-impl AtomicElement for Option<String> {
-    fn vec_to_sexp(values: Vec<Self>) -> SEXP {
-        values.into_sexp()
-    }
-
-    fn vec_from_sexp(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
-        <Vec<Option<String>>>::try_from_sexp(sexp)
-    }
-}
+atomic_elements!(
+    i32 => INTSXP, f64 => REALSXP, u8 => RAWSXP,
+    bool, String, Option<i32>, Option<f64>, Option<bool>, Option<String>,
+);
 // endregion
 
 // region: NamedVector wrapper
 
-/// Wrapper that converts a map to/from a **named atomic R vector** instead of a
-/// named list.
+/// Write owned `(K, V)` or borrowed `&(K, V)` pairs as a named atomic vector.
+/// Keys implement `AsRef<str>` and values implement [`AtomicElement`]. Only
+/// borrowed pairs need `V: Clone`. Output preserves order and repeated keys.
+/// Use `#[miniextendr(prefer = "named_vector")]` to select this representation
+/// without wrapping the Rust return type.
 ///
-/// The inner map must have `String` keys and values that implement [`AtomicElement`].
+/// On input, `HashMap` and `BTreeMap` require unique, non-empty `String` keys.
+/// To read ordered or repeated names, use [`NamedVec`] instead.
 ///
 /// # Supported value types
 ///
@@ -187,19 +95,12 @@ impl AtomicElement for Option<String> {
 /// | `u8` | RAWSXP |
 /// | `bool` | LGLSXP |
 /// | `String` | STRSXP |
-/// | `Option<i32>` | INTSXP (NA = NA_INTEGER) |
+/// | `Option<i32>` | INTSXP, or REALSXP when `Some(i32::MIN)` occurs |
 /// | `Option<f64>` | REALSXP (NA = NA_REAL) |
 /// | `Option<bool>` | LGLSXP (NA = NA_LOGICAL) |
 /// | `Option<String>` | STRSXP (NA = NA_character_) |
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedVector<M>(pub M);
-
-impl<M> NamedVector<M> {
-    /// Unwrap, returning the inner map.
-    pub fn into_inner(self) -> M {
-        self.0
-    }
-}
 
 impl<M> From<M> for NamedVector<M> {
     fn from(m: M) -> Self {
@@ -287,11 +188,34 @@ fn extract_names_strict(sexp: SEXP) -> Result<Vec<String>, SexpError> {
 
 // region: IntoR impls
 
-/// A named atomic vector, in the map's own order.
-impl<M, V> IntoR for NamedVector<M>
+/// Both named destinations accept owned and borrowed pairs. Dispatch on the
+/// item, not the collection, so a slice never needs a temporary pair vector.
+pub(crate) trait NamedPair {
+    type Key: AsRef<str>;
+    type Value;
+    fn split(self) -> (Self::Key, Self::Value);
+}
+
+impl<K: AsRef<str>, V> NamedPair for (K, V) {
+    type Key = K;
+    type Value = V;
+    fn split(self) -> Self {
+        self
+    }
+}
+
+impl<'a, K: AsRef<str>, V: Clone> NamedPair for &'a (K, V) {
+    type Key = &'a K;
+    type Value = V;
+    fn split(self) -> (&'a K, V) {
+        (&self.0, self.1.clone())
+    }
+}
+
+/// Write the names and values from the same iteration, including map order.
+impl<M: IntoIterator> IntoR for NamedVector<M>
 where
-    M: IntoIterator<Item = (String, V)>,
-    V: AtomicElement,
+    M::Item: NamedPair<Value: AtomicElement>,
 {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -301,8 +225,8 @@ where
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        let (keys, values): (Vec<String>, Vec<V>) = self.0.into_iter().unzip();
-        let sexp = V::vec_to_sexp(values);
+        let (keys, values): (Vec<_>, Vec<_>) = self.0.into_iter().map(NamedPair::split).unzip();
+        let sexp = AtomicElement::vec_to_sexp(values);
         unsafe {
             let guard = OwnedProtect::new(sexp);
             set_names_on_sexp(guard.get(), &keys);

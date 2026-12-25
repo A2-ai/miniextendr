@@ -5348,39 +5348,18 @@ pub fn gc_stress_alloc_wrappers() -> i32 {
 
 // endregion
 
-// region: AsNamedList deferred-value GC stress (issue #1030)
+// region: Named list GC stress (issue #1030)
 
-/// Exercise the `AsNamedList<Vec<(String, V)>>` deferred-conversion path under
-/// GC pressure.
-///
-/// `AsNamedList::into_sexp` allocates and protects the list first and stores each value as soon as it is
-/// converted. Before #1030 the values were collected unprotected
-/// (`.map(|(k, v)| (k, v.into_sexp())).collect()`), so an earlier value sat
-/// unrooted while a later value's `into_sexp()` allocated — a use-after-free
-/// under `gctorture(TRUE)`. Rooting each one on the protect stack fixed that
-/// but overflowed the stack past 50 000 pairs; converting inside the list
-/// roots every sibling with the list's one entry.
-///
-/// This fixture drives a *typed* heterogeneous list (the GC-safe replacement
-/// for the old raw-`SEXP`-value fixture): a mix of character, integer and
-/// double scalar values (each scalar allocation can fire GC), repeated enough
-/// times that the builder’s `charsxp`/`SET_VECTOR_ELT` allocations
-/// interleave with the value builds. Honest readback: every element is read
-/// back through `VECTOR_ELT` and compared, so a collected value would surface
-/// as a wrong/garbage element rather than silently passing.
-///
-/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+/// Interleave three allocating scalar conversions with name construction.
+/// Each earlier child must already be reachable through the list.
 #[miniextendr(noexport)]
 pub fn gc_stress_as_named_list_deferred() {
     use miniextendr_api::prelude::SexpExt as _;
-    use miniextendr_api::{AsNamedList, RValue};
+    use miniextendr_api::{NamedList, RValue};
 
     let n = 24usize;
 
-    // Build a typed heterogeneous list: each value is plain Rust data until
-    // `AsNamedList::into_sexp` converts + protects it. Three scalar shapes so
-    // STRSXP, INTSXP and REALSXP allocations all interleave.
-    let pairs: Vec<(String, RValue)> = (0..n)
+    let list: NamedList = (0..n)
         .map(|i| {
             let value = match i % 3 {
                 0 => RValue::from(format!("v-{i}")),
@@ -5391,11 +5370,8 @@ pub fn gc_stress_as_named_list_deferred() {
         })
         .collect();
 
-    // Drive the production `AsNamedList` conversion path.
-    let sexp = AsNamedList(pairs).into_sexp();
-
-    // Allocation-free honest readback: a collected value SEXP would be garbage.
-    assert_eq!(sexp.len(), n, "AsNamedList produced wrong length");
+    let sexp = list.as_list().as_sexp();
+    assert_eq!(sexp.len(), n);
     for i in 0..n {
         let elt = sexp.vector_elt(i as isize);
         match i % 3 {

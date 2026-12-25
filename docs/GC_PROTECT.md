@@ -564,9 +564,9 @@ If you already have raw SEXPs, keep each one rooted from
 its creation through the call. Even the allocation of the destination list
 can trigger collection before the first value is read.
 
-MXL302 flags patterns like `AsNamedList(vec![("a", a.into_sexp()), ("b", b.into_sexp())])`.
+MXL302 flags patterns like `vec![("a", a.into_sexp()), ("b", b.into_sexp())]`.
 Converting `b` can collect the result for `a` before the builder sees the vector.
-When you return `AsNamedList`, the wrapper runs the conversion after local
+With `prefer = "named_list"`, the wrapper collects pairs after local
 protect scopes have ended. For mixed values, use `RValue`. For fresh raw
 values, create a `NamedListBuilder` first and call `push_sexp` as each value
 is created. You can return that builder directly.
@@ -579,14 +579,14 @@ with `push`, and `character(0)` when nothing was pushed, so an empty named
 list can still become a zero-column data frame.
 
 Both collectors and the accumulator root the list
-with a `Preserved` handle (one precious-list cell), not a protect-stack entry,
+with a `Preserved` handle (plus one for the names while building a named
+list), not a protect-stack entry,
 because the caller's code (an iterator's closure, a value's `IntoR`) runs
 while the list is being built and may protect values of its own. The cost: a
 raw R error (such as "cannot allocate vector") that jumps out of the build
 leaves that root, with the values stored so far, in place until the session
-ends. For a collection you already hold, `vec.into_list()` (values) and
-`AsNamedList(pairs)` root the list on the protect stack instead, which R
-resets on an error.
+ends. For a vector you already hold, `vec.into_list()` roots the list on the
+protect stack instead, which R resets on an error.
 
 ### String Vectors (STRSXP)
 
@@ -661,7 +661,7 @@ stores each column in the frame's list as it is allocated.
 uses a named `ListAccumulator` for runtime widths. While flattening a nested
 frame, one scope roots the source until the parent owns its columns.
 Serde data-frame list columns root their cells in a `ProtectPool`.
-`AsNamedList`, `RValue::List` and the serde serializers protect through
+`RValue::List` and the serde serializers protect through
 a scope, which holds at most 64 stack entries.
 
 ## Refcount Arenas

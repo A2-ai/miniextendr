@@ -1454,137 +1454,133 @@ pub fn conv_option_u32_some() -> Option<u32> {
 // endregion
 // endregion
 
-// region: Named pair wrappers (AsNamedList / AsNamedVector)
+// region: Named pairs
 
-use miniextendr_api::{AsNamedList, AsNamedListExt, AsNamedVector, AsNamedVectorExt, RValue};
+use miniextendr_api::RValue;
 
-/// Return test: `AsNamedList<Vec<(String, i32)>>` -> R named list.
-#[miniextendr]
-pub fn conv_as_named_list_vec() -> AsNamedList<Vec<(String, i32)>> {
-    AsNamedList(vec![
+/// Return a vector of pairs as an R named list.
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_vec() -> Vec<(String, i32)> {
+    vec![
         ("width".into(), 100),
         ("height".into(), 200),
         ("depth".into(), 300),
-    ])
+    ]
 }
 
-/// Return test: `AsNamedList<[(String, f64); 2]>` -> R named list from fixed-size array.
-#[miniextendr]
-pub fn conv_as_named_list_array() -> AsNamedList<[(String, f64); 2]> {
-    AsNamedList([
+/// Return a fixed-size array of pairs as an R named list.
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_array() -> [(String, f64); 2] {
+    [
         ("pi".into(), std::f64::consts::PI),
         ("e".into(), std::f64::consts::E),
-    ])
+    ]
 }
 
-/// Return test: `AsNamedList` with heterogeneous typed values -> R named list.
-///
-/// Previously this fixture used raw `SEXP` values (`Vec<(String, SEXP)>`) and
-/// suppressed MXL302, because the deferred `AsNamedList::into_sexp` ran in a
-/// later frame than the value construction — a structural GC hazard with no
-/// fixable call site (#1030). It is migrated to typed values via the framework
-/// `RValue` tree: each value's `into_sexp()` runs
-/// *inside* `AsNamedList::into_sexp`, immediately before being protected and
-/// placed into the list, so no sibling is ever unprotected across an allocation.
-/// The MXL302 suppression is gone because there is no longer an `into_sexp()`
-/// call inside the `vec!` literal.
-#[miniextendr]
-pub fn conv_as_named_list_heterogeneous() -> AsNamedList<Vec<(String, RValue)>> {
-    AsNamedList(vec![
+/// Return mixed typed values as an R named list. The wrapper converts each
+/// value directly into the rooted list, without staging raw SEXPs (#1030).
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_heterogeneous() -> Vec<(String, RValue)> {
+    vec![
         ("name".into(), RValue::from("Alice")),
         ("age".into(), RValue::from(30i32)),
         ("score".into(), RValue::from(95.5)),
-    ])
+    ]
 }
 
-/// Return test: `AsNamedList<Vec<(&str, i32)>>` -> R named list with `&str` keys.
-#[miniextendr]
-pub fn conv_as_named_list_str_keys() -> AsNamedList<Vec<(&'static str, i32)>> {
-    AsNamedList(vec![("a", 1), ("b", 2)])
+/// Return pairs with borrowed keys as an R named list.
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_str_keys() -> Vec<(&'static str, i32)> {
+    vec![("a", 1), ("b", 2)]
 }
 
-/// Return test: empty `AsNamedList` -> R empty named list.
-#[miniextendr]
-pub fn conv_as_named_list_empty() -> AsNamedList<Vec<(String, i32)>> {
-    AsNamedList(vec![])
+/// An empty collection still produces a named list.
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_empty() -> Vec<(String, i32)> {
+    vec![]
 }
 
-/// Return test: `AsNamedList` with duplicate key names -> R named list (duplicates preserved).
-#[miniextendr]
-pub fn conv_as_named_list_duplicate_names() -> AsNamedList<Vec<(&'static str, i32)>> {
-    AsNamedList(vec![("x", 1), ("x", 2), ("x", 3)])
+/// Preserve repeated names in order.
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_duplicate_names() -> Vec<(&'static str, i32)> {
+    vec![("x", 1), ("x", 2), ("x", 3)]
 }
 
-/// Return test: `AsNamedVector<Vec<(String, i32)>>` -> R named integer vector.
-#[miniextendr]
-pub fn conv_as_named_vector_i32() -> AsNamedVector<Vec<(String, i32)>> {
-    AsNamedVector(vec![
+/// Return a named integer vector.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_i32() -> Vec<(String, i32)> {
+    vec![
         ("alice".into(), 95),
         ("bob".into(), 87),
         ("carol".into(), 92),
-    ])
+    ]
 }
 
-/// Return test: `AsNamedVector<Vec<(&str, f64)>>` -> R named double vector.
-#[miniextendr]
-pub fn conv_as_named_vector_f64() -> AsNamedVector<Vec<(&'static str, f64)>> {
-    AsNamedVector(vec![
-        ("pi", std::f64::consts::PI),
-        ("e", std::f64::consts::E),
-    ])
+/// Return a named double vector.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_f64() -> Vec<(&'static str, f64)> {
+    vec![("pi", std::f64::consts::PI), ("e", std::f64::consts::E)]
 }
 
-/// Return test: `AsNamedVector<Vec<(String, String)>>` -> R named character vector.
-#[miniextendr]
-pub fn conv_as_named_vector_string() -> AsNamedVector<Vec<(String, String)>> {
-    AsNamedVector(vec![
+/// Return a named character vector.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_string() -> Vec<(String, String)> {
+    vec![
         ("greeting".into(), "hello".into()),
         ("farewell".into(), "goodbye".into()),
-    ])
+    ]
 }
 
-/// Return test: `AsNamedVector<Vec<(&str, Option<i32>)>>` -> R named integer vector with NA.
-#[miniextendr]
-pub fn conv_as_named_vector_option_i32() -> AsNamedVector<Vec<(&'static str, Option<i32>)>> {
-    AsNamedVector(vec![("a", Some(1)), ("b", None), ("c", Some(3))])
+/// Return a named integer vector with NA.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_option_i32() -> Vec<(&'static str, Option<i32>)> {
+    vec![("a", Some(1)), ("b", None), ("c", Some(3))]
 }
 
-/// Return test: `AsNamedVector` from fixed-size array -> R named double vector.
-#[miniextendr]
-pub fn conv_as_named_vector_array() -> AsNamedVector<[(&'static str, f64); 3]> {
-    AsNamedVector([("x", 1.0), ("y", 2.0), ("z", 3.0)])
+/// Return a named double vector.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_array() -> [(&'static str, f64); 3] {
+    [("x", 1.0), ("y", 2.0), ("z", 3.0)]
 }
 
-/// Return test: empty `AsNamedVector` -> R empty named double vector.
-#[miniextendr]
-pub fn conv_as_named_vector_empty() -> AsNamedVector<Vec<(String, f64)>> {
-    AsNamedVector(vec![])
+/// Return an empty named double vector.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_empty() -> Vec<(String, f64)> {
+    vec![]
 }
 
-/// Return test: `AsNamedVectorExt` trait method -> R named integer vector.
-#[miniextendr]
-pub fn conv_as_named_vector_ext_trait() -> AsNamedVector<Vec<(&'static str, i32)>> {
-    vec![("one", 1), ("two", 2)].wrap_named_vector()
+/// Return the same optional pairs as the named list fixture, here as integers.
+#[miniextendr(noexport, prefer = "named_vector")]
+pub fn conv_named_vector_optional(present: bool) -> Option<[(&'static str, i32); 2]> {
+    conv_named_list_optional(present)
 }
 
-/// Return test: `AsNamedListExt` trait method -> R named list.
-#[miniextendr]
-pub fn conv_as_named_list_ext_trait() -> AsNamedList<Vec<(&'static str, i32)>> {
-    vec![("one", 1), ("two", 2)].wrap_named_list()
+/// Convert only the present pairs; absence returns NULL.
+#[miniextendr(noexport, prefer = "named_list")]
+pub fn conv_named_list_optional(present: bool) -> Option<[(&'static str, i32); 2]> {
+    present.then_some([("one", 1), ("two", 2)])
 }
 
-/// Return test: `AsNamedList` from a borrowed slice -> R named list via SEXP.
-#[miniextendr]
-pub fn conv_as_named_list_slice() -> miniextendr_api::SEXP {
-    let pairs: &[(&str, i32)] = &[("x", 10), ("y", 20), ("z", 30)];
-    AsNamedList(pairs).into_sexp()
+/// Convert successful pairs without intercepting the original error.
+#[miniextendr(noexport, prefer = "named_list")]
+pub fn conv_named_list_result(fail: bool) -> Result<Vec<(String, i32)>, String> {
+    if fail {
+        Err("rejected pairs".into())
+    } else {
+        Ok(conv_as_named_list_vec())
+    }
 }
 
-/// Return test: `AsNamedVector` from a borrowed slice -> R named double vector via SEXP.
-#[miniextendr]
-pub fn conv_as_named_vector_slice() -> miniextendr_api::SEXP {
-    let pairs: &[(&str, f64)] = &[("a", 1.5), ("b", 2.5)];
-    AsNamedVector(pairs).into_sexp()
+/// Return borrowed pairs as a named list.
+#[miniextendr(prefer = "named_list")]
+pub fn conv_as_named_list_slice() -> &'static [(&'static str, i32)] {
+    &[("x", 10), ("y", 20), ("z", 30)]
+}
+
+/// Return borrowed pairs as a named double vector.
+#[miniextendr(prefer = "named_vector")]
+pub fn conv_as_named_vector_slice() -> &'static [(&'static str, f64)] {
+    &[("a", 1.5), ("b", 2.5)]
 }
 
 // NamedList (O(1) lookup wrapper)

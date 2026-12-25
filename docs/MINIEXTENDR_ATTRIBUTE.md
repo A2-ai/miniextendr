@@ -736,7 +736,7 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |
 | `strict` | Check supported integer inputs and reject returns that would lose precision or overflow R integers |
 | `no_strict` | Allow lossy conversions |
-| `prefer = "..."` | Return conversion on a function or inherent method: `"lazy"`, `"list"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
+| `prefer = "..."` | Return conversion on a function or inherent method: `"lazy"`, `"list"`, `"named_list"`, `"named_vector"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
 
 ```rust
 #[miniextendr(strict)]
@@ -768,13 +768,42 @@ ordinary data frame with lazy columns. Unsupported values fail to compile;
 there is no eager fallback. On an inherent method put `prefer` on the method,
 not on its `impl` block.
 
-Only `"lazy"` also accepts an outer `Option<T>` or `Result<T, E>`. It converts
-`Some` or `Ok`, returns `NULL` for `None`, and preserves the usual error path
+`"lazy"`, `"named_list"` and `"named_vector"` accept an outer `Option<T>` or `Result<T, E>`.
+They convert `Some` or `Ok`, return `NULL` for `None`, and preserve the usual error path
 for `Err`. In contrast, `None` inside `Vec<Option<T>>` is an `NA` element.
 Don't combine `prefer` with `serialize`, `unwrap_in_r`, or explicit class wrapping.
 Use `Altrep(values)` in Rust when a nested value or a shaped array needs an
 explicit marker. To migrate a `Lazy<T>` export, return `T` directly and put
 `prefer = "lazy"` on the function.
+
+##### Named returns from pairs
+
+`prefer = "named_list"` collects pairs in the R wrapper, so the function
+still returns its declared Rust type. Unlike `prefer = "list"` (one child
+per tuple), each key becomes a name and only the value becomes a child.
+`prefer = "named_vector"` writes a named atomic vector instead. Both options
+work on inherent methods.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(prefer = "named_list")]
+pub fn scores(present: bool) -> Option<Vec<(&'static str, i32)>> {
+    present.then(|| vec![("a", 1), ("a", 2)])
+}
+// R: scores(TRUE) -> list(a = 1L, a = 2L); scores(FALSE) -> NULL
+
+#[miniextendr(prefer = "named_vector")]
+pub fn totals(present: bool) -> Option<Vec<(&'static str, i32)>> {
+    scores(present)
+}
+// R: totals(TRUE) -> c(a = 1L, a = 2L); totals(FALSE) -> NULL
+```
+
+To build the [named list](TYPE_CONVERSIONS.md#returning-namevalue-pairs)
+inside Rust instead, use `pairs.into_iter().collect::<NamedList>()` on R's
+main thread. The handle keeps it rooted across allocations.
 
 ##### Choosing one input or return
 
