@@ -181,6 +181,26 @@ example, `x.map(f64::from)` on an integer vector turns `NA_integer_` into the
 number −2147483648; branch on `i32::MIN` and return `f64::R_NA` (with
 `RNativeType` in scope) to preserve missingness instead.
 
+`x.zip_map(&y, f)` combines two native vectors lazily by position. Lengths
+must match, or one input must have length one. A scalar paired with an empty
+vector gives an empty vector. There is no truncation or other recycling:
+length 2 paired with length 4 is an error before any element is read. Both
+inputs remain reachable from the result. A region request reads a broadcast
+scalar once, not once per output element.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn differences(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    x.zip_map(&y, |a, b| a - b)
+}
+```
+
+As with `map`, the vector result has no attributes. Use [array maps](RARRAY.md)
+to preserve shape and axis labels.
+
 Use a deterministic `Fn + 'static`: R may skip, repeat or reorder reads. Move
 owned Rust data into the closure, not borrowed data, bare R pointers or rooted
 R handles. R can trace the source but not roots captured by a Rust closure.

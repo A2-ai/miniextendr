@@ -298,11 +298,17 @@ fn chained_native_maps_use_constant_protect_headroom() {
         let input =
             miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();
         let mapped = input.map(f64::from).map(|v| v + 1.0);
-        let copy = under_headroom(|| mapped.try_copy_to_r(..).unwrap());
+        let copy = under_headroom(|| {
+            mapped
+                .zip_map(&input, |a, b| a + f64::from(b))
+                .unwrap()
+                .try_copy_to_r(..)
+                .unwrap()
+        });
         assert_eq!(copy.len(), N);
         assert_eq!(
             copy.get(N - 1).unwrap(),
-            f64::from(input.get(N - 1).unwrap()) + 1.0
+            2.0 * f64::from(input.get(N - 1).unwrap()) + 1.0
         );
     });
 }
