@@ -83,6 +83,7 @@
 //!
 // Crate paths: `pub mod serde;` in lib.rs has outer docs as well, and rustdoc
 // then resolves this file's links from the crate root, not from this module.
+//! [`Exact`]: crate::serde::Exact
 //! [`as_character`]: crate::serde::as_character
 //! [`as_integer`]: crate::serde::as_integer
 //! [`as_double`]: crate::serde::as_double
