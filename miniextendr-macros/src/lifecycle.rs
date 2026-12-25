@@ -259,25 +259,50 @@ impl LifecycleSpec {
 
     /// The lifecycle of an item from its `lifecycle` option and its
     /// attributes (`#[deprecated]`), or `None` for an item with neither.
-    /// `lifecycle(...)` without a `stage` adds details to the stage the item
-    /// names elsewhere, and is an error on an item that names none.
+    ///
+    /// The option's stage comes before `#[deprecated]`'s; without a `stage`
+    /// its details describe the stage the item names elsewhere, and are an
+    /// error on an item that names none. A deprecation takes the details the
+    /// option leaves out from `#[deprecated]`. An experimental or superseded
+    /// item is not deprecated, so `#[deprecated]` on one is an error; next to
+    /// `lifecycle = "stable"` it warns Rust callers only.
     pub fn resolve(option: Option<Self>, attrs: &[syn::Attribute]) -> syn::Result<Option<Self>> {
-        let deprecated = attrs.iter().find_map(parse_rust_deprecated);
+        let deprecated = attrs
+            .iter()
+            .find_map(|attr| Some((attr, parse_rust_deprecated(attr)?)));
         let Some(mut spec) = option else {
-            return Ok(deprecated);
+            return Ok(deprecated.map(|(_, spec)| spec));
         };
         if spec.stage.is_none() {
-            let Some(deprecated) = deprecated else {
-                return Err(syn::Error::new(
-                    spec.span.unwrap_or_else(proc_macro2::Span::call_site),
-                    "`lifecycle(...)` names no stage, so its details have nothing to describe: add \
-                     `stage = \"...\"`, or put `#[deprecated]` on the item",
-                ));
-            };
-            spec.stage = deprecated.stage;
-            spec.when = spec.when.or(deprecated.when);
-            spec.with = spec.with.or(deprecated.with);
-            spec.details = spec.details.or(deprecated.details);
+            spec.stage = deprecated.as_ref().and_then(|(_, spec)| spec.stage);
+        }
+        let Some(stage) = spec.stage else {
+            return Err(syn::Error::new(
+                spec.span.unwrap_or_else(proc_macro2::Span::call_site),
+                "`lifecycle(...)` names no stage, so its details have nothing to describe: add \
+                 `stage = \"...\"`, or put `#[deprecated]` on the item",
+            ));
+        };
+        if let Some((attr, deprecated)) = deprecated {
+            match stage {
+                LifecycleStage::Experimental | LifecycleStage::Superseded => {
+                    return Err(syn::Error::new_spanned(
+                        attr,
+                        format!(
+                            "`#[deprecated]` says this item is deprecated, and its `lifecycle` \
+                             that it is {stage}; keep one of them"
+                        ),
+                    ));
+                }
+                LifecycleStage::Stable => {}
+                LifecycleStage::SoftDeprecated
+                | LifecycleStage::Deprecated
+                | LifecycleStage::Defunct => {
+                    spec.when = spec.when.or(deprecated.when);
+                    spec.with = spec.with.or(deprecated.with);
+                    spec.details = spec.details.or(deprecated.details);
+                }
+            }
         }
         Ok(Some(spec))
     }

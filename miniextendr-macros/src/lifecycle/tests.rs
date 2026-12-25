@@ -60,6 +60,55 @@ fn details_without_a_stage_need_one() {
     assert_eq!(resolved(None, &[]), Ok(None));
 }
 
+/// A deprecation of another strength keeps the version and the note of
+/// `#[deprecated]`, where its own option gives none.
+#[test]
+fn deprecation_stages_take_the_details_of_rust_deprecated() {
+    let deprecated: [syn::Attribute; 1] =
+        [syn::parse_quote!(#[deprecated(since = "1.0.0", note = "Use new_fn() instead")])];
+    for (stage, signal) in [
+        ("soft-deprecated", "lifecycle::deprecate_soft"),
+        ("deprecated", "lifecycle::deprecate_warn"),
+        ("defunct", "lifecycle::deprecate_stop"),
+    ] {
+        assert_eq!(
+            resolved(Some(syn::parse_quote!(lifecycle = #stage)), &deprecated),
+            Ok(Some(format!(
+                "{signal}(\"1.0.0\", \"old_fn()\", \"new_fn()\", details = \"Use new_fn() instead\")"
+            )))
+        );
+        assert_eq!(
+            resolved(
+                Some(syn::parse_quote!(lifecycle(
+                    stage = #stage,
+                    when = "2.0.0",
+                    with = "other()",
+                    details = "Gone."
+                ))),
+                &deprecated
+            ),
+            Ok(Some(format!(
+                "{signal}(\"2.0.0\", \"old_fn()\", \"other()\", details = \"Gone.\")"
+            )))
+        );
+    }
+}
+
+/// `#[deprecated]` contradicts a stage that is no deprecation, and stays a
+/// message to Rust callers next to `lifecycle = "stable"`.
+#[test]
+fn rust_deprecated_next_to_another_stage() {
+    let deprecated: [syn::Attribute; 1] = [syn::parse_quote!(#[deprecated(since = "1.0.0")])];
+    for stage in ["experimental", "superseded"] {
+        let err = resolved(Some(syn::parse_quote!(lifecycle = #stage)), &deprecated).unwrap_err();
+        assert!(err.contains(&format!("that it is {stage}")), "{err}");
+    }
+    assert_eq!(
+        resolved(Some(syn::parse_quote!(lifecycle = "stable")), &deprecated),
+        Ok(None)
+    );
+}
+
 #[test]
 fn test_r_prelude_deprecated() {
     let spec = LifecycleSpec {
