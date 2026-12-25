@@ -290,14 +290,15 @@ fn generate_random() -> f64 {
 
 `RngGuard::new()` is `unsafe` because only the caller can prove it is running on
 R's main thread. `with_rng` performs that check at runtime. Both forms still rely
-on Rust destructors, so neither is a replacement for `#[miniextendr(rng)]` at an
-R-facing boundary.
+on Rust destructors, so neither is a replacement for a `&RngGuard` parameter or
+`#[miniextendr(rng)]` at an R-facing boundary.
 
-### When to Use Manual vs Attribute
+### When to Use Which
 
 | Scenario | Use |
 |----------|-----|
-| Function exposed to R | `#[miniextendr(rng)]` with a `&RngGuard` parameter |
+| Function exposed to R | a `&RngGuard` parameter |
+| Function exposed to R that draws through C code | `#[miniextendr(rng)]` |
 | Internal helper (not `#[miniextendr]`) | `with_rng` or `RngGuard` |
 | Scoped RNG within a larger function | `RngGuard` |
 

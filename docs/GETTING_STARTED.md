@@ -286,7 +286,7 @@ pub fn parse_int(s: &str) -> Result<i32, String> {
 }
 ```
 
-By default, `Err` values cause R errors. Use `#[miniextendr(unwrap_in_r)]` to return errors as R values:
+By default, `Err` values cause R errors. Use `#[miniextendr(unwrap_in_r)]`, or the return type `AsResult<T, E>`, to return errors as R values:
 
 ```rust
 #[miniextendr(unwrap_in_r)]

@@ -606,8 +606,8 @@ counter$get()  # Still returns 1
 ### `unwrap_in_r` — Result-as-value opt-out
 
 The default transport treats `Result::Err` as a Rust-origin failure (kind `"result_err"`,
-class `rust_error`). The `unwrap_in_r` attribute instead returns the `Result<T, E>` to
-R as a value, leaving the caller to decide what to do. `Ok(v)` is `v` itself, with no
+class `rust_error`). The `unwrap_in_r` attribute, or the return type `AsResult<T, E>`,
+instead returns the `Result<T, E>` to R as a value, leaving the caller to decide what to do. `Ok(v)` is `v` itself, with no
 list around it. `Err(e)` is a one-element list holding `e`'s `Display` text:
 
 | | default | `unwrap_in_r` |
@@ -621,6 +621,25 @@ list around it. `Err(e)` is a one-element list holding `e`'s `Display` text:
 #[miniextendr(unwrap_in_r)]
 pub fn double_non_negative(x: i32) -> Result<i32, String> {
     if x >= 0 { Ok(x * 2) } else { Err(format!("negative input: {x}")) }
+}
+```
+
+or, with the same R function:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{AsResult, miniextendr};
+
+// `?` needs a function that returns `Result`, so the work happens here.
+fn double_checked(x: i32) -> Result<i32, String> {
+    let doubled = x.checked_mul(2).ok_or("too large")?;
+    if x >= 0 { Ok(doubled) } else { Err(format!("negative input: {x}")) }
+}
+
+/// @param x Integer to double.
+#[miniextendr]
+pub fn double_non_negative(x: i32) -> AsResult<i32, String> {
+    AsResult(double_checked(x))
 }
 ```
 

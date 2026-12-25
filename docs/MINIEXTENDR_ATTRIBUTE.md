@@ -309,7 +309,7 @@ Visible}`, transparent newtypes around the real value, `IntoR` forwards to
 `T`) and the attribute `invisible` / `visible` (on a function, or on a method
 as `#[miniextendr(invisible)]` / `#[miniextendr(r6(invisible))]` & co.). A
 marker and an attribute that disagree are a compile error; markers are
-return-position only and cannot be nested.
+return-position only, and `Invisible<Visible<T>>` is an error.
 
 ```rust
 use miniextendr_api::{Invisible, Visible, miniextendr};
@@ -329,9 +329,21 @@ impl Counter {
 }
 ```
 
+The marker may also sit around the value of a `Result`, `Option` or
+`Nullable`, which lets the body use `?`. The R function is the same:
+
+```rust
+#[miniextendr]
+pub fn quiet_parse(text: String) -> Result<Invisible<i32>, std::num::ParseIntError> {
+    Ok(Invisible(text.parse()?))
+}
+```
+
 The marker is peeled before any other analysis, so `Invisible<Option<T>>`
 converts `None` as `Option<T>` does, `Invisible<Result<T, E>>` still raises
-on `Err`, and `Invisible<Self>` still wraps the handle in the class. Trait
+on `Err`, and `Invisible<Self>` still wraps the handle in the class. It
+describes the R function and not one value, so the `NA` or `NULL` of a `None`
+is invisible in `Option<Invisible<T>>` as well. Trait
 methods take the marker in the impl's signature (which must match the trait's
 declaration): `fn poke(&mut self) -> Invisible<()>`.
 
@@ -386,6 +398,30 @@ tails and every trait-impl void method were `invisible(self)` /
 `invisible(x)` implicitly. A package that relied on the silence adds
 `#[miniextendr(invisible)]` or returns `Invisible<()>` /
 `Invisible<&mut Self>` on those methods; pipes and `$`-chains need no change.
+
+##### Return markers and their attributes
+
+The other options that shape the whole R function have a return type as well.
+Each pair writes the same R code, and a marker that contradicts its attribute is a
+compile error:
+
+| Return type | Attribute | The R function | Page |
+|---|---|---|---|
+| `Invisible<T>` / `Visible<T>` | `invisible` / `visible` | returns without / with printing | above |
+| `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>`, `Defunct<T>` | `lifecycle = "experimental"`, `"superseded"`, `"soft-deprecated"`, `"defunct"` | shows and signals its stage | [LIFECYCLE.md](LIFECYCLE.md) |
+| `AsResult<T, E>` | `unwrap_in_r` on a `Result<T, E>` | returns an `Err` as `list(error = ...)` | [below](#error-handling) |
+
+All of them go around the whole return type, in any order. The first two rows also go
+around the value of a `Result`, `Option` or `Nullable`:
+
+```rust
+pub fn a() -> Invisible<Experimental<f64>> { /* ... */ }
+pub fn b() -> Result<Experimental<Invisible<f64>>, String> { /* ... */ }
+pub fn c() -> Experimental<AsResult<f64, String>> { /* ... */ }
+```
+
+The macro recognises them by the last part of the type's path. A type of your own with
+one of these names is [an error that says so](MACRO_ERRORS.md#a-type-of-your-own-with-the-name-of-a-return-marker).
 
 ##### Explicit cross-class return wrapping
 
@@ -1315,7 +1351,7 @@ wrappers without such a parameter keep the unqualified form.
 | Attribute | Effect |
 |-----------|--------|
 | (default) | The R wrapper raises Rust panics and `Result::Err` as conditions. |
-| `unwrap_in_r` | Return `Result<T, E>` as a value and raise nothing for `Err`: `Ok(v)` is `v`, and `Err(e)` is `list(error = "<message>")`. |
+| `unwrap_in_r` | Return `Result<T, E>` as a value and raise nothing for `Err`: `Ok(v)` is `v`, and `Err(e)` is `list(error = "<message>")`. The same as an `AsResult<T, E>` return type. |
 | `serde_error(tag = "kind", skip("detail"), rename(line = "row"))` | Customize the condition classes and payload for a serializable `Err` under the `serde` feature. Functions and methods use the same options. See [Deriving the classes from a serde error type](CONDITIONS.md#deriving-the-classes-from-a-serde-error-type). |
 
 ```rust
@@ -1330,7 +1366,17 @@ pub fn parse_data(s: String) -> Result<i32, String> {
 pub fn parse_data_unwrap(s: String) -> Result<i32, String> {
     s.parse::<i32>().map_err(|e| e.to_string())
 }
+
+// The same R function, named by its return type.
+#[miniextendr]
+pub fn parse_data_as_result(s: String) -> AsResult<i32, String> {
+    AsResult(parse_data(s))
+}
 ```
+
+`?` does not work in the body of the `AsResult` form, which returns no `Result`. Put
+the fallible work in a function that returns one, as above, or keep `Result` and the
+attribute.
 
 ```r
 parse_data_unwrap("42")  # 42L
@@ -1358,7 +1404,7 @@ Three things are the same with and without `unwrap_in_r`:
 | `rng` | Manage R's RNG state (`GetRNGstate`/`PutRNGstate`). A `&RngGuard` parameter does the same without the attribute, and receives the guard (no R argument; see [RNG.md](RNG.md)) |
 | `rng(seed = <param>)` | `rng`, plus the seed contract of `stats::simulate()` in the R wrapper: `set.seed()` with the parameter's value (by Rust name), the session's `.Random.seed` put back on exit, and a `seed` attribute on the result. Standalone functions and `s3(...)` methods only (see [Seeded Simulation](RNG.md#seeded-simulation-rng-seed)) |
 | `c_symbol = "..."` | Custom C function name |
-| `lifecycle = "deprecated"` | Set the lifecycle stage of a function or method. The long form `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` names the version and replacement. See [Lifecycle stages and options](LIFECYCLE.md). |
+| `lifecycle = "deprecated"` | Set the lifecycle stage of a function or method. The other stages have a return type too (`Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>`, `Defunct<T>`), and `#[deprecated]` is the Rust form of this one. The long form `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` names the version and replacement. See [Lifecycle stages and options](LIFECYCLE.md). |
 | `dots = typed_list!(...)` | Validate `...` arguments (see [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md)) |
 | `dots = empty` / `empty(allow = [..])` / `forward(allow = [..])` / `data` | What `...` takes; the wrapper refuses the other arguments before evaluating any, with a "did you mean" suggestion (see [DOTS_TYPED_LIST.md](DOTS_TYPED_LIST.md#refusing-unused-arguments-the-dots-role)) |
 
@@ -1379,6 +1425,9 @@ pub fn simulate_my_fit(
 
 #[miniextendr(lifecycle = "deprecated")]
 pub fn old_api() -> i32 { 0 }
+
+#[miniextendr]
+pub fn new_api() -> Experimental<i32> { Experimental(0) }
 ```
 
 #### Rust keywords as R names
@@ -1667,7 +1716,8 @@ impl Person {
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Convert the complete return value through `AsSerialize<T>` |
 | `rng` | RNG state management. A `&RngGuard` parameter does the same without the attribute, and receives the guard. `rng(seed = ..)` is for standalone functions only (a compile error here) |
-| `unwrap_in_r` | Return `Result<T, E>` as a value instead of raising on `Err`: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")` |
+| `unwrap_in_r` | Return `Result<T, E>` as a value instead of raising on `Err`: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")`. The same as an `AsResult<T, E>` return type |
+| `lifecycle = "..."` / `lifecycle(...)` | The method's lifecycle stage and its details, or a stage marker in the return type ([LIFECYCLE.md](LIFECYCLE.md)) |
 | `r_name = "..."` / `postfix = "_impl"` | Set the R method name or append a suffix to its Rust name. |
 | `r_entry = "..."` | Inject R code at method entry |
 | `r_post_checks = "..."` | Inject R code after checks |

@@ -633,7 +633,7 @@ completely different rule depending on the error type and the
 | `Result<T, E>` (default, `E != ()`) | `T::into_sexp()` | Raises [an R condition](ERROR_HANDLING.md#classed-errors-for-r-handlers) using `RConditionData`, the serde representation when available, or `Debug`. Catch it with `tryCatch` |
 | `Result<(), E>` (default, `E != ()`) | `NULL`, invisibly | Same as above — raises |
 | `Result<SEXP, E>` (default, `E != ()`) | The `SEXP` directly | Same as above — raises |
-| `Result<T, E: Display>` (`#[miniextendr(unwrap_in_r)]`, `E != ()`) | `T::into_sexp()` | `list(error = e.to_string())` — **not** `NULL`, **not** `NA`; test with `is.list(x) && !is.null(x$error)`, since `$` on an atomic `Ok` value is an R error |
+| `AsResult<T, E: Display>`, or `Result<T, E: Display>` with `#[miniextendr(unwrap_in_r)]` (`E != ()`) | `T::into_sexp()` | `list(error = e.to_string())` — **not** `NULL`, **not** `NA`; test with `is.list(x) && !is.null(x$error)`, since `$` on an atomic `Ok` value is an R error |
 | `Result<T, ()>` (any `T`, with or without `unwrap_in_r`) | `T::into_sexp()` | `NULL` (`R_NilValue`); test with `is.null(x)` |
 | `Result<(), ()>` | `NULL`, invisibly | `NULL`, invisibly (indistinguishable from `Ok`) |
 

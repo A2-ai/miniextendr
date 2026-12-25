@@ -515,7 +515,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// ## Attributes
 ///
 /// - `#[miniextendr(invisible)]` / `#[miniextendr(visible)]` — control return visibility
-///   (identical to an `Invisible<T>` / `Visible<T>` return type; the two must agree).
+///   (identical to an `Invisible<T>` / `Visible<T>` return type, or the marker inside a
+///   `Result`, `Option` or `Nullable`; the two must agree).
 ///   Only unit-`NULL` returns are invisible by default; receiver-returning
 ///   method tails are visible unless marked (#1213).
 /// - `#[miniextendr(check_interrupt)]` — check for a user interrupt once, before the
@@ -547,6 +548,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///   (requires the API `serde` feature); composes with return visibility markers
 /// - `#[miniextendr(strict)]` — reject lossy conversions for i64/u64/isize/usize
 /// - `#[miniextendr(unwrap_in_r)]` — return `Result<T, E>` to R without unwrapping
+///   (identical to an `AsResult<T, E>` return type)
 /// - `#[miniextendr(serde_error(tag = "kind", prefix = "pkg_", skip("detail"), rename(old = "new")))]` —
 ///   options for the serde-classed `Err` arm. The path itself is automatic under the
 ///   API crate's `serde` feature for every `Result<T, E>` with `E: Serialize + Display`.
@@ -590,7 +592,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
 /// | `r_on_exit = "..."`, `r_on_exit(expr = "...", add = true, after = false)` | Register wrapper cleanup with R's `on.exit()`. |
 /// | `doc = "..."` | Use these lines as the wrapper's roxygen text. |
-/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. |
+/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. The return types `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>` and `Defunct<T>` and Rust's `#[deprecated]` name a stage too; next to one of them `lifecycle(...)` needs no `stage`. |
 ///
 /// ## Parameter attributes
 ///

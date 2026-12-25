@@ -76,7 +76,7 @@ test_that("a marker inside a container makes the function invisible, None includ
   res <- withVisible(marker_invisible_in_result("12"))
   expect_false(res$visible)
   expect_identical(res$value, 12L)
-  expect_error(marker_invisible_in_result("twelve"), "invalid digit", class = "rust_error")
+  expect_error(marker_invisible_in_result("twelve"), "InvalidDigit", class = "rust_error")
 
   res <- withVisible(marker_invisible_in_option(TRUE))
   expect_false(res$visible)
