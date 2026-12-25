@@ -10,8 +10,8 @@ mod string;
 #[cfg(all(test, not(miri)))]
 mod tests;
 pub use lazy::LazyElement;
-pub(crate) use map::{Family, Report, read_strided, with_map};
-pub use map::{MapInput, MapOutput};
+pub use map::MapElement;
+pub(crate) use map::{Codec, Physical, Report, read_strided, with_map};
 pub use scoped::ScopedElement;
 pub use selection::IndexRange;
 pub(crate) use selection::{Rows, child, selected_list};
@@ -1060,7 +1060,7 @@ impl<T: RNativeType + RVectorElement> RVector<T> {
     }
 }
 
-impl<T: MapInput> RVector<T> {
+impl<T: MapElement> RVector<T> {
     /// Fold decoded values in order, reading at most 256 slots at a time.
     /// The reducer receives values, not `Result`s, and runs outside the R
     /// read. It can allocate, call R, and move a non-`Copy` accumulator.
@@ -1118,7 +1118,8 @@ impl<T: MapInput> RVector<T> {
 /// errors. `collect_vector` and `__mx_edit` must return fresh, fully
 /// initialized storage matching `Self` and the input length. When also
 /// implementing `RNativeType`, its pointer and
-/// layout must match every admitted native slot. Prefer the derives to
+/// layout must match every admitted native slot, and `Storage` must
+/// represent the same R type, including its missing values. Prefer the derives to
 /// implementing this contract manually.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an element type of `RVector`",
@@ -1185,7 +1186,7 @@ macro_rules! edit_slots {
                 // No read-ahead: an edit can publish or replace the buffer.
                 // Resolve each slot afresh and release the producer before edit.
                 return RVector::try_from_fn(source.len(), |i| {
-                    let mut raw = [<$input as map::Input>::Raw::R_NA];
+                    let mut raw = [<$input as map::Codec>::Raw::R_NA];
                     // SAFETY: source roots the checked storage, i is in bounds.
                     let value = match unsafe { map::Rejected::try_producer(x, i, &mut raw)? } {
                         Some(mut failed) => ($decode)(failed.decode::<$input>(i, raw[0])?)?,
@@ -1194,15 +1195,15 @@ macro_rules! edit_slots {
                     edit(value)
                 });
             }
-            let mut block = [<$input as map::Input>::Raw::R_NA; BLOCK];
+            let mut block = [<$input as map::Codec>::Raw::R_NA; BLOCK];
             RVector::try_from_fn(source.len(), |i| {
                 let offset = i % BLOCK;
                 if offset == 0 {
                     let n = BLOCK.min(source.len() - i);
                     // SAFETY: ordinary checked storage, bounded by the source.
-                    unsafe { <$input as map::Input>::fill(x, i, &mut block[..n])? };
+                    unsafe { <$input as map::Codec>::fill(x, i, &mut block[..n])? };
                 }
-                edit(($decode)(<$input as map::Input>::decode(block[offset])?)?)
+                edit(($decode)(<$input as map::Codec>::decode(block[offset])?)?)
             })
         }
     };
@@ -1230,15 +1231,19 @@ native!(i32, f64, RLogical, u8, Rcomplex);
 macro_rules! optional_native {
     ($($t:ty => $some:ty, $decode:expr $(, $check:expr)?;)*) => {$(
 
-        impl map::Input for Option<$some> {
+        impl map::Codec for Option<$some> {
             type Raw = $t;
+            #[inline]
+            fn encode(value: Self) -> $t {
+                value.map_or(<$t>::R_NA, <$t>::from)
+            }
             #[inline]
             fn decode(slot: $t) -> Result<Self, SexpError> { Ok(($decode)(slot)) }
         }
         unsafe impl RVectorElement for Option<$some> {
             edit_slots!();
             fn collect_vector(items: impl Iterator<Item = Result<Self, SexpError>>) -> Result<RVector<Self>, SexpError> {
-                RVector::encoded(items.map(|v| v.map(<Self as map::Family>::encode)))
+                RVector::encoded(items.map(|v| v.map(<Self as map::Codec>::encode)))
             }
             $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
             const MAY_CALL_R: bool = false;
@@ -1257,8 +1262,12 @@ optional_native!(
     RLogical => bool, |x: RLogical| x.to_option_bool();
 );
 
-impl map::Input for Option<i32> {
+impl map::Codec for Option<i32> {
     type Raw = f64;
+    // Never scan or replay a lazy source to decide if MIN collides with NA.
+    fn encode(value: Self) -> f64 {
+        value.map_or(f64::R_NA, f64::from)
+    }
     fn decode(slot: f64) -> Result<Self, SexpError> {
         optional_i32_from_real(slot)
     }
@@ -1285,7 +1294,7 @@ unsafe impl RVectorElement for Option<i32> {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError> {
-        RVector::encoded(items.map(|v| v.map(<Self as map::Family>::encode)))
+        RVector::encoded(items.map(|v| v.map(<Self as map::Codec>::encode)))
     }
     const MAY_CALL_R: bool = false;
     fn check(x: SEXP) -> Result<(), SexpError> {
@@ -1425,8 +1434,11 @@ present!(
         values.iter().all(|s| !s.as_bytes().contains(&0))
     }
 );
-impl map::Input for bool {
+impl map::Codec for bool {
     type Raw = RLogical;
+    fn encode(value: Self) -> RLogical {
+        RLogical::from(value)
+    }
     fn decode(slot: RLogical) -> Result<Self, SexpError> {
         slot.to_option_bool().ok_or_else(|| {
             SexpNaError {
@@ -1439,10 +1451,10 @@ impl map::Input for bool {
 
 present!(
     bool,
-    LGLSXP, items => RVector::encoded(items.map(|v| v.map(RLogical::from))),
+    LGLSXP, items => RVector::encoded(items.map(|v| v.map(<Self as map::Codec>::encode))),
     edit_slots!();
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {
-        decode_blocks(v.object.as_sexp(), range, stride, <Self as map::Input>::decode)
+        decode_blocks(v.object.as_sexp(), range, stride, <Self as map::Codec>::decode)
     }
 );
 

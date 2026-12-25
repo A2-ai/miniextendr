@@ -16,13 +16,10 @@ R has a fixed set of native scalar types that can appear in vectors:
 
 Note: `RLogical` is a newtype over `i32` that safely represents R's logical values (TRUE/FALSE/NA). The coercion traits also work with `Rboolean` (an enum for the TRUE/FALSE case without NA).
 
-The `RNativeType` marker trait identifies these types:
-
-```rust
-pub trait RNativeType: Sized + Copy + 'static {
-    const SEXP_TYPE: SEXPTYPE;
-}
-```
+`RNativeType::SEXP_TYPE` identifies the R vector type. For a transparent
+newtype, `#[derive(RNativeType)]` forwards the field's physical `Storage`.
+`from_storage` and `into_storage` wrap and unwrap copied slots, including
+missing sentinels. They do not coerce between R types.
 
 ## Core Traits
 

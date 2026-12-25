@@ -217,6 +217,9 @@ mod array_init {
 
     impl RNativeType for Watched {
         type Storage = i32;
+        fn into_storage(self) -> i32 {
+            self.0
+        }
         fn from_storage(value: i32) -> Self {
             Self(value)
         }

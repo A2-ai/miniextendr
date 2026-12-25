@@ -73,7 +73,7 @@ macro_rules! streaming_data {
                 // SAFETY: R's NULL is permanently rooted. The owned stream
                 // fills every slot within the mapped family's checked bounds.
                 Ok(unsafe {
-                    <$ty as crate::rvector::Family>::mapped(crate::SEXP::nil(), len, fill)
+                    <$ty as crate::rvector::Codec>::mapped(crate::SEXP::nil(), len, fill)
                 })
             }
         }

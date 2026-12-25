@@ -15,7 +15,7 @@
 use crate::from_r::{SexpClassError, SexpError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::list::{List, NamedList};
-use crate::rvector::{IndexRange, MapInput, Rows};
+use crate::rvector::{IndexRange, MapElement, Rows};
 use crate::typed_list::{TypedList, TypedListError, TypedListSpec, validate_list};
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 
@@ -761,7 +761,7 @@ impl DataFrame {
     ///     frame.filter_rows("score", |v: &Option<f64>| v.is_some_and(|x| x > 0.0))
     /// }
     /// ```
-    pub fn filter_rows<T: MapInput>(
+    pub fn filter_rows<T: MapElement>(
         &self,
         name: &str,
         keep: impl FnMut(&T) -> bool,

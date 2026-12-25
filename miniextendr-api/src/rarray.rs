@@ -697,16 +697,16 @@ impl<T, const NDIM: usize> RArray<T, NDIM> {
 
 // region: Allocation
 
-impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
+impl<T: crate::rvector::MapElement, const N: usize> RArray<T, N> {
     /// Map native or nullable slots lazily, preserving shape and axis labels, not class
     /// or other attributes. See [`RVector::map`] for the closure contract.
-    pub fn map<U: crate::rvector::MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RArray<U, N> {
+    pub fn map<U: crate::rvector::MapElement>(&self, f: impl Fn(T) -> U + 'static) -> RArray<U, N> {
         self.shaped_map(self.values.map(f))
     }
 
     /// Map only requested positions, preserving shape and axis labels. Errors
     /// use one-based column-major positions. See [`RVector::try_map`].
-    pub fn try_map<U: crate::rvector::MapOutput, E: std::fmt::Display>(
+    pub fn try_map<U: crate::rvector::MapElement, E: std::fmt::Display>(
         &self,
         f: impl Fn(T) -> Result<U, E> + 'static,
     ) -> RArray<U, N> {
@@ -716,7 +716,7 @@ impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
     /// Pair identical shapes by position. Output labels come from `self`;
     /// names do not align or reorder values. Use [`RVector::zip_map`] on
     /// [`Self::values`] for flat pairing and scalar broadcasting.
-    pub fn zip_map<V: crate::rvector::MapInput, U: crate::rvector::MapOutput>(
+    pub fn zip_map<V: crate::rvector::MapElement, U: crate::rvector::MapElement>(
         &self,
         other: &RArray<V, N>,
         f: impl Fn(T, V) -> U + 'static,
@@ -730,8 +730,8 @@ impl<T: crate::rvector::MapInput, const N: usize> RArray<T, N> {
     /// input. Pair failures use one-based column-major positions and the
     /// result keeps the left axis labels. See [`RVector::try_zip_map`].
     pub fn try_zip_map<
-        V: crate::rvector::MapInput,
-        U: crate::rvector::MapOutput,
+        V: crate::rvector::MapElement,
+        U: crate::rvector::MapElement,
         E: std::fmt::Display,
     >(
         &self,

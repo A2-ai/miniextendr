@@ -363,6 +363,26 @@ change the element type. Native `i32`, `f64`, `RLogical`, `Rcomplex` and `u8`
 pass their slots through as stored. For instance, `x.map(f64::from)` on an
 integer vector converts `NA_integer_` to the number −2147483648.
 
+A `#[repr(transparent)]` newtype deriving `RNativeType` can appear on
+both sides of a map. Use the same type directly with `indexed_fn`,
+`lazy` or `chain`. Rust retains the distinction between newtypes; R sees
+the underlying integer, double, logical, raw or complex vector. Generic
+maps need one bound, `miniextendr_api::rvector::MapElement`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RNativeType, RVector, SexpError};
+
+#[repr(transparent)]
+#[derive(Clone, Copy, RNativeType)]
+struct Metres(f64);
+
+fn distances(n: usize) -> Result<RVector<Metres>, SexpError> {
+    let steps = RVector::indexed_fn(n, |i| Metres(if i % 2 == 0 { 0.5 } else { 1.0 }))?;
+    Ok(steps.map(|step| Metres(step.0 * 2.0)))
+}
+```
+
 `bool` maps to logical slots and rejects missing inputs.
 To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
 `Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of

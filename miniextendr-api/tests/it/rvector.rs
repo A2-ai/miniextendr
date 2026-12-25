@@ -5301,3 +5301,81 @@ fn nested_native_rows_report_only_selected_positions_and_respect_published_buffe
         assert_eq!(matrix.get([1, 2]).unwrap(), 42);
     });
 }
+
+#[test]
+fn native_newtypes_are_lazy_inputs_and_outputs_of_the_same_physical_family() {
+    fn identity<T: miniextendr_api::rvector::MapElement>(x: &RVector<T>) -> RVector<T> {
+        x.map(std::convert::identity)
+    }
+    fn check<T: RNativeType + RVectorElement + PartialEq + Debug>(value: T) {
+        let wrapped = Labeled {
+            value: Labeled { value },
+        };
+        let indexed = RVector::indexed_fn(3, move |_| wrapped).unwrap();
+        let lazy = RVector::lazy([wrapped; 2].into_iter()).unwrap();
+        let both = identity(&indexed).chain(&lazy).unwrap();
+        drop(indexed);
+        drop(lazy);
+        unsafe { sys::R_gc() };
+        assert_eq!(both.as_sexp().type_of(), T::SEXP_TYPE);
+        assert_eq!(both.get(4).unwrap(), wrapped);
+        assert_eq!(both.try_to_vec().unwrap(), [wrapped; 5]);
+        let native = RVector::<T>::try_from(&both).unwrap();
+        assert_eq!(native.try_to_vec().unwrap(), [value; 5]);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(both.as_sexp()) }.is_null());
+    }
+    r_test_utils::with_r_thread(|| {
+        check(i32::MIN);
+        check(0.125_f64);
+        check(RLogical::NA);
+        check(u8::MAX);
+        check(Rcomplex { r: 4.0, i: -2.0 });
+        let real = RVector::indexed_fn(2, |i| Labeled {
+            value: if i == 0 { f64::R_NA } else { f64::NAN },
+        })
+        .unwrap();
+        let plain = RVector::<Option<f64>>::try_from(&identity(&real)).unwrap();
+        assert_eq!(plain.get(0).unwrap(), None);
+        assert!(plain.get(1).unwrap().unwrap().is_nan());
+    });
+}
+
+#[test]
+fn wrapped_output_composes_across_types_and_keeps_failures_lazy() {
+    r_test_utils::with_r_thread(|| {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let reads = calls.clone();
+        let ids = RVector::try_indexed_fn(520, move |i| {
+            reads.set(reads.get() + 1);
+            match i {
+                2 | 256 | 519 => Err("bad id"),
+                _ => Ok(NativeId(i32::try_from(i).unwrap())),
+            }
+        })
+        .unwrap();
+        let halves = ids.map(|id| Labeled {
+            value: f64::from(id.0) * 0.5,
+        });
+        let sum = halves
+            .zip_map(&halves, |a, b| Labeled {
+                value: a.value + b.value,
+            })
+            .unwrap();
+        drop(halves);
+        drop(ids);
+        unsafe { sys::R_gc() };
+        assert_eq!(calls.get(), 0);
+        assert_eq!(sum.get(518).unwrap().value, 518.0);
+        assert_eq!(calls.replace(0), 1);
+        let message = sum.try_to_vec().unwrap_err().to_string();
+        for side in ["left", "right"] {
+            assert!(
+                message.contains(&format!("{side} input: bad id (elements 3, 257, 520)")),
+                "{message}"
+            );
+        }
+        assert_eq!(calls.get(), 520);
+        assert_eq!(sum.get(0).unwrap().value, 0.0);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(sum.as_sexp()) }.is_null());
+    });
+}

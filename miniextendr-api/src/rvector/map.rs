@@ -14,7 +14,7 @@ use std::convert::Infallible;
 use std::fmt::Display;
 use std::rc::Rc;
 
-impl<T: MapInput> RVector<T> {
+impl<T: MapElement> RVector<T> {
     /// Lazily transform native or nullable elements. No input values are read here.
     ///
     /// `f` must be deterministic: R may request indices repeatedly, in any
@@ -41,7 +41,7 @@ impl<T: MapInput> RVector<T> {
     ///     x.map(|value| value * value)
     /// }
     /// ```
-    pub fn map<U: MapOutput>(&self, f: impl Fn(T) -> U + 'static) -> RVector<U> {
+    pub fn map<U: MapElement>(&self, f: impl Fn(T) -> U + 'static) -> RVector<U> {
         self.try_map(move |value| Ok::<_, Infallible>(f(value)))
     }
 
@@ -60,7 +60,7 @@ impl<T: MapInput> RVector<T> {
     ///     x.try_map(|v| if v < 0.0 { Err("negative input") } else { Ok(v.sqrt()) })
     /// }
     /// ```
-    pub fn try_map<U: MapOutput, E: Display>(
+    pub fn try_map<U: MapElement, E: Display>(
         &self,
         f: impl Fn(T) -> Result<U, E> + 'static,
     ) -> RVector<U> {
@@ -70,7 +70,7 @@ impl<T: MapInput> RVector<T> {
             U::mapped(
                 self.as_sexp(),
                 self.len(),
-                move |x, start, dst: &mut [U::Slot], report: &mut Report<'_>| {
+                move |x, start, dst: &mut [U::Raw], report: &mut Report<'_>| {
                     Source(x).visit::<T, _>(start, dst, |i, value, slot| {
                         match value.and_then(|v| f(v).map_err(|e| e.to_string().into())) {
                             Ok(v) => *slot = U::encode(v),
@@ -93,7 +93,7 @@ impl<T: MapInput> RVector<T> {
     ///     x.zip_map(&y, |a, b| a + b)
     /// }
     /// ```
-    pub fn zip_map<V: MapInput, U: MapOutput>(
+    pub fn zip_map<V: MapElement, U: MapElement>(
         &self,
         other: &RVector<V>,
         f: impl Fn(T, V) -> U + 'static,
@@ -114,7 +114,7 @@ impl<T: MapInput> RVector<T> {
     ///     })
     /// }
     /// ```
-    pub fn try_zip_map<V: MapInput, U: MapOutput, E: Display>(
+    pub fn try_zip_map<V: MapElement, U: MapElement, E: Display>(
         &self,
         other: &RVector<V>,
         f: impl Fn(T, V) -> Result<U, E> + 'static,
@@ -137,7 +137,7 @@ impl<T: MapInput> RVector<T> {
             let mut pair = |i,
                             a: &Result<T, SexpError>,
                             b: &Result<V, SexpError>,
-                            slot: &mut U::Slot| match (a, b) {
+                            slot: &mut U::Raw| match (a, b) {
                 (Ok(a), Ok(b)) => match f(*a, *b) {
                     Ok(v) => *slot = U::encode(v),
                     Err(e) => report.push(i, e.to_string().into()),
@@ -196,11 +196,11 @@ impl<T: MapInput> RVector<T> {
 
     // Both binary transforms use the same R-visible edges for collection
     // and mutable-borrow preflight. Never capture either Rust root in read.
-    fn map_pair<V: MapInput, U: MapOutput>(
+    fn map_pair<V: MapElement, U: MapElement>(
         &self,
         other: &RVector<V>,
         len: usize,
-        read: impl Fn(Source, Source, usize, &mut [U::Slot], &mut Report<'_>) + 'static,
+        read: impl Fn(Source, Source, usize, &mut [U::Raw], &mut Report<'_>) + 'static,
     ) -> Result<RVector<U>, SexpError> {
         let same = self.as_sexp() == other.as_sexp();
         let inputs;
@@ -216,7 +216,7 @@ impl<T: MapInput> RVector<T> {
             inputs.get().set_vector_elt(1, other.as_sexp());
             inputs.get()
         };
-        let fill = move |source: SEXP, start, dst: &mut [U::Slot], report: &mut Report<'_>| {
+        let fill = move |source: SEXP, start, dst: &mut [U::Raw], report: &mut Report<'_>| {
             let (x, y) = if same {
                 (source, source)
             } else {
@@ -228,9 +228,7 @@ impl<T: MapInput> RVector<T> {
         // it. The private fill uses the same representation chosen above.
         Ok(unsafe { U::mapped(source, len, fill) })
     }
-}
 
-impl<T: MapOutput> RVector<T> {
     /// Append the values of `other` lazily. Unlike chaining two iterators,
     /// a read in the second input never needs to advance through the first.
     /// A one-pass provider may still generate a prefix within its own input.
@@ -265,15 +263,16 @@ impl<T: MapOutput> RVector<T> {
     }
 }
 
-/// Elements accepted by [`RVector::map`] and [`RVector::zip_map`]: native
+/// Elements accepted as inputs and outputs by [`RVector::map`] and [`RVector::zip_map`]: native
 /// slots (including transparent newtypes), `bool`, `Option<i32>`, `Option<f64>`,
 /// `Option<Rcomplex>`, `Option<RLogical>` and `Option<bool>`.
-pub trait MapInput: RVectorElement + Input {}
-impl<T: RVectorElement + Input> MapInput for T {}
+pub trait MapElement: RVectorElement + Codec {}
+impl<T: RVectorElement + Codec> MapElement for T {}
 
 // A reader interprets slots, never an R buffer as an array of Rust Options.
-pub trait Input: Copy {
-    type Raw: RNativeType;
+pub trait Codec: Copy {
+    type Raw: Physical;
+    fn encode(value: Self) -> Self::Raw;
     fn decode(slot: Self::Raw) -> Result<Self, SexpError>;
 
     /// # Safety
@@ -282,29 +281,34 @@ pub trait Input: Copy {
     unsafe fn fill(source: SEXP, start: usize, dst: &mut [Self::Raw]) -> Result<(), SexpError> {
         unsafe { copy_range(source, start, dst.as_mut_ptr(), dst.len()) }
     }
+
+    /// # Safety
+    /// `source` is rooted through construction. The fill closure may access
+    /// it only while the bridge holds the owner and only at admitted indices.
+    unsafe fn mapped(source: SEXP, len: usize, fill: impl Fill<Self::Raw>) -> RVector<Self> {
+        // SAFETY: the codec fixes the physical class and checked length.
+        unsafe { RVector::from_storage(Self::Raw::produce(source, len, fill), len) }
+    }
 }
 
-impl<T: RNativeType> Input for T {
+impl<T: RNativeType> Codec for T {
     type Raw = T::Storage;
+    #[inline]
+    fn encode(value: Self) -> Self::Raw {
+        value.into_storage()
+    }
     #[inline]
     fn decode(slot: Self::Raw) -> Result<Self, SexpError> {
         Ok(T::from_storage(slot))
     }
 }
 
-/// Results of [`RVector::map`] and [`RVector::zip_map`]: the five native
-/// types, `bool` and the nullable types accepted by [`MapInput`].
-pub trait MapOutput: MapInput + Family {}
-
-// Not re-exported. In particular, shape attachment relies on every output
-// family creating a fresh, unpublished ALTREP, never an alias of an input.
-pub trait Family: Sized {
-    type Slot: RNativeType;
-    fn encode(value: Self) -> Self::Slot;
+// Sealed. Only native physical slots select a class. Shape attachment
+// requires fresh, unpublished ALTREP storage, never an alias of the input.
+pub trait Physical: RNativeType {
     /// # Safety
-    /// `source` is rooted through construction. The fill closure may access
-    /// it only while the bridge holds the owner and only at admitted indices.
-    unsafe fn mapped(source: SEXP, len: usize, fill: impl Fill<Self::Slot>) -> RVector<Self>;
+    /// Same rooting and access requirements as `Codec::mapped`.
+    unsafe fn produce(source: SEXP, len: usize, fill: impl Fill<Self>) -> SEXP;
 }
 
 // Sidecar access uses TryFromSexp. The ordinary SEXP conversion forces an
@@ -402,8 +406,8 @@ pub(super) struct Rejected(pub(super) BTreeMap<usize, SexpError>);
 impl Rejected {
     // A decoded Rust consumer spans multiple provider calls. Keep the failed
     // slots separate from the payload until the consumer has decoded the block.
-    // SAFETY: as for Input::fill. The caller roots x, never a borrowed buffer.
-    pub(super) unsafe fn read<T: Input>(
+    // SAFETY: as for Codec::fill. The caller roots x, never a borrowed buffer.
+    pub(super) unsafe fn read<T: Codec>(
         x: SEXP,
         start: usize,
         dst: &mut [T::Raw],
@@ -448,7 +452,7 @@ impl Rejected {
             }
         });
         // Option<i32> admits both INTSXP and REALSXP. Normalize the former
-        // to double slots here as in Input::fill, without crossing back into
+        // to double slots here as in Codec::fill, without crossing back into
         // R and finalizing recoverable errors at the first failed block.
         if TypeId::of::<S>() == TypeId::of::<f64>() && source.0.type_of() == crate::SEXPTYPE::INTSXP
         {
@@ -471,7 +475,7 @@ impl Rejected {
         source.with_fill(|input, fill| fill.read_into(input, start, dst, &mut report))
     }
 
-    pub(super) fn decode<T: Input>(&mut self, i: usize, raw: T::Raw) -> Result<T, SexpError> {
+    pub(super) fn decode<T: Codec>(&mut self, i: usize, raw: T::Raw) -> Result<T, SexpError> {
         match self.0.remove(&i) {
             Some(e) => Err(e),
             None => T::decode(raw),
@@ -480,7 +484,7 @@ impl Rejected {
 }
 
 impl Source {
-    pub(super) fn try_one<T: MapInput>(&self, i: usize) -> Result<T, SexpError> {
+    pub(super) fn try_one<T: MapElement>(&self, i: usize) -> Result<T, SexpError> {
         // A type-changing scalar read needs only one physical input slot.
         // Keep the R encoding boundary (including NA) even on the direct path.
         let mut raw = T::Raw::R_NA;
@@ -521,7 +525,7 @@ impl Source {
         .unwrap_or(false)
     }
 
-    fn read_region<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) -> Rejected {
+    fn read_region<T: MapElement>(&self, start: usize, dst: &mut [T::Raw]) -> Rejected {
         let mut rejected = Rejected::default();
         if !rejected.fill(self, start, dst) {
             // SAFETY: the owner roots and types the source. Read only the
@@ -533,7 +537,7 @@ impl Source {
 
     // Unary transforms and the varying side of broadcasts use the same
     // in-place producer path. The visitor owns error reporting for both.
-    fn visit<T: MapInput, S: RNativeType>(
+    fn visit<T: MapElement, S: RNativeType>(
         &self,
         start: usize,
         dst: &mut [S],
@@ -638,7 +642,7 @@ impl<S, F: Fn(SEXP, usize, &mut [S], &mut Report<'_>) + 'static> Fill<S> for F {
 }
 
 macro_rules! mapped {
-    ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty, $($result:ty => $encode:expr),+;)+) => {
+    ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty;)+) => {
         // A map reads its source only until it has a cache. Borrow preflight
         // and fused evaluation must follow exactly the same edges.
         // SAFETY: the caller roots x throughout the visit and while using
@@ -695,43 +699,24 @@ macro_rules! mapped {
             }
         }
 
-        $(
-        impl MapOutput for $result {}
-        impl Family for $result {
-            type Slot = $out;
-            fn encode(value: Self) -> $out { ($encode)(value) }
-            unsafe fn mapped(source: SEXP, len: usize, fill: impl Fill<$out>) -> RVector<Self> {
+        impl Physical for $out {
+            unsafe fn produce(source: SEXP, len: usize, fill: impl Fill<Self>) -> SEXP {
                 let mapped = $class {
                     source: Sidecar::new(Source(source)),
                     len,
                     fill: Rc::new(fill),
                 };
-                // SAFETY: the family fixes the slot type and length never changes.
-                unsafe { RVector::from_storage(mapped.into_sexp(), len) }
+                mapped.into_sexp()
             }
         }
-        )+
         )+
     };
 }
 
 mapped! {
-    MappedInteger, IntegerReader, AltrepInteger, AltIntegerData, i32, i32, i32,
-        i32 => std::convert::identity;
-    MappedReal, RealReader, AltrepReal, AltRealData, f64, f64, f64,
-        f64 => std::convert::identity,
-        Option<f64> => |v: Option<f64>| v.unwrap_or(f64::R_NA),
-        // The class is fixed before the first read. Do not scan or replay f
-        // to decide whether a present minimum will collide with NA_INTEGER.
-        Option<i32> => |v: Option<i32>| v.map_or(f64::R_NA, f64::from);
-    MappedRaw, RawReader, AltrepRaw, AltRawData, u8, u8, u8,
-        u8 => std::convert::identity;
-    MappedComplex, ComplexReader, AltrepComplex, AltComplexData, Rcomplex, Rcomplex, Rcomplex,
-        Rcomplex => std::convert::identity,
-        Option<Rcomplex> => |v: Option<Rcomplex>| v.unwrap_or(Rcomplex::R_NA);
-    MappedLogical, LogicalReader, AltrepLogical, AltLogicalData, RLogical, Logical, i32,
-        RLogical => std::convert::identity,
-        bool => RLogical::from,
-        Option<RLogical> => |v: Option<RLogical>| v.unwrap_or(RLogical::NA),
-        Option<bool> => |v: Option<bool>| v.map_or(RLogical::NA, RLogical::from);
+    MappedInteger, IntegerReader, AltrepInteger, AltIntegerData, i32, i32, i32;
+    MappedReal, RealReader, AltrepReal, AltRealData, f64, f64, f64;
+    MappedRaw, RawReader, AltrepRaw, AltRawData, u8, u8, u8;
+    MappedComplex, ComplexReader, AltrepComplex, AltComplexData, Rcomplex, Rcomplex, Rcomplex;
+    MappedLogical, LogicalReader, AltrepLogical, AltLogicalData, RLogical, Logical, i32;
 }

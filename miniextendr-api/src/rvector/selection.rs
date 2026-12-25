@@ -1,6 +1,6 @@
 //! One immutable row selection, shared by the selected columns and their copies.
-use super::map::{Family, Fill, Report, Source};
-use super::{BLOCK, ElementErrors, MapInput, RVector, RVectorElement};
+use super::map::{Codec, Fill, Report, Source};
+use super::{BLOCK, ElementErrors, MapElement, RVector, RVectorElement};
 use crate::altrep_data::AltrepExtract;
 use crate::altrep_traits::{AltList, AltString, AltVec, Altrep};
 use crate::externalptr::Sidecar;
@@ -124,7 +124,7 @@ impl<T: RVectorElement> RVector<T> {
     }
 }
 
-impl<T: MapInput> RVector<T> {
+impl<T: MapElement> RVector<T> {
     /// Scan once in bounded blocks to determine the length. Retain positions,
     /// not the predicate or the decoded values. Subsequent reads use the source.
     ///
@@ -313,7 +313,7 @@ impl Rows {
         Ok(Self::Indexed(Rc::from(indices)))
     }
 
-    pub(crate) fn matching<T: MapInput>(
+    pub(crate) fn matching<T: MapElement>(
         v: &RVector<T>,
         mut keep: impl FnMut(&T) -> bool,
     ) -> Result<Self, SexpError> {
@@ -580,7 +580,7 @@ impl Gather {
     }
 }
 
-impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
+impl<T: RNativeType + MapElement<Raw = T>> Fill<T> for Gather {
     fn read_into(&self, src: SEXP, mut start: usize, mut dst: &mut [T], report: &mut Report<'_>) {
         let rows = self.rows.len();
         let source = Source(src);
