@@ -66,6 +66,7 @@
 //! - `rayon_tests`: Parallel iteration tests (feature: `rayon`)
 //! - `serde_error_tests`: serde-classed Result errors + `serde_error(..)` options (feature: `serde`)
 //! - `serde_error_shape_tests`: `serde_error_shape!`, `serde_error(shape = ..)` + the `as_*` boundary options (feature: `serde`)
+//! - `serde_exact_tests`: `serde::Exact` arguments and return values (feature: `serde`)
 //! - `serde_r_tests`: Serde R serialization tests (feature: `serde`)
 //! - `saved_value_tests`: serde types come back after `readRDS()` (#2186) (feature: `serde`)
 //! - `registered_snapshot_tests`: saved std and explicitly implemented pointer types (#2243) (feature: `serde`)
@@ -397,6 +398,8 @@ mod scatter_complex_raw_test;
 mod serde_error_shape_tests;
 #[cfg(feature = "serde")]
 mod serde_error_tests;
+#[cfg(feature = "serde")]
+mod serde_exact_tests;
 #[cfg(feature = "serde_json")]
 mod serde_json_adapter_tests;
 #[cfg(feature = "serde")]

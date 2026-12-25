@@ -1260,6 +1260,7 @@ pub use rarray::{RArray, RArray3D, RMatrix, RVector};
 /// Provides efficient type-preserving conversions between Rust types and native R objects:
 /// - [`AsDeserialize<T>`][serde::AsDeserialize] - Read an owned `Deserialize` argument from native R data
 /// - [`AsSerialize<T>`][serde::AsSerialize] - Wrapper for returning `Serialize` types from `#[miniextendr]` functions
+/// - [`Exact<T>`][serde::Exact] - Return and read a value unchanged, 128-bit integers and maps with non-string keys included
 /// - [`RSerializeNative`][serde::RSerializeNative] - Convert Rust → R (struct → named list)
 /// - [`RDeserializeNative`][serde::RDeserializeNative] - Convert R → Rust (named list → struct)
 ///

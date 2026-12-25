@@ -1354,7 +1354,9 @@ The save encodes the value with an exact mode of the crate's serde-to-R
 path (#2256): the same R list `serde::to_r` writes where that one is exact,
 and an attribute `serde` naming the kind where the general mapping would
 be ambiguous. `serde::to_r` / `serde::from_r` keep the general mapping,
-which reads better in R but is not exact (#1417, #1419). Only the encoding
+which reads better in R but is not exact (#1417, #1419).
+[`serde::Exact<T>`](SERDE_R.md#exact-round-trips) uses this encoding for an
+argument or a return value. Only the encoding
 writes attributes, so every attribute in it is one of these.
 
 | Rust value | R value |

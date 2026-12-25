@@ -281,6 +281,7 @@ types such as `HashMap` and `HashSet`.
 **Provides:**
 - `RSerializeNative` / `RDeserializeNative` traits
 - `AsSerialize<T>` wrapper for returning `Serialize` types from `#[miniextendr]` functions
+- `Exact<T>` marker for arguments and return values that come back unchanged, 128-bit integers and maps with non-string keys included
 
 **Type mappings:** structs become named lists, `Vec<primitive>` becomes atomic vectors,
 `Option::None` becomes `NULL` (the type's `NA` in a field under an `as_*` helper).

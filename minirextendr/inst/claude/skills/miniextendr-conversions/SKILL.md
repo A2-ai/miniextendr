@@ -87,6 +87,12 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   expects doubles. Use a map only when names are unique keys.
 - For owned records, enable `serde` and use
   `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
+- For a value R only stores and passes back, return and accept
+  `miniextendr_api::serde::Exact<T>`. It keeps `i128`, `u128` and maps with
+  keys that are not strings. R code must keep the `serde` attributes on it,
+  and a 128-bit integer inside an untagged or internally tagged enum or a
+  flattened struct does not read back.
+- `Strict<T>` checks ordinary R numbers (returning 3000000000 as `Strict<i64>` is an error); `Exact<T>` hands any serde value to R in its own encoding (`"3000000000"` with `serde = "int"`) and reads it back.
 - For a checked newtype, derive `TryFromSexp`. The derive supplies the
   element conversion used by `Option<T>`. A validator sees the original R
   value before conversion and skips an absent optional argument.

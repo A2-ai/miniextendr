@@ -275,7 +275,7 @@ pub use rand_distr;
 // region: serde (direct R serialization)
 #[cfg(feature = "serde")]
 pub use crate::serde::{
-    AsDeserialize, AsSerialize, RDeserializeNative, RSerializeNative, SerdeErrorShape,
+    AsDeserialize, AsSerialize, Exact, RDeserializeNative, RSerializeNative, SerdeErrorShape,
 };
 // Unconditional: without `serde` the macros are compile errors saying so.
 pub use crate::{serde_condition, serde_error_shape};

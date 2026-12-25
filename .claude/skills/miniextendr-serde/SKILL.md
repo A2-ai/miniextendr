@@ -1,6 +1,6 @@
 ---
 name: miniextendr-serde
-description: Use when the user asks about serializing Rust types to R without writing TryFromSexp or IntoR by hand, how serde Serialize/Deserialize maps to R lists and vectors, what RSerializeNative and RDeserializeNative do, how AsSerialize works as a return type, when to reach for serde vs hand-rolled conversions, or how the native serde path differs from serde_json.
+description: Use when the user asks about serializing Rust types to R without writing TryFromSexp or IntoR by hand, how serde Serialize/Deserialize maps to R lists and vectors, what RSerializeNative and RDeserializeNative do, how AsSerialize works as a return type, how Exact carries 128-bit integers and maps with non-string keys through R and back, when to reach for serde vs hand-rolled conversions, or how the native serde path differs from serde_json.
 ---
 
 # miniextendr Serde Integration
@@ -44,7 +44,7 @@ uses smart dispatch: `Vec<i32>` becomes an integer vector, `Vec<f64>` a numeric
 vector, `Vec<bool>` a logical vector, `Vec<String>` a character vector. A
 `Vec<struct>` becomes a list of lists. A `u32`, `i64` or `u64` is `integer(1)`
 when an R integer holds the value and `numeric(1)` otherwise; `i128` and `u128`
-are refused with an error.
+are refused with an error (use `Exact<T>`, below).
 
 Structs serialize as named R lists. `HashMap<String, T>` serializes as a named
 list. Unit enum variants serialize as a character scalar. Data enum variants
@@ -85,14 +85,37 @@ fn make_point(x: f64, y: f64) -> AsSerialize<Point> {
 // Returns list(x = 1.0, y = 2.0) in R
 ```
 
+### Exact wrapper
+
+`Exact<T>` (in `miniextendr-api/src/serde/traits.rs`) is both an argument and
+a return marker over the exact encoding in `miniextendr-api/src/serde/exact.rs`,
+the one an `ExternalPtr` save uses. `i128`, `u128` and maps with keys that are
+not strings come back unchanged:
+
+```rust
+#[miniextendr]
+fn counts() -> Exact<BTreeMap<(u8, u8), u128>> { Exact(sample()) }
+
+#[miniextendr]
+fn check_counts(x: Exact<BTreeMap<(u8, u8), u128>>) -> bool { x.0 == sample() }
+```
+
+R code must keep the `serde` attributes (`[`, `c()` and `as.vector()` drop
+them), and the reader refuses plain hand-written vectors such as `c(1, 2)`. A
+128-bit integer inside an untagged or internally tagged enum or a flattened
+struct is written but fails to read back (#2257). The general entry points
+keep their refusals. See `docs/SERDE_R.md`, "Exact round trips".
+
+`Strict<T>` checks ordinary R numbers (returning 3000000000 as `Strict<i64>` is an error); `Exact<T>` hands any serde value to R in its own encoding (`"3000000000"` with `serde = "int"`) and reads it back.
+
 ### NA roundtrip
 
 `Option<T>` reads both `NULL` and a length-1 `NA` as `None`, and `None`
 serializes as `NULL` (the serializer never sees the absent inner type). So
 `None` survives the Rust-R-Rust roundtrip, but the general mapping is not
 exact: `Some(NA_real_)` reads back as `None`, a one-element `Vec` as its
-element inside an untagged enum, an integer above 2^53 as a double (#1417),
-`i32::MIN` as `NA` (#1419). An `ExternalPtr` snapshot uses the exact mode
+element inside an untagged enum, and a wide integer a double can't hold is
+refused (#1417). An `ExternalPtr` snapshot and `Exact<T>` use the exact mode
 in `miniextendr-api/src/serde/exact.rs` instead (#2256; `docs/EXTERNALPTR.md`, "The snapshot
 encoding").
 
@@ -170,6 +193,8 @@ Use hand-rolled `TryFromSexp` / `IntoR` when:
 
 - Returning a struct from a `#[miniextendr]` function without a class method:
   use `AsSerialize<T>` as the return type.
+- Returning a value R only passes back to Rust, which must not change (128-bit
+  integers, maps with non-string keys): use `Exact<T>` on both sides.
 - Exposing `to_r()` / `from_r()` as class methods on an ExternalPtr type:
   use `#[miniextendr] impl RSerializeNative for MyType {}` and
   `#[miniextendr] impl RDeserializeNative for MyType {}`.
@@ -184,13 +209,14 @@ Use hand-rolled `TryFromSexp` / `IntoR` when:
   smart Vec dispatch explanation, NA roundtrip, remote derive examples, and the
   native-vs-json comparison. Re-exports: `RSerializer`, `RDeserializer`,
   `RSerdeError`, `RSerializeNative`, `RDeserializeNative`, `to_r`, `from_r`,
-  `AsSerialize`, `SerdeRows`, `vec_to_dataframe` and the other columnar helpers.
+  `AsSerialize`, `AsDeserialize`, `Exact`, `SerdeRows`, `vec_to_dataframe` and the other columnar helpers.
 - `miniextendr-api/src/serde/traits.rs` — `RSerializeNative`,
-  `RDeserializeNative`, `to_r`, `from_r`, and `AsSerialize<T>`.
+  `RDeserializeNative`, `to_r`, `from_r`, `AsSerialize<T>`,
+  `AsDeserialize<T>` and `Exact<T>`.
 - `miniextendr-api/src/serde/ser.rs` — `RSerializer` (serde Serializer impl).
 - `miniextendr-api/src/serde/de.rs` — `RDeserializer` (serde Deserializer impl).
 - `miniextendr-api/src/serde/exact.rs` (+ `miniextendr-api/src/serde/exact/ser.rs`, `miniextendr-api/src/serde/exact/de.rs`) — the
-  exact snapshot encoding an `ExternalPtr` save uses; module docs hold its
+  exact encoding an `ExternalPtr` save and `Exact<T>` use; module docs hold its
   encoding and `deserialize_any` tables.
 - `miniextendr-api/src/serde/robject.rs` — `RObject` and its hand-over to the
   miniextendr serializers / deserializers (newtype marker, thread-locals,
@@ -210,10 +236,10 @@ Use hand-rolled `TryFromSexp` / `IntoR` when:
   does not enable the JSON-string submodule. The JSON path requires `features =
   ["serde_json"]`. They can both be enabled simultaneously.
 
-- **AsSerialize panics on serialization failure**: the `IntoR` impl for
-  `AsSerialize<T>` calls `to_r(&self.0).unwrap_or_else(|e| r_stop(...))`.
-  Serialization failures become R errors (via `r_stop`), not Rust panics.
-  If you need explicit error handling, use `to_r` directly.
+- **A refused value is a classed R error**: `AsSerialize<T>` and `Exact<T>`
+  have `IntoR::Error = RSerdeError`, so a value serde refuses raises
+  `miniextendr_serde_error` in R. To handle the error in Rust, use `to_r`
+  directly.
 
 - **Remote derive requires a shadow type for each external type**: serde's
   remote derive cannot be applied directly to a type you do not own. You must
