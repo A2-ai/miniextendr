@@ -153,6 +153,8 @@ rooted_owned_scalars!(
     u32,
     i64,
     u64,
+    i128,
+    u128,
     isize,
     usize,
     f32,

@@ -249,8 +249,9 @@ pub trait IntoROptionElement: Sized {
 /// allocating an intermediate `Vec<T>`. Only native arrays read borrowed
 /// storage. A factor's integer codes are never reinterpreted as Rust enums.
 ///
-/// Implemented for every `RNativeType` and concretely by `#[derive(MatchArg)]`,
-/// `#[derive(RFactor)]` and `#[as_factor]`. A second blanket on
+/// Implemented for every `RNativeType`, for the numbers exchanged as text
+/// (`i128`, `u128`, `num_rational::Ratio`) and concretely by
+/// `#[derive(MatchArg)]`, `#[derive(RFactor)]` and `#[as_factor]`. A second blanket on
 /// `MatchArg` would overlap the native one for a type implementing both traits.
 #[doc(hidden)]
 pub trait ArrayElement: Sized + 'static {

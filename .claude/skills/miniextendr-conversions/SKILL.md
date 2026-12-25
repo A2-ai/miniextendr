@@ -140,6 +140,20 @@ With `#[miniextendr(strict)]`, out-of-range values panic instead of widening
 to `REALSXP`. The strict helpers are in `miniextendr-api/src/strict.rs`:
 `checked_into_sexp_i64`, `checked_into_sexp_u64`, and the vector variants.
 
+### 128-bit integers travel as text
+
+`i128` and `u128` are always `character` in R, whatever the value. They read
+decimal text, and integer or whole double input through the strict readers of
+`strict.rs`, so a logical, raw, factor or `Date` argument is refused in every
+mode. `strict` and `coerce` on a function leave them alone. There is no R
+guard: the reader's `R_EXPECTATION` words the argument error. The impls come
+from `exact_number!` in `miniextendr-api/src/exact_numbers.rs`.
+
+`Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`, `BigRational` (feature
+`num-rational`) use the same macro with the text form `"p/q"`. They read whole
+numbers as `p/1` and refuse a fractional double. A primitive `Ratio` reduces
+text in the next wider integer, because `Ratio::new` overflows on `MIN`.
+
 ## How it works
 
 ### Normal call path
@@ -188,7 +202,8 @@ Do you need NA-awareness?
         INTSXP → i32 (exact) or i64/u64 (coerced)
         REALSXP → f64 (exact) or f32/i64/u64 (coerced)
         LGLSXP → bool (error on NA) or RLogical (NA-aware)
-        STRSXP → &str (borrowed, no alloc) or String (owned)
+        STRSXP → &str (borrowed, no alloc) or String (owned),
+                 i128/u128 for integers wider than 64 bits
         RAWSXP → u8
       No (vector)?
         Vec<i32>, Vec<f64>, Vec<u8>, Vec<bool>, Vec<String>, Vec<RLogical>
@@ -234,6 +249,7 @@ Avoid strict mode when:
 - `miniextendr-api/src/strict.rs` — `checked_into_sexp_i64`,
   `checked_into_sexp_u64`, `checked_into_sexp_isize`, `checked_into_sexp_usize`,
   and their vector variants.
+- `miniextendr-api/src/exact_numbers.rs` — `i128` and `u128` as text.
 - `docs/CONVERSION_MATRIX.md` — the authoritative R type × Rust type
   reference table covering all three modes in both directions.
 - `miniextendr-macros/src/rust_conversion_builder.rs` — proc-macro code that

@@ -32,7 +32,7 @@ Each switch includes the base integration.
 | Async Rust | `tokio`, `tokio-io`, `tokio-sync`, `tokio-macros`, `tokio-full` |
 | Serialization | `serde`, `serde_json`, `toml` |
 | Matrix / Array | `ndarray`, `nalgebra` |
-| Numeric | `num-bigint`, `rust_decimal`, `ordered-float`, `num-complex` |
+| Numeric | `num-bigint`, `num-rational`, `rust_decimal`, `ordered-float`, `num-complex` |
 | Adapters | `num-traits`, `bytes` |
 | String / Text | `uuid`, `regex`, `url`, `aho-corasick` |
 | Date / Time | `time` |

@@ -17,6 +17,7 @@
 //! | `ndarray` | `ndarray_impl` | N-dimensional array conversions |
 //! | `nalgebra` | `nalgebra_impl` | Linear algebra type conversions |
 //! | `num-bigint` | `num_bigint_impl` | Big integer support |
+//! | `num-rational` | `num_rational_impl` | Exact fraction support |
 //! | `rust_decimal` | `rust_decimal_impl` | Decimal number support |
 //! | `ordered-float` | `ordered_float_impl` | Order or reject NaN values |
 //! | `uuid` | `uuid_impl` | UUID conversions |
@@ -257,6 +258,19 @@ pub mod num_bigint_impl;
 pub use num_bigint_impl::{
     BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps,
 };
+
+/// Integration with the `num-rational` crate.
+///
+/// Provides conversions for `Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`,
+/// `BigRational` via R character vectors (`"p/q"`).
+///
+/// Enable with `features = ["num-rational"]`.
+#[cfg(feature = "num-rational")]
+pub mod num_rational_impl;
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use num_rational_impl::BigRational;
+#[cfg(feature = "num-rational")]
+pub use num_rational_impl::Ratio;
 
 /// Integration with the `rust_decimal` crate.
 ///
