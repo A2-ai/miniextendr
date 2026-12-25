@@ -360,3 +360,23 @@ test_that("nullable sources survive GC through a widened intermediate", {
   skip_gc_stress_if_disabled()
   expect_null(with_gc_torture(miniextendr:::gc_stress_nullable_map()))
 })
+
+
+test_that("iterator results are ordinary R vectors with independent storage", {
+  x <- c(NA_real_, NaN, -0, Inf, 3)
+  y <- miniextendr:::collect_scale(x, 2)
+  expect_identical(y, x * 2)
+  expect_false(miniextendr:::unsafe_C_altrep_sexp_is_altrep(y))
+  expect_identical(miniextendr:::collect_scale(numeric(), 2), numeric())
+  z <- y
+  z[5] <- -1
+  expect_identical(y[5], 6)
+  expect_identical(x[5], 3)
+})
+
+test_that("iterator destinations survive collection during a partial fill", {
+  skip_gc_stress_if_disabled()
+  gctorture(TRUE)
+  out <- tryCatch(miniextendr:::gc_stress_rvector_collect(), finally = gctorture(FALSE))
+  expect_identical(out, seq.int(0L, 14L, 2L))
+})

@@ -302,6 +302,33 @@ instead of `bool` and native missing sentinels instead of `Option<T>` when
 generating slots. If Rust **already owns** the values, `Altrep(values)` can
 transfer their storage. If R already owns them, return the handle unchanged.
 
+### Collecting a native iterator
+
+An ordinary Rust iterator can produce the same rooted, ordinary R vector.
+Unlike `RVector::map` and `RVector::filter`, collection is eager. The
+iterator runs once and can borrow local data. When `size_hint()` gives
+matching bounds (as for a mapped range), values go straight into R storage.
+An iterator with unknown length, such as a filter, instead grows a Rust
+`Vec` with the matches and copies them into the final R vector. Its upper
+bound is not a request to allocate that many slots. If you want to transfer
+the Rust allocation instead, collect into a `Vec` and return `Altrep(values)`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn even_squares(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::try_from_iter((0..n).step_by(2).map(|i| f64::from(i).powi(2)))
+}
+```
+
+`collect::<RVector<_>>()` panics on a construction error. For plain values,
+use `RVector::try_from_iter(iter)` to propagate it instead. For an iterator
+of `Result<T, SexpError>`, `RVector::from_results(iter)` reports all failing
+positions in the collected order, starting at one. Rust's standard
+`collect::<Result<RVector<_>, _>>()` stops at the first returned error.
+
 `T` decides how an element reads:
 
 | `T` | R vector | `NA` |

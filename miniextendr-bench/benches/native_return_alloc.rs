@@ -58,3 +58,21 @@ fn generate_eager(n: usize) {
     }
     divan::black_box(v.into_sexp());
 }
+
+#[divan::bench(args = SIZES)]
+fn generate_collect(n: usize) {
+    let x = (0..n)
+        .map(|i| f64::from(u32::try_from(i).unwrap()))
+        .collect::<miniextendr_api::RVector<_>>();
+    divan::black_box(x);
+}
+
+/// Same upper bound (one million) but very different output sizes.
+#[divan::bench(args = [2_usize, 1000])]
+fn generate_filtered(stride: usize) {
+    let x = (0..1_000_000_usize)
+        .filter(|i| i % stride == 0)
+        .map(|i| f64::from(u32::try_from(i).unwrap()))
+        .collect::<miniextendr_api::RVector<_>>();
+    divan::black_box(x);
+}
