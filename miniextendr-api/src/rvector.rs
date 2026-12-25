@@ -549,7 +549,7 @@ impl<T: RVectorElement> RVector<T> {
     /// checked shared borrow. A direct writer cannot acquire that allocation
     /// during the call. After a writable pointer was published, after R edits,
     /// or when the source cannot lend exactly `T`, this takes a Rust snapshot
-    /// with [`try_to_vec`](Self::try_to_vec) first. No slice ever points into
+    /// with `Vec::try_from(&vector)` first. No slice ever points into
     /// ordinary R storage. Use [`Self::try_copy`] for a smaller range.
     ///
     /// ```compile_fail
@@ -639,12 +639,26 @@ impl<T: RVectorElement> RVector<T> {
             owner!(OptionalIntegers<false, VecDeque<T>>, |v| v.as_ref().as_slices());
             owner!(OptionalIntegers<true, VecDeque<T>>, |v| v.as_ref().as_slices());
         }
-        Ok(read(&self.try_to_vec()?, &[]))
+        Ok(read(&self.try_copy(..)?, &[]))
     }
+}
 
-    /// Read all values into independent Rust storage.
-    pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
-        self.try_copy(..)
+/// Decode every value into independent Rust storage, retaining the R handle.
+/// Unlike collecting `Result` items, this reports all invalid positions.
+impl<T: RVectorElement> TryFrom<&RVector<T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: &RVector<T>) -> Result<Self, Self::Error> {
+        source.try_copy(..)
+    }
+}
+
+/// Consuming a handle still copies: R may hold other references to its storage.
+impl<T: RVectorElement> TryFrom<RVector<T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: RVector<T>) -> Result<Self, Self::Error> {
+        Self::try_from(&source)
     }
 }
 
@@ -861,35 +875,6 @@ impl<T: RVectorElement> RVector<T> {
         }
         *self = replacement;
         Ok(())
-    }
-
-    /// Generate an ordinary R vector directly in its final storage.
-    ///
-    /// `generate` receives each zero-based index in order, once. The result is
-    /// rooted before the first call. No intermediate Rust vector is allocated.
-    /// Allocation and length checks are fallible even for an infallible generator.
-    /// For a generator that can fail, use [`Self::try_from_fn`].
-    ///
-    /// ```no_run
-    /// # use miniextendr_api::{RVector, SexpError};
-    /// # fn example() -> Result<(), SexpError> {
-    /// let mut next = 0.0;
-    /// let v = RVector::from_fn(3, |_| { next += 0.5; next })?;
-    /// assert_eq!(v.get(2)?, 1.5);
-    /// # Ok(()) }
-    /// ```
-    pub fn from_fn(len: usize, generate: impl FnMut(usize) -> T) -> Result<Self, SexpError> {
-        Self::try_from_iter((0..len).map(generate))
-    }
-
-    /// Like [`Self::from_fn`], but collect all generator errors and discard
-    /// the result if any slot failed. [`SexpError::Elements`] records every
-    /// failing position, numbered from one as in R.
-    pub fn try_from_fn(
-        len: usize,
-        generate: impl FnMut(usize) -> Result<T, SexpError>,
-    ) -> Result<Self, SexpError> {
-        Self::from_results((0..len).map(generate))
     }
 
     // Numeric encoders produce their physical slots before collection. Move
@@ -1130,7 +1115,7 @@ pub unsafe trait RVectorElement: Sized + 'static {
         source: &RVector<Self>,
         edit: &mut dyn FnMut(Self) -> Result<Self, SexpError>,
     ) -> Result<RVector<Self>, SexpError> {
-        RVector::try_from_fn(source.len(), |i| edit(source.read_at(i, true)?))
+        RVector::from_results((0..source.len()).map(|i| edit(source.read_at(i, true)?)))
     }
     /// A conventional vector can itself contain a lazy child, e.g. factor levels.
     #[doc(hidden)]
@@ -1176,7 +1161,7 @@ macro_rules! edit_slots {
             if x.is_altrep() {
                 // No read-ahead: an edit can publish or replace the buffer.
                 // Resolve each slot afresh and release the producer before edit.
-                return RVector::try_from_fn(source.len(), |i| {
+                return RVector::from_results((0..source.len()).map(|i| {
                     let mut raw = [<$input as map::Codec>::Raw::R_NA];
                     // SAFETY: source roots the checked storage, i is in bounds.
                     let value = match unsafe { map::Rejected::try_producer(x, i, &mut raw)? } {
@@ -1184,10 +1169,10 @@ macro_rules! edit_slots {
                         None => source.get(i)?,
                     };
                     edit(value)
-                });
+                }));
             }
             let mut block = [<$input as map::Codec>::Raw::R_NA; BLOCK];
-            RVector::try_from_fn(source.len(), |i| {
+            RVector::from_results((0..source.len()).map(|i| {
                 let offset = i % BLOCK;
                 if offset == 0 {
                     let n = BLOCK.min(source.len() - i);
@@ -1195,7 +1180,7 @@ macro_rules! edit_slots {
                     unsafe { <$input as map::Codec>::fill(x, i, &mut block[..n])? };
                 }
                 edit(($decode)(<$input as map::Codec>::decode(block[offset])?)?)
-            })
+            }))
         }
     };
 }

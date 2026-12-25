@@ -150,7 +150,7 @@ fn scoped_reads_keep_the_original_bytes_across_gc_and_replacement() {
                 Ok(())
             })
             .unwrap();
-        let words = RVector::from_fn(1, |_| format!("inspect-{}", "z".repeat(300))).unwrap();
+        let words = std::iter::once(format!("inspect-{}", "z".repeat(300))).collect::<RVector<_>>();
         let x = words.as_sexp();
         let ptr = x.string_elt(0).r_char();
         words

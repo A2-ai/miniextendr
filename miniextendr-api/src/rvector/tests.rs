@@ -3,14 +3,15 @@ use super::*;
 #[test]
 fn integer_widening_advances_across_scratch_blocks() {
     crate::tests::with_r_thread(|| {
-        let input = RVector::<i32>::from_fn(2 * BLOCK + 5, |i| {
-            if [BLOCK, BLOCK + 1, 2 * BLOCK].contains(&i) {
-                i32::R_NA
-            } else {
-                i32::try_from(i).unwrap()
-            }
-        })
-        .unwrap();
+        let input = (0..2 * BLOCK + 5)
+            .map(|i| {
+                if [BLOCK, BLOCK + 1, 2 * BLOCK].contains(&i) {
+                    i32::R_NA
+                } else {
+                    i32::try_from(i).unwrap()
+                }
+            })
+            .collect::<RVector<i32>>();
         let mut out = [0.0; 2 * BLOCK + 1];
         // SAFETY: integer storage, rooted input and a valid range starting at 1.
         unsafe { <Option<i32> as map::Codec>::fill(input.as_sexp(), 1, &mut out) }.unwrap();
@@ -55,7 +56,7 @@ fn ordered_positions_use_only_their_own_span_and_keep_empty_pages() {
 #[test]
 fn filter_tracks_the_span_of_matches_without_replaying_sparse_tails() {
     crate::tests::with_r_thread(|| {
-        let x = RVector::<i32>::from_fn(65536, |i| i32::try_from(i).unwrap()).unwrap();
+        let x = (0..65536).collect::<RVector<i32>>();
         // A cluster, then a single isolated match, then enough matches in
         // the second cluster to justify filling the gap with empty pages.
         for tail in [0, 1, 2000] {

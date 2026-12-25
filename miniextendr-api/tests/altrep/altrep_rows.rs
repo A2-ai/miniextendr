@@ -141,7 +141,7 @@ fn detached_range_reads_only_requested_cells_and_does_not_retain_rows() {
             sys::R_gc();
         }
         assert!(owner.upgrade().is_none());
-        assert_eq!(detached.try_to_vec().unwrap(), [1, 2, 3]);
+        assert_eq!(Vec::try_from(&detached).unwrap(), [1, 2, 3]);
     });
 }
 
@@ -165,7 +165,7 @@ fn optional_integer_fields_keep_explicit_min_and_na_distinct() {
             .column::<RVector<Option<i32>>>("wide")
             .unwrap()
             .unwrap();
-        assert_eq!(x.try_to_vec().unwrap(), [Some(i32::MIN), None]);
+        assert_eq!(Vec::try_from(&x).unwrap(), [Some(i32::MIN), None]);
     });
 }
 

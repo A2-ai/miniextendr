@@ -74,7 +74,7 @@ pub fn gc_stress_rarray_column() {
     let matrix = RMatrix::<f64>::try_from_sexp(source.as_sexp()).unwrap();
     drop(source);
     unsafe { miniextendr_api::sys::R_gc() };
-    assert_eq!(matrix.row(1).unwrap().try_to_vec().unwrap(), [1., 6.]);
+    assert_eq!(Vec::try_from(matrix.row(1).unwrap()).unwrap(), [1., 6.]);
     let column = matrix.column(1).unwrap().try_copy_to_r().unwrap();
     drop(matrix);
     unsafe { miniextendr_api::sys::R_gc() };
@@ -7521,7 +7521,7 @@ pub fn gc_stress_owner_projection() -> SEXP {
 #[miniextendr(noexport)]
 pub fn gc_stress_rvector_map() {
     use miniextendr_api::{RNativeType, RVector};
-    let input = RVector::from_fn(4, |i| i32::try_from(i).unwrap()).unwrap();
+    let input = (0..4).collect::<RVector<_>>();
     let projected = {
         let names = unsafe { OwnedProtect::new(vec!["a", "b", "c", "d"].into_sexp()) };
         input.as_sexp().set_names(names.get());
@@ -7536,7 +7536,7 @@ pub fn gc_stress_rvector_map() {
     drop(input);
     drop(doubles);
     unsafe { miniextendr_api::sys::R_gc() };
-    assert_eq!(projected.try_to_vec().unwrap(), [1, 3]);
+    assert_eq!(Vec::try_from(&projected).unwrap(), [1, 3]);
     let names = projected.as_sexp().get_names();
     assert!(names.is_altrep());
     assert_eq!(names.string_elt(1), SEXP::charsxp("d"));
@@ -7547,7 +7547,7 @@ pub fn gc_stress_rvector_map() {
         *values = 11.0;
         miniextendr_api::sys::R_gc();
     }
-    assert_eq!(result.try_to_vec().unwrap(), [11.0, 3.0, 5.0, 7.0]);
+    assert_eq!(Vec::try_from(&result).unwrap(), [11.0, 3.0, 5.0, 7.0]);
 }
 
 /// Force collections from both inputs and the combining closure, including
@@ -7579,7 +7579,10 @@ pub fn gc_stress_rvector_zip() {
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(joined.try_copy(3..5).unwrap(), [2.5, 1.5]);
     assert_eq!(result.get([1, 1]).unwrap(), 5.0);
-    assert_eq!(result.values().try_to_vec().unwrap(), [1.0, 3.0, 3.0, 5.0]);
+    assert_eq!(
+        Vec::try_from(result.values()).unwrap(),
+        [1.0, 3.0, 3.0, 5.0]
+    );
     unsafe {
         *f64::dataptr_mut(result.as_sexp()) = 13.0;
         miniextendr_api::sys::R_gc();
@@ -7594,13 +7597,13 @@ pub fn gc_stress_rvector() {
     use miniextendr_api::{Altrep, RObject, RVector, TryFromSexp};
     // Nested construction allocates while the outer result is only partly
     // initialized. Neither vector is backed by a Rust staging buffer.
-    let generated = RVector::try_from_fn(8, |i| {
-        let inner = RVector::from_fn(1, |_| i32::try_from(i).unwrap())?;
+    let generated = RVector::from_results((0usize..8).map(|i| {
+        let inner = RVector::try_from_iter(std::iter::once(i32::try_from(i).unwrap()))?;
         unsafe { miniextendr_api::sys::R_gc() };
         inner.get(0)
-    })
+    }))
     .unwrap();
-    assert_eq!(generated.try_to_vec().unwrap(), [0, 1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(Vec::try_from(&generated).unwrap(), [0, 1, 2, 3, 4, 5, 6, 7]);
 
     let raw = miniextendr_api::list!(vec![31_i32, 32]).into_sexp();
     let parent = RVector::<RObject>::try_from_sexp(raw).unwrap();
@@ -7609,7 +7612,7 @@ pub fn gc_stress_rvector() {
     drop(child);
     drop(parent);
     unsafe { miniextendr_api::sys::R_gc() };
-    assert_eq!(last.try_to_vec().unwrap(), [31, 32]);
+    assert_eq!(Vec::try_from(&last).unwrap(), [31, 32]);
 
     // Forward a rooted input through a lazy map. Neither the original call
     // nor the map keeps the selected child alive after the last read.
@@ -7621,23 +7624,23 @@ pub fn gc_stress_rvector() {
     };
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(
-        selected.vector::<i32>().unwrap().try_to_vec().unwrap(),
+        Vec::try_from(selected.vector::<i32>().unwrap()).unwrap(),
         [31, 32]
     );
 
     // A provider that keeps none of the elements it hands out.
     let lazy = RVector::<RObject>::try_from_sexp(GcTransientBorrowList.into_sexp()).unwrap();
-    let children = lazy.try_to_vec().unwrap();
+    let children = Vec::try_from(&lazy).unwrap();
     drop(lazy);
     for (index, child) in children.iter().enumerate() {
         let child = child.vector::<i32>().unwrap();
         assert_eq!(
-            child.try_to_vec().unwrap(),
+            Vec::try_from(&child).unwrap(),
             [i32::try_from(index).unwrap(); 3]
         );
     }
     let text = RVector::<Option<String>>::try_from_sexp(GcTransientBorrowString.into_sexp());
-    let text = text.unwrap().try_to_vec().unwrap();
+    let text = Vec::try_from(text.unwrap()).unwrap();
     assert!(text[0].as_deref().unwrap().starts_with("borrowed-"));
 
     // The handle is the only root of a fresh provider across its reads.
@@ -7781,7 +7784,7 @@ pub fn gc_stress_rarray_generate() -> miniextendr_api::RArray3D<i32> {
 #[miniextendr(noexport)]
 pub fn gc_stress_nullable_map() {
     use miniextendr_api::RVector;
-    let x = RVector::from_fn(3, |i| [1, 2, 3][i]).unwrap();
+    let x = [1, 2, 3].into_iter().collect::<RVector<_>>();
     let widened = x.map(|v| (v != 2).then_some(i32::MIN));
     let mask = x.map(|v| (v != 3).then_some(true));
     let result = mask
@@ -7793,7 +7796,10 @@ pub fn gc_stress_nullable_map() {
     drop((x, widened, mask));
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(result.get(0).unwrap(), Some(i32::MIN));
-    assert_eq!(result.try_to_vec().unwrap(), [Some(i32::MIN), None, None]);
+    assert_eq!(
+        Vec::try_from(&result).unwrap(),
+        [Some(i32::MIN), None, None]
+    );
 }
 
 /// Filter once, then read selected columns after dropping the original frame.
@@ -7816,19 +7822,13 @@ pub fn gc_stress_row_selection() {
     let items: RVector<RObject> = selected.column("items").unwrap().unwrap();
     drop(selected);
     unsafe { miniextendr_api::sys::R_gc() };
-    assert_eq!(ids.try_to_vec().unwrap(), [1, 3, 5, 7]);
+    assert_eq!(Vec::try_from(&ids).unwrap(), [1, 3, 5, 7]);
     assert_eq!(
-        labels.try_to_vec().unwrap(),
+        Vec::try_from(&labels).unwrap(),
         ["row1", "row3", "row5", "row7"]
     );
     assert_eq!(
-        items
-            .get(2)
-            .unwrap()
-            .vector::<i32>()
-            .unwrap()
-            .try_to_vec()
-            .unwrap(),
+        Vec::try_from(items.get(2).unwrap().vector::<i32>().unwrap()).unwrap(),
         [5; 3]
     );
 }
@@ -7869,10 +7869,10 @@ pub fn gc_stress_r_workspace() -> Result<miniextendr_api::RVector<i32>, miniexte
     #[rustversion::before(1.100)]
     fn fill() -> Result<RVector<i32>, SexpError> {
         let mut value = 3;
-        RVector::from_fn(64, |_| {
+        RVector::try_from_iter((0usize..64).map(|_| {
             value += 1;
             value
-        })
+        }))
     }
 
     fill()
@@ -7898,7 +7898,7 @@ pub fn workspace_scale(
 
     #[rustversion::before(1.100)]
     fn scale(values: Vec<f64>, factor: f64) -> Result<RVector<f64>, SexpError> {
-        RVector::from_fn(values.len(), |i| values[i] * factor)
+        RVector::try_from_iter(values.into_iter().map(|value| value * factor))
     }
 
     scale(values, factor)
@@ -7982,10 +7982,10 @@ pub fn gc_stress_rvector_children()
 pub fn gc_stress_rvector_update()
 -> Result<miniextendr_api::RVector<miniextendr_api::RObject>, miniextendr_api::SexpError> {
     use miniextendr_api::{RObject, RVector, TryFromSexp};
-    let mut list = RVector::try_from_fn(4, |i| {
+    let mut list = RVector::from_results((0usize..4).map(|i| {
         let text = RVector::try_from_iter([Some(format!("é{i}")), None])?;
         RObject::try_from_sexp(text.as_sexp())
-    })?;
+    }))?;
     list.try_update(|child| {
         let mut text = child.vector::<Option<String>>()?;
         text.update(|value| {
@@ -8002,8 +8002,8 @@ pub fn gc_stress_rvector_update()
 pub fn gc_stress_rstring()
 -> Result<miniextendr_api::RVector<miniextendr_api::RString>, miniextendr_api::SexpError> {
     use miniextendr_api::{RString, RVector};
-    let source = RVector::try_from_fn(32, |i| RString::new(format!("é{i}")))?;
-    let strings = source.try_to_vec()?;
+    let source = RVector::from_results((0usize..32).map(|i| RString::new(format!("é{i}"))))?;
+    let strings = Vec::try_from(&source)?;
     drop(source);
     unsafe { miniextendr_api::sys::R_gc() };
     RVector::try_from_iter(strings.into_iter().rev())
@@ -8013,10 +8013,10 @@ pub fn gc_stress_rstring()
 #[miniextendr(noexport)]
 pub fn gc_stress_scoped_reads() -> Result<usize, miniextendr_api::SexpError> {
     use miniextendr_api::{RObject, RString, RVector, TryFromSexp};
-    let list = RVector::try_from_fn(3, |i| {
+    let list = RVector::from_results((0usize..3).map(|i| {
         let names = RVector::try_from_iter([Some(format!("hé{i}")), None])?;
         RObject::try_from_sexp(names.as_sexp())
-    })?;
+    }))?;
     let mut count = 0;
     list.try_for_each(|child| {
         unsafe { miniextendr_api::sys::R_gc() };
@@ -8035,10 +8035,10 @@ pub fn gc_stress_scoped_reads() -> Result<usize, miniextendr_api::SexpError> {
 pub fn gc_stress_scoped_edits()
 -> Result<miniextendr_api::RVector<miniextendr_api::RObject>, miniextendr_api::SexpError> {
     use miniextendr_api::{RObject, RVector, TryFromSexp};
-    let mut list = RVector::try_from_fn(4, |i| {
+    let mut list = RVector::from_results((0usize..4).map(|i| {
         let text = RVector::try_from_iter([Some(format!(" é{i} ")), None])?;
         RObject::try_from_sexp(text.as_sexp())
-    })?;
+    }))?;
     let mut keep = false;
     list.try_update_with(|child| {
         unsafe { miniextendr_api::sys::R_gc() };

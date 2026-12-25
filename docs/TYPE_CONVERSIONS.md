@@ -128,7 +128,7 @@ in the original vector, not offsets within the block.
 
 Take `RVector<T>` when a function reads part of a vector, stops early, hands
 the vector back, or keeps it in a struct. Take `Vec<T>` for an owned copy and
-`&[T]` for the fastest pass over a whole vector. `x.try_to_vec()` on an
+`&[T]` for the fastest pass over a whole vector. `Vec::try_from(&x)` on an
 `RVector<T>` also makes an owned copy, without requiring an R buffer. It can be
 slower than `Vec<T>` on a long lazy vector (6 ms against 1 ms for ten million
 integers of `1:n`), so choose it to save memory.
@@ -548,35 +548,23 @@ the mapped values; subsequent reads see that buffer, including edits. Saving
 writes the values, not the closure. For exactly-once computation or batched
 conversion errors, generate an ordinary vector instead.
 
-When the output size is known and its values do not yet exist, fill an
-ordinary R vector directly. `RVector::from_fn` calls the generator once per
-zero-based index, in order. It returns a `Result` because the length and
-allocation can fail. `RVector::try_from_fn` also accepts a fallible generator:
-it collects returned errors across all positions and reports them together,
-numbered from one as in R. An R exit (for example, a condition raised by an
-ALTREP provider inside a package call) still interrupts generation and
-propagates to R. Neither path returns a partially filled vector.
+### Collecting an iterator
+
+To generate values by index, map a range and collect it directly into R:
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{RVector, SexpError, miniextendr};
+use miniextendr_api::{RVector, SexpError};
 
-#[miniextendr]
-pub fn squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
-    RVector::try_from_fn(x.len(), |i| {
-        let value = x.get(i)?;
-        Ok(value * value)
-    })
+fn squares() -> RVector<i32> {
+    (0..10).map(|i| i * i).collect()
+}
+
+fn scale(x: &RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::from_results(x.iter().map(|value| value.map(|v| v * 2.0)))
 }
 ```
 
-Both constructors root the destination before the first call and need no
-staging `Vec`. If Rust **already owns** the values, `Altrep(values)` can
-transfer their storage. If R already owns them, return the handle unchanged.
-
-### Collecting an iterator
-
-An ordinary Rust iterator can produce the same rooted, ordinary R vector.
 Unlike `RVector::map` and `RVector::filter`, collection is eager. The
 iterator runs once and can borrow local data. When `size_hint()` gives
 matching bounds (as for a mapped range), values go straight into R storage.
@@ -586,8 +574,7 @@ trace every child. Neither path reserves a filter's upper bound. If you want
 to transfer the Rust allocation instead, collect into a `Vec` and return
 `Altrep(values)`.
 
-`collect`, `from_results`, `from_fn` and `try_from_fn` use the element type
-for encoding. This includes array generators. A `bool` becomes a logical,
+Collection and array generators use the element type for encoding. A `bool` becomes a logical,
 `Option<String>` uses `NA_character_` for `None`, and `RObject` builds a list.
 `MatchArg` writes canonical labels and `RFactor` writes codes with **all**
 declared levels, including for an empty iterator. As for lazy maps,
@@ -621,6 +608,7 @@ use `RVector::try_from_iter(iter)` to propagate it instead. For an iterator
 of `Result<T, SexpError>`, `RVector::from_results(iter)` reports all failing
 positions in the collected order, starting at one. Rust's standard
 `collect::<Result<RVector<_>, _>>()` stops at the first returned error.
+An R exit interrupts either operation. Neither returns a partial vector.
 
 ### Editing without changing the input
 
@@ -838,7 +826,7 @@ A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
 reads and returns `NULL` as `None`. An empty vector is still `Some`.
 
 - `get(i)` and `iter()` read one element at a time and report its error alone.
-- `try_copy(range)` copies to a Rust `Vec<T>`; `try_to_vec()` copies the whole
+- `try_copy(range)` copies to a Rust `Vec<T>`; `Vec::try_from(&x)` copies the whole
   vector. One conversion error names all invalid positions in the requested
   range, numbered from one in the source vector.
 - `try_copy_to_r(range)` (native `T`) copies directly into a new, ordinary
@@ -876,7 +864,7 @@ strings, factors and optional integers, even when R uses doubles to distinguish
 `Some(i32::MIN)` from `None`. A shared owner need not detach just to read it.
 The owner stays borrowed during the closure: a conflicting request to write
 that allocation is refused. To edit the same input during a computation, use
-`try_to_vec()` first.
+`Vec::try_from(&x)` first.
 
 Ordinary R vectors, foreign classes and incompatible owners use a temporary
 Rust `Vec<T>`. So do edited caches and native buffers for which R already

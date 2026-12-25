@@ -7,11 +7,12 @@ fn direct_vector_fill_holds_one_pool_slot_until_failure_or_last_drop() {
         let live =
             || super::EXTPTR_ROOTS.with_borrow(|slot| slot.as_ref().map_or(0, |pool| pool.len()));
         let before = live();
-        let values = RVector::from_fn(4, |_| {
-            assert_eq!(live(), before + 1);
-            42_i32
-        })
-        .unwrap();
+        let values = (0usize..4)
+            .map(|_| {
+                assert_eq!(live(), before + 1);
+                42_i32
+            })
+            .collect::<RVector<_>>();
         let clone = values.clone();
         assert_eq!(live(), before + 1);
         drop(values);
@@ -19,21 +20,21 @@ fn direct_vector_fill_holds_one_pool_slot_until_failure_or_last_drop() {
         drop(clone);
         assert_eq!(live(), before);
 
-        let result = RVector::try_from_fn(4, |i| {
+        let result = RVector::from_results((0usize..4).map(|i| {
             assert_eq!(live(), before + 1);
             if i == 2 {
                 Err(SexpError::from("bad cell"))
             } else {
                 Ok(42_i32)
             }
-        });
+        }));
         assert!(result.is_err());
         assert_eq!(live(), before);
         let outcome = std::panic::catch_unwind(|| {
-            RVector::from_fn(4, |i| {
+            RVector::try_from_iter((0usize..4).map(|i| {
                 assert_ne!(i, 2, "generator panic");
                 42_i32
-            })
+            }))
         });
         assert!(outcome.is_err());
         assert_eq!(live(), before);

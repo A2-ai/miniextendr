@@ -113,7 +113,7 @@ fn rooted_inputs_stay_lazy_in_maps_and_survive_parent_collection() {
         };
         sys::R_gc();
         assert_eq!(
-            selected.try_to_vec().unwrap(),
+            Vec::try_from(&selected).unwrap(),
             [Some(i32::MIN), None, Some(3)]
         );
     });

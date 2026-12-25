@@ -116,18 +116,28 @@ impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
             remaining: (self.start..end).step_by(self.stride),
         }
     }
-    /// Copy the selection to Rust. Decoding errors refer to positions in the
-    /// original vector, as for [`RVector::try_copy`].
-    pub fn try_to_vec(&self) -> Result<Vec<T>, SexpError> {
-        if self.stride == 1 {
-            return self.values.try_copy(self.start..self.start + self.len);
+}
+
+/// Copy only the selected cells, reporting errors at their original positions.
+impl<T: RVectorElement> TryFrom<&MatrixSelection<'_, T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: &MatrixSelection<'_, T>) -> Result<Self, Self::Error> {
+        if source.is_empty() {
+            return Ok(Self::new());
         }
-        if self.len == 0 {
-            return Ok(Vec::new());
-        }
-        // SAFETY: a nonempty row starts inside the admitted matrix. Each
-        // subsequent position advances one column in its flat storage.
-        unsafe { T::copy(self.values, self.start..self.values.len(), self.stride) }
+        // SAFETY: the validated shape bounds the last selected cell, whether
+        // these are consecutive positions in a column or a strided row.
+        let end = source.start + (source.len - 1) * source.stride + 1;
+        unsafe { T::copy(source.values, source.start..end, source.stride) }
+    }
+}
+
+impl<T: RVectorElement> TryFrom<MatrixSelection<'_, T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: MatrixSelection<'_, T>) -> Result<Self, Self::Error> {
+        Self::try_from(&source)
     }
 }
 

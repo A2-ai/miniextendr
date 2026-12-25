@@ -20,11 +20,11 @@ fn array_and_selection_share_one_root_and_not_a_data_pointer() {
         drop(m);
         let row = other.row(1).unwrap();
         sys::R_gc();
-        assert_eq!(row.try_to_vec().unwrap(), [2, 5, 8, 11]);
+        assert_eq!(Vec::try_from(&row).unwrap(), [2, 5, 8, 11]);
         let copied = row.try_copy_to_r().unwrap();
         drop(other);
         sys::R_gc();
         assert!(copied.as_sexp().get_dim().is_nil());
-        assert_eq!(copied.try_to_vec().unwrap(), [2, 5, 8, 11]);
+        assert_eq!(Vec::try_from(&copied).unwrap(), [2, 5, 8, 11]);
     });
 }

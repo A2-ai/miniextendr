@@ -45,8 +45,9 @@ fn generate_push(n: usize) {
 #[divan::bench(args = SIZES)]
 fn generate_fn(n: usize) {
     divan::black_box(
-        miniextendr_api::RVector::<f64>::from_fn(n, |i| f64::from(u32::try_from(i).unwrap()))
-            .unwrap(),
+        (0..n)
+            .map(|i| f64::from(u32::try_from(i).unwrap()))
+            .collect::<miniextendr_api::RVector<f64>>(),
     );
 }
 

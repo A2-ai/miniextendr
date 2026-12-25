@@ -377,7 +377,7 @@ fn push_into_the_published_r_allocation() {
             out.pop();
         })
         .unwrap();
-        assert_eq!(spilled.try_to_vec().unwrap(), [3, 5]);
+        assert_eq!(Vec::try_from(&spilled).unwrap(), [3, 5]);
     });
 }
 

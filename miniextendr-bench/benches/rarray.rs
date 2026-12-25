@@ -4,7 +4,7 @@
 //! - whole-buffer iteration via `as_slice`
 //! - element access via `get`
 //! - column-wise access via `column`
-//! - copying via `try_to_vec`
+//! - copying via `Vec::try_from`
 
 use miniextendr_api::{RMatrix, TryFromSexp};
 
@@ -67,6 +67,6 @@ fn rmatrix_sum_by_column_slices(size_idx: usize) {
 fn rmatrix_to_vec(size_idx: usize) {
     let sexp = fixtures().real_matrix(size_idx);
     let mat = RMatrix::<f64>::try_from_sexp(sexp).unwrap();
-    let vec = mat.values().try_to_vec().unwrap();
+    let vec = Vec::try_from(mat.values()).unwrap();
     divan::black_box(vec.len());
 }

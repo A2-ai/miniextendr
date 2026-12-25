@@ -17,15 +17,15 @@ pub fn rvector_copy(x: RVector<f64>, start: usize, end: usize) -> Result<RVector
 
 #[miniextendr(noexport)]
 pub fn rvector_owned(x: RVector<f64>) -> Result<Vec<f64>, SexpError> {
-    x.try_to_vec()
+    x.try_into()
 }
 
 #[miniextendr(noexport)]
 pub fn rvector_squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
-    RVector::try_from_fn(x.len(), |i| {
+    RVector::from_results((0..x.len()).map(|i| {
         let value = x.get(i)?;
         Ok(value * value)
-    })
+    }))
 }
 
 #[miniextendr(noexport)]
@@ -76,7 +76,7 @@ pub fn rvector_child(x: RVector<RObject>, i: usize) -> Result<RObject, SexpError
 
 #[miniextendr(noexport)]
 pub fn rvector_children(x: RVector<RObject>) -> Result<usize, SexpError> {
-    let children = x.try_to_vec()?;
+    let children = Vec::try_from(&x)?;
     Ok(children.iter().filter(|v| !v.is_null()).count())
 }
 
@@ -99,12 +99,12 @@ pub fn rvector_mode_names(x: RVector<Mode>) -> Result<Vec<String>, SexpError> {
 
 #[miniextendr(noexport)]
 pub fn rvector_strings(x: RVector<Option<String>>) -> Result<Vec<Option<String>>, SexpError> {
-    x.try_to_vec()
+    x.try_into()
 }
 
 #[miniextendr(noexport)]
 pub fn rvector_flags(x: RVector<bool>) -> Result<Vec<bool>, SexpError> {
-    x.try_to_vec()
+    x.try_into()
 }
 
 #[miniextendr(noexport)]
@@ -112,7 +112,7 @@ pub fn rvector_optional_colors(
     x: RVector<Option<Color>>,
 ) -> Result<Vec<Option<String>>, SexpError> {
     let one_by_one = x.iter().collect::<Result<Vec<_>, _>>();
-    let colors = x.try_to_vec()?;
+    let colors = Vec::try_from(&x)?;
     assert_eq!(one_by_one?, colors);
     Ok(colors
         .iter()
@@ -122,7 +122,7 @@ pub fn rvector_optional_colors(
 
 #[miniextendr(noexport)]
 pub fn rvector_optional_modes(x: RVector<Option<Mode>>) -> Result<Vec<Option<String>>, SexpError> {
-    Ok(x.try_to_vec()?
+    Ok(Vec::try_from(&x)?
         .iter()
         .map(|mode| mode.as_ref().map(|v| v.to_choice().to_owned()))
         .collect())
@@ -131,7 +131,7 @@ pub fn rvector_optional_modes(x: RVector<Option<Mode>>) -> Result<Vec<Option<Str
 /// Integers as doubles, so the result shows `i32::MIN` and `NA` apart.
 #[miniextendr(noexport)]
 pub fn rvector_optional_integers(x: RVector<Option<i32>>) -> Result<Vec<Option<f64>>, SexpError> {
-    Ok(x.try_to_vec()?
+    Ok(Vec::try_from(&x)?
         .into_iter()
         .map(|value| value.map(f64::from))
         .collect())
