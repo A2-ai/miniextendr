@@ -1970,10 +1970,10 @@ explicit-mode counterpart: it generates `ExternalPtr` with
 | Syntax | Result |
 |--------|--------|
 | `#[miniextendr]` (no mode attr) | ExternalPtr |
-| `#[miniextendr(list)]` | `IntoList` + `TryFromList` + `PreferList` |
+| `#[miniextendr(list)]` | `IntoList` + `TryFromList` + `PreferList` + `TryFromSexp` |
 | `#[miniextendr(dataframe)]` | `DataFrameRow` + companion type |
 | `#[miniextendr(externalptr)]` | `ExternalPtr` + `TypedExternal` |
-| `#[miniextendr(prefer = "list")]` | Same as `#[miniextendr(list)]` — full list mode (`IntoList` + `TryFromList` + `PreferList`) |
+| `#[miniextendr(prefer = "list")]` | Same as `#[miniextendr(list)]` — full list mode (`IntoList` + `TryFromList` + `PreferList` + `TryFromSexp`) |
 | `#[miniextendr(prefer = "dataframe")]` | Same as `#[miniextendr(dataframe)]` — full dataframe mode (`DataFrameRow` + companion type) |
 | `#[miniextendr(prefer = "externalptr")]` | ExternalPtr (explicit; identical to the no-mode-attr default) |
 | `#[miniextendr(prefer = "native")]` | `ExternalPtr` + `#[externalptr(no_into_r)]` + `PreferRNativeType` (needs `RNativeType`) |
@@ -1988,7 +1988,8 @@ still return it as an external pointer.
 #### List Mode
 
 `#[miniextendr(list)]` makes a struct round-trip with an R **list**. It expands
-to three derives:
+to three derives and a `TryFromSexp` implementation that reads the struct
+directly from a list argument:
 
 | Derive | Direction | Role |
 |--------|-----------|------|
@@ -2019,8 +2020,11 @@ pub fn make_record() -> Record {
 | Unit (`struct R`)           | empty list — `list()` |
 
 **Field type requirements.** Each non-ignored field's type must implement
-`IntoR` (for `IntoList`) and `TryFromSexp` (for `TryFromList`). Heterogeneous
-fields are fine — the list holds each element at its natural R type. This
+`IntoR` (for `IntoList`) and an owned `TryFromSexp` conversion (for
+`TryFromList`). Use `Vec<f64>` rather than `&[f64]` for a numeric field.
+Use `RVector<f64>` instead to keep a numeric child rooted without copying it
+into Rust or forcing ALTREP storage. Nested list-mode structs work as fields
+too. The list holds each element at its natural R type. This
 includes scalars (`i32`, `f64`, `String`, `bool`), vectors (`Vec<f64>`,
 `Vec<i32>`, `Vec<String>`), and `Option<T>` (`None` → `NA` for a scalar `T`,
 `NULL` for a vector):
@@ -2041,7 +2045,7 @@ per expansion, including repeated or empty names in `list!`.
 **Skipping fields.** `#[into_list(ignore)]` drops a field from the list. On the
 way back (`TryFromList`) an ignored field is filled with `Default::default()`,
 so its type must implement `Default`. The helper works with both
-`#[miniextendr(list)]` and the equivalent three derives:
+`#[miniextendr(list)]` and the individual list derives:
 
 <!-- docs-examples-check -->
 ```rust
@@ -2077,26 +2081,32 @@ pub struct FitSummary {
 // R: structure(list(estimate = ..., n = ...), class = c("fit_summary", "summary"))
 ```
 
-**Reading a list.** List mode derives `TryFromList`, which implements Rust's
-`TryFrom<List>` rather than `TryFromSexp` for the struct. Accept a `List` at
-the R boundary and convert it with `Record::try_from(x)` or `x.try_into()`:
+**Reading a list.** Use the type itself as an argument. Named fields are read
+by name, so R callers need not supply them in declaration order. The returned
+list is new; changing the Rust value does not edit the caller's list.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{List, from_r::SexpError, miniextendr};
+use miniextendr_api::miniextendr;
 
 #[miniextendr(list)]
-pub struct Record {
+pub struct Config {
     pub name: String,
-    pub value: i32,
+    pub enabled: bool,
 }
 
 #[miniextendr]
-pub fn use_record(x: List) -> Result<i32, SexpError> {
-    let record: Record = x.try_into()?;
-    Ok(record.value)
+pub fn toggle(mut config: Config) -> Config {
+    config.enabled = !config.enabled;
+    config
 }
+// R: toggle(list(enabled = TRUE, name = "test"))
+//    -> list(name = "test", enabled = FALSE)
 ```
+
+If the type has a different default input representation, derive just
+`TryFromList` for explicit `Config::try_from(list)` or `list.try_into()`.
+Both paths use the same field reader.
 
 The conversion reports a `MissingField` error when a named element is absent, a
 `DuplicateName` error when a field's name appears more than once in the list

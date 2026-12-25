@@ -632,24 +632,107 @@ fn derive_try_from_list_ignores_other_repeated_names() {
     });
 }
 
-/// A field named `list`: the generated `try_from` must not name its
-/// parameter `list`, or the field binding would shadow it for `y`.
-#[derive(Debug, PartialEq, miniextendr_api::TryFromList)]
+#[miniextendr_api::miniextendr(list)]
+#[derive(Debug, PartialEq)]
+struct Envelope<T> {
+    value: T,
+    #[into_list(ignore)]
+    cached: usize,
+}
+
+#[miniextendr_api::miniextendr(prefer = "list")]
+#[derive(Debug, PartialEq)]
+struct TupleValue(String, #[into_list(ignore)] i32, Vec<f64>);
+
+#[test]
+fn list_mode_reads_nested_generic_and_positional_fields() {
+    r_test_utils::with_r_thread(|| {
+        let (_root, list) = r_list(r#"list(cached = 3L, value = list("a", c(1, 2)))"#);
+        let mut item = Envelope::<TupleValue>::try_from_sexp(list.as_sexp()).unwrap();
+        assert_eq!(item, Envelope::try_from(list).unwrap());
+        assert_eq!(item.cached, 0);
+        assert_eq!(item.value, TupleValue("a".into(), 0, vec![1.0, 2.0]));
+        item.value.2[0] = 9.0;
+        let output = unsafe { miniextendr_api::OwnedProtect::new(item.into_sexp()) };
+        assert_eq!(output.get().len(), 1);
+        let changed = Envelope::<TupleValue>::try_from_sexp(output.get()).unwrap();
+        assert_eq!(changed.value.2, [9.0, 2.0]);
+        let original = Envelope::<TupleValue>::try_from_sexp(list.as_sexp()).unwrap();
+        assert_eq!(original.value.2, [1.0, 2.0]);
+    });
+}
+
+#[test]
+fn list_mode_keeps_the_same_lazy_child_after_the_input_drops() {
+    use miniextendr_api::{RVector, sys};
+    use std::{cell::Cell, rc::Rc};
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let count = reads.clone();
+        let child = RVector::<i32>::indexed_fn(1_000_000, move |i| {
+            count.set(count.get() + 1);
+            i32::try_from(i).unwrap()
+        })
+        .unwrap();
+        let original = child.as_sexp();
+        let input = unsafe { OwnedProtect::new(miniextendr_api::list!(value = child).as_sexp()) };
+        let item = Envelope::<RVector<i32>>::try_from_sexp(input.get()).unwrap();
+        drop(input);
+        unsafe { sys::R_gc() };
+        assert_eq!(item.value.as_sexp(), original);
+        let output = unsafe { OwnedProtect::new(item.into_sexp()) };
+        unsafe { sys::R_gc() };
+        assert_eq!(output.get().vector_elt(0), original);
+        assert_eq!(reads.get(), 0);
+        assert_eq!(output.get().vector_elt(0).integer_elt(999_999), 999_999);
+        assert_eq!(reads.get(), 1);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(original) }.is_null());
+    });
+}
+
+#[test]
+fn list_mode_and_explicit_reads_have_identical_errors() {
+    r_test_utils::with_r_thread(|| {
+        for input in [
+            "list()",
+            "list(value=1, value=2)",
+            "list(value=list())",
+            "list(value=list(1,2))",
+        ] {
+            let (_root, list) = r_list(input);
+            let direct = Envelope::<TupleValue>::try_from_sexp(list.as_sexp()).unwrap_err();
+            let explicit = Envelope::<TupleValue>::try_from(list).unwrap_err();
+            assert_eq!(direct.to_string(), explicit.to_string(), "{input}");
+        }
+    });
+}
+
+// These are also the names of the reader's generated bindings.
+#[miniextendr_api::miniextendr(list)]
+#[derive(Debug, PartialEq)]
 struct WithListField {
     list: Vec<f64>,
+    __mx_list: i32,
+    __mx_positions: i32,
     y: f64,
 }
 
 #[test]
 fn derive_try_from_list_field_named_list() {
     r_test_utils::with_r_thread(|| {
-        let (_g, list) = r_list("list(list = c(1, 2), y = 3)");
+        let (_g, list) =
+            r_list("list(list = c(1, 2), `__mx_list` = 7L, `__mx_positions` = 8L, y = 3)");
+        let expected = WithListField {
+            list: vec![1.0, 2.0],
+            __mx_list: 7,
+            __mx_positions: 8,
+            y: 3.0,
+        };
+        assert_eq!(WithListField::try_from(list).unwrap(), expected);
         assert_eq!(
-            WithListField::try_from(list).unwrap(),
-            WithListField {
-                list: vec![1.0, 2.0],
-                y: 3.0,
-            }
+            WithListField::try_from_sexp(list.as_sexp()).unwrap(),
+            expected
         );
     });
 }
