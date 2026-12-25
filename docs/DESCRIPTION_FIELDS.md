@@ -1,6 +1,6 @@
 # DESCRIPTION Fields for miniextendr Packages
 
-When you inspect `rpkg/DESCRIPTION` or a scaffolded package such as `tests/model_project/DESCRIPTION`, some lines are ordinary R-package metadata and some are there specifically to support the miniextendr build flow.
+When you inspect `rpkg/DESCRIPTION` or a scaffolded package such as `examples/pigworld/DESCRIPTION`, some lines are ordinary R-package metadata and some are there specifically to support the miniextendr build flow.
 
 This page explains the less-obvious fields, especially the ones that tend to make people ask "why is this in DESCRIPTION at all?"
 
@@ -162,7 +162,7 @@ Usually:
 The easiest concrete examples are:
 
 - `rpkg/DESCRIPTION` for the example package
-- `tests/model_project/DESCRIPTION` for the scaffold/tutorial package
+- `examples/pigworld/DESCRIPTION` for the scaffold/tutorial package
 - `minirextendr::use_miniextendr_description()` for the helper that writes these fields into a package DESCRIPTION
 
 ## See also

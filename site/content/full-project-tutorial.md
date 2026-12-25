@@ -4,7 +4,7 @@ weight = 4
 description = "Walk through the pigworld model project from package skeleton to Rust runtime, configure glue, and generated R wrappers."
 +++
 
-This guide uses `tests/model_project/` as a concrete end-to-end example. It is a more instructive reference than a minimal hello-world because it shows a full package with configure logic, a nested Rust crate, generated R wrappers, and a nontrivial Rust type exported to R.
+This guide uses `examples/pigworld/` as a concrete end-to-end example. It is a more instructive reference than a minimal hello-world because it shows a full package with configure logic, a nested Rust crate, generated R wrappers, and a nontrivial Rust type exported to R.
 
 ## Why this project is useful
 
@@ -22,9 +22,9 @@ It shows the whole shape of a package, not just one boundary crossing.
 
 Start with the R package files:
 
-- `tests/model_project/DESCRIPTION`
-- `tests/model_project/NAMESPACE`
-- `tests/model_project/R/pigworld-package.R`
+- `examples/pigworld/DESCRIPTION`
+- `examples/pigworld/NAMESPACE`
+- `examples/pigworld/R/pigworld-package.R`
 
 These establish the installed package name (`pigworld`), register the dynamic library, and provide the minimal R-side package shell that the generated wrappers plug into.
 
@@ -36,8 +36,8 @@ If the extra `DESCRIPTION` entries look unfamiliar, read [DESCRIPTION Fields for
 
 The Rust code lives in:
 
-- `tests/model_project/src/rust/Cargo.toml`
-- `tests/model_project/src/rust/lib.rs`
+- `examples/pigworld/src/rust/Cargo.toml`
+- `examples/pigworld/src/rust/lib.rs`
 
 `Cargo.toml` shows the standard shape of a nested package-local Rust crate:
 
@@ -94,11 +94,11 @@ The key teaching point: the Rust side looks like an ordinary type with methods. 
 
 The files that make this a real R package build are:
 
-- `tests/model_project/bootstrap.R`
-- `tests/model_project/configure.ac`
-- `tests/model_project/configure`
-- `tests/model_project/src/Makevars.in`
-- `tests/model_project/src/stub.c`
+- `examples/pigworld/bootstrap.R`
+- `examples/pigworld/configure.ac`
+- `examples/pigworld/configure`
+- `examples/pigworld/src/Makevars.in`
+- `examples/pigworld/src/stub.c`
 
 `configure.ac` writes `src/rust/.cargo/config.toml` directly for the detected
 install mode; there is no cargo-config `.in` file.
@@ -119,8 +119,8 @@ This layer answers the questions that a toy example usually skips:
 
 The generated R API lives in:
 
-- `tests/model_project/R/pigworld-wrappers.R`
-- `tests/model_project/man/World.Rd`
+- `examples/pigworld/R/pigworld-wrappers.R`
+- `examples/pigworld/man/World.Rd`
 
 This is what the user eventually interacts with from R:
 

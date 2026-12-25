@@ -29,7 +29,7 @@ The repository has four broad groups:
 | `rpkg/` | Example R package | The repo's reference package that exercises the full build flow |
 | `minirextendr/` | R helper package | Scaffolding and maintenance helpers for end users |
 | `tests/cross-package/*` | Fixture packages | Producer/consumer packages for trait-ABI testing |
-| `tests/model_project/` | Fixture project | Scaffold snapshot used in template/workflow tests and the full-project tutorial |
+| `examples/pigworld/` | Fixture project | Scaffold snapshot used in template/workflow tests and the full-project tutorial |
 
 ## When to start where
 

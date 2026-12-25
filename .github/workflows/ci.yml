@@ -376,7 +376,7 @@ jobs:
               - 'rpkg/tools/**/*.R'
               # The R version tests and the cached-feature-relink probe.
               - 'rpkg/DESCRIPTION'
-              - 'tests/model_project/src/Makevars.in'
+              - 'examples/pigworld/src/Makevars.in'
               - 'tests/cross-package/*/src/Makevars.in'
             docs:
               - 'rpkg/man/**'

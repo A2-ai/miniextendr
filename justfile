@@ -282,7 +282,7 @@ update *cargo_flags:
     cargo update --manifest-path=tests/cross-package/shared-traits/Cargo.toml {{cargo_flags}}
     cargo update --manifest-path=tests/cross-package/consumer.pkg/src/rust/Cargo.toml {{cargo_flags}}
     cargo update --manifest-path=tests/cross-package/producer.pkg/src/rust/Cargo.toml {{cargo_flags}}
-    cargo update --manifest-path=tests/model_project/src/rust/Cargo.toml {{cargo_flags}}
+    cargo update --manifest-path=examples/pigworld/src/rust/Cargo.toml {{cargo_flags}}
     rust_dir="{{justfile_directory()}}/rpkg/src/rust"
     # Run from rust_dir so cargo's CWD-relative config discovery picks up
     # rust_dir/.cargo/config.toml's [patch] (resolve against the local

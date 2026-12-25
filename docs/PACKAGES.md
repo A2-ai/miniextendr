@@ -26,7 +26,7 @@ The repository is not a single crate or a single R package. It is a workspace pl
 | `minirextendr/` | R package | Excluded from workspace | R package | Scaffolding and maintenance helpers for miniextendr-based R packages |
 | `tests/cross-package/producer.pkg` | R fixture package | Excluded from workspace | Test fixture | Produces shared trait-ABI objects for integration testing |
 | `tests/cross-package/consumer.pkg` | R fixture package | Excluded from workspace | Test fixture | Consumes producer objects to verify cross-package dispatch |
-| `tests/model_project/` | Scaffold fixture | Excluded from workspace | Test fixture | Snapshot-style sample project used in template and workflow tests |
+| `examples/pigworld/` | Scaffold fixture | Excluded from workspace | Test fixture | Snapshot-style sample project used in template and workflow tests |
 
 ## Core Rust crates
 
@@ -134,7 +134,7 @@ This fixture package exports types and trait ABI objects that other packages can
 
 This fixture package consumes producer-side objects and dispatches through the shared ABI. Together with `producer.pkg`, it validates one of the more subtle promises of the framework.
 
-### `tests/model_project/`
+### `examples/pigworld/`
 
 This is a scaffold-like sample project used by tests. It is less about framework internals and more about validating that generated projects, templates, and workflow assumptions still behave as expected.
 
