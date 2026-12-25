@@ -518,6 +518,41 @@ impl AltrepSerialize for Range<f64> {
 
 // region: Built-in implementations for Range types
 
+// The representable R integers form one contiguous run. Anything outside
+// it (including i32::MIN) reads as NA. A propagated NA asks R for its typed
+// result; removing all values leaves a zero sum and R's usual extrema warnings.
+fn integer_run<T: Copy + Into<i64>>(range: &Range<T>, na_rm: bool) -> Option<Range<i64>> {
+    let (start, end) = (range.start.into(), range.end.into());
+    if start >= end {
+        return Some(0..0);
+    }
+    let lo = i64::from(i32::MIN) + 1;
+    let hi = i64::from(i32::MAX) + 1;
+    if !na_rm && (start < lo || end > hi) {
+        return None;
+    }
+    Some(start.clamp(lo, hi)..end.clamp(lo, hi))
+}
+
+macro_rules! integer_range_summaries {
+    () => {
+        fn sum(&self, na_rm: bool) -> Option<i64> {
+            let run = integer_run(self, na_rm)?;
+            // Twice the sum fits: even the whole positive half is bounded
+            // by i32::MAX * (i32::MAX + 1), and the negative half mirrors it.
+            Some((run.end - run.start) * (run.start + run.end - 1) / 2)
+        }
+
+        fn min(&self, na_rm: bool) -> Option<i32> {
+            i32::try_from(integer_run(self, na_rm)?.next()?).ok()
+        }
+
+        fn max(&self, na_rm: bool) -> Option<i32> {
+            i32::try_from(integer_run(self, na_rm)?.next_back()?).ok()
+        }
+    };
+}
+
 impl AltrepLen for Range<i32> {
     fn altrep_len(&self) -> usize {
         let len = self.len();
@@ -548,69 +583,7 @@ impl AltIntegerData for Range<i32> {
         Some(self.is_empty() || !self.start.is_na())
     }
 
-    fn sum(&self, na_rm: bool) -> Option<i64> {
-        let n = AltrepLen::altrep_len(self) as i64;
-        if n == 0 {
-            return Some(0);
-        }
-
-        // Check if range contains NA (i32::MIN)
-        let contains_na = self.start.is_na() && self.end > i32::MIN;
-        if contains_na && !na_rm {
-            return None; // NA propagates
-        }
-
-        // Sum of arithmetic sequence: n/2 * (first + last)
-        // If na_rm and contains NA, exclude the first element (i32::MIN)
-        if contains_na {
-            // Exclude first element (NA), sum from start+1 to end-1
-            let n_valid = n - 1;
-            if n_valid == 0 {
-                return Some(0);
-            }
-            let first = (self.start + 1) as i64;
-            let last = (self.end - 1) as i64;
-            Some(n_valid * (first + last) / 2)
-        } else {
-            let first = self.start as i64;
-            let last = (self.end - 1) as i64;
-            Some(n * (first + last) / 2)
-        }
-    }
-
-    fn min(&self, na_rm: bool) -> Option<i32> {
-        if AltrepLen::altrep_len(self) == 0 {
-            return None;
-        }
-
-        // Check if first element is NA
-        if self.start.is_na() {
-            if na_rm {
-                // Skip NA, return second element if it exists
-                if self.end > self.start + 1 {
-                    Some(self.start + 1)
-                } else {
-                    None // Only element was NA
-                }
-            } else {
-                None // NA propagates
-            }
-        } else {
-            Some(self.start)
-        }
-    }
-
-    fn max(&self, na_rm: bool) -> Option<i32> {
-        if AltrepLen::altrep_len(self) == 0 {
-            return None;
-        }
-
-        let last = self.end - 1;
-        if last.is_na() || (!na_rm && self.start.is_na()) {
-            return None;
-        }
-        Some(last)
-    }
+    integer_range_summaries!();
 }
 
 impl AltrepLen for Range<i64> {
@@ -655,54 +628,7 @@ impl AltIntegerData for Range<i64> {
         )
     }
 
-    fn sum(&self, _na_rm: bool) -> Option<i64> {
-        let n = AltrepLen::altrep_len(self) as i64;
-        if n == 0 {
-            return Some(0);
-        }
-
-        // R handles missing elements according to na.rm.
-        if self.no_na() == Some(false) {
-            return None;
-        }
-
-        let first = self.start;
-        let last = self.end - 1;
-
-        // Use checked arithmetic to detect overflow
-        // Formula: n * (first + last) / 2
-        let sum_endpoints = first.checked_add(last)?;
-        let product = n.checked_mul(sum_endpoints)?;
-        Some(product / 2)
-    }
-
-    fn min(&self, _na_rm: bool) -> Option<i32> {
-        if AltrepLen::altrep_len(self) == 0 {
-            return None;
-        }
-
-        // R handles missing elements according to na.rm.
-        if self.no_na() == Some(false) {
-            return None;
-        }
-
-        // No NA, return start (which is within valid i32 range)
-        Some(self.start as i32)
-    }
-
-    fn max(&self, _na_rm: bool) -> Option<i32> {
-        if AltrepLen::altrep_len(self) == 0 {
-            return None;
-        }
-
-        // R handles missing elements according to na.rm.
-        if self.no_na() == Some(false) {
-            return None;
-        }
-
-        // No NA, return end-1 (which is within valid i32 range)
-        Some((self.end - 1) as i32)
-    }
+    integer_range_summaries!();
 }
 
 impl AltrepLen for Range<f64> {
@@ -739,9 +665,14 @@ impl AltRealData for Range<f64> {
         if n == 0.0 {
             return Some(0.0);
         }
-        let first = self.start;
         let last = self.start + (n - 1.0);
-        Some(n * (first + last) / 2.0)
+        // Use the formula only when every slot and every partial sum is
+        // exactly representable even with a double accumulator. Otherwise
+        // R must sum the actual rounded slots with its own accumulator.
+        if self.start.fract() != 0.0 || n * self.start.abs().max(last.abs()) >= 2.0_f64.powi(53) {
+            return None;
+        }
+        Some(n * (self.start + last) / 2.0)
     }
 
     fn min(&self, _na_rm: bool) -> Option<f64> {

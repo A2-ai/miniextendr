@@ -222,3 +222,64 @@ fn lazy_range_lengths_respect_r_vector_limits() {
         assert!(std::panic::catch_unwind(|| (0.0..end).altrep_len()).is_err());
     }
 }
+
+#[test]
+fn range_summaries_match_r_slots_at_both_ends() {
+    let lo = i64::from(i32::MIN);
+    let hi = i64::from(i32::MAX);
+    for center in [i64::MIN + 4, lo, 0, hi, i64::MAX - 4] {
+        for start in center - 4..=center + 4 {
+            for end in center - 4..=center + 4 {
+                let range = start..end;
+                let slots: Vec<_> = range
+                    .clone()
+                    .map(|n| i32::try_from(n).unwrap_or(i32::MIN))
+                    .collect();
+                let valid = slots.iter().copied().filter(|&v| v != i32::MIN);
+                for remove in [false, true] {
+                    let skip = remove || !slots.contains(&i32::MIN);
+                    let sum = skip.then(|| valid.clone().map(i64::from).sum());
+                    let min = valid.clone().next().filter(|_| skip);
+                    let max = valid.clone().next_back().filter(|_| skip);
+                    assert_eq!(AltIntegerData::sum(&range, remove), sum);
+                    assert_eq!(AltIntegerData::min(&range, remove), min);
+                    assert_eq!(AltIntegerData::max(&range, remove), max);
+                    if let (Ok(a), Ok(b)) = (i32::try_from(start), i32::try_from(end)) {
+                        assert_eq!(AltIntegerData::sum(&(a..b), remove), sum);
+                        assert_eq!(AltIntegerData::min(&(a..b), remove), min);
+                        assert_eq!(AltIntegerData::max(&(a..b), remove), max);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn range_summaries_do_not_visit_the_full_r_integer_domain() {
+    let lo = i64::from(i32::MIN);
+    let hi = i64::from(i32::MAX);
+    let both = lo - 1..hi + 2;
+    assert_eq!(AltIntegerData::sum(&both, true), Some(0));
+    assert_eq!(AltIntegerData::min(&both, true), Some(i32::MIN + 1));
+    assert_eq!(AltIntegerData::max(&both, true), Some(i32::MAX));
+    assert_eq!(
+        AltIntegerData::sum(&(0..hi + 2), true),
+        Some(hi * (hi + 1) / 2)
+    );
+    assert_eq!(
+        AltIntegerData::sum(&(lo..0), true),
+        Some(-hi * (hi + 1) / 2)
+    );
+}
+
+#[test]
+fn real_range_sum_only_shortcuts_exact_accumulation() {
+    assert_eq!(
+        AltRealData::sum(&(0.0..1_000_000.0), false),
+        Some(499_999_500_000.0)
+    );
+    assert_eq!(AltRealData::sum(&(0.1..7.1), false), None);
+    assert_eq!(AltRealData::sum(&(0.0..1_000_000_000.0), true), None);
+}

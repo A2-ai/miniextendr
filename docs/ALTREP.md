@@ -464,37 +464,32 @@ Is your data > 1000 elements?
 
 ### Examples
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::prelude::*;
+use miniextendr_api::{miniextendr, Altrep, RVector, SexpError};
 
-// Small data - copy is fine
+// With the default package settings, return a small ordinary R vector.
 #[miniextendr]
-fn get_config() -> Vec<i32> {
-    vec![1, 2, 3]  // Automatically copies via IntoR
+pub fn get_config() -> Vec<i32> {
+    vec![1, 2, 3]
 }
 
-// Large data - use ALTREP
+// Transfer the existing allocation to an ALTREP owner.
 #[miniextendr]
-fn get_large_data() -> SEXP {
-    let data = vec![0; 1_000_000];
-    data.into_sexp_altrep()  // Zero-copy!
+pub fn get_large_data() -> Altrep<Vec<i32>> {
+    Altrep(vec![0; 1_000_000])
 }
 
-// Lazy computation - definitely ALTREP
+// A one-pass iterator computes and caches the requested prefix.
 #[miniextendr]
-fn fibonacci_seq(n: i32) -> SEXP {
-    (0..n as usize)
-        .map(|i| fibonacci(i))
-        .collect::<Vec<i32>>()
-        .into_sexp_altrep()
+pub fn square_roots(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::lazy((0..n).map(|i| f64::from(i).sqrt()))
 }
 
-// Range - already lazy, use ALTREP
+// A compact range can jump to any element without generating a prefix.
 #[miniextendr]
-fn int_range(from: i32, to: i32) -> SEXP {
-    (from..to)
-        .collect::<Vec<_>>()
-        .into_sexp_altrep()
+pub fn int_range(from: i32, to: i32) -> Altrep<std::ops::Range<i32>> {
+    Altrep(from..to)
 }
 ```
 
@@ -601,6 +596,14 @@ missing values are present. Both `NA_real_` and `NaN` count as missing.
 doubles, `sum` uses R's own accumulator (which can have more precision than a
 Rust `f64`); it can read a projected column in bounded regions. A custom
 provider or arithmetic sequence can still supply a specialized `Sum` method.
+
+For `Range<i32>` and `Range<i64>`, the values representable as nonmissing R
+integers form a single interval. With `na.rm = TRUE`, `sum`, `min` and `max`
+use its endpoints without scanning. An empty interval sums to zero; R handles
+empty extrema so its usual warnings still appear. For `Range<f64>`, `sum`
+uses the endpoint formula only when every term and partial sum is known to
+be exact. Otherwise R sums the rounded values in regions without building a
+full buffer.
 
 For a Rust reduction, `RVector::try_fold` takes decoded values in index order.
 For example, `x.try_fold(0.0, |acc, v| Ok(acc + v))` on `RVector<f64>`

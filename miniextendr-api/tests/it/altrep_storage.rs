@@ -342,3 +342,86 @@ fn integer_range_sort_keeps_missing_values_at_the_requested_end() {
         }
     });
 }
+
+#[test]
+fn wide_integer_range_summaries_match_r_values_types_and_warnings() {
+    use miniextendr_api::{
+        TryFromSexp,
+        expression::{r_eval_str, r_eval_str_global},
+        sys,
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        let env = OwnedProtect::new(r_eval_str_global("new.env()").unwrap());
+        let lo = i64::from(i32::MIN);
+        let hi = i64::from(i32::MAX);
+        for range in [
+            lo - 2..lo + 4,
+            hi - 3..hi + 4,
+            lo - 3..lo + 1,
+            hi + 1..hi + 4,
+            lo..lo,
+            0..5,
+            hi..hi + 2,
+        ] {
+            let ordinary = OwnedProtect::new(
+                range
+                    .clone()
+                    .map(|n| i32::try_from(n).unwrap_or(i32::MIN))
+                    .collect::<Vec<_>>()
+                    .into_sexp(),
+            );
+            let lazy = OwnedProtect::new(range.clone().into_sexp_altrep());
+            sys::Rf_defineVar(sys::Rf_install(c"x".as_ptr()), lazy.get(), env.get());
+            sys::Rf_defineVar(sys::Rf_install(c"y".as_ptr()), ordinary.get(), env.get());
+            let equal = OwnedProtect::new(
+                r_eval_str(
+                    r#"
+                summarize <- function(z) {
+                    warnings <- character()
+                    result <- withCallingHandlers(
+                        list(sum(z), min(z), max(z), sum(z, na.rm=TRUE),
+                             min(z, na.rm=TRUE), max(z, na.rm=TRUE)),
+                        warning = function(w) {
+                            warnings <<- c(warnings, conditionMessage(w))
+                            invokeRestart("muffleWarning")
+                        })
+                    list(result, warnings)
+                }
+                identical(summarize(x), summarize(y))
+            "#,
+                    env.get(),
+                )
+                .unwrap(),
+            );
+            assert!(bool::try_from_sexp(equal.get()).unwrap(), "{range:?}");
+            assert!(sys::DATAPTR_OR_NULL(lazy.get()).is_null());
+        }
+    });
+}
+
+#[test]
+fn real_range_sums_use_the_same_slots_and_accumulator_as_r() {
+    use miniextendr_api::{AltRealData, AltrepLen, SexpExt, expression::RCall, sys};
+    r_test_utils::with_r_thread(|| unsafe {
+        let boundary = 2.0_f64.powi(53);
+        for range in [
+            -1.0 + f64::EPSILON / 2.0..2.0,
+            0.1..7.1,
+            -1.1..1023.9,
+            boundary - 8.0..boundary + 8.0,
+            boundary..boundary + 1024.0,
+            -500.0..501.0,
+        ] {
+            let values: Vec<_> = (0..range.altrep_len()).map(|i| range.elt(i)).collect();
+            let plain = OwnedProtect::new(values.as_slice().into_sexp());
+            let lazy = OwnedProtect::new(range.clone().into_sexp_altrep());
+            let sum = |x| OwnedProtect::new(RCall::new("sum").arg(x).eval_base().unwrap());
+            let expected = sum(plain.get());
+            assert!(
+                sum(lazy.get()).get().is_identical(expected.get()),
+                "{range:?}"
+            );
+            assert!(sys::DATAPTR_OR_NULL(lazy.get()).is_null());
+        }
+    });
+}
