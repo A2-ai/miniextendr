@@ -2835,6 +2835,8 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         source_line: line,
         source_column: 6,
         settings: "env",
+        parent_name: "",
+        parent_type: None,
         constructor: "",
         constructor_inferred: false,
         constructor_candidates: &[],
@@ -3113,6 +3115,128 @@ fn merge_refuses_blocks_with_different_settings() {
         "{msg}"
     );
     assert!(msg.contains("`env` on `impl Widget` (lib.rs:40)"), "{msg}");
+}
+
+/// A class block of the type `path` returns, and of another type than
+/// `widget_block`'s. `head` names a parent the block doesn't, if any.
+fn class_block(
+    rust_type: &'static str,
+    path: fn() -> &'static str,
+    system: &'static str,
+    line: u32,
+    head: &'static str,
+) -> ClassBlockEntry {
+    let mut block = widget_block(line, head, "\n\n");
+    block.rust_type = rust_type;
+    block.r_class_name = rust_type;
+    block.type_path = path;
+    block.class_system = system;
+    block.settings = system;
+    block
+}
+
+const GADGET: &str = "\nGadget <- S7::new_class(\"Gadget\", parent = \
+     .__MX_CLASS_REF_11.__mx_parent__, constructor = .__MX_CLASS_REF_CTOR.11.__mx_parent__)\n";
+
+/// `Gadget`, whose `RSubclass::Parent` is `pkg::widgets::Widget`.
+fn gadget_block(line: u32) -> ClassBlockEntry {
+    let mut block = class_block("Gadget", || "pkg::Gadget", "s7", line, GADGET);
+    block.parent_type = Some(widget_path);
+    block
+}
+
+#[test]
+fn merge_writes_the_typed_parent_as_the_attribute_names_it() {
+    let widget = || class_block("Widget", widget_path, "s7", 10, "\n\n");
+    let texts = merged(&[widget(), gadget_block(40)]);
+    assert_eq!(
+        texts[1],
+        "# Generated from Rust impl `Gadget` (lib.rs:40:6)\n\
+         Gadget <- S7::new_class(\"Gadget\", parent = .__MX_CLASS_REF_6.Widget__, \
+         constructor = .__MX_CLASS_REF_CTOR.6.Widget__)"
+    );
+    let classes = [ClassNameEntry {
+        rust_type: "Widget",
+        r_class_name: "Tool",
+        class_system: "s7",
+        field_syntax: false,
+        read_only_fields: false,
+    }];
+    assert_eq!(
+        resolve_refs(&texts[1], &classes),
+        "# Generated from Rust impl `Gadget` (lib.rs:40:6)\n\
+         Gadget <- S7::new_class(\"Gadget\", parent = Tool, \
+         constructor = .miniextendr_namespace$Tool)"
+    );
+
+    // An attribute next to it can name the parent by its Rust or its R name,
+    // on every block of the type or on some.
+    for name in ["Widget", "Tool"] {
+        let mut parent = widget();
+        parent.r_class_name = "Tool";
+        let mut named = gadget_block(60);
+        named.parent_name = name;
+        named.head = "\n\n";
+        assert_eq!(merged(&[parent, gadget_block(40), named]).len(), 2);
+    }
+}
+
+#[test]
+fn merge_refuses_a_parent_it_cannot_give_the_class() {
+    let refusal = |blocks: &[ClassBlockEntry]| {
+        merge_class_blocks(blocks, &[])
+            .err()
+            .expect("the parent is refused")
+    };
+
+    // The attribute names another class than the trait, on either block.
+    let widget = || class_block("Widget", widget_path, "s7", 10, "\n\n");
+    for name in ["Other", "pkg::Widget"] {
+        let mut named = gadget_block(60);
+        named.parent_name = name;
+        assert_eq!(
+            refusal(&[widget(), gadget_block(40), named]),
+            format!(
+                "miniextendr: `Gadget` has two parents: `s7(parent = {name:?})` on \
+                 `impl Gadget` (lib.rs:60), and `pkg::widgets::Widget` in `impl \
+                 RSubclass for pkg::Gadget`. Keep one of them."
+            )
+        );
+    }
+
+    // The parent has no class, or one of another system.
+    let msg = refusal(&[gadget_block(40)]);
+    assert!(
+        msg.contains(
+            "`impl RSubclass for pkg::Gadget` makes `pkg::widgets::Widget` the parent of the \
+             class on `impl Gadget` (lib.rs:40), but `pkg::widgets::Widget` has no `#[miniextendr(s7)]` impl \
+             block"
+        ),
+        "{msg}"
+    );
+    let msg = refusal(&[
+        class_block("Widget", widget_path, "r6", 10, "\n\n"),
+        gadget_block(40),
+    ]);
+    assert!(
+        msg.contains(
+            "the two use different class systems: `s7` there, `r6` on `impl Widget` (lib.rs:10)"
+        ),
+        "{msg}"
+    );
+
+    // Without the trait, each block states the parent.
+    let mut named = class_block("Gadget", || "pkg::Gadget", "r6", 40, "\n\n");
+    named.parent_name = "Widget";
+    let silent = class_block("Gadget", || "pkg::Gadget", "r6", 60, "\n\n");
+    let msg = refusal(&[named, silent]);
+    assert!(
+        msg.contains(
+            "the impl blocks of `Gadget` disagree on the parent class: `r6(inherit = \
+             \"Widget\")` on `impl Gadget` (lib.rs:40), none on `impl Gadget` (lib.rs:60)"
+        ),
+        "{msg}"
+    );
 }
 
 #[test]

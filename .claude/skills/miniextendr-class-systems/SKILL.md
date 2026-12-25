@@ -420,7 +420,7 @@ Start with the intended R API surface:
 
 The generated class is named after the Rust type by default. Override with
 `#[miniextendr(r6, class = "OverrideName")]`. Other expansions that name the
-class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`) emit a
+class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`, `RSubclass`) emit a
 `.__MX_CLASS_REF_*` placeholder that the wrappers writer resolves to the
 override through `MX_CLASS_NAMES` (#2265, #2266), and so do the names a trait
 impl builds from the class (`Override_Trait_member()`, `Override_method()`,
@@ -528,6 +528,15 @@ later, unpredictably.
   `s7(parent = "pkg::Base", parent_args = "label = 'child', source = .ptr")`.
   This supplies the complete R argument list. Only the pointer is available
   from the child, including when wrapping a returned `Self`. Keep S7 >= 1.0.0.
+- **A parent named by type** (`impl RSubclass for Child { type Parent = Base; }`,
+  `miniextendr-api/src/subclass.rs`): the trait impl is another item, so
+  `generate_class_wrapper` renders an R6 or S7 block that names no parent twice,
+  and a `match __MX_PARENT` in the block's `ClassBlockEntry` picks one when it
+  compiles (only that text is in the binary). The text names the parent
+  `__mx_parent` (`PARENT_TYPE`); `merge_class_blocks` finds the type by
+  `ClassBlockEntry::parent_type` and writes its Rust name there, so everything
+  after it sees what the attribute writes. It also refuses a parent without a
+  class of the same system, and an attribute that names another parent.
 - **Unregistered class references**: a bare `s7(parent = ...)` /
   `r6(inherit = ...)` name no Rust type registers is written as is; the
   wrappers writer (`write_r_wrappers_to_file`) warns unless a top-level

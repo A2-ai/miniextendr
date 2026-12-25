@@ -1018,7 +1018,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // The initializer sees the same .ptr on both paths. A returned
             // object has no Rust constructor arguments to forward.
             lines.push(format!(
-                "    .mx_parent_part <- function(.ptr) .mx_class@constructor({args})"
+                "    .mx_parent_part <- function(.ptr) .mx_class@constructor({})",
+                args.value()
             ));
         } else {
             lines.extend([

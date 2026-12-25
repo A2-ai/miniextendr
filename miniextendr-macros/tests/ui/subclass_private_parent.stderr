@@ -1,0 +1,8 @@
+error[E0446]: private type `Shape` in public interface
+  --> tests/ui/subclass_private_parent.rs:27:5
+   |
+ 7 | struct Shape;
+   | ------------ `Shape` declared as private
+...
+27 |     type Parent = Shape;
+   |     ^^^^^^^^^^^ can't leak private type

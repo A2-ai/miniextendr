@@ -1,0 +1,16 @@
+error[E0425]: cannot find type `Shpae` in this scope
+  --> tests/ui/subclass_unknown_parent.rs:27:19
+   |
+27 |     type Parent = Shpae;
+   |                   ^^^^^ not found in this scope
+   |
+note: similarly named struct `Shape` defined here
+  --> tests/ui/subclass_unknown_parent.rs:7:1
+   |
+ 7 | pub struct Shape;
+   | ^^^^^^^^^^^^^^^^^
+help: a struct with a similar name exists
+   |
+27 -     type Parent = Shpae;
+27 +     type Parent = Shape;
+   |

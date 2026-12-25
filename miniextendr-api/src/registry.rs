@@ -518,6 +518,14 @@ pub const CLASS_DEFAULT_PREFIX: &str = ".__MX_CLASS_DEFAULT__";
 /// Spelled the same as the proc-macro's `CLASS_MEMBER_DEFAULT_PREFIX`.
 pub const CLASS_MEMBER_DEFAULT_PREFIX: &str = ".__MX_CLASS_MEMBER_DEFAULT__";
 
+/// The end of a `.__MX_CLASS_REF_*` placeholder that names the class's parent
+/// ([`ClassBlockEntry::parent_type`]) in place of a Rust type: the name
+/// `__mx_parent` with its length, as [`placeholder_name`] reads one. The class
+/// macro knows only that the type has a parent, so the writer puts the parent's
+/// Rust name here. `miniextendr_macros`'s `PARENT_TYPE` is the name.
+#[cfg(not(target_arch = "wasm32"))]
+const PARENT_PLACEHOLDER: &str = "11.__mx_parent__";
+
 /// One `#[miniextendr]` impl block's share of its Rust type's R class (#1776).
 ///
 /// A type's methods may be split over several impl blocks. Each block
@@ -547,11 +555,20 @@ pub struct ClassBlockEntry {
     pub source_line: u32,
     /// Column of the impl's type, for the `# Generated from` header.
     pub source_column: u32,
-    /// The class-level settings, rendered: class system and its options,
-    /// `class = "..."`, `internal` / `noexport`, and the `@noRd` /
-    /// `@keywords internal` tags. They shape every block's members, so all
-    /// blocks of a type must have the same.
+    /// The class-level settings, rendered: class system and its options
+    /// (without the parent), `class = "..."`, `internal` / `noexport`, and the
+    /// `@noRd` / `@keywords internal` tags. They shape every block's members,
+    /// so all blocks of a type must have the same.
     pub settings: &'static str,
+    /// The parent class this block's attribute names (`r6(inherit = "...")`,
+    /// `s7(parent = "...")`), as written; `""` without one.
+    pub parent_name: &'static str,
+    /// The `core::any::type_name` of the type's
+    /// [`RSubclass::Parent`](crate::RSubclass::Parent), when it has one. A
+    /// block without a [`parent_name`](Self::parent_name) then names its
+    /// parent class by a placeholder, for which
+    /// [`collect_r_wrappers`] writes the type found here.
+    pub parent_type: Option<fn() -> &'static str>,
     /// The Rust name of the block's class constructor, `""` when it has
     /// none: the method marked `#[miniextendr(<system>(constructor))]`, else a
     /// receiver-less `new` returning `Self` or `ExternalPtr<Self>`, else
@@ -1518,7 +1535,11 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 /// - two Rust types claim one R class name: their class objects and methods
 ///   would overwrite each other when the package loads (#1677);
 /// - the blocks of a type disagree on the class settings
-///   ([`ClassBlockEntry::settings`]), which shape every block's members;
+///   ([`ClassBlockEntry::settings`]), which shape every block's members, or on
+///   the parent class their attributes name
+///   ([`ClassBlockEntry::parent_name`]);
+/// - a type's [`RSubclass::Parent`](crate::RSubclass::Parent) has no class of
+///   the same system in the package, or an attribute names another parent;
 /// - two blocks of a type each have something only the defining block may
 ///   have ([`ClassBlockEntry::defines`]);
 /// - the doc comments of a type's blocks give the class two titles, or a
@@ -1643,6 +1664,71 @@ fn merge_class_blocks(
             }
         }
 
+        // `RSubclass` names the parent once for the type, an attribute on each
+        // block. An attribute may use the parent's R name in place of its Rust
+        // name, which only the registry can tell from another class's.
+        let option = if first.class_system == "r6" {
+            "r6(inherit"
+        } else {
+            "s7(parent"
+        };
+        let parent_path = first.parent_type.map(|path| path());
+        let parent = parent_path
+            .and_then(|path| type_index.get(path))
+            .map(|&i| types[i].1[0]);
+        match (parent_path, parent) {
+            (None, _) => {
+                for block in &type_blocks[1..] {
+                    if block.parent_name == first.parent_name {
+                        continue;
+                    }
+                    let [a, b] = [first, block].map(|b| match b.parent_name {
+                        "" => format!("none on {}", class_block_name(b)),
+                        name => format!("`{option} = {name:?})` on {}", class_block_name(b)),
+                    });
+                    errors.push(format!(
+                        "miniextendr: the impl blocks of `{0}` disagree on the parent class: \
+                         {a}, {b}. The blocks are merged into one class (#1776): name the same \
+                         parent on each block, or once with `impl RSubclass for {0}`.",
+                        first.rust_type,
+                    ));
+                }
+            }
+            (Some(parent_path), None) => errors.push(format!(
+                "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent of \
+                 the class on {}, but `{parent_path}` has no `#[miniextendr({})]` impl block, so \
+                 it is no class. Add the block. A class that is not a Rust type of this package \
+                 is named by `{option} = \"...\")` instead.",
+                class_block_name(first),
+                first.class_system,
+            )),
+            (Some(parent_path), Some(parent)) if parent.class_system != first.class_system => {
+                errors.push(format!(
+                    "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent \
+                     of the class on {}, but the two use different class systems: `{}` there, \
+                     `{}` on {}.",
+                    class_block_name(first),
+                    first.class_system,
+                    parent.class_system,
+                    class_block_name(parent),
+                ));
+            }
+            (Some(parent_path), Some(parent)) => {
+                for block in &type_blocks {
+                    let name = block.parent_name;
+                    if !["", parent.rust_type, parent.r_class_name].contains(&name) {
+                        errors.push(format!(
+                            "miniextendr: `{}` has two parents: `{option} = {name:?})` on {}, \
+                             and `{parent_path}` in `impl RSubclass for {path}`. Keep one of \
+                             them.",
+                            first.rust_type,
+                            class_block_name(block),
+                        ));
+                    }
+                }
+            }
+        }
+
         let defining: Vec<&ClassBlockEntry> = type_blocks
             .iter()
             .copied()
@@ -1721,8 +1807,12 @@ fn merge_class_blocks(
         if errors.len() > type_errors {
             continue;
         }
-        let (content, topic) =
+        let (mut content, topic) =
             merged_class_content(definer, &type_blocks, !trait_namespaces.is_empty());
+        if let Some(parent) = parent {
+            let name = parent.rust_type;
+            content = content.replace(PARENT_PLACEHOLDER, &format!("{}.{name}__", name.len()));
+        }
         topics.insert(*path, (definer.r_class_name, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,
