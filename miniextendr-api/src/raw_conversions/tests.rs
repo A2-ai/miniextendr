@@ -94,8 +94,8 @@ fn test_raw_wrapper() {
 }
 
 #[test]
-fn test_raw_slice_wrapper() {
-    let raw = RawSlice(vec![TestPoint { x: 1, y: 2 }, TestPoint { x: 3, y: 4 }]);
+fn test_raw_vec_wrapper() {
+    let raw = RawVec(vec![TestPoint { x: 1, y: 2 }, TestPoint { x: 3, y: 4 }]);
     assert_eq!(raw.len(), 2);
     assert!(!raw.is_empty());
     assert_eq!(raw.inner()[0].x, 1);
@@ -116,8 +116,8 @@ fn test_raw_tagged_wrapper() {
 }
 
 #[test]
-fn test_raw_slice_tagged_wrapper() {
-    let raw = RawSliceTagged(vec![TestPoint { x: 1, y: 2 }]);
+fn test_raw_vec_tagged_wrapper() {
+    let raw = RawVecTagged(vec![TestPoint { x: 1, y: 2 }]);
     assert_eq!(raw.len(), 1);
     assert!(!raw.is_empty());
     let inner = raw.into_inner();
@@ -125,8 +125,8 @@ fn test_raw_slice_tagged_wrapper() {
 }
 
 #[test]
-fn test_empty_slice() {
-    let raw: RawSlice<TestPoint> = RawSlice(vec![]);
+fn test_empty_raw_vec() {
+    let raw: RawVec<TestPoint> = RawVec(vec![]);
     assert!(raw.is_empty());
     assert_eq!(raw.len(), 0);
 }

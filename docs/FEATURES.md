@@ -58,7 +58,7 @@ Only `default` features are enabled automatically.
 | `bitflags` | Bitflags-integer conversions (`RFlags<T>`) | bitflags |
 | `bitvec` | Packed logical vectors (`RBitVec`, `RBitVecNA`) | bitvec |
 | **Binary Data** | | |
-| `raw_conversions` | POD types via bytemuck (`Raw<T>`, `RawSlice<T>`) | bytemuck (with `derive`) |
+| `raw_conversions` | POD types via bytemuck (`Raw<T>`, `RawVec<T>`) | bytemuck (with `derive`) |
 | `sha2` | SHA-256/SHA-512 hashing helpers | sha2 |
 | `blake3` | BLAKE3 hashing (hex + 32-byte digest), keyed hashing, key derivation | blake3 (default-features off) |
 | `md5` | MD5 hashing helpers (interop only — broken crypto) | md5 |
@@ -1077,8 +1077,8 @@ POD (Plain Old Data) type conversions via the `bytemuck` crate. Provides zero-co
 
 **Types:**
 - `Raw<T>` -- single POD value (headerless)
-- `RawSlice<T>` -- sequence of POD values (headerless)
-- `RawTagged<T>` / `RawSliceTagged<T>` -- with header metadata
+- `RawVec<T>` -- sequence of POD values (headerless)
+- `RawTagged<T>` / `RawVecTagged<T>` -- with header metadata
 
 **Helpers:** `raw_from_bytes()`, `raw_to_bytes()`, `raw_slice_from_bytes()`, `raw_slice_to_bytes()`
 

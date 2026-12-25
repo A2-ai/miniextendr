@@ -665,9 +665,9 @@ Enabled with `features = ["raw_conversions"]`. Uses R's `RAWSXP` for binary POD 
 | Wrapper | Direction | Format | Type Tag |
 |---------|-----------|--------|----------|
 | `Raw<T>` | Both | Headerless bytes | No |
-| `RawSlice<T>` | Both | Headerless byte sequence | No |
+| `RawVec<T>` | Both | Headerless byte sequence | No |
 | `RawTagged<T>` | Both | 16-byte header + bytes | Yes (`mx_raw_type` attr) |
-| `RawSliceTagged<T>` | Both | 16-byte header + byte sequence | Yes (`mx_raw_type` attr) |
+| `RawVecTagged<T>` | Both | 16-byte header + byte sequence | Yes (`mx_raw_type` attr) |
 
 **Safety checks**: length validation, alignment (copy if misaligned), magic/version validation (tagged only), type name matching (tagged only).
 

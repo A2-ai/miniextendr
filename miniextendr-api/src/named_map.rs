@@ -1,7 +1,7 @@
 //! Named atomic vector wrapper for HashMap/BTreeMap ↔ named R atomic vector conversions.
 //!
 //! By default, `HashMap<String, V>` and `BTreeMap<String, V>` convert to/from named R
-//! lists (VECSXP). This module provides [`NamedVector`] for converting to/from named
+//! lists (VECSXP). This module provides [`NamedMap`] for converting to/from named
 //! **atomic** vectors (INTSXP, REALSXP, LGLSXP, RAWSXP, STRSXP) instead — a more
 //! compact and idiomatic representation when values are scalar.
 //!
@@ -9,14 +9,14 @@
 //!
 //! ```ignore
 //! use std::collections::HashMap;
-//! use miniextendr_api::NamedVector;
+//! use miniextendr_api::NamedMap;
 //!
 //! #[miniextendr]
-//! fn make_scores() -> NamedVector<HashMap<String, i32>> {
+//! fn make_scores() -> NamedMap<HashMap<String, i32>> {
 //!     let mut m = HashMap::new();
 //!     m.insert("alice".into(), 95);
 //!     m.insert("bob".into(), 87);
-//!     NamedVector(m)
+//!     NamedMap(m)
 //! }
 //! // In R: make_scores() returns c(alice = 95L, bob = 87L)
 //! ```
@@ -171,7 +171,7 @@ impl AtomicElement for Option<String> {
 }
 // endregion
 
-// region: NamedVector wrapper
+// region: NamedMap wrapper
 
 /// Wrapper that converts a map to/from a **named atomic R vector** instead of a
 /// named list.
@@ -192,18 +192,18 @@ impl AtomicElement for Option<String> {
 /// | `Option<bool>` | LGLSXP (NA = NA_LOGICAL) |
 /// | `Option<String>` | STRSXP (NA = NA_character_) |
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NamedVector<M>(pub M);
+pub struct NamedMap<M>(pub M);
 
-impl<M> NamedVector<M> {
+impl<M> NamedMap<M> {
     /// Unwrap, returning the inner map.
     pub fn into_inner(self) -> M {
         self.0
     }
 }
 
-impl<M> From<M> for NamedVector<M> {
+impl<M> From<M> for NamedMap<M> {
     fn from(m: M) -> Self {
-        NamedVector(m)
+        NamedMap(m)
     }
 }
 // endregion
@@ -247,7 +247,7 @@ fn extract_names_strict(sexp: SEXP) -> Result<Vec<String>, SexpError> {
 
     if names.type_of() != SEXPTYPE::STRSXP || names.len() != len {
         return Err(SexpError::InvalidValue(
-            "NamedVector requires a names attribute on the input vector".to_string(),
+            "NamedMap requires a names attribute on the input vector".to_string(),
         ));
     }
 
@@ -260,7 +260,7 @@ fn extract_names_strict(sexp: SEXP) -> Result<Vec<String>, SexpError> {
         // Reject NA names
         if charsxp == SEXP::na_string() {
             return Err(SexpError::InvalidValue(
-                "NamedVector does not allow NA names".to_string(),
+                "NamedMap does not allow NA names".to_string(),
             ));
         }
 
@@ -269,7 +269,7 @@ fn extract_names_strict(sexp: SEXP) -> Result<Vec<String>, SexpError> {
         // Reject empty names
         if name.is_empty() {
             return Err(SexpError::InvalidValue(
-                "NamedVector does not allow empty names".to_string(),
+                "NamedMap does not allow empty names".to_string(),
             ));
         }
 
@@ -287,7 +287,7 @@ fn extract_names_strict(sexp: SEXP) -> Result<Vec<String>, SexpError> {
 
 // region: IntoR impls
 
-impl<V: AtomicElement> IntoR for NamedVector<HashMap<String, V>> {
+impl<V: AtomicElement> IntoR for NamedMap<HashMap<String, V>> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -306,7 +306,7 @@ impl<V: AtomicElement> IntoR for NamedVector<HashMap<String, V>> {
     }
 }
 
-impl<V: AtomicElement> IntoR for NamedVector<BTreeMap<String, V>> {
+impl<V: AtomicElement> IntoR for NamedMap<BTreeMap<String, V>> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
@@ -328,7 +328,7 @@ impl<V: AtomicElement> IntoR for NamedVector<BTreeMap<String, V>> {
 
 // region: TryFromSexp impls
 
-impl<V: AtomicElement> TryFromSexp for NamedVector<HashMap<String, V>> {
+impl<V: AtomicElement> TryFromSexp for NamedMap<HashMap<String, V>> {
     type Error = SexpError;
 
     crate::owned_sexp!();
@@ -340,11 +340,11 @@ impl<V: AtomicElement> TryFromSexp for NamedVector<HashMap<String, V>> {
         for (k, v) in names.into_iter().zip(values) {
             map.insert(k, v);
         }
-        Ok(NamedVector(map))
+        Ok(NamedMap(map))
     }
 }
 
-impl<V: AtomicElement> TryFromSexp for NamedVector<BTreeMap<String, V>> {
+impl<V: AtomicElement> TryFromSexp for NamedMap<BTreeMap<String, V>> {
     type Error = SexpError;
 
     crate::owned_sexp!();
@@ -356,7 +356,7 @@ impl<V: AtomicElement> TryFromSexp for NamedVector<BTreeMap<String, V>> {
         for (k, v) in names.into_iter().zip(values) {
             map.insert(k, v);
         }
-        Ok(NamedVector(map))
+        Ok(NamedMap(map))
     }
 }
 // endregion
@@ -366,7 +366,7 @@ impl<V: AtomicElement> TryFromSexp for NamedVector<BTreeMap<String, V>> {
 /// A vector's values and its names, in order, duplicate names included
 /// (#1945).
 ///
-/// [`NamedVector`] reads a named vector into a map, which needs unique names
+/// [`NamedMap`] reads a named vector into a map, which needs unique names
 /// and forgets their order. `NamedVec<T>` keeps the vector as it is, for a
 /// vector whose order means something (the state, derivative and tolerance
 /// order of an ODE system):

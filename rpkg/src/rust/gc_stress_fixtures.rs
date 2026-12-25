@@ -1705,7 +1705,7 @@ fn expect_raw_tagged(check: &RawTaggedCheck, call: u64) {
     check_round_trip(sexp, words);
 }
 
-/// Convert `RawTagged` and `RawSliceTagged` values and validate every result
+/// Convert `RawTagged` and `RawVecTagged` values and validate every result
 /// under GC pressure (#1761).
 ///
 /// The conversion allocates the raw vector, then the type-name CHARSXP and the
@@ -1718,7 +1718,7 @@ fn expect_raw_tagged(check: &RawTaggedCheck, call: u64) {
 pub fn gc_stress_raw_tagged() -> SEXP {
     use miniextendr_api::from_r::TryFromSexp;
     use miniextendr_api::gc_protect::ProtectScope;
-    use miniextendr_api::raw_conversions::{RawSliceTagged, RawTagged};
+    use miniextendr_api::raw_conversions::{RawTagged, RawVecTagged};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn single<const N: usize>(sexp: SEXP, words: &[u64]) {
@@ -1727,10 +1727,10 @@ pub fn gc_stress_raw_tagged() -> SEXP {
         assert_eq!(&decoded.0.0[..], words, "RawTagged<{N}> round trip");
     }
     fn slice<const N: usize>(sexp: SEXP, words: &[u64]) {
-        let decoded = RawSliceTagged::<GcStressRawWords<N>>::try_from_sexp(sexp)
-            .unwrap_or_else(|e| panic!("RawSliceTagged<{N}> did not decode: {e}"));
+        let decoded = RawVecTagged::<GcStressRawWords<N>>::try_from_sexp(sexp)
+            .unwrap_or_else(|e| panic!("RawVecTagged<{N}> did not decode: {e}"));
         let flat: Vec<u64> = decoded.0.iter().flat_map(|w| w.0).collect();
-        assert_eq!(flat, words, "RawSliceTagged<{N}> round trip");
+        assert_eq!(flat, words, "RawVecTagged<{N}> round trip");
     }
     fn words<const N: usize>(seed: u64) -> [u64; N] {
         std::array::from_fn(|i| {
@@ -1767,9 +1767,9 @@ pub fn gc_stress_raw_tagged() -> SEXP {
                 .collect();
             let flat: Vec<u64> = values.iter().flat_map(|w| w.0).collect();
             // SAFETY: as above.
-            let sexp = unsafe { scope.protect_raw(RawSliceTagged(values).into_sexp()) };
+            let sexp = unsafe { scope.protect_raw(RawVecTagged(values).into_sexp()) };
             checks.push(RawTaggedCheck {
-                what: concat!("RawSliceTagged<GcStressRawWords<", $n, ">>"),
+                what: concat!("RawVecTagged<GcStressRawWords<", $n, ">>"),
                 sexp,
                 type_name: std::any::type_name::<GcStressRawWords<$n>>(),
                 elem_size: 8 * $n,
@@ -3092,7 +3092,7 @@ pub fn gc_stress_dataframe_borrowed_rows() -> i32 {
 /// - `match_arg::match_arg_vec_into_sexp` (same path),
 /// - `factor::build_factor_with_levels` (via `FactorVec` / `FactorOptionVec`
 ///   blanket impls — bare `RFactor` enum, no caching),
-/// - `named_vector::set_names_on_sexp` (via `NamedVector<HashMap<String, i32>>`).
+/// - `named_map::set_names_on_sexp` (via `NamedMap<HashMap<String, i32>>`).
 ///
 /// Each path allocates a fresh STRSXP and reads/writes elements across
 /// allocations that can fire GC — exactly the shape that broke in PR #344's
@@ -3100,7 +3100,7 @@ pub fn gc_stress_dataframe_borrowed_rows() -> i32 {
 /// gctorture no-arg fixture sweep.
 #[miniextendr(noexport)]
 pub fn gc_stress_protect_discipline() {
-    use miniextendr_api::NamedVector;
+    use miniextendr_api::NamedMap;
     use miniextendr_api::factor::{FactorOptionVec, FactorVec};
     use miniextendr_api::into_r::IntoR as _;
     use miniextendr_api::match_arg::MatchArg;
@@ -3136,18 +3136,18 @@ pub fn gc_stress_protect_discipline() {
     // choices_sexp<Mode> → STRSXP build with the same short-circuit branch.
     let _ = miniextendr_api::match_arg::choices_sexp::<crate::match_arg_tests::Mode>();
 
-    // NamedVector<HashMap<String, i32>> → set_names_on_sexp STRSXP build.
+    // NamedMap<HashMap<String, i32>> → set_names_on_sexp STRSXP build.
     let mut m = HashMap::new();
     m.insert("alpha".to_string(), 1i32);
     m.insert("beta".to_string(), 2);
     m.insert("gamma".to_string(), 3);
-    let _ = NamedVector(m).into_sexp();
+    let _ = NamedMap(m).into_sexp();
 
     // Empty-key edge case: hits the `R_BlankString` short-circuit in
     // `set_names_on_sexp`.
     let mut m2 = HashMap::new();
     m2.insert(String::new(), 42i32);
-    let _ = NamedVector(m2).into_sexp();
+    let _ = NamedMap(m2).into_sexp();
 
     // CHOICES read-back to silence unused-warning on the MatchArg trait import
     // (also a sanity check that the enum type is reachable at compile time).

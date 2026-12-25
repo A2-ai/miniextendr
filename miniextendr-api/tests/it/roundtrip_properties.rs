@@ -349,11 +349,11 @@ fn prop_vec_hashmap_string_i32_roundtrip() {
 }
 // endregion
 
-// region: NamedVector<HashMap<String, T>> roundtrip (named atomic vectors)
+// region: NamedMap<HashMap<String, T>> roundtrip (named atomic vectors)
 
 #[test]
-fn prop_named_vector_hashmap_i32_roundtrip() {
-    use miniextendr_api::NamedVector;
+fn prop_named_map_hashmap_i32_roundtrip() {
+    use miniextendr_api::NamedMap;
     use std::collections::HashMap;
 
     // Keys: unique short lowercase strings; values: valid (non-NA) i32
@@ -364,15 +364,15 @@ fn prop_named_vector_hashmap_i32_roundtrip() {
     );
 
     run_proptest(10, map_strategy, |vals: HashMap<String, i32>| {
-        let sexp = NamedVector(vals.clone()).into_sexp();
-        let recovered: NamedVector<HashMap<String, i32>> = unsafe { protected_roundtrip(sexp) };
+        let sexp = NamedMap(vals.clone()).into_sexp();
+        let recovered: NamedMap<HashMap<String, i32>> = unsafe { protected_roundtrip(sexp) };
         assert_eq!(vals, recovered.into_inner());
     });
 }
 
 #[test]
-fn prop_named_vector_hashmap_f64_roundtrip() {
-    use miniextendr_api::NamedVector;
+fn prop_named_map_hashmap_f64_roundtrip() {
+    use miniextendr_api::NamedMap;
     use std::collections::HashMap;
 
     let map_strategy = prop::collection::hash_map(
@@ -382,15 +382,15 @@ fn prop_named_vector_hashmap_f64_roundtrip() {
     );
 
     run_proptest(10, map_strategy, |vals: HashMap<String, f64>| {
-        let sexp = NamedVector(vals.clone()).into_sexp();
-        let recovered: NamedVector<HashMap<String, f64>> = unsafe { protected_roundtrip(sexp) };
+        let sexp = NamedMap(vals.clone()).into_sexp();
+        let recovered: NamedMap<HashMap<String, f64>> = unsafe { protected_roundtrip(sexp) };
         assert_eq!(vals, recovered.into_inner());
     });
 }
 
 #[test]
-fn prop_named_vector_btreemap_i32_roundtrip() {
-    use miniextendr_api::NamedVector;
+fn prop_named_map_btreemap_i32_roundtrip() {
+    use miniextendr_api::NamedMap;
     use std::collections::BTreeMap;
 
     let map_strategy = prop::collection::btree_map(
@@ -400,8 +400,8 @@ fn prop_named_vector_btreemap_i32_roundtrip() {
     );
 
     run_proptest(10, map_strategy, |vals: BTreeMap<String, i32>| {
-        let sexp = NamedVector(vals.clone()).into_sexp();
-        let recovered: NamedVector<BTreeMap<String, i32>> = unsafe { protected_roundtrip(sexp) };
+        let sexp = NamedMap(vals.clone()).into_sexp();
+        let recovered: NamedMap<BTreeMap<String, i32>> = unsafe { protected_roundtrip(sexp) };
         assert_eq!(vals, recovered.into_inner());
     });
 }

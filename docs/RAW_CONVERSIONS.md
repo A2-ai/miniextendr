@@ -25,9 +25,9 @@ The conversion is zero-copy when alignment permits, falling back to a copy when 
 | Type | Format | Type Tag | Use Case |
 |------|--------|----------|----------|
 | `Raw<T>` | Headerless | No | Fast single value, no validation |
-| `RawSlice<T>` | Headerless | No | Fast sequence, no validation |
+| `RawVec<T>` | Headerless | No | Fast sequence, no validation |
 | `RawTagged<T>` | Header + data | Yes | Single value with safety checks |
-| `RawSliceTagged<T>` | Header + data | Yes | Sequence with safety checks |
+| `RawVecTagged<T>` | Header + data | Yes | Sequence with safety checks |
 
 **Headerless** types store raw bytes directly. Fast, but decoding is the caller's responsibility.
 
@@ -37,7 +37,7 @@ The conversion is zero-copy when alignment permits, falling back to a copy when 
 
 ```rust
 use bytemuck::{Pod, Zeroable};
-use miniextendr_api::raw_conversions::{Raw, RawSlice};
+use miniextendr_api::raw_conversions::{Raw, RawVec};
 
 #[derive(Copy, Clone, Pod, Zeroable)]
 #[repr(C)]
@@ -85,7 +85,7 @@ struct Point {
 
 The `Pod` and `Zeroable` derives are re-exported from `miniextendr_api::raw_conversions` for convenience.
 
-## Headerless Format (Raw / RawSlice)
+## Headerless Format (Raw / RawVec)
 
 ### Raw\<T\> -- Single Value
 
@@ -106,26 +106,26 @@ fn unpack_point(raw: Raw<Point>) -> Vec<i32> {
 }
 ```
 
-### RawSlice\<T\> -- Sequence
+### RawVec\<T\> -- Sequence
 
 Stores `n * size_of::<T>()` bytes contiguously. The element count is inferred from the raw vector length.
 
 ```rust
 #[miniextendr]
-fn pack_points(xs: Vec<i32>, ys: Vec<i32>) -> RawSlice<Point> {
+fn pack_points(xs: Vec<i32>, ys: Vec<i32>) -> RawVec<Point> {
     let points: Vec<Point> = xs.iter().zip(ys.iter())
         .map(|(&x, &y)| Point { x, y })
         .collect();
-    RawSlice(points)
+    RawVec(points)
 }
 
 #[miniextendr]
-fn unpack_xs(raw: RawSlice<Point>) -> Vec<i32> {
+fn unpack_xs(raw: RawVec<Point>) -> Vec<i32> {
     raw.inner().iter().map(|p| p.x).collect()
 }
 ```
 
-## Tagged Format (RawTagged / RawSliceTagged)
+## Tagged Format (RawTagged / RawVecTagged)
 
 Tagged types add a 16-byte header and an R attribute for safer decoding.
 

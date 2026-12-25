@@ -271,7 +271,7 @@ Default features:
 | `aho-corasick` | `AhoCorasick`, helpers | Multi-pattern search with byte offsets or R character positions. |
 | `toml` | `TomlValue`, helpers | TOML parsing/serialization. |
 | `tabled` | `table_to_string` | Table formatting helpers. |
-| `raw_conversions` | `Raw<T>`, `RawSlice<T>` | POD <-> raw vectors via bytemuck. |
+| `raw_conversions` | `Raw<T>`, `RawVec<T>` | POD <-> raw vectors via bytemuck. |
 | `sha2` | Hash helpers | SHA-256 / SHA-512 helpers. |
 | `blake3` | Hash helpers | BLAKE3 hex and raw digests, keyed hashing, key derivation. |
 | `md5` | Hash helpers | MD5 hex and raw digests for legacy checksums/interoperability. |

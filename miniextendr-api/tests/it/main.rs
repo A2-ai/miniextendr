@@ -103,6 +103,7 @@ pub mod macro_aliases;
 pub mod mutable_list_borrows;
 pub mod nalgebra_generic;
 pub mod named_list_builder;
+pub mod named_map;
 pub mod native_strings;
 pub mod ndarray_all_types;
 pub mod ndarray_generic;

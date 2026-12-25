@@ -309,23 +309,23 @@ pub fn gc_stress_scatter_complex() {
 
 // endregion
 
-// region: RawSlice<T> (raw_conversions) — headerless POD bytes in a RAWSXP
+// region: RawVec<T> (raw_conversions) — headerless POD bytes in a RAWSXP
 
-/// Produce a `RawSlice<f64>`: the three doubles land as 24 headerless
+/// Produce a `RawVec<f64>`: the three doubles land as 24 headerless
 /// native-layout bytes in an R raw vector, tagged with the `mx_raw_type`
-/// attribute (audit A7 — `RawSlice` had no exemplar coverage).
+/// attribute (audit A7 — `RawVec` had no exemplar coverage).
 #[cfg(feature = "raw_conversions")]
 #[miniextendr]
-pub fn rawslice_produce() -> miniextendr_api::raw_conversions::RawSlice<f64> {
-    miniextendr_api::raw_conversions::RawSlice(vec![1.0, 2.5, -3.75])
+pub fn rawvec_produce() -> miniextendr_api::raw_conversions::RawVec<f64> {
+    miniextendr_api::raw_conversions::RawVec(vec![1.0, 2.5, -3.75])
 }
 
-/// Consume a `RawSlice<f64>` from R (validating the type tag) and sum the
+/// Consume a `RawVec<f64>` from R (validating the type tag) and sum the
 /// elements, exercising `inner`, `len`, and `is_empty`.
-/// @param data Raw vector produced by `rawslice_produce()`.
+/// @param data Raw vector produced by `rawvec_produce()`.
 #[cfg(feature = "raw_conversions")]
 #[miniextendr]
-pub fn rawslice_sum(data: miniextendr_api::raw_conversions::RawSlice<f64>) -> f64 {
+pub fn rawvec_sum(data: miniextendr_api::raw_conversions::RawVec<f64>) -> f64 {
     if data.is_empty() {
         return 0.0;
     }
@@ -333,13 +333,13 @@ pub fn rawslice_sum(data: miniextendr_api::raw_conversions::RawSlice<f64>) -> f6
     data.inner().iter().sum()
 }
 
-/// Round-trip a `RawSlice<i32>` through R unchanged.
+/// Round-trip a `RawVec<i32>` through R unchanged.
 /// @param data Raw vector holding native-layout i32 elements.
 #[cfg(feature = "raw_conversions")]
 #[miniextendr]
-pub fn rawslice_roundtrip_i32(
-    data: miniextendr_api::raw_conversions::RawSlice<i32>,
-) -> miniextendr_api::raw_conversions::RawSlice<i32> {
+pub fn rawvec_roundtrip_i32(
+    data: miniextendr_api::raw_conversions::RawVec<i32>,
+) -> miniextendr_api::raw_conversions::RawVec<i32> {
     data
 }
 

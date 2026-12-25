@@ -126,7 +126,7 @@ use crate::RNativeType;
 use crate::externalptr::{ExternalPtr, TypedExternal};
 use crate::into_r::IntoR;
 use crate::list::{IntoList, List};
-use crate::named_vector::AtomicElement;
+use crate::named_map::AtomicElement;
 
 /// Wrap a value and convert it to an R list via [`IntoList`] when returned from Rust.
 ///
@@ -829,7 +829,7 @@ impl<K: AsRef<str>, V: Clone + AtomicElement> IntoR for AsNamedVector<&[(K, V)]>
         let sexp = V::vec_to_sexp(values);
         unsafe {
             let _guard = crate::OwnedProtect::new(sexp);
-            crate::named_vector::set_names_on_sexp(sexp, &keys);
+            crate::named_map::set_names_on_sexp(sexp, &keys);
         }
         sexp
     }
@@ -845,7 +845,7 @@ where
     let sexp = V::vec_to_sexp(values);
     unsafe {
         let _guard = crate::OwnedProtect::new(sexp);
-        crate::named_vector::set_names_on_sexp(sexp, &keys);
+        crate::named_map::set_names_on_sexp(sexp, &keys);
     }
     sexp
 }
