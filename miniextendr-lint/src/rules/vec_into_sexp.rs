@@ -32,8 +32,8 @@ pub fn check(index: &CrateIndex, diagnostics: &mut Vec<Diagnostic>) {
                     ),
                 )
                 .with_help(
-                    "Build heterogeneous lists with `list!`, or pass typed values or a lazy \
-                     iterator to `List::from_pairs` / `from_values`. For raw values, protect \
+                    "Build heterogeneous lists with `list!`, or collect typed values or a lazy \
+                     iterator into `NamedList` or `BuiltList`. For raw values, protect \
                      each one as it is built and keep the roots alive throughout the unsafe \
                      list constructor call. The `IntoList` and `DataFrameRow` derives \
                      protect fields as they convert them. Suppress an intentional, provably-safe site with \

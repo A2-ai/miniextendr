@@ -244,8 +244,8 @@ fn derive_into_list_and_back() {
 #[test]
 fn try_from_list_reports_length() {
     r_test_utils::with_r_thread(|| {
-        let short = List::from_pairs(vec![("a", 1i32)]);
-        let err = Foo::try_from_list(short).unwrap_err();
+        let short = [("a", 1i32)].into_iter().collect::<NamedList>();
+        let err = Foo::try_from_list(short.as_list()).unwrap_err();
         assert_eq!(err.0, "__len__");
     });
 }
@@ -254,16 +254,19 @@ fn try_from_list_reports_length() {
 fn try_from_list_reports_field_name_on_type_error() {
     r_test_utils::with_r_thread(|| {
         // Make `a` the wrong type (string instead of int)
-        let bad = List::from_pairs(vec![("a", "oops"), ("b", "ok")]);
-        let err = Foo::try_from_list(bad).unwrap_err();
+        let bad = [("a", "oops"), ("b", "ok")]
+            .into_iter()
+            .collect::<NamedList>();
+        let err = Foo::try_from_list(bad.as_list()).unwrap_err();
         assert_eq!(err.0, "a");
     });
 }
 
 #[test]
-fn from_raw_pairs_empty_is_length_zero_vecsxp_with_names() {
+fn empty_named_list_preserves_names_attribute() {
     r_test_utils::with_r_thread(|| {
-        let list = List::from_raw_pairs_empty();
+        let named = NamedList::default();
+        let list = named.as_list();
         assert!(list.as_sexp().is_list(), "should be VECSXP");
         assert_eq!(list.as_sexp().xlength(), 0, "should have length 0");
         let names = list.as_sexp().get_names();
@@ -307,7 +310,10 @@ fn prefer_list_changes_intor() {
 #[test]
 fn get_named_fetches_nested_list() {
     r_test_utils::with_r_thread(|| {
-        let outer = miniextendr_api::list!(inner = List::from_pairs([("b", 1i32)]), n = 2i32);
+        let outer = miniextendr_api::list!(
+            inner = [("b", 1i32)].into_iter().collect::<NamedList>(),
+            n = 2i32
+        );
 
         let fetched: List = outer
             .get_named("inner")
@@ -436,7 +442,7 @@ fn impossible_list_lengths_raise_a_condition_before_allocation() {
                 let _ = vec![(); usize::MAX].into_list();
             },
             || {
-                let _ = List::from_values(std::iter::repeat_n((), usize::MAX));
+                let _ = std::iter::repeat_n((), usize::MAX).collect::<BuiltList>();
             },
             || {
                 let _ = NamedListBuilder::with_capacity(usize::MAX);
@@ -512,10 +518,40 @@ fn first_duplicate_name_cases() {
 }
 
 #[test]
+fn collected_lists_keep_children_alive_and_distinguish_tuples_from_names() {
+    use miniextendr_api::{BuiltList, sys};
+
+    r_test_utils::with_r_thread(|| {
+        let pairs = [("a", 11), ("", 22), ("a", 33)];
+        let values: BuiltList = pairs.into_iter().collect();
+        let named: NamedList = pairs.into_iter().filter(|_| true).collect();
+        unsafe { sys::R_gc() };
+        assert!(values.names().is_none());
+        let tuple: List = values.get_index(0).unwrap();
+        assert_eq!(tuple.get_index::<String>(0).as_deref(), Some("a"));
+        assert_eq!(tuple.get_index::<i32>(1), Some(11));
+        assert_eq!(named.get_index::<i32>(1), Some(22));
+        assert_eq!(named.get::<i32>("a"), Some(11));
+        assert!(!named.contains(""));
+        assert_eq!(named.named_len(), 1);
+        let original = named.as_list().as_sexp();
+        let built = BuiltList::from(named);
+        unsafe { sys::R_gc() };
+        assert_eq!(built.as_sexp(), original);
+        assert_eq!(built.get_index::<i32>(2), Some(33));
+        assert_eq!(built.first_duplicate_name().as_deref(), Some("a"));
+        let named: NamedList = built.try_into().unwrap();
+        assert_eq!(named.as_list().as_sexp(), original);
+        assert_eq!(named.get::<i32>("a"), Some(11));
+        assert!(NamedList::try_from(values).is_err());
+    });
+}
+
+#[test]
 fn named_list_first_occurrence_wins() {
     r_test_utils::with_r_thread(|| {
         let (_g, list) = r_list(r#"setNames(list(1, 2, 3, 4), c("a", "b", "a", ""))"#);
-        let named = NamedList::new(list).expect("list has names");
+        let named = NamedList::try_from(list).expect("list has names");
         assert_eq!(named.get::<f64>("a"), Some(1.0));
         assert_eq!(named.get_raw("a").and_then(|s| s.as_real()), Some(1.0));
         assert_eq!(named.named_len(), 2);

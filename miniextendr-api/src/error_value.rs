@@ -78,7 +78,7 @@
 //! allocation; the scope releases them all together (`UNPROTECT`) when it
 //! drops at function exit — on every branch. Field values are
 //! materialised one at a time and rooted into the protected data list
-//! immediately (same shape as `List::from_pairs`) so an unrooted value SEXP
+//! immediately (same shape as `collect::<NamedList>()`) so an unrooted value SEXP
 //! never survives across the next allocation.
 //!
 //! R-devel runs a more aggressive GC than R-release/oldrel and *will* fire
@@ -510,7 +510,7 @@ pub unsafe fn make_rust_condition_value_with_data(
         //   - data_names protected before per-field CHARSXP allocations,
         //   - each field value materialised then immediately stored into the
         //     protected data_list (so it is rooted by the list before the next
-        //     field allocates — same shape as `List::from_pairs`).
+        //     field allocates — same shape as `collect::<NamedList>()`).
         // The cause's tagged value, when there is one, is the last field.
         let data_sexp = if data.is_some() || parent.is_some() {
             let fields = data.unwrap_or_default();

@@ -61,10 +61,7 @@
 //!                 message: "names and values must have same length".into(),
 //!             });
 //!         }
-//!         Ok(List::from_pairs(vec![
-//!             ("name", self.names.clone()),
-//!             ("value", self.values.clone()),
-//!         ])
+//!         Ok(miniextendr_api::list!(name = self.names.clone(), value = self.values.clone())
 //!         .set_class_str(&["data.frame"])
 //!         .set_row_names_int(self.names.len()))
 //!     }
@@ -180,10 +177,7 @@ impl From<&str> for RCoerceError {
 ///
 /// impl RCoerceDataFrame for MyStruct {
 ///     fn as_data_frame(&self) -> Result<List, RCoerceError> {
-///         Ok(List::from_pairs(vec![
-///             ("col1", self.field1.clone()),
-///             ("col2", self.field2.clone()),
-///         ])
+///         Ok(miniextendr_api::list!(col1 = self.field1.clone(), col2 = self.field2.clone())
 ///         .set_class_str(&["data.frame"])
 ///         .set_row_names_int(self.field1.len()))
 ///     }
@@ -206,10 +200,7 @@ pub trait RCoerceDataFrame {
 /// ```ignore
 /// impl RCoerceList for MyStruct {
 ///     fn as_list(&self) -> Result<List, RCoerceError> {
-///         Ok(List::from_pairs(vec![
-///             ("field1", self.field1.clone()),
-///             ("field2", self.field2.clone()),
-///         ]))
+///         Ok(miniextendr_api::list!(field1 = self.field1.clone(), field2 = self.field2.clone()))
 ///     }
 /// }
 /// ```

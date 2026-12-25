@@ -1618,11 +1618,11 @@ pub fn conv_named_list_len(config: NamedList) -> Vec<i32> {
     vec![config.len() as i32, config.named_len() as i32]
 }
 
-/// Test `NamedList` roundtrip: converts to `List` and back to R.
+/// Return the original named list without copying it or indexing its names.
 /// @param config Input named list.
 #[miniextendr]
-pub fn conv_named_list_roundtrip(config: NamedList) -> miniextendr_api::list::List {
-    config.into_list()
+pub fn conv_named_list_roundtrip(config: NamedList) -> NamedList {
+    config
 }
 // endregion
 

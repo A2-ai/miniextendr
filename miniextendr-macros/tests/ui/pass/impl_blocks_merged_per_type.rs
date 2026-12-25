@@ -58,7 +58,7 @@ impl SplitEnv {
 
     #[miniextendr(as = "list")]
     pub fn as_list(&self) -> Result<List, RCoerceError> {
-        Ok(List::from_values(vec![self.value]))
+        Ok(miniextendr_api::list!(self.value))
     }
 
     pub fn unit() -> i32 {

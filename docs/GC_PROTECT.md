@@ -484,7 +484,7 @@ One long-lived object, such as a field of a value R owns?
 | Many SEXPs that must outlive a `.Call`, any-order release | `ProtectPool::insert` / `release` |
 | One SEXP a Rust value keeps beyond the `.Call` | `Preserved` |
 | Building typed vectors from iterators | `scope.collect()` |
-| Building lists with unknown length | `List::from_values` over an iterator, or `ListAccumulator` |
+| Building lists with unknown length | `collect::<BuiltList>()` or `collect::<NamedList>()`, or `ListAccumulator` |
 | Building string vectors | `StrVecBuilder` |
 
 ### The `Protector` trait
@@ -534,7 +534,7 @@ Or use `scope.collect()` for even simpler code.
 ### Lists (VECSXP)
 
 **Complex**: Each element might allocate. Use `ListBuilder`,
-`List::from_values` or `ListAccumulator`.
+`collect::<BuiltList>()` or `ListAccumulator`.
 
 ```rust
 // Known size
@@ -544,7 +544,7 @@ for i in 0..n {
 }
 
 // Any iterator: each value goes into the list as it is made
-let list = List::from_values(items.iter().map(item_value));
+let list: BuiltList = items.iter().map(item_value).collect();
 
 // Unknown size, pushed one at a time
 let mut acc = ListAccumulator::new(4);
@@ -554,8 +554,13 @@ for item in items {
 let list = acc.into_list(); // a rooted `BuiltList`
 ```
 
-Use typed values or a lazy iterator with `List::from_values` and
-`List::from_pairs`. If you already have raw SEXPs, keep each one rooted from
+Collect typed values into `BuiltList` and `(name, value)` pairs into `NamedList`.
+The destination chooses the interpretation: collecting pairs into `BuiltList`
+creates a list of tuples, not a named list. Both handles keep the result rooted
+until they are dropped or returned to R. `NamedList` preserves duplicate names
+and indexes the first occurrence on the first name lookup.
+
+If you already have raw SEXPs, keep each one rooted from
 its creation through the call. Even the allocation of the destination list
 can trigger collection before the first value is read.
 
@@ -573,7 +578,7 @@ safe to push: it is rooted before the list grows (#1907).
 with `push`, and `character(0)` when nothing was pushed, so an empty named
 list can still become a zero-column data frame.
 
-`List::from_values`, `List::from_pairs` and the accumulator root the list
+Both collectors and the accumulator root the list
 with a `Preserved` handle (one precious-list cell), not a protect-stack entry,
 because the caller's code (an iterator's closure, a value's `IntoR`) runs
 while the list is being built and may protect values of its own. The cost: a
@@ -637,7 +642,7 @@ made needs no root per cell at all:
 
 ```rust
 // The list is rooted; each cell goes straight into it.
-let list = List::from_values(rows.iter().map(row_value));
+let list: BuiltList = rows.iter().map(row_value).collect();
 ```
 
 `list!` and `#[derive(IntoList)]` build a fixed-size list in a preserved
@@ -649,7 +654,7 @@ before allocating again. Keep any existing R values used by later entries
 rooted throughout the call.
 
 The framework's own builders keep the stack bounded whatever the length.
-`List::from_pairs`, `List::from_values` and `IntoList` for vectors, sets and
+Both list collectors and `IntoList` for vectors, sets and
 maps store each value in the list as it is made. `DataFrame::builder()`
 stores each column in the frame's list as it is allocated.
 `#[derive(DataFrameRow)]` fills a fixed-size list for known columns and

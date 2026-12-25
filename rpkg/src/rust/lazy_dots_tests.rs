@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use miniextendr_api::condition::RCondition;
 use miniextendr_api::expression::RCall;
-use miniextendr_api::prelude::{List, OwnedProtect, SEXP, SexpExt};
+use miniextendr_api::prelude::{BuiltList, OwnedProtect, SEXP, SexpExt};
 use miniextendr_api::{
     IntoR, LazyDot, LazyDots, Missing, NArgs, Quoted, SEXPTYPE, TryFromSexp, miniextendr,
 };
@@ -129,9 +129,9 @@ pub fn lazy_dots_missing(rest: LazyDots) -> Vec<bool> {
 /// for an empty element.
 /// @param ... Anything; nothing is evaluated.
 #[miniextendr(noexport)]
-pub fn lazy_dots_exprs(rest: LazyDots) -> List {
+pub fn lazy_dots_exprs(rest: LazyDots) -> BuiltList {
     // The expressions are rooted by `rest` until the list holds them.
-    List::from_values((0..rest.len()).map(|i| rest.expr(i)))
+    (0..rest.len()).map(|i| rest.expr(i)).collect()
 }
 
 /// `"<name>:empty"` / `"<name>:given"` per element, forcing nothing.
@@ -149,24 +149,26 @@ pub fn lazy_dots_describe(rest: LazyDots) -> Vec<String> {
 /// raises R's missing-argument error.
 /// @param ... Values to force.
 #[miniextendr(noexport)]
-pub fn lazy_dots_force(rest: LazyDots) -> List {
+pub fn lazy_dots_force(rest: LazyDots) -> BuiltList {
     let _sentinel = DropSentinel;
     // Each value is rooted by the frame (its promise, or the `...` binding).
-    List::from_values((0..rest.len()).map(|i| rest.force(i)))
+    (0..rest.len()).map(|i| rest.force(i)).collect()
 }
 
 /// Force every element that is not empty; `NULL` for an empty one.
 /// @param ... Values to force; empty ones are skipped.
 #[miniextendr(noexport)]
-pub fn lazy_dots_force_present(rest: LazyDots) -> List {
+pub fn lazy_dots_force_present(rest: LazyDots) -> BuiltList {
     let _sentinel = DropSentinel;
-    List::from_values((0..rest.len()).map(|i| {
-        if rest.is_missing_arg(i) {
-            SEXP::nil()
-        } else {
-            rest.force(i)
-        }
-    }))
+    (0..rest.len())
+        .map(|i| {
+            if rest.is_missing_arg(i) {
+                SEXP::nil()
+            } else {
+                rest.force(i)
+            }
+        })
+        .collect()
 }
 
 /// Force element `i` (0-based) and return its value.
@@ -181,10 +183,10 @@ pub fn lazy_dots_force_at(i: i32, rest: LazyDots) -> SEXP {
 /// Force the first element twice and return both values.
 /// @param ... Values; the first is forced twice.
 #[miniextendr(noexport)]
-pub fn lazy_dots_force_twice(rest: LazyDots) -> List {
+pub fn lazy_dots_force_twice(rest: LazyDots) -> BuiltList {
     let first = rest.force(0);
     let second = rest.force(0);
-    List::from_values([first, second])
+    [first, second].into_iter().collect()
 }
 
 /// `try_force` every element: the value, or the R error condition.
@@ -338,12 +340,14 @@ pub fn lazy_dots_force_states(rest: LazyDots) -> Vec<String> {
 /// @param ... Anything; nothing is evaluated.
 #[cfg(r_4_6)]
 #[miniextendr(noexport)]
-pub fn lazy_dots_envs(rest: LazyDots) -> List {
+pub fn lazy_dots_envs(rest: LazyDots) -> BuiltList {
     // Each environment is rooted by `rest` until the list holds it.
-    List::from_values((0..rest.len()).map(|i| match rest.state(i) {
-        DotState::Delayed { env } => *env,
-        _ => SEXP::nil(),
-    }))
+    (0..rest.len())
+        .map(|i| match rest.state(i) {
+            DotState::Delayed { env } => *env,
+            _ => SEXP::nil(),
+        })
+        .collect()
 }
 
 /// Evaluate the first element's expression with `data` as a data mask
@@ -472,22 +476,12 @@ pub fn mx_lazy_update(object: SEXP, rest: LazyDots) -> Result<SEXP, LazyUnsuppor
     let steps: Vec<String> = names.iter().flatten().map(|&n| n.to_owned()).collect();
     let empty: Vec<bool> = (0..rest.len()).map(|i| rest.is_missing_arg(i)).collect();
     // Forced values are rooted by the frame.
-    let values: Vec<SEXP> = (0..rest.len())
-        .map(|i| if empty[i] { SEXP::nil() } else { rest.force(i) })
+    let values: BuiltList = empty
+        .iter()
+        .enumerate()
+        .map(|(i, &missing)| if missing { SEXP::nil() } else { rest.force(i) })
         .collect();
-    // SAFETY: R's main thread; each part is rooted until the outer list holds
-    // it.
-    unsafe {
-        let steps = OwnedProtect::new(steps.into_sexp());
-        let empty = OwnedProtect::new(empty.into_sexp());
-        let values = OwnedProtect::new(List::from_raw_values(values).into_sexp());
-        Ok(List::from_raw_pairs(vec![
-            ("steps", steps.get()),
-            ("empty", empty.get()),
-            ("values", values.get()),
-        ])
-        .into_sexp())
-    }
+    Ok(miniextendr_api::list!(steps = steps, empty = empty, values = values).into_sexp())
 }
 
 /// Whether a subscript was given.
@@ -754,24 +748,26 @@ pub fn lazy_dots_iter_describe(rest: LazyDots) -> Vec<String> {
 /// The expression of each element as written, through the iterator.
 /// @param ... Anything; nothing is evaluated.
 #[miniextendr(noexport)]
-pub fn lazy_dots_iter_exprs(rest: LazyDots) -> List {
+pub fn lazy_dots_iter_exprs(rest: LazyDots) -> BuiltList {
     // The expressions are rooted by `rest` until the list holds them.
-    List::from_values(rest.iter().map(|dot| dot.expr()))
+    rest.iter().map(|dot| dot.expr()).collect()
 }
 
 /// Every element that is not empty forced through the iterator; `NULL` for
 /// an empty one.
 /// @param ... Values to force; empty ones are skipped.
 #[miniextendr(noexport)]
-pub fn lazy_dots_iter_force(rest: LazyDots) -> List {
+pub fn lazy_dots_iter_force(rest: LazyDots) -> BuiltList {
     // Each value is rooted by the frame (its promise, or the `...` binding).
-    List::from_values(rest.iter().map(|dot| {
-        if dot.is_missing_arg() {
-            SEXP::nil()
-        } else {
-            dot.force()
-        }
-    }))
+    rest.iter()
+        .map(|dot| {
+            if dot.is_missing_arg() {
+                SEXP::nil()
+            } else {
+                dot.force()
+            }
+        })
+        .collect()
 }
 
 /// `"<index>:<name>:<empty|given>"` for the element `get(key)` finds, `NA`

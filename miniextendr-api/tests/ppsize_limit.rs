@@ -15,7 +15,7 @@ mod r_test_utils;
 use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::expression::RCall;
 use miniextendr_api::gc_protect::ProtectScope;
-use miniextendr_api::list::{List, ListBuilder};
+use miniextendr_api::list::{BuiltList, List, ListBuilder, NamedList};
 use miniextendr_api::prelude::SexpExt;
 use miniextendr_api::protect_headroom::with_protect_headroom;
 use miniextendr_api::strvec::StrVecBuilder;
@@ -112,26 +112,30 @@ fn per_row_scope_protect_past_limit() {
     });
 }
 
-/// `from_values` / `from_pairs` over lazy iterators: each element is built
+/// Collecting nested lists from lazy iterators: each element is built
 /// from several allocations and goes into the list as it is made.
 #[test]
 fn from_iterator_past_limit() {
     with_limited_stack(|| {
-        let rows = List::from_values((0..PAST_LIMIT).map(|i| {
-            let i = i32::try_from(i).unwrap();
-            List::from_pairs([("id", vec![i]), ("twice", vec![2 * i])])
-        }));
-        let rows = miniextendr_api::Preserved::new(rows);
-        assert_eq!(rows.xlength(), PAST_LIMIT_ISIZE);
-        let last = rows.vector_elt(PAST_LIMIT_ISIZE - 1);
+        let rows: BuiltList = (0..PAST_LIMIT)
+            .map(|i| {
+                let i = i32::try_from(i).unwrap();
+                [("id", vec![i]), ("twice", vec![2 * i])]
+                    .into_iter()
+                    .collect::<NamedList>()
+            })
+            .collect();
+        assert_eq!(rows.len(), PAST_LIMIT_ISIZE);
+        let last = rows.as_sexp().vector_elt(PAST_LIMIT_ISIZE - 1);
         assert_eq!(
             unsafe { last.vector_elt(1).as_slice::<i32>() },
             [i32::try_from(2 * (PAST_LIMIT - 1)).unwrap()]
         );
 
-        let named =
-            List::from_pairs((0..PAST_LIMIT).map(|i| (format!("k{i}"), i32::try_from(i).unwrap())));
-        assert_eq!(named.as_sexp().xlength(), PAST_LIMIT_ISIZE);
+        let named: NamedList = (0..PAST_LIMIT)
+            .map(|i| (format!("k{i}"), i32::try_from(i).unwrap()))
+            .collect();
+        assert_eq!(named.len(), PAST_LIMIT_ISIZE);
     });
 }
 /// Test ListBuilder with constrained protect stack.
