@@ -2543,7 +2543,7 @@ impl ParsedMethod {
             {
                 return Err(err);
             }
-            let stmt = crate::build_dots_validation_stmt(dots_ident, spec);
+            let stmt = crate::build_dots_validation_stmt(&item.sig.inputs, dots_ident, spec)?;
             item.block.stmts.insert(0, stmt);
         }
 
@@ -3873,10 +3873,10 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     let method_ident = &method.ident;
     let c_ident = method.c_wrapper_ident(type_ident);
     let self_sexp = crate::naming::self_sexp_ident();
-    let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
-    let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
-    let self_slot = syn::Ident::new("self_slot", proc_macro2::Span::mixed_site());
-    let external_ptr = syn::Ident::new("__self_ptr", proc_macro2::Span::mixed_site());
+    let self_ptr = syn::Ident::new("__mx_self_ptr", proc_macro2::Span::mixed_site());
+    let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
+    let self_slot = syn::Ident::new("__mx_self_slot", proc_macro2::Span::mixed_site());
+    let external_ptr = syn::Ident::new("__mx_handle", proc_macro2::Span::mixed_site());
     let taken = syn::Ident::new("__mx_taken", proc_macro2::Span::mixed_site());
 
     // Build rust arguments from the signature, with the `rng` wrapper's guard
@@ -3973,7 +3973,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
                     },
                     quote! {
                         let #taken = match ::miniextendr_api::externalptr::ErasedExternalPtr::take_for_consuming::<#type_ident>(&mut #self_ptr) {
-                            ::core::option::Option::Some(v) => v,
+                            ::core::option::Option::Some(__mx_some) => __mx_some,
                             ::core::option::Option::None => ::miniextendr_api::externalptr::handle_downcast_failed::<#type_ident>(&#self_ptr),
                         };
                     },

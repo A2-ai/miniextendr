@@ -415,16 +415,33 @@ fn validate_extern_signature(
 /// Raises through `arg_error!` so validation keeps the argument-condition
 /// kind, the R parameter name (`...`), and the crate's configured classes.
 /// Display formatting preserves TypedListError's human-readable diagnostics.
+///
+/// A parameter named `dots_typed` is refused: the body would read the typed
+/// list in its place.
 pub(crate) fn build_dots_validation_stmt(
+    inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     dots_param: &syn::Ident,
     spec_tokens: &proc_macro2::TokenStream,
-) -> syn::Stmt {
-    syn::parse_quote! {
-        let dots_typed = #dots_param.typed(#spec_tokens)
-            .unwrap_or_else(|e| ::miniextendr_api::arg_error!(
-                param = "...", "dots validation failed: {e}"
+) -> syn::Result<syn::Stmt> {
+    for input in inputs {
+        if let syn::FnArg::Typed(pat_type) = input
+            && let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref()
+            && pat_ident.ident == "dots_typed"
+            && pat_ident.ident != *dots_param
+        {
+            return Err(syn::Error::new(
+                pat_ident.ident.span(),
+                "parameter `dots_typed` has the name `dots = typed_list!(...)` gives the \
+                 validated dots in the body. Rename the parameter.",
             ));
+        }
     }
+    Ok(syn::parse_quote! {
+        let dots_typed = #dots_param.typed(#spec_tokens)
+            .unwrap_or_else(|__mx_err| ::miniextendr_api::arg_error!(
+                param = "...", "dots validation failed: {__mx_err}"
+            ));
+    })
 }
 
 /// Export Rust items to R.
@@ -1708,7 +1725,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 #[unsafe(no_mangle)]
                 #[allow(non_snake_case)]
                 unsafe extern "C-unwind" fn #frame_entry_ident(
-                    frame: ::miniextendr_api::SEXP,
+                    __mx_frame: ::miniextendr_api::SEXP,
                 ) -> ::miniextendr_api::SEXP {
                     static FORMALS: [::miniextendr_api::frame::Formal; #count] =
                         [#(::miniextendr_api::frame::Formal::new(#formal_names)),*];
@@ -1716,9 +1733,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                     // generated wrapper's frame, and this is its whole body.
                     unsafe {
                         ::miniextendr_api::frame::__mx_call(
-                            frame,
+                            __mx_frame,
                             &FORMALS,
-                            |[#(#values),*]| #c_ident(frame #(, #values)*),
+                            |[#(#values),*]| #c_ident(__mx_frame #(, #values)*),
                         )
                     }
                 }
@@ -2197,8 +2214,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Inject dots_typed binding into function body if dots = typed_list!(...) was specified
     // (the gate above guarantees the dots parameter exists).
     if let (Some(spec_tokens), Some(dots_param)) = (&dots_spec, &dots_ident) {
-        let validation_stmt = build_dots_validation_stmt(dots_param, spec_tokens);
-        original_item.block.stmts.insert(0, validation_stmt);
+        match build_dots_validation_stmt(&original_item.sig.inputs, dots_param, spec_tokens) {
+            Ok(validation_stmt) => original_item.block.stmts.insert(0, validation_stmt),
+            Err(error) => return error.into_compile_error().into(),
+        }
     }
 
     let original_item = original_item;
@@ -4351,10 +4370,10 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
                     }
                 }),
             );
-            if let ::core::result::Result::Err(payload) = __miniextendr_init_result {
+            if let ::core::result::Result::Err(__mx_payload) = __miniextendr_init_result {
                 // SAFETY: R's loader calls us on the main thread. The jump
                 // back to R must leave no panic payload to drop.
-                ::core::mem::drop(payload);
+                ::core::mem::drop(__mx_payload);
                 unsafe { ::miniextendr_api::init::raise_init_panic() }
             }
         }

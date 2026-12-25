@@ -1,0 +1,29 @@
+error: parameter `__mx_roots` starts with `__mx_`, a prefix of the names the generated Rust code uses itself. Rename the parameter.
+  --> tests/ui/param_framework_prefix.rs:11:13
+   |
+11 | pub fn free(__mx_roots: i32, x: i32, __miniextendr_value: i32) -> i32 {
+   |             ^^^^^^^^^^
+
+error: parameter `__miniextendr_value` starts with `__miniextendr_`, a prefix of the names the generated Rust code uses itself. Rename the parameter.
+  --> tests/ui/param_framework_prefix.rs:11:38
+   |
+11 | pub fn free(__mx_roots: i32, x: i32, __miniextendr_value: i32) -> i32 {
+   |                                      ^^^^^^^^^^^^^^^^^^^
+
+error: parameter `__mx_rest` starts with `__mx_`, a prefix of the names the generated Rust code uses itself. Rename the parameter.
+  --> tests/ui/param_framework_prefix.rs:16:19
+   |
+16 | pub fn named_dots(__mx_rest: ...) -> i32 {
+   |                   ^^^^^^^^^
+
+error: parameter `__mx_taken` starts with `__mx_`, a prefix of the names the generated Rust code uses itself. Rename the parameter.
+  --> tests/ui/param_framework_prefix.rs:24:24
+   |
+24 |     pub fn read(&self, __mx_taken: i32) -> i32 {
+   |                        ^^^^^^^^^^
+
+error: parameter `__mx_roots` starts with `__mx_`, a prefix of the names the generated Rust code uses itself. Rename the parameter.
+  --> tests/ui/param_framework_prefix.rs:32:21
+   |
+32 |     fn level(&self, __mx_roots: i32) -> i32;
+   |                     ^^^^^^^^^^

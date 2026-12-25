@@ -116,20 +116,36 @@ fn parsed_fn_lists_choice_params_in_signature_order() {
     }
 }
 
+/// The generated code binds `__mx_*` and `__miniextendr_*` names itself,
+/// unnamed dots among them (#1677). Near misses stay parameters.
 #[test]
-fn parsed_fn_errors_on_unnamed_dots_conflicting_with_dots_arg_name() {
-    for item in [
-        quote::quote! { fn f(__miniextendr_dots: i32, _: ...) {} },
-        quote::quote! { fn f(__miniextendr_dots: i32, ...) {} },
+fn parsed_fn_refuses_parameters_with_a_framework_prefix() {
+    for (item, name) in [
+        (
+            quote::quote! { fn f(__miniextendr_dots: i32, _: ...) {} },
+            "__miniextendr_dots",
+        ),
+        (
+            quote::quote! { fn f(__miniextendr_dots: i32, ...) {} },
+            "__miniextendr_dots",
+        ),
+        (quote::quote! { fn f(__mx_x: i32) {} }, "__mx_x"),
+        (quote::quote! { fn f(__mx_rest: &Dots) {} }, "__mx_rest"),
     ] {
         let err = syn::parse2::<MiniextendrFunctionParsed>(item)
             .err()
             .unwrap()
             .to_string();
         assert!(
-            err.contains("conflicts with the binding of unnamed dots (`_: ...`)"),
+            err.contains(&format!("parameter `{name}` starts with `__m")),
             "got: {err}"
         );
+    }
+    for item in [
+        quote::quote! { fn f(_: ...) {} },
+        quote::quote! { fn f(__x: i32, _mx_x: i32, __mx: i32, miniextendr_x: i32) {} },
+    ] {
+        syn::parse2::<MiniextendrFunctionParsed>(item).unwrap();
     }
 }
 
@@ -2982,7 +2998,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
     let probe = normalize_tokens(mode.expr());
     assert!(
         probe.contains(&format!(
-            "__mx_result_err_parts!(e,\"{prefix}\",crate::__MiniextendrInitMarker)"
+            "__mx_result_err_parts!(__mx_err,\"{prefix}\",crate::__MiniextendrInitMarker)"
         )),
         "{probe}"
     );
@@ -3004,7 +3020,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
         ..SerdeErrorSpec::default()
     };
     const DECLARED: &str =
-        "::miniextendr_api::__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker)";
+        "::miniextendr_api::__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker)";
     let mode = ErrPartsMode::from_spec(Some(&spec));
     let ErrPartsMode::Serde { prefix, spec: kept } = &mode else {
         panic!("a spec must select serde_err_parts: {mode:?}");
@@ -3023,7 +3039,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
     );
     assert!(
         serde.contains(&format!(
-            "::miniextendr_api::condition::serde_err_parts(&e,\"{prefix}\",&[{DECLARED},&__MX_SERDE_ERROR_SHAPE])"
+            "::miniextendr_api::condition::serde_err_parts(&__mx_err,\"{prefix}\",&[{DECLARED},&__MX_SERDE_ERROR_SHAPE])"
         )),
         "{serde}"
     );
@@ -3038,7 +3054,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
     assert!(!serde.contains("const"), "{serde}");
     assert!(
         serde.contains(&format!(
-            "serde_err_parts(&e,\"{prefix}\",&[{DECLARED},&crate::errors::ENGINE])"
+            "serde_err_parts(&__mx_err,\"{prefix}\",&[{DECLARED},&crate::errors::ENGINE])"
         )),
         "{serde}"
     );
@@ -3076,13 +3092,18 @@ fn dots_validation_stmt_raises_argument_condition_with_display_message() {
     // interior — pass the same shape so `parse_quote!` sees valid Rust.
     let spec_tokens = quote::quote! { typed_list!(x => numeric()) };
 
-    let stmt = crate::build_dots_validation_stmt(&dots_param, &spec_tokens);
+    let stmt = crate::build_dots_validation_stmt(
+        &syn::punctuated::Punctuated::new(),
+        &dots_param,
+        &spec_tokens,
+    )
+    .unwrap();
     let s = normalize_tokens(quote::quote! { #stmt });
 
     assert!(s.contains("unwrap_or_else"));
-    assert!(
-        s.contains("::miniextendr_api::arg_error!(param=\"...\",\"dotsvalidationfailed:{e}\")")
-    );
+    assert!(s.contains(
+        "::miniextendr_api::arg_error!(param=\"...\",\"dotsvalidationfailed:{__mx_err}\")"
+    ));
     assert!(!s.contains(".expect("));
 }
 

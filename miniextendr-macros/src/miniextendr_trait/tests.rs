@@ -322,7 +322,7 @@ fn view_keeps_typed_runtime_storage_and_forwards_its_owner() {
         "{output}"
     );
     assert!(
-        output.contains("TraitViewData :: new (data , vtable , owner)"),
+        output.contains("TraitViewData :: new (__mx_data , __mx_vtable , __mx_owner)"),
         "{output}"
     );
     assert!(!output.contains("pub data :"), "{output}");
@@ -352,7 +352,7 @@ fn view_method_roots_arguments_and_result() {
         );
     }
     assert!(
-        view.contains("let result = __mx_roots . protect_raw ({"),
+        view.contains("let __mx_result = __mx_roots . protect_raw ({"),
         "{view}"
     );
 }
@@ -888,11 +888,14 @@ fn declaration_shims_live_on_the_trait_and_are_excluded_from_trait_objects() {
         // `result_err` condition with no call slot (#2272).
         assert!(
             text.contains(
-                "match :: miniextendr_api :: into_r :: IntoR :: try_into_sexp (result) {"
+                "match :: miniextendr_api :: into_r :: IntoR :: try_into_sexp (__mx_result) {"
             ),
             "{text}"
         );
-        assert!(!text.contains("trait_abi :: to_sexp (result)"), "{text}");
+        assert!(
+            !text.contains("trait_abi :: to_sexp (__mx_result)"),
+            "{text}"
+        );
     }
     assert!(!file.items.iter().any(|item| {
         matches!(item, syn::Item::Fn(function) if function.sig.ident.to_string().ends_with("_shim"))

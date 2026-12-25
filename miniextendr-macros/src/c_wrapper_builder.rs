@@ -145,19 +145,21 @@ impl ErrPartsMode {
         }
     }
 
-    /// The expression yielding an `ErrParts` from the bound error `e`.
+    /// The expression yielding an `ErrParts` from the error bound as
+    /// [`conversion_error_ident`](crate::naming::conversion_error_ident).
     pub fn expr(&self) -> TokenStream {
         match self {
             ErrPartsMode::Probe { prefix } => {
                 let marker = crate::miniextendr_fn::init_marker_path();
-                quote! { ::miniextendr_api::__mx_result_err_parts!(e, #prefix, #marker) }
+                quote! { ::miniextendr_api::__mx_result_err_parts!(__mx_err, #prefix, #marker) }
             }
             ErrPartsMode::Serde { prefix, spec } => {
                 // The shape declared for the error type comes first. The
                 // user's path keeps its span: a misspelt or mistyped shape is
                 // reported on it.
                 let marker = crate::miniextendr_fn::init_marker_path();
-                let declared = quote! { ::miniextendr_api::__mx_declared_serde_shape!(e, #marker) };
+                let declared =
+                    quote! { ::miniextendr_api::__mx_declared_serde_shape!(__mx_err, #marker) };
                 let mut shapes: Vec<TokenStream> = std::iter::once(declared)
                     .chain(spec.shape.iter().map(
                         |path| quote::quote_spanned!(syn::spanned::Spanned::span(path)=> &#path),
@@ -165,7 +167,7 @@ impl ErrPartsMode {
                     .collect();
                 let call = |shapes: &[TokenStream]| {
                     quote! {
-                        ::miniextendr_api::condition::serde_err_parts(&e, #prefix, &[#(#shapes),*])
+                        ::miniextendr_api::condition::serde_err_parts(&__mx_err, #prefix, &[#(#shapes),*])
                     }
                 };
                 match spec.own_shape() {
@@ -752,7 +754,7 @@ impl CWrapperContext {
             ReturnHandling::SelfHandleResult => {
                 quote! {
                     let __result: ::core::result::Result<(), _> = #call_expr;
-                    if let ::core::result::Result::Err(e) = __result {
+                    if let ::core::result::Result::Err(__mx_err) = __result {
                         return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) };
@@ -792,7 +794,7 @@ impl CWrapperContext {
                 let some = if matches!(self.return_handling, ReturnHandling::OptionUnit) {
                     quote! { ::core::option::Option::Some(()) => ::miniextendr_api::SEXP::nil() }
                 } else {
-                    quote! { ::core::option::Option::Some(value) => value }
+                    quote! { ::core::option::Option::Some(__mx_some) => __mx_some }
                 };
                 quote! {
                     match #call_expr {
@@ -840,7 +842,7 @@ impl CWrapperContext {
             ReturnHandling::ResultUnit => {
                 quote! {
                     let __result = #call_expr;
-                    if let ::core::result::Result::Err(e) = __result {
+                    if let ::core::result::Result::Err(__mx_err) = __result {
                         return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) };
@@ -852,8 +854,8 @@ impl CWrapperContext {
                 quote! {
                     let __result = #call_expr;
                     match __result {
-                        ::core::result::Result::Ok(v) => v,
-                        ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
+                        ::core::result::Result::Ok(__mx_ok) => __mx_ok,
+                        ::core::result::Result::Err(__mx_err) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) },
                     }
@@ -865,8 +867,8 @@ impl CWrapperContext {
                 quote! {
                     let __result = #call_expr;
                     let #result_ident = match __result {
-                        ::core::result::Result::Ok(v) => v,
-                        ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
+                        ::core::result::Result::Ok(__mx_ok) => __mx_ok,
+                        ::core::result::Result::Err(__mx_err) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) },
                     };
@@ -895,8 +897,8 @@ impl CWrapperContext {
                 quote! {
                     let __result = #call_expr;
                     let __result = match __result {
-                        ::core::result::Result::Ok(v) => v,
-                        ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
+                        ::core::result::Result::Ok(__mx_ok) => __mx_ok,
+                        ::core::result::Result::Err(__mx_err) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) },
                     };

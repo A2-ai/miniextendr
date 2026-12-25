@@ -452,6 +452,13 @@ trait through, `GaugeView`, and the items behind it, `GaugeVTable` and
 `TAG_Gauge`. Another type, trait or constant of one of these names in the same
 module is a duplicate. Rename yours, or move it to another module.
 
+### "trait method `from_sexp` has the name of a constructor of the generated View"
+
+`GaugeView::from_sexp` and `GaugeView::try_from_sexp` make a View from an R
+object, and the View has one method per trait method. Rename the method and keep
+its R name with `#[miniextendr(r_name = "from_sexp")]`, or mark it
+`#[miniextendr(skip)]`.
+
 ### "symbol `C_mypkg_read` is already defined"
 
 The C symbol of a function is `C_<crate>_<fn>` and that of a method
@@ -505,6 +512,20 @@ Rename the Rust parameter, or give it another R name with `r_name = "..."`
 take their receiver as `.mx_self`, which no Rust parameter can spell and no
 `r_name` may take, so they reserve nothing; neither do static methods and
 constructors outside R6, which are plain functions.
+
+### "parameter `__mx_x` starts with `__mx_`, a prefix of the names the generated Rust code uses itself"
+
+The generated wrapper converts each argument into a Rust binding of the
+parameter's own name, next to bindings such as `__mx_roots`. Names starting with
+`__mx_` or `__miniextendr_` are the framework's, on functions, methods and trait
+declarations. Rename the parameter; any other name is free, also one a wrapper
+uses in another way (`data`, `argv`, `result`).
+
+### "parameter `dots_typed` has the name `dots = typed_list!(...)` gives the validated dots in the body"
+
+`#[miniextendr(dots = typed_list!(...))]` binds the validated dots as
+`dots_typed` at the top of the body, which would hide the parameter. Rename the
+parameter.
 
 ### "parameter `conf_int` is declared as the R argument `conf int`, which ..."
 

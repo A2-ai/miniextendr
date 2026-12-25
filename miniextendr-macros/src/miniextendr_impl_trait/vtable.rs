@@ -416,16 +416,16 @@ fn generate_concrete_vtable_shims(
 
         let method_ident = &method.ident;
         let shim_name = crate::naming::vtshim_ident(type_ident, trait_name, method_ident);
-        // Match the declaration shim's hygiene: source argument names must
-        // not shadow ABI parameters or the generated receiver reference.
-        let data = syn::Ident::new("data", proc_macro2::Span::mixed_site());
-        let argc = syn::Ident::new("argc", proc_macro2::Span::mixed_site());
-        let argv = syn::Ident::new("argv", proc_macro2::Span::mixed_site());
-        let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
+        // The declaration shim's names: no source argument shadows the ABI
+        // parameters or the generated receiver reference.
+        let data = syn::Ident::new("__mx_data", proc_macro2::Span::mixed_site());
+        let argc = syn::Ident::new("__mx_argc", proc_macro2::Span::mixed_site());
+        let argv = syn::Ident::new("__mx_argv", proc_macro2::Span::mixed_site());
+        let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
         let cell = syn::Ident::new("__mx_cell", proc_macro2::Span::mixed_site());
         let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
         let owner_kind = crate::trait_receiver::owner_receiver(&method.sig);
-        let owner = syn::Ident::new("owner", proc_macro2::Span::mixed_site());
+        let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
         let owner_parameter = owner_kind.map(|_| {
             quote::quote! {
                 #owner: ::miniextendr_api::SEXP,
@@ -622,12 +622,12 @@ fn generate_concrete_vtable_shims(
         // A failed `IntoR` is a classed `result_err` condition (#2272).
         let result_conversion = if has_return {
             crate::c_wrapper_builder::return_conversion(
-                &quote::quote!(result),
+                &quote::quote!(__mx_result),
                 &quote::quote!(::core::option::Option::None),
             )
         } else {
             quote::quote! {
-                let _ = result;
+                let _ = __mx_result;
                 unsafe { ::miniextendr_api::trait_abi::nil() }
             }
         };
@@ -655,7 +655,7 @@ fn generate_concrete_vtable_shims(
                     #(#self_borrows)*
                     #(#external_borrows)*
                     #receiver
-                    let result = #invocation;
+                    let __mx_result = #invocation;
                     #result_conversion
                 })
             }
@@ -1636,7 +1636,7 @@ pub(super) fn generate_trait_method_c_wrapper(
             )
         })
         .collect();
-    let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
+    let self_ptr = syn::Ident::new("__mx_self_ptr", proc_macro2::Span::mixed_site());
     let receiver = method.has_self.then(|| {
         (
             quote::quote!(#self_ptr.as_ptr().cast::<::core::ffi::c_void>()),
@@ -1650,7 +1650,7 @@ pub(super) fn generate_trait_method_c_wrapper(
     if method.has_self {
         let self_sexp = crate::naming::self_sexp_ident();
         let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
-        let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
+        let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
         let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
         let trait_method_name = format!("{}::{}()", trait_name, method.r_method_name());
         let self_extraction = quote::quote! {
@@ -1659,13 +1659,13 @@ pub(super) fn generate_trait_method_c_wrapper(
             let #self_ptr = match unsafe {
                 ::miniextendr_api::ExternalPtr::<#type_ident>::wrap_sexp(#owner.get())
             } {
-                ::core::option::Option::Some(handle) => handle,
+                ::core::option::Option::Some(__mx_some) => __mx_some,
                 ::core::option::Option::None => {
-                    let erased = unsafe {
+                    let __mx_erased = unsafe {
                         ::miniextendr_api::externalptr::ErasedExternalPtr::from_sexp(#owner.get())
                     };
                     ::miniextendr_api::externalptr::handle_downcast_failed_in::<#type_ident>(
-                        &erased, #trait_method_name,
+                        &__mx_erased, #trait_method_name,
                     )
                 }
             };

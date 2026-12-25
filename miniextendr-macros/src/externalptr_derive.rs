@@ -1322,7 +1322,7 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                         ::miniextendr_api::externalptr::ComputedRead::Null => {
                             ::miniextendr_api::SEXP::nil()
                         }
-                        ::miniextendr_api::externalptr::ComputedRead::Err(e) => {
+                        ::miniextendr_api::externalptr::ComputedRead::Err(__mx_err) => {
                             ::miniextendr_api::error_value::result_err_condition_value(
                                 #err_parts, #none,
                             )
@@ -1450,7 +1450,7 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                         ::miniextendr_api::externalptr::sidecar_require_live(require_live);
                     let owner = ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x);
                     owner.check_write(require_live);
-                    if let ::core::result::Result::Err(e) = <#value_ty as TryFromSexp>::try_from_sexp(value) {
+                    if let ::core::result::Result::Err(__mx_err) = <#value_ty as TryFromSexp>::try_from_sexp(value) {
                         return #err_value;
                     }
                     owner.set(#index, value, require_live);
@@ -1467,7 +1467,7 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                     #extract_mut
                     data.#field_name = match <#ty as TryFromSexp>::try_from_sexp(value) {
                         ::core::result::Result::Ok(val) => val,
-                        ::core::result::Result::Err(e) => return #err_value,
+                        ::core::result::Result::Err(__mx_err) => return #err_value,
                     };
                     x
                 }

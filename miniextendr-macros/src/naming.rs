@@ -91,25 +91,47 @@ pub(crate) fn conditional_bound_lifetime() -> syn::Lifetime {
 }
 
 /// The C wrapper's receiver slot, shared with method extraction and return
-/// handling. Its mixed-site span keeps a user parameter named `self_sexp`
-/// from replacing the original R handle after conversion.
+/// handling. Its prefix keeps every user parameter from replacing the original
+/// R handle after conversion ([`check_parameter_name`]).
 pub(crate) fn self_sexp_ident() -> syn::Ident {
-    syn::Ident::new("self_sexp", proc_macro2::Span::mixed_site())
+    syn::Ident::new("__mx_self_sexp", proc_macro2::Span::mixed_site())
 }
 
 /// The C wrapper's call slot. Use the same mixed-site span for the parameter
 /// and every reference, including those in `quote_spanned!` conversions:
-/// the slot must survive a `macro_rules!` expansion (#1489) and stay distinct
-/// from a user argument named `__miniextendr_call` (#1677).
+/// the slot must survive a `macro_rules!` expansion (#1489).
 pub(crate) fn call_slot_ident() -> syn::Ident {
     syn::Ident::new("__miniextendr_call", proc_macro2::Span::mixed_site())
+}
+
+/// Refuse a Rust parameter whose name starts like the names generated code
+/// binds: `__mx_` and `__miniextendr_` are the framework's. The wrapper, the
+/// trait shims and the View method convert each argument into a binding of
+/// the parameter's own name, next to bindings such as `__mx_roots`, and a
+/// clash is a type error inside the macro output (#1677). R names need no such
+/// rule: the framework's start with a `.`, which no Rust identifier can hold.
+pub(crate) fn check_parameter_name(ident: &syn::Ident) -> syn::Result<()> {
+    let name = ident_name(ident);
+    match ["__mx_", "__miniextendr_"]
+        .into_iter()
+        .find(|prefix| name.starts_with(prefix))
+    {
+        Some(prefix) => Err(syn::Error::new(
+            ident.span(),
+            format!(
+                "parameter `{name}` starts with `{prefix}`, a prefix of the names the generated \
+                 Rust code uses itself. Rename the parameter."
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// The error a failed argument conversion binds, for the same reason as
 /// [`call_slot_ident`]: the binding and the expressions that read it are
 /// built in different templates.
 pub(crate) fn conversion_error_ident() -> syn::Ident {
-    syn::Ident::new("e", proc_macro2::Span::call_site())
+    syn::Ident::new("__mx_err", proc_macro2::Span::call_site())
 }
 
 /// A private export name for a trait's metadata macro. The public macro is

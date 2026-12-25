@@ -536,7 +536,7 @@ fn rng_guard_method_param_is_no_formal_in_every_class_system() {
         let c_wrapper = c_wrapper_tokens(&parsed, "draw");
         assert!(
             c_wrapper.contains(
-                "self_ref . draw (n , & unsafe { :: miniextendr_api :: rng :: RngGuard :: \
+                "__mx_self_ref . draw (n , & unsafe { :: miniextendr_api :: rng :: RngGuard :: \
                  __mx_loaded_by_wrapper () } , scale)"
             ),
             "{system:?}: the call\n{c_wrapper}"
@@ -7511,7 +7511,7 @@ fn method_serde_error_selects_serde_err_parts() {
     );
     assert!(
         tokens.contains(
-            "__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&__MX_SERDE_ERROR_SHAPE])"
+            "__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&__MX_SERDE_ERROR_SHAPE])"
         ),
         "{tokens}"
     );
@@ -7532,7 +7532,9 @@ fn method_serde_error_selects_serde_err_parts() {
     // A named shape, alone and before the method's own options (#2207).
     let tokens = flat("shaped");
     assert!(
-        tokens.contains("__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&ENGINE])"),
+        tokens.contains(
+            "__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&ENGINE])"
+        ),
         "{tokens}"
     );
     assert!(!tokens.contains("__MX_SERDE_ERROR_SHAPE"), "{tokens}");
@@ -7542,14 +7544,14 @@ fn method_serde_error_selects_serde_err_parts() {
         "{tokens}"
     );
     assert!(
-        tokens.contains("__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
+        tokens.contains("__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
         "{tokens}"
     );
     // `Self::` names the impl's type: the C wrapper is a free function.
     let tokens = flat("shaped_self");
     assert!(
         tokens.contains(
-            "__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&Checker::SHAPE])"
+            "__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&Checker::SHAPE])"
         ),
         "{tokens}"
     );
@@ -7599,7 +7601,7 @@ fn method_serde_error_as_options_and_refusals() {
             "{attr}: {tokens}"
         );
         assert!(
-            tokens.contains("__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
+            tokens.contains("__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
             "{attr}: {tokens}"
         );
     }
