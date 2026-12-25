@@ -2729,7 +2729,7 @@ fn numeric_slots<S: crate::RNativeType, T>(
     if sexp.is_altrep() {
         let _root = unsafe { crate::OwnedProtect::new(sexp) };
         let len = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
-        return crate::rvector::decode_blocks(sexp, 0..len, decode);
+        return crate::rvector::decode_blocks(sexp, 0..len, 1, decode);
     }
     // SAFETY: ordinary vectors have contiguous storage; no reference escapes
     // this conversion or crosses a user callback. r_slice handles empty inputs.

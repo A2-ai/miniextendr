@@ -173,6 +173,12 @@ gets a name only when exactly one axis is named. Nonempty results keep
 the source reachable without copying its cells. Use `try_copy_to_r()` for
 an independent, unnamed copy of native values instead.
 
+For atomic rows, both `try_to_vec()` and `try_copy_to_r()` read just the
+selected cells. A Rust indexed producer can return errors for several cells.
+Both copies group these by their one-based positions in the original matrix,
+not their positions within the row. For example, the fourth cell in row
+`1` of a three-row matrix is element 11 in R's column-major order.
+
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{RMatrix, RVector, SexpError};

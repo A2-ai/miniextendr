@@ -238,11 +238,9 @@ impl TryFromSexp for FactorCodes {
         }
         let _root = unsafe { OwnedProtect::new(sexp) };
         let len = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
-        crate::rvector::decode_blocks(
-            sexp,
-            0..len,
-            |code: i32| Ok((!code.is_na()).then_some(code)),
-        )
+        crate::rvector::decode_blocks(sexp, 0..len, 1, |code: i32| {
+            Ok((!code.is_na()).then_some(code))
+        })
         .map(Self)
     }
 }
@@ -467,7 +465,7 @@ pub trait UnitEnumFactor: Sized {
                 validate_factor_levels(sexp, Self::FACTOR_LEVELS).map(|()| sexp.len())
             })??
         };
-        crate::rvector::decode_blocks(sexp, 0..len, |idx| {
+        crate::rvector::decode_blocks(sexp, 0..len, 1, |idx| {
             required_code(idx, Self::from_factor_index)
         })
     }
@@ -480,7 +478,7 @@ pub trait UnitEnumFactor: Sized {
                 validate_factor_levels(sexp, Self::FACTOR_LEVELS).map(|()| sexp.len())
             })??
         };
-        crate::rvector::decode_blocks(sexp, 0..len, |idx| {
+        crate::rvector::decode_blocks(sexp, 0..len, 1, |idx| {
             decode_code(idx, Self::from_factor_index)
         })
     }

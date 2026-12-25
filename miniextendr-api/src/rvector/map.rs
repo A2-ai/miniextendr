@@ -313,6 +313,87 @@ pub trait Family: Sized {
 #[derive(Clone)]
 pub(super) struct Source(pub(super) SEXP);
 
+impl Source {
+    // Rule out compact sequences and published buffers before entering the
+    // two callback guards. Only with_map proves class and slot identity.
+    // SAFETY: the caller roots x. A callback can replace a wrapper's inner
+    // vector, so keep that rooted independently throughout the visit.
+    unsafe fn try_producer(x: SEXP, visit: &mut dyn FnMut(&Self)) -> Result<(), SexpError> {
+        let inner = unsafe { super::unwrapped(x) };
+        if inner.is_altrep()
+            && unsafe { inner.altrep_data2_raw() }.is_nil()
+            && unsafe { inner.altrep_data1_raw() }.is_external_ptr()
+        {
+            let root = unsafe { OwnedProtect::new(inner) };
+            let callback = std::cell::Cell::new(Some(visit));
+            // Mirror the R accessor and ALTREP callback boundaries. Only
+            // returned element errors are recoverable; never retry an R exit.
+            unsafe {
+                super::call_r_callback(|| {
+                    crate::altrep_bridge::guarded_altrep_r_call(|| {
+                        callback.take().unwrap()(&Self(root.get()));
+                    })
+                })?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Read only selected atomic slots. Both destinations collect failures at
+/// the original flat position, before any scalar R error gets formatted.
+///
+/// # Safety
+/// `x` is rooted on R's thread, admitted as `S`, with `positions` in bounds.
+/// `write` only decodes the copied value and writes private storage.
+pub(crate) unsafe fn read_strided<S: RNativeType>(
+    x: SEXP,
+    mut positions: std::iter::StepBy<std::ops::Range<usize>>,
+    write: &mut dyn FnMut(S) -> Result<(), SexpError>,
+) -> Result<(), SexpError> {
+    let mut errors = ElementErrors::default();
+    // Resolve the producer once, not once per cell. If a reentrant read
+    // publishes a buffer, resume via checked accessors at the next cell.
+    unsafe {
+        Source::try_producer(x, &mut |source| {
+            source.with_fill::<S>(|input, fill| {
+                while source.0.altrep_data2_raw().is_nil() {
+                    let Some(i) = positions.next() else { break };
+                    let mut value = [S::R_NA];
+                    let mut valid = true;
+                    fill.read_into(
+                        input,
+                        i,
+                        &mut value,
+                        &mut Report::Slots(&mut |_, e| {
+                            valid = false;
+                            errors.push(i, e);
+                        }),
+                    );
+                    if valid && let Err(e) = write(value[0]) {
+                        errors.push(i, e);
+                    }
+                }
+            });
+        })?;
+    }
+    // Ordinary and foreign storage, including a published buffer. Never
+    // fetch a gap: arbitrary providers may raise there or shorten in place.
+    for i in positions {
+        let index = isize::try_from(i).expect("index below XLENGTH");
+        let value = if x.is_altrep() {
+            unsafe { super::call_r_callback(|| (index < x.xlength()).then(|| S::elt(x, index)))? }
+                .ok_or_else(|| SexpError::InvalidValue("vector shortened after admission".into()))?
+        } else {
+            S::elt(x, index)
+        };
+        if let Err(e) = write(value) {
+            errors.push(i, e);
+        }
+    }
+    errors.into_result((), "element")
+}
+
 // Only failed inputs need storage. In particular, do not infer validity
 // from the slot: an NA may be a perfectly valid output of the producer.
 #[derive(Default)]
@@ -327,32 +408,15 @@ impl Rejected {
         start: usize,
         dst: &mut [T::Raw],
     ) -> Result<Self, SexpError> {
-        // A producer owns an external pointer and publishes its R buffer in
-        // data2. Rule out compact sequences and cached buffers before setting
-        // up a callback. Only with_map can establish the owner and slot type.
-        let inner = unsafe { super::unwrapped(x) };
-        if inner.is_altrep()
-            && unsafe { inner.altrep_data2_raw() }.is_nil()
-            && unsafe { inner.altrep_data1_raw() }.is_external_ptr()
-        {
-            // A reentrant callback could replace the wrapper's inner vector.
-            let root = unsafe { OwnedProtect::new(inner) };
-            let block = std::cell::Cell::new(Some(&mut *dst));
-            // Mirror the R accessor and ALTREP callback boundaries. Only
-            // returned element errors are recoverable; never retry an R exit.
-            let result = unsafe {
-                super::call_r_callback(|| {
-                    crate::altrep_bridge::guarded_altrep_r_call(|| {
-                        let mut failed = Self::default();
-                        failed
-                            .fill(&Source(root.get()), start, block.take().unwrap())
-                            .then_some(failed)
-                    })
-                })?
-            };
-            if let Some(failed) = result {
-                return Ok(failed);
-            }
+        let mut failed = Self::default();
+        let mut filled = false;
+        unsafe {
+            Source::try_producer(x, &mut |source| {
+                filled = failed.fill(source, start, dst);
+            })?;
+        }
+        if filled {
+            return Ok(failed);
         }
         // Ordinary vectors, published buffers and other classes retain their
         // checked region path, including malformed-provider diagnostics.
