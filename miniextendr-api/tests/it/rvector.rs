@@ -1354,6 +1354,153 @@ fn shapes_and_labels_fail_before_publication() {
 
 // region: Indexed reads and filtering
 #[test]
+fn projection_reads_only_requested_positions_after_source_drop() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let calls = reads.clone();
+        let x = RVector::<i32>::try_from_sexp(r("1:1000000").get())
+            .unwrap()
+            .map(move |i| {
+                calls.borrow_mut().push(i);
+                i
+            });
+        let n = 1000;
+        let view = x.project(|i| i.rev().step_by(2).take(n)).unwrap();
+        assert_eq!(view.len(), n);
+        assert!(x.project(|_| (0..1_000_001).rev()).is_err());
+        assert!(x.project(|_| 1_000_000..1_000_001).is_err());
+        assert!(reads.borrow().is_empty());
+        drop(x);
+        unsafe { sys::R_gc() };
+        assert_eq!(view.get(999).unwrap(), 998_002);
+        assert_eq!(view.try_copy(1..4).unwrap(), [999_998, 999_996, 999_994]);
+        assert_eq!(*reads.borrow(), [998_002, 999_998, 999_996, 999_994]);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(view.as_sexp()) }.is_null());
+
+        let input =
+            RVector::try_lazy([Ok(0), Err("skip"), Ok(2), Err("skip"), Ok(4)].into_iter()).unwrap();
+        let evens = input.project(|i| i.step_by(2).rev()).unwrap();
+        assert_eq!(evens.try_to_vec().unwrap(), [4, 2, 0]);
+        assert!(input.get(1).is_err());
+    });
+}
+
+#[test]
+fn projection_matches_standard_adapters_at_both_ends_and_across_blocks() {
+    r_test_utils::with_r_thread(|| {
+        let values = RVector::<i32>::try_from_sexp(r("1:1201").get()).unwrap();
+        let eager: RVector<_> = (1..=1201).collect();
+        for x in [values.map(|i| i), eager] {
+            for size in [0, 1, 2, 255, 256, 257, 599, 1201] {
+                for step in [1, 2, 3, 10, 257, usize::MAX] {
+                    let positions = |i: std::ops::Range<usize>| {
+                        i.take(size).rev().step_by(step).skip(1).take(1050)
+                    };
+                    let expected: Vec<_> = positions(0..x.len())
+                        .map(|i| i32::try_from(i + 1).unwrap())
+                        .collect();
+                    let y = x.project(positions).unwrap();
+                    assert_eq!(y.try_to_vec().unwrap(), expected);
+                    if expected.len() > 5 {
+                        assert_eq!(
+                            y.try_copy(3..expected.len() - 1).unwrap(),
+                            expected[3..expected.len() - 1]
+                        );
+                    }
+                }
+            }
+            assert_eq!(
+                x.project(|i| i.rev().step_by(usize::MAX))
+                    .unwrap()
+                    .try_to_vec()
+                    .unwrap(),
+                [1201]
+            );
+            assert!(x.project(|i| i.skip(usize::MAX)).unwrap().is_empty());
+            let y = x
+                .project(|i| i.skip(2).step_by(3).take(5).rev().step_by(2).rev())
+                .unwrap();
+            assert_eq!(y.try_to_vec().unwrap(), [3, 9, 15]);
+        }
+    });
+}
+
+#[test]
+fn projection_of_frame_rows_matches_explicit_selection_across_dimensions() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let frame = r(
+            "local({ d <- data.frame(id = 1:601, row.names = paste0('r', 1:601))
+            d$m <- matrix(1:1202, 601, dimnames = list(rownames(d), c('a', 'b')))
+            d$inner <- data.frame(name = as.character(1:601)); d })",
+        );
+        let frame = DataFrame::from_sexp(frame.get()).unwrap();
+        assert!(frame.project_rows(|_| (0..602).rev()).is_err());
+        for step in [1, 2, 5] {
+            let positions = |i: std::ops::Range<usize>| i.rev().skip(1).step_by(step).take(513);
+            let view = frame.project_rows(positions).unwrap();
+            let explicit = frame.select_rows(&positions(0..601).collect::<Vec<_>>());
+            sys::R_gc();
+            assert!(
+                RCall::from_cstr(c"identical")
+                    .arg(view.as_sexp())
+                    .arg(explicit.as_sexp())
+                    .eval_base_as::<bool>()
+                    .unwrap()
+            );
+        }
+        assert_eq!(frame.project_rows(|i| i.take(0)).unwrap().nrow(), 0);
+    });
+}
+
+#[test]
+fn projection_keeps_factor_levels_names_and_pointer_children() {
+    #[derive(Debug, PartialEq, miniextendr_api::RFactor)]
+    enum Shade {
+        Light,
+        Dark,
+    }
+    r_test_utils::with_r_thread(|| {
+        let factor: RVector<_> = [Shade::Light, Shade::Dark, Shade::Light]
+            .into_iter()
+            .collect();
+        let selected = factor.project(|i| i.step_by(2)).unwrap();
+        assert!(selected.as_sexp().is_factor());
+        assert_eq!(selected.try_to_vec().unwrap(), [Shade::Light, Shade::Light]);
+        assert_eq!(selected.as_sexp().get_levels().len(), 2);
+        let labels =
+            RVector::<Option<String>>::try_from_sexp(r("c(a='α', b='b', c=NA_character_)").get())
+                .unwrap()
+                .project(|i| i.rev().step_by(2))
+                .unwrap();
+        let children = RVector::<RObject>::try_from_sexp(r("list(NULL, 2L, 3L)").get())
+            .unwrap()
+            .project(|i| i.rev().step_by(2))
+            .unwrap();
+        unsafe { sys::R_gc() };
+        assert_eq!(labels.try_to_vec().unwrap(), [None, Some("α".into())]);
+        assert_eq!(
+            RVector::<String>::try_from_sexp(labels.as_sexp().get_names())
+                .unwrap()
+                .try_to_vec()
+                .unwrap(),
+            ["c", "a"]
+        );
+        assert_eq!(
+            children
+                .get(0)
+                .unwrap()
+                .vector::<i32>()
+                .unwrap()
+                .get(0)
+                .unwrap(),
+            3
+        );
+        assert!(children.get(1).unwrap().is_null());
+    });
+}
+
+#[test]
 fn selection_visits_requested_positions_and_keeps_native_storage() {
     r_test_utils::with_r_thread(|| {
         use std::{cell::Cell, rc::Rc};

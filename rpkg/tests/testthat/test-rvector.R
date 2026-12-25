@@ -546,3 +546,30 @@ test_that("the iterator cache survives collection during advancement", {
   skip_gc_stress_if_disabled()
   expect_null(with_gc_torture(miniextendr:::gc_stress_rvector_lazy()))
 })
+
+test_that("regular projections select names, survive GC and detach on edit", {
+  project <- miniextendr:::rvector_project
+  x <- setNames(as.double(1:600), paste0("x", 1:600))
+  y <- project(x, 3L, 100L)
+  expected <- x[seq.int(600L, by = -3L, length.out = 100L)]
+  gc()
+  expect_identical(y[[100L]], 303)
+  expect_identical(unserialize(serialize(y, NULL)), expected)
+  z <- y
+  z[[2L]] <- -1
+  expect_identical(y, expected)
+  expect_identical(z[[2L]], -1)
+  expect_identical(x[[597L]], 597)
+  expect_identical(project(x, 1L, 0L), x[integer()])
+  expect_error(project(x, 0L, 1L), "step must be positive")
+})
+
+test_that("projected maps retain their source under GC torture", {
+  skip_gc_stress_if_disabled()
+  run <- function() {
+    result <- miniextendr:::rvector_project(miniextendr:::rvector_map(as.double(1:12), 2), 3L, 4L)
+    gc()
+    expect_identical(result, c(24, 18, 12, 6))
+  }
+  with_gc_torture(run())
+})

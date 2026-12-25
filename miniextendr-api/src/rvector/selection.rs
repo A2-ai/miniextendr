@@ -10,7 +10,62 @@ use crate::{
 };
 use std::{ops::Range, rc::Rc};
 
+// Only these adapters preserve arithmetic progressions. ExactSizeIterator
+// alone says nothing about the values between the two endpoints.
+mod sealed {
+    pub trait Regular {}
+    impl Regular for std::ops::Range<usize> {}
+    impl<I: Regular> Regular for std::iter::Rev<I> {}
+    impl<I: Regular> Regular for std::iter::Skip<I> {}
+    impl<I: Regular> Regular for std::iter::Take<I> {}
+    impl<I: Regular> Regular for std::iter::StepBy<I> {}
+}
+
+/// A zero-based range of positions for [`RVector::project`]. Sealed to
+/// `Range<usize>` and combinations of `rev`, `skip`, `take` and `step_by`.
+pub trait IndexRange:
+    sealed::Regular + DoubleEndedIterator<Item = usize> + ExactSizeIterator
+{
+}
+impl<I> IndexRange for I where
+    I: sealed::Regular + DoubleEndedIterator<Item = usize> + ExactSizeIterator
+{
+}
+
 impl<T: RVectorElement> RVector<T> {
+    /// Project a regular sequence of flat positions without storing indices or
+    /// consuming a prefix of values. The closure runs once on `0..self.len()`;
+    /// R traces the source, not a captured Rust iterator. Names are selected
+    /// eagerly, other attributes follow [`Self::select`]. A one-pass source
+    /// may itself need to generate a prefix to answer a particular read.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// fn newest(x: &RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    ///     x.project(|i| i.rev().step_by(2).take(1000))
+    /// }
+    /// ```
+    ///
+    /// Use [`Self::select`] for an arbitrary permutation, or [`Self::filter`]
+    /// for a predicate on the values. An arbitrary mapping is not a stride:
+    /// ```compile_fail,E0277
+    /// # use miniextendr_api::RVector;
+    /// fn irregular(x: RVector<i32>) {
+    ///     let _ = x.project(|i| i.map(|n| n % 3));
+    /// }
+    /// ```
+    pub fn project<I: IndexRange>(
+        &self,
+        positions: impl FnOnce(Range<usize>) -> I,
+    ) -> Result<Self, SexpError> {
+        let rows = Rows::project(self.len(), positions)?;
+        // SAFETY: the endpoints bound every position and the handle roots x.
+        unsafe {
+            let out = rows.column(self.as_sexp());
+            Ok(Self::from_storage(out.get(), rows.len()))
+        }
+    }
+
     /// Select zero-based positions in output order, with repetitions. The
     /// vector keeps its storage type, class, levels and selected names; like
     /// `get`, positions in a matrix refer to its flat column-major sequence.
@@ -48,6 +103,12 @@ impl<T: MapInput> RVector<T> {
 #[derive(Clone)]
 pub(crate) enum Rows {
     Run(Range<usize>),
+    Stride {
+        first: usize,
+        step: usize,
+        descending: bool,
+        len: usize,
+    },
     Indexed(Rc<[usize]>),
     Bitmap(Rc<Bitmap>),
 }
@@ -101,6 +162,38 @@ impl Bitmap {
 }
 
 impl Rows {
+    pub(crate) fn project<I: IndexRange>(
+        source_len: usize,
+        positions: impl FnOnce(Range<usize>) -> I,
+    ) -> Result<Self, SexpError> {
+        let mut indices = positions(0..source_len);
+        let len = indices.len();
+        let Some(first) = indices.next() else {
+            return Ok(Self::Run(0..0));
+        };
+        let last = indices.next_back().unwrap_or(first);
+        // The caller can return a different range. Both ends must fit;
+        // every intermediate position is between them by construction.
+        if first.max(last) >= source_len {
+            return Err(format!(
+                "row index out of bounds: {} for length {}",
+                first.max(last),
+                source_len
+            )
+            .into());
+        }
+        if last.checked_sub(first) == Some(len - 1) {
+            // Includes the singleton case, where there is no stride.
+            return Ok(Self::Run(first..last + 1));
+        }
+        Ok(Self::Stride {
+            first,
+            step: first.abs_diff(last) / (len - 1),
+            descending: last < first,
+            len,
+        })
+    }
+
     pub(crate) fn checked(indices: &[usize], len: usize) -> Result<Self, SexpError> {
         crate::into_r_error::r_length(indices.len()).map_err(|e| e.to_string())?;
         let mut errors = ElementErrors::default();
@@ -195,6 +288,7 @@ impl Rows {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Run(range) => range.len(),
+            Self::Stride { len, .. } => *len,
             Self::Indexed(idx) => idx.len(),
             Self::Bitmap(bits) => bits.pages.last().unwrap().end,
         }
@@ -207,6 +301,18 @@ impl Rows {
         };
         (start..self.len()).map(move |i| match self {
             Self::Run(range) => range.start + i,
+            Self::Stride {
+                first,
+                step,
+                descending,
+                ..
+            } => {
+                if *descending {
+                    first - i * step
+                } else {
+                    first + i * step
+                }
+            }
             Self::Indexed(idx) => idx[i],
             Self::Bitmap(_) => bitmap.as_mut().unwrap().next().unwrap(),
         })
@@ -386,6 +492,23 @@ impl Gather {
                     for (i, block) in out.chunks_mut(BLOCK).enumerate() {
                         source.read_block::<T>(offset + i * BLOCK, block);
                     }
+                }
+                continue;
+            }
+            if let Rows::Stride {
+                first,
+                step: 1,
+                descending: true,
+                ..
+            } = &self.rows
+            {
+                // A reversed contiguous region needs one read per block, not
+                // one call into R per element. No skipped slots are evaluated.
+                let mut end = base + first + 1 - pos;
+                for block in out.chunks_mut(BLOCK) {
+                    end -= block.len();
+                    source.read_block::<T>(end, block);
+                    block.reverse();
                 }
                 continue;
             }

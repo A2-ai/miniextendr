@@ -11,6 +11,7 @@ pub use lazy::LazyElement;
 pub(crate) use map::with_map;
 pub use map::{MapInput, MapOutput};
 pub use scoped::ScopedElement;
+pub use selection::IndexRange;
 pub(crate) use selection::{Rows, selected_list};
 pub use string::RString;
 
