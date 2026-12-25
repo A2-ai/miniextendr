@@ -330,3 +330,12 @@ test_that("blas_general_eigen matches eigen(symmetric = FALSE)", {
   expect_equal(rotation$values, c(1i, -1i), tolerance = 1e-15)
   expect_null(rotation$vectors)
 })
+
+test_that("blas_matrix_vector_product matches %*% and crossprod()", {
+  skip_if_missing_feature("blas-lapack")
+  x <- c(2, -1, 3)
+  y <- c(1, 0, -2, 4, 5)
+  expect_identical(blas_matrix_vector_product(5L, 3L, A, x, FALSE), as.vector(A %*% x))
+  expect_identical(blas_matrix_vector_product(5L, 3L, A, y, TRUE), as.vector(crossprod(A, y)))
+  expect_error(blas_matrix_vector_product(5L, 3L, A, x, TRUE), "`x` has 3 elements")
+})

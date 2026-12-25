@@ -4,6 +4,7 @@
 //! | Task | Function | Routines | In base R |
 //! |---|---|---|---|
 //! | `A B` | [`matrix_product`] | [`dgemm`](sys::dgemm_) | `%*%` |
+//! | `A x`, `A' x` | [`matrix_vector_product`] | [`dgemv`](sys::dgemv_) | `%*%`, `crossprod()` |
 //! | `A' A`, `A A'` | [`crossprod`], [`tcrossprod`] | [`dsyrk`](sys::dsyrk_) | `crossprod()`, `tcrossprod()` |
 //! | Solve `A X = B` | [`solve`] | [`dgesv`](sys::dgesv_), [`dgecon`](sys::dgecon_) | `solve()` |
 //! | Reciprocal condition number | [`reciprocal_condition`] | [`dlange`](sys::dlange_), [`dgetrf`](sys::dgetrf_), [`dgecon`](sys::dgecon_) | `rcond()` |
@@ -15,7 +16,10 @@
 //! | Eigenvalues and eigenvectors, general | [`general_eigen`] | [`dgeev`](sys::dgeev_) | `eigen(symmetric = FALSE)` |
 //!
 //! They accept column-major `f64` buffers and return owned results. Complex
-//! matrices are not covered.
+//! matrices are not covered. The vector routines
+//! [`ddot`](sys::ddot_), [`daxpy`](sys::daxpy_), [`dscal`](sys::dscal_) and
+//! [`dnrm2`](sys::dnrm2_) have no function here: a loop over the slices does
+//! the same work.
 //!
 //! - The inputs are borrowed and never modified. The LAPACK routines work on copies.
 //! - Every dimension is checked against R's 32-bit BLAS/LAPACK INTEGER and
@@ -380,6 +384,67 @@ pub fn matrix_product(
         );
     }
     Ok(c)
+}
+
+/// The matrix-vector product `A x`, or `A' x` with `transpose`, through R's
+/// BLAS (`dgemv`).
+///
+/// `a` is `A`, `m x n`, column-major, and is not transposed in memory. `x`
+/// has `n` elements and the result `m`; with `transpose` it is the other way
+/// round. Neither input is modified. With `m = 0` or `n = 0` the result is
+/// zeros, or empty, and the BLAS is not called.
+///
+/// NaN and infinite inputs may vanish from a sum, as for [`matrix_product`].
+///
+/// # Errors
+///
+/// [`LinalgError::DimensionTooLarge`], [`LinalgError::SizeOverflow`] and
+/// [`LinalgError::LengthMismatch`] for dimensions that do not fit R's BLAS,
+/// `a` or `x`.
+///
+/// # Panics
+///
+/// Off R's main thread (through the checked [`sys::dgemv_`]).
+pub fn matrix_vector_product(
+    m: usize,
+    n: usize,
+    a: &[f64],
+    x: &[f64],
+    transpose: bool,
+) -> Result<Vec<f64>, LinalgError> {
+    let (m_int, n_int) = (blas_int("m", m)?, blas_int("n", n)?);
+    let (trans, inner, outer) = if transpose {
+        (c"T", m, n)
+    } else {
+        (c"N", n, m)
+    };
+    check_len("a", m, n, a)?;
+    check_len("x", inner, 1, x)?;
+    let mut y = vec![0.0; outer];
+    if m == 0 || n == 0 {
+        return Ok(y);
+    }
+    let (alpha, beta, step) = (1.0, 0.0, 1);
+    // SAFETY: both dimensions are positive and fit c_int; a is m x n with
+    // lda = m, and x and the fresh y have the lengths of the two sides. The
+    // flag is valid and has one hidden length.
+    unsafe {
+        sys::dgemv_(
+            trans.as_ptr(),
+            &m_int,
+            &n_int,
+            &alpha,
+            a.as_ptr(),
+            &m_int,
+            x.as_ptr(),
+            &step,
+            &beta,
+            y.as_mut_ptr(),
+            &step,
+            1,
+        );
+    }
+    Ok(y)
 }
 
 /// The symmetric product `A' A` through R's BLAS (`dsyrk`), as

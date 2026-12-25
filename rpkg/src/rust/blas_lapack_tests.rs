@@ -12,8 +12,8 @@
 
 use miniextendr_api::linalg::{
     Norm, SingularVectors, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod,
-    general_eigen, matrix_product, pivoted_qr, reciprocal_condition, solve, svd, symmetric_eigen,
-    tcrossprod, triangular_solve,
+    general_eigen, matrix_product, matrix_vector_product, pivoted_qr, reciprocal_condition, solve,
+    svd, symmetric_eigen, tcrossprod, triangular_solve,
 };
 use miniextendr_api::sys::{dgemm_, dgesv_};
 use miniextendr_api::{IntoList, PreferList, Rcomplex, miniextendr};
@@ -59,6 +59,25 @@ pub fn blas_matrix_product(
     b: &[f64],
 ) -> Result<Vec<f64>, String> {
     matrix_product(dim("m", m)?, dim("n", n)?, dim("k", k)?, a, b).map_err(|e| e.to_string())
+}
+
+/// The product `A x` or `A' x` through `linalg::matrix_vector_product`
+/// (DGEMV).
+/// @param m Integer: rows of `A`.
+/// @param n Integer: columns of `A`.
+/// @param a Double vector: `A`, column-major.
+/// @param x Double vector: `x`, of length `n`, or `m` with `transpose`.
+/// @param transpose Logical scalar: multiply by `A'`.
+/// @return Double vector: the product.
+#[miniextendr]
+pub fn blas_matrix_vector_product(
+    m: i32,
+    n: i32,
+    a: &[f64],
+    x: &[f64],
+    transpose: bool,
+) -> Result<Vec<f64>, String> {
+    matrix_vector_product(dim("m", m)?, dim("n", n)?, a, x, transpose).map_err(|e| e.to_string())
 }
 
 /// The solution `X` of `A X = B` through `linalg::solve` (DGESV).

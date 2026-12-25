@@ -2064,6 +2064,111 @@ unsafe extern "C-unwind" {
         transb_len: FC_LEN_T,
     );
 
+    /// Inner product of two vectors of `n` doubles: `F77_NAME(ddot)` from
+    /// `R_ext/BLAS.h`.
+    ///
+    /// `incx` and `incy` are the steps between elements, 1 for adjacent
+    /// ones. A step of -1 walks its vector backwards from the end. With
+    /// `n <= 0` the result is 0.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` and `dy` must be valid for
+    /// `1 + (n - 1) * |step|` reads.
+    pub fn ddot_(
+        n: *const ::std::os::raw::c_int,
+        dx: *const f64,
+        incx: *const ::std::os::raw::c_int,
+        dy: *const f64,
+        incy: *const ::std::os::raw::c_int,
+    ) -> f64;
+
+    /// Add a multiple of one vector to another, `y := da * x + y`:
+    /// `F77_NAME(daxpy)` from `R_ext/BLAS.h`.
+    ///
+    /// `n` and the steps are as for [`ddot_`]. With `n <= 0` nothing
+    /// happens. With `*da == 0.0` `y` may be left alone, even where `x` is
+    /// NaN.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` must be valid for
+    /// `1 + (n - 1) * |step|` reads and `dy` for as many reads and writes by
+    /// its own step, and they must not overlap.
+    pub fn daxpy_(
+        n: *const ::std::os::raw::c_int,
+        da: *const f64,
+        dx: *const f64,
+        incx: *const ::std::os::raw::c_int,
+        dy: *mut f64,
+        incy: *const ::std::os::raw::c_int,
+    );
+
+    /// Scale a vector in place, `x := alpha * x`: `F77_NAME(dscal)` from
+    /// `R_ext/BLAS.h`.
+    ///
+    /// `n` is the number of elements and `incx` the step between them. With
+    /// `n <= 0` or `incx <= 0` nothing happens. With `*alpha == 0.0` some
+    /// BLAS store zeros without looking at `x`, so a NaN there may vanish.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` must be valid for
+    /// `1 + (n - 1) * incx` reads and writes.
+    pub fn dscal_(
+        n: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        dx: *mut f64,
+        incx: *const ::std::os::raw::c_int,
+    );
+
+    /// The Euclidean norm of a vector, computed so that no square overflows
+    /// or underflows: `F77_NAME(dnrm2)` from `R_ext/BLAS.h`.
+    ///
+    /// `n` is the number of elements and `incx` the step between them. With
+    /// `n <= 0` the result is 0.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread. `dx` must be valid for
+    /// `1 + (n - 1) * incx` reads.
+    pub fn dnrm2_(
+        n: *const ::std::os::raw::c_int,
+        dx: *const f64,
+        incx: *const ::std::os::raw::c_int,
+    ) -> f64;
+
+    /// General matrix-vector product, `y := alpha * op(A) x + beta * y`:
+    /// `F77_NAME(dgemv)` from `R_ext/BLAS.h`.
+    ///
+    /// `trans` selects `A` (`N`) or `A'` (`T`, `C`). `a` is `m x n`,
+    /// column-major, with `lda >= max(1, m)`. `x` has as many elements as
+    /// `op(A)` has columns and `y` as many as it has rows; `incx` and `incy`
+    /// are the steps between them and not zero. With `*beta == 0.0`, `y`
+    /// need not be initialised.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgemv_(
+        trans: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        x: *const f64,
+        incx: *const ::std::os::raw::c_int,
+        beta: *const f64,
+        y: *mut f64,
+        incy: *const ::std::os::raw::c_int,
+        trans_len: FC_LEN_T,
+    );
+
     /// Symmetric rank-k product `C := alpha * A A' + beta * C` or
     /// `C := alpha * A' A + beta * C`: `F77_NAME(dsyrk)` from
     /// `R_ext/BLAS.h` (the routine behind `base::crossprod()`).

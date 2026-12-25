@@ -23,12 +23,12 @@ mod r_test_utils;
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::linalg::{
     LinalgError, Norm, SingularVectors, Triangle, cholesky, cholesky_inverse, cholesky_solve,
-    crossprod, general_eigen, matrix_product, pivoted_qr, reciprocal_condition, solve, svd,
-    symmetric_eigen, tcrossprod, triangular_solve,
+    crossprod, general_eigen, matrix_product, matrix_vector_product, pivoted_qr,
+    reciprocal_condition, solve, svd, symmetric_eigen, tcrossprod, triangular_solve,
 };
 use miniextendr_api::sys::{
-    dgecon_, dgeev_, dgemm_, dgeqp3_, dgesdd_, dgesv_, dgetrf_, dlange_, dorgqr_, dormqr_, dpotrf_,
-    dsyev_, dsyevr_, dsyrk_, dtrsm_, dtrtrs_,
+    daxpy_, ddot_, dgecon_, dgeev_, dgemm_, dgemv_, dgeqp3_, dgesdd_, dgesv_, dgetrf_, dlange_,
+    dnrm2_, dorgqr_, dormqr_, dpotrf_, dscal_, dsyev_, dsyevr_, dsyrk_, dtrsm_, dtrtrs_,
 };
 use miniextendr_api::{Rcomplex, r_str};
 use std::os::raw::{c_char, c_int};
@@ -46,6 +46,9 @@ fn blas_lapack_suite() {
         matrix_product_vector_shapes();
         matrix_product_zero_sizes();
         matrix_product_rejects_bad_input();
+        level_one_routines();
+        dgemv_flags_alpha_beta();
+        matrix_vector_product_matches_r();
         dsyrk_flags_alpha_beta();
         crossprod_matches_r();
         crossprod_edge_cases();
@@ -377,6 +380,130 @@ fn matrix_product_rejects_bad_input() {
             value: too_big
         })
     );
+}
+
+// endregion
+
+// region: vectors
+
+fn level_one_routines() {
+    // Integer-valued, so exact. Steps of 1, 2 and -1.
+    let x = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let y = [7.0, -1.0, 2.0];
+    // SAFETY: every vector holds 1 + (n - 1) * |step| elements.
+    unsafe {
+        assert_eq!(ddot_(&3, x.as_ptr(), &1, y.as_ptr(), &1), 11.0);
+        assert_eq!(ddot_(&3, x.as_ptr(), &2, y.as_ptr(), &1), 14.0);
+        assert_eq!(ddot_(&3, x.as_ptr(), &1, y.as_ptr(), &-1), 21.0);
+        assert_eq!(ddot_(&0, x.as_ptr(), &1, y.as_ptr(), &1), 0.0);
+
+        let mut out = y;
+        daxpy_(&3, &2.0, x.as_ptr(), &2, out.as_mut_ptr(), &1);
+        assert_eq!(out, [9.0, 5.0, 12.0]);
+
+        let mut out = x;
+        dscal_(&3, &-2.0, out.as_mut_ptr(), &2);
+        assert_eq!(out, [-2.0, 2.0, -6.0, 4.0, -10.0, 6.0]);
+
+        assert_eq!(dnrm2_(&2, [3.0, 4.0].as_ptr(), &1), 5.0);
+        assert_eq!(dnrm2_(&2, [3.0, 9.0, 4.0].as_ptr(), &2), 5.0);
+        assert_eq!(dnrm2_(&0, x.as_ptr(), &1), 0.0);
+        // The squares of these overflow, the norm does not.
+        let big = dnrm2_(&2, [3e200, 4e200].as_ptr(), &1);
+        assert!((big / 5e200 - 1.0).abs() < 1e-15, "{big}");
+    }
+}
+
+fn dgemv_flags_alpha_beta() {
+    // y := 2 op(A) x - y, on integers, with a step of 2 in x and -1 in y.
+    let a = r_reals(".mx_A"); // 5 x 3
+    for (trans, rows, columns) in [(c"N", 5, 3), (c"T", 3, 5), (c"C", 3, 5)] {
+        let x: Vec<f64> = (1..=columns).map(|i| f64::from(i) - 2.5).collect();
+        let spread: Vec<f64> = x.iter().flat_map(|&x| [x, f64::NAN]).collect();
+        let mut y: Vec<f64> = (0..rows).map(f64::from).collect();
+        // SAFETY: a is 5 x 3 with lda = 5, spread holds 2 * columns and y
+        // rows elements.
+        unsafe {
+            dgemv_(
+                trans.as_ptr(),
+                &5,
+                &3,
+                &2.0,
+                a.as_ptr(),
+                &5,
+                spread.as_ptr(),
+                &2,
+                &-1.0,
+                y.as_mut_ptr(),
+                &-1,
+                1,
+            );
+        }
+        let rows = usize::try_from(rows).unwrap();
+        let want: Vec<f64> = (0..rows)
+            .map(|i| {
+                let dot: f64 = (x.iter().enumerate())
+                    .map(|(l, x)| op_elt(&a, 5, trans != c"N", i, l) * x)
+                    .sum();
+                2.0 * dot - f64::from(u8::try_from(rows - 1 - i).unwrap())
+            })
+            .collect();
+        y.reverse();
+        assert_eq!(y, want, "{trans:?}");
+    }
+}
+
+fn matrix_vector_product_matches_r() {
+    let a = r_reals(".mx_A"); // 5 x 3
+    let (short, long) = ([2.0, -1.0, 3.0], [1.0, 0.0, -2.0, 4.0, 5.0]);
+    let ax = matrix_vector_product(5, 3, &a, &short, false).unwrap();
+    assert_eq!(ax, r_reals("as.vector(.mx_A %*% c(2, -1, 3))"));
+    assert_eq!(ax, matrix_product(5, 1, 3, &a, &short).unwrap());
+    let atx = matrix_vector_product(5, 3, &a, &long, true).unwrap();
+    assert_eq!(
+        atx,
+        r_reals("as.vector(crossprod(.mx_A, c(1, 0, -2, 4, 5)))")
+    );
+    let t = transpose(&a, 5, 3);
+    assert_eq!(atx, matrix_product(3, 1, 5, &t, &long).unwrap());
+    assert_eq!(a, r_reals(".mx_A"), "input unchanged");
+
+    // No terms to add: zeros. No rows: empty.
+    assert_eq!(
+        matrix_vector_product(2, 0, &[], &[], false),
+        Ok(vec![0.0; 2])
+    );
+    assert_eq!(
+        matrix_vector_product(2, 0, &[], &short[..2], true),
+        Ok(vec![])
+    );
+    assert_eq!(
+        matrix_vector_product(0, 2, &[], &short[..2], false),
+        Ok(vec![])
+    );
+    assert_eq!(
+        matrix_vector_product(0, 2, &[], &[], true),
+        Ok(vec![0.0; 2])
+    );
+
+    for (transpose, expected) in [(false, 3), (true, 5)] {
+        assert_eq!(
+            matrix_vector_product(5, 3, &a, &[0.0; 4], transpose),
+            Err(LinalgError::LengthMismatch {
+                what: "x",
+                expected,
+                actual: 4
+            })
+        );
+        assert!(matches!(
+            matrix_vector_product(5, 3, &a[1..], &short, transpose),
+            Err(LinalgError::LengthMismatch { what: "a", .. })
+        ));
+        assert!(matches!(
+            matrix_vector_product(usize::MAX, 0, &[], &[], transpose),
+            Err(LinalgError::DimensionTooLarge { what: "m", .. })
+        ));
+    }
 }
 
 // endregion
