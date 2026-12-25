@@ -70,3 +70,29 @@ fn rmatrix_to_vec(size_idx: usize) {
     let vec = mat.values().try_to_vec().unwrap();
     divan::black_box(vec.len());
 }
+
+/// A Rust-owned ALTREP vector that is not a lazy map.
+fn owned_altrep(n: usize) -> miniextendr_api::RVector<f64> {
+    use miniextendr_api::{IntoR, TryFromSexp};
+    let sexp = miniextendr_api::Altrep(vec![1.0_f64; n]).into_sexp();
+    miniextendr_api::RVector::try_from_sexp(sexp).unwrap()
+}
+
+/// Edit every element of an ALTREP vector.
+#[divan::bench(args = [1usize, 1000], sample_size = 20)]
+fn altrep_edit(bencher: divan::Bencher, n: usize) {
+    let v = owned_altrep(n);
+    bencher.bench_local(|| {
+        let mut v = v.clone();
+        v.try_update(|x| Ok(x + 1.0)).unwrap();
+        v
+    });
+}
+
+/// Decode an ALTREP vector into optional values.
+#[divan::bench(args = [1usize, 100_000], sample_size = 20)]
+fn altrep_decode(bencher: divan::Bencher, n: usize) {
+    let v = owned_altrep(n);
+    let v = miniextendr_api::RVector::<Option<f64>>::try_from_sexp(v.as_sexp()).unwrap();
+    bencher.bench_local(|| divan::black_box(&v).try_to_vec().unwrap());
+}
