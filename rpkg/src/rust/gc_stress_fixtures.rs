@@ -7653,6 +7653,16 @@ pub fn gc_stress_altrep_collections() -> SEXP {
     let collect = || unsafe { miniextendr_api::sys::R_gc() };
     let names = ["pear", "fig"].map(String::from).to_vec();
     unsafe {
+        // The last page has one slot; reading it must not force the middle page.
+        {
+            let pages = OwnedProtect::new(altrep_large_list(1025).into_sexp());
+            let last = pages.get().vector_elt(1024);
+            collect();
+            pages.get().set_vector_elt(0, last);
+            collect();
+            assert_eq!(pages.get().vector_elt(0), last);
+            assert_eq!(pages.get().vector_elt(1024), last);
+        }
         let list = OwnedProtect::new(altrep_large_list(12).into_sexp());
         collect();
         let first = list.get().vector_elt(0);

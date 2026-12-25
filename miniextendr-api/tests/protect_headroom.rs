@@ -632,9 +632,13 @@ fn lazy_named_lists() {
         assert_eq!(count, N);
         let read = under_headroom(|| {
             let list = unsafe { OwnedProtect::new(Altrep(waiting).into_sexp()) };
-            (0..N.cast_signed())
+            let last = list.get().vector_elt(N.cast_signed() - 1);
+            let count = (0..N.cast_signed())
                 .filter(|&i| list.get().vector_elt(i).len() == 1)
-                .count()
+                .count();
+            let data = unsafe { sys::DATAPTR_RO(list.get()).cast::<SEXP>() };
+            assert_eq!(unsafe { *data.add(N - 1) }, last);
+            count
         });
         assert_eq!(read, N);
     });

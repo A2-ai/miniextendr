@@ -1,7 +1,7 @@
 //! The named list an `Altrep<HashMap<String, V>>` makes: R converts a child
 //! when it first reads it.
 //!
-//! data1 owns the values R has not read. data2 is a plain R list with the
+//! data1 owns the values R has not read. data2 is a paged or flat R list with the
 //! children it has: that list, not Rust, keeps them alive, so a child lives as
 //! long as the vector and no child needs a root of its own.
 
@@ -74,41 +74,67 @@ impl_map_into_r_altrep!(BTreeMap);
 impl_map_into_r_altrep!(IndexMap, S);
 
 impl<V: IntoR + 'static> LazyList<V> {
-    /// The R list with the children read so far, made on the first read.
+    const PAGE: R_xlen_t = 512;
+
+    /// The R list and offset holding child `i`. A shorter data2 is a page
+    /// directory. A full-length data2 is already flat (including small lists).
+    /// Resolve after conversion: a reentrant pointer request can flatten it.
     ///
     /// # Safety
-    /// `x` is a live, protected list of this class, on R's main thread.
-    unsafe fn in_r(x: SEXP) -> SEXP {
+    /// `x` is a protected list of this class on R's thread, `i` in `0..len`.
+    unsafe fn slot(x: SEXP, i: R_xlen_t, len: R_xlen_t) -> (SEXP, R_xlen_t) {
         unsafe {
-            crate::altrep_data::materialized_altrep_data2(x).unwrap_or_else(|| {
-                let children = OwnedProtect::new(SEXP::alloc_list(
-                    <Self as crate::altrep_traits::Altrep>::length(x),
-                ));
-                x.set_altrep_data2(children.get());
-                children.get()
-            })
+            let mut cache = x.altrep_data2_raw();
+            if cache.is_nil() {
+                let size = if len <= Self::PAGE {
+                    len
+                } else {
+                    1 + (len - 1) / Self::PAGE
+                };
+                let new = OwnedProtect::new(SEXP::alloc_list(size));
+                x.set_altrep_data2(new.get());
+                cache = new.get();
+            }
+            if cache.xlength() == len {
+                return (cache, i);
+            }
+            let page = i / Self::PAGE;
+            let mut children = cache.vector_elt(page);
+            if children.is_nil() {
+                let size = Self::PAGE.min(len - page * Self::PAGE);
+                let new = OwnedProtect::new(SEXP::alloc_list(size));
+                cache.set_vector_elt(page, new.get());
+                children = new.get();
+            }
+            (children, i % Self::PAGE)
         }
     }
 
     /// Child `i`, converted if this is its first read.
     ///
     /// # Safety
-    /// As [`in_r`](Self::in_r); `i` is a position of the list.
+    /// `x` is a protected list of this class on R's thread, `i` in bounds.
     unsafe fn read(x: SEXP, i: R_xlen_t) -> SEXP {
         let index = usize::try_from(i).expect("R list position");
         unsafe {
             // Release the borrow before the conversion can re-enter the list.
-            let value = match Self::with_altrep_data(x, |list| {
-                let slot = &mut list.0.borrow_mut()[index];
-                match slot {
+            let (state, len) = Self::with_altrep_data(x, |list| {
+                let mut slots = list.0.borrow_mut();
+                let slot = &mut slots[index];
+                let state = match slot {
                     Child::Waiting(_) => std::mem::replace(slot, Child::Taken),
                     Child::InR => Child::InR,
                     Child::Taken => Child::Taken,
                     Child::Failed(error) => Child::Failed(error.clone()),
-                }
-            }) {
+                };
+                (state, R_xlen_t::try_from(slots.len()).unwrap())
+            });
+            let value = match state {
                 Child::Waiting(value) => value,
-                Child::InR => return Self::in_r(x).vector_elt(i),
+                Child::InR => {
+                    let (children, offset) = Self::slot(x, i, len);
+                    return children.vector_elt(offset);
+                }
                 Child::Failed(error) => return_altrep_error(*error),
                 Child::Taken => return_altrep_error(plain_err_parts(format!(
                     "element {} of this list is not available: its conversion is still \
@@ -116,7 +142,6 @@ impl<V: IntoR + 'static> LazyList<V> {
                     i + 1
                 ))),
             };
-            let children = Self::in_r(x);
             // A reentrant setter owns the slot, even if conversion failed or
             // the replacement is R's NULL. Only finish a still-pending read.
             let finish = |result| {
@@ -141,10 +166,11 @@ impl<V: IntoR + 'static> LazyList<V> {
                 finish(Child::Failed(Box::new(error.clone())));
                 return_altrep_error(error)
             }));
+            let (children, offset) = Self::slot(x, i, len);
             if finish(Child::InR) {
-                children.set_vector_elt(i, child.get());
+                children.set_vector_elt(offset, child.get());
             }
-            children.vector_elt(i)
+            children.vector_elt(offset)
         }
     }
 }
@@ -167,13 +193,33 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltVec for LazyList<V> {
     const HAS_DATAPTR: bool = true;
     /// R asks for a list's pointer to read only, and refuses to write.
     fn dataptr(x: SEXP, _writable: bool) -> *mut std::ffi::c_void {
-        // SAFETY: as in `elt`. data2 is a plain R list.
+        // SAFETY: as in `elt`. Root the flat list before changing data2.
         unsafe {
             let x = OwnedProtect::new(x);
-            for i in 0..<Self as crate::altrep_traits::Altrep>::length(x.get()) {
-                Self::read(x.get(), i);
+            let x = x.get();
+            let len = <Self as crate::altrep_traits::Altrep>::length(x);
+            let cache = x.altrep_data2_raw();
+            if cache.is_nil() || cache.xlength() != len {
+                let flat = OwnedProtect::new(SEXP::alloc_list(len));
+                if !cache.is_nil() {
+                    for p in 0..cache.xlength() {
+                        let page = cache.vector_elt(p);
+                        if !page.is_nil() {
+                            for j in 0..page.xlength() {
+                                flat.get()
+                                    .set_vector_elt(p * Self::PAGE + j, page.vector_elt(j));
+                            }
+                        }
+                    }
+                }
+                // Publish before conversion. Reentrant edits and retries after
+                // a failed conversion must use the same list we're filling.
+                x.set_altrep_data2(flat.get());
             }
-            sys::DATAPTR_RO(Self::in_r(x.get())).cast_mut()
+            for i in 0..len {
+                Self::read(x, i);
+            }
+            sys::DATAPTR_RO(x.altrep_data2_raw()).cast_mut()
         }
     }
 }
@@ -194,7 +240,9 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltList for LazyList<V> {
         unsafe {
             let x = OwnedProtect::new(x);
             let value = OwnedProtect::new(value);
-            Self::in_r(x.get()).set_vector_elt(i, value.get());
+            let len = <Self as crate::altrep_traits::Altrep>::length(x.get());
+            let (children, offset) = Self::slot(x.get(), i, len);
+            children.set_vector_elt(offset, value.get());
             drop(Self::with_altrep_data(x.get(), |list| {
                 // Drop the displaced value outside the borrow: it may read this list.
                 std::mem::replace(&mut list.0.borrow_mut()[index], Child::InR)

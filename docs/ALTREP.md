@@ -1440,7 +1440,9 @@ if R will scan all the names. The cost of lazy string reads is tracked in #2864.
 A lazy named list works like this:
 
 - **One conversion.** A value converts when R first reads that child, and R
-  keeps the result. `NULL` children too.
+  keeps the result. `NULL` children too. Large maps allocate R storage for
+  children a page at a time. A request for the entire list pointer switches
+  to one flat list, preserving already converted children and edits.
 - **Edits.** The ALTREP setter replaces one slot without converting its old
   value. R can read that value before calling the setter (for example during
   `[[<-`), or copy the entire list when aliases exist. Those reads can still
