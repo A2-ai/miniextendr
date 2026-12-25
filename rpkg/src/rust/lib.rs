@@ -991,11 +991,12 @@ pub fn boxed_data_altrep(n: i32) -> SEXP {
 /// @param n Length of the vector.
 /// @export
 #[miniextendr]
-pub fn bench_vec_copy(n: i32) -> Vec<i32> {
+pub fn bench_vec_copy(n: i32) -> SEXP {
     if n < 0 {
         panic!("n must be >= 0");
     }
-    vec![0; n as usize] // Uses IntoR - copies to R
+    // This benchmark must always copy, even with the package threshold.
+    vec![0; usize::try_from(n).unwrap()].into_sexp()
 }
 
 /// Create a vector of given size using ALTREP zero-copy
@@ -1008,7 +1009,7 @@ pub fn bench_vec_altrep(n: i32) -> SEXP {
     if n < 0 {
         panic!("n must be >= 0");
     }
-    vec![0; n as usize].into_sexp_altrep() // Zero-copy
+    vec![0; usize::try_from(n).unwrap()].into_sexp_altrep() // Zero-copy
 }
 // endregion
 

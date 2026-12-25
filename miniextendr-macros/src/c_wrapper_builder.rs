@@ -206,17 +206,28 @@ pub(crate) fn return_conversion(value: &TokenStream, call: &TokenStream) -> Toke
     return_conversion_at(value, call, proc_macro2::Span::call_site())
 }
 
-/// [`return_conversion`] with the `try_into_sexp` path spanned at `span`, so
+/// [`return_conversion`] with the conversion path spanned at `span`, so
 /// a value without `IntoR` is reported there.
 pub(crate) fn return_conversion_at(
     value: &TokenStream,
     call: &TokenStream,
     span: proc_macro2::Span,
 ) -> TokenStream {
-    let try_into_sexp =
-        quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::try_into_sexp);
+    // Dispatch by the actual IntoR implementation, including aliases and
+    // opaque returns. No runtime setting or extra call for ordinary packages.
+    let conversion = match crate::crate_config::crate_config() {
+        Ok(config) => match config.altrep_min_bytes {
+            Some(bytes) => {
+                quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::__mx_return(#value, #bytes))
+            }
+            None => {
+                quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::try_into_sexp(#value))
+            }
+        },
+        Err(error) => return syn::Error::new(span, error).into_compile_error(),
+    };
     quote! {
-        match #try_into_sexp(#value) {
+        match #conversion {
             ::core::result::Result::Ok(__mx_sexp) => __mx_sexp,
             // SAFETY: every generated entry point converts its return value
             // inside its R unwind guard, on R's main thread.

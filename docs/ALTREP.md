@@ -19,6 +19,56 @@ ALTREP allows you to create R vectors with custom internal representations. Inst
 - **Use compact representations** (constant vectors, arithmetic sequences)
 - **Provide optimized operations** (O(1) sum for arithmetic sequences)
 
+## Native vector returns by size
+
+A generated wrapper normally copies a plain `Vec<T>` into R. To let large
+results reuse their Rust allocation without changing function signatures,
+set a positive decimal byte count in the exporting crate's `Cargo.toml`:
+
+```toml
+[package.metadata.miniextendr]
+altrep_min_bytes = 131_072  # 128 KiB, an example, not a framework default
+```
+
+<!-- docs-examples-check: native-return-policy -->
+```rust
+use miniextendr_api::{IntoR, SEXP, miniextendr};
+
+#[miniextendr]
+pub fn doubled(mut values: Vec<f64>) -> Vec<f64> {
+    values.iter_mut().for_each(|v| *v *= 2.0);
+    values
+}
+
+#[miniextendr]
+pub fn copied(values: Vec<f64>) -> SEXP {
+    values.into_sexp() // explicitly copy into an ordinary R vector
+}
+```
+
+With this setting, `doubled` can transfer the output at 16,384 doubles or
+more. It still copies the **input** into a Rust `Vec`. To keep an existing R
+object instead, take and return `RVector<T>`.
+
+The threshold is inclusive and counts `len * size_of::<T>()`, not reserved
+capacity. A `Vec` with more spare slots than live elements still copies, so
+returning a truncated scratch buffer does not keep all that space alive.
+`Box<[T]>` follows the same rule. `Some`, `Nullable` and successful `Result`
+returns forward the choice. Absent containers and errors are unchanged.
+
+Only `i32`, `f64`, `u8`, `RLogical` and `Rcomplex` have this automatic path.
+Borrowed slices, `Vec<bool>`, strings, optional **elements**, nested conversions
+and explicit `IntoR` calls keep their existing behavior. Use `Altrep(values)`
+for an explicit ALTREP result at any size. A transfer uses the same native
+class, copy-on-write and value serialization as that explicit return.
+
+Choose the cutoff for the package's workload. Transferring avoids a second
+payload allocation but retains Rust heap memory that R's GC does not count.
+Many large, short-lived results can therefore increase peak memory. Operations
+that repeatedly enter an ALTREP callback can cost more than an eager copy.
+Do not explicitly [unload the DLL](THREADS.md#unload) with live ALTREP objects.
+Omit the key to keep ordinary native returns independent of the DLL.
+
 ## Quick Start
 
 Here's a minimal ALTREP example - a constant integer vector using the field-based derive (simplest approach):
