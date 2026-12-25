@@ -247,36 +247,26 @@ pub fn rarray_guarded_read(x: RMatrix<f64>, column: bool) -> Result<Preserved, S
     }
 }
 
-/// Return row names through `RMatrix::get_rownames`.
+/// Return one matrix axis without decoding its strings.
 /// @param x A double matrix.
+/// @param axis Zero-based axis.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_rownames(x: RMatrix<f64>) -> Vec<String> {
-    let names = unsafe { x.get_rownames().expect("expected row names") };
-    Vec::<String>::try_from_sexp(names).expect("expected character names")
+pub fn rarray_axis_names(
+    x: RMatrix<f64>,
+    axis: usize,
+) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+    x.axis_names(axis)
 }
 
-/// Return column names through `RMatrix::get_colnames`.
-/// @param x A double matrix.
+/// Return one axis of a list array, or the names of a plain list.
+/// @param x An R list or list array.
+/// @param axis Zero-based axis.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_colnames(x: RMatrix<f64>) -> Vec<String> {
-    let names = unsafe { x.get_colnames().expect("expected column names") };
-    Vec::<String>::try_from_sexp(names).expect("expected character names")
-}
-
-/// Return row names through `List::get_rownames` for a VECSXP matrix.
-/// @param x An R vector or matrix accepted by the selected helper.
-#[miniextendr(noexport)]
-pub fn list_matrix_rownames(x: SEXP) -> Vec<String> {
-    let list = List::try_from_sexp(x).expect("expected list matrix");
-    Vec::<String>::try_from_sexp(list.get_rownames().expect("expected row names")).unwrap()
-}
-
-/// Return column names through `List::get_colnames` for a VECSXP matrix.
-/// @param x An R vector or matrix accepted by the selected helper.
-#[miniextendr(noexport)]
-pub fn list_matrix_colnames(x: SEXP) -> Vec<String> {
-    let list = List::try_from_sexp(x).expect("expected list matrix");
-    Vec::<String>::try_from_sexp(list.get_colnames().expect("expected column names")).unwrap()
+pub fn list_axis_names(
+    x: List,
+    axis: usize,
+) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+    x.axis_names(axis)
 }
 
 /// Copy one zero-based row independently of its source.

@@ -38,7 +38,7 @@
 //! to limit a copy or reduction to just one axis.
 
 use crate::from_r::{NativeBorrow, SexpError, SexpLengthError, TryFromSexp};
-use crate::{IntoR, RNativeType, RVector, RVectorElement, SEXP, SEXPTYPE, SexpExt, sys};
+use crate::{IntoR, RNativeType, RString, RVector, RVectorElement, SEXP, SEXPTYPE, SexpExt, sys};
 
 mod column;
 pub use column::MatrixSelection;
@@ -583,20 +583,47 @@ impl<T: RNativeType> RMatrix<T> {
 
 // region: Attribute access (equivalent to R's GET_*/SET_* macros)
 
+pub(crate) fn axis_names(
+    x: SEXP,
+    axis: usize,
+    rank: usize,
+) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+    if axis >= rank {
+        return Err(SexpError::InvalidValue(format!(
+            "axis {axis} out of bounds for rank {rank}"
+        )));
+    }
+    if rank == 1 {
+        return crate::rvector::vector_names(x);
+    }
+    let dimnames = x.get_dimnames();
+    let Some(axes) = Option::<crate::list::List>::try_from_sexp(dimnames)? else {
+        return Ok(None);
+    };
+    let i = isize::try_from(axis).expect("axis below R dimension count");
+    // The dimnames list may be ALTREP. Guard its length and lookup, rooting
+    // any uncached child inside the callback before returning to R.
+    let read = || {
+        let labels = axes
+            .get(i)
+            .ok_or_else(|| SexpError::InvalidValue(format!("dimnames missing axis {axis}")))?;
+        Option::<RVector<Option<RString>>>::try_from_sexp(labels)
+    };
+    if dimnames.is_altrep() {
+        unsafe { crate::unwind_protect::call_r_callback(read)? }
+    } else {
+        read()
+    }
+}
+
 impl<T, const NDIM: usize> RArray<T, NDIM> {
     // region: Attribute getters
 
-    /// Get the `names` attribute if present.
-    ///
-    /// Equivalent to R's `GET_NAMES(x)`.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be valid.
-    #[inline]
-    pub unsafe fn get_names(&self) -> Option<SEXP> {
-        // Safety: R_NamesSymbol is a known symbol
-        self.as_sexp().get_attr_opt(SEXP::names_symbol())
+    /// Root the labels of a zero-based axis, without reading any strings.
+    /// A valid but unnamed axis gives `None`; missing labels inside a named
+    /// axis read as `None` at that position. A bare vector has one axis.
+    pub fn axis_names(&self, axis: usize) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+        axis_names(self.as_sexp(), axis, NDIM)
     }
 
     /// Get the `class` attribute if present.
@@ -625,51 +652,6 @@ impl<T, const NDIM: usize> RArray<T, NDIM> {
         self.as_sexp().get_attr_opt(SEXP::dimnames_symbol())
     }
 
-    /// Get row names from the `dimnames` attribute.
-    ///
-    /// Equivalent to R's `GET_ROWNAMES(x)` / `Rf_GetRowNames(x)`.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be valid.
-    #[inline]
-    pub unsafe fn get_rownames(&self) -> Option<SEXP> {
-        unsafe {
-            let dimnames = self.as_sexp().get_dimnames();
-            if dimnames.is_nil() {
-                return None;
-            }
-            let rownames = sys::Rf_GetRowNames(dimnames);
-            if rownames.is_nil() {
-                None
-            } else {
-                Some(rownames)
-            }
-        }
-    }
-
-    /// Get column names from the `dimnames` attribute.
-    ///
-    /// Equivalent to R's `GET_COLNAMES(x)` / `Rf_GetColNames(x)`.
-    ///
-    /// # Safety
-    ///
-    /// The SEXP must be valid.
-    #[inline]
-    pub unsafe fn get_colnames(&self) -> Option<SEXP> {
-        unsafe {
-            let dimnames = self.as_sexp().get_dimnames();
-            if dimnames.is_nil() {
-                return None;
-            }
-            let colnames = sys::Rf_GetColNames(dimnames);
-            if colnames.is_nil() {
-                None
-            } else {
-                Some(colnames)
-            }
-        }
-    }
     // endregion
 
     // region: Attribute setters

@@ -251,6 +251,16 @@ impl<T> IntoR for RVector<T> {
     }
 }
 
+pub(crate) fn vector_names(x: SEXP) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+    // R's names() also reads the first dimnames child on a rank-one array.
+    let read = || Option::<RVector<Option<RString>>>::try_from_sexp(x.get_names());
+    if x.get_dimnames().is_altrep() {
+        unsafe { call_r_callback(read)? }
+    } else {
+        read()
+    }
+}
+
 impl<T> RVector<T> {
     // Only for fresh ordinary or ALTREP vectors. The producer guarantees
     // both the storage type and the number of slots.
@@ -265,6 +275,12 @@ impl<T> RVector<T> {
     /// The original SEXP. Keep the handle alive while using this pointer.
     pub fn as_sexp(&self) -> SEXP {
         self.object.as_sexp()
+    }
+
+    /// Read `names(x)` as a separately rooted, potentially lazy vector.
+    /// `None` means no names attribute; an individual `NA` is a missing name.
+    pub fn names(&self) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+        vector_names(self.as_sexp())
     }
 
     /// Number of elements at admission, without visiting them.
