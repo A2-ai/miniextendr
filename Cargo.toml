@@ -18,8 +18,6 @@ exclude = [
     "tests/cross-package/consumer.pkg/src/rust/",
     "tests/cross-package/producer.pkg/src/rust/",
     "examples/pigworld",
-    "examples/pigworld/src/rust",
-    "examples/pigworld/vendor",
     "minirextendr",
 ]
 

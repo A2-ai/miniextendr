@@ -121,14 +121,15 @@ Version Check, Detect changes, Sync Checks, Docs Link Check, Docs Examples
 Check, Rust lint, MSRV (`cargo check` on the declared `rust-version`; it runs only on `v*` tags,
 `workflow_dispatch` and PRs labelled `msrv`), Rust
 tests, R CMD check / Linux, R tests / Linux, the R GC-stress shards,
-Cross-Package Trait ABI, minirextendr, CRAN-like check and Bootstrap Vendor
-Test. A skipped job passes; a failed or cancelled one fails the aggregate. A
+Cross-Package Trait ABI and Showcase, minirextendr, CRAN-like check and
+Bootstrap Vendor Test. A skipped job passes; a failed or cancelled one fails the aggregate. A
 green `CI Success` therefore means only that nothing which ran failed:
 
 - **Path filters.** On a pull request or a push to `main`, the `changes` job
   skips jobs whose inputs did not change. The Rust jobs need Rust, Cargo,
   workflow or `justfile` changes; the R jobs need R, package, scaffolding or
-  framework-crate changes. The minirextendr job checks its own inputs,
+  framework-crate changes. Cross-Package Trait ABI and Showcase also runs for
+  any change to `examples/pigworld/`. The minirextendr job checks its own inputs,
   including template sources, the CLI, cargo-revendor and the framework
   crates its scaffold tests build from the checkout. Changes confined to
   `rpkg` examples or tests skip that job. Docs Link Check needs docs, README,

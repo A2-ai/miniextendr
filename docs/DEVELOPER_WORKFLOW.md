@@ -200,6 +200,24 @@ just r-cmd-build        # 2. Build tarball
 just r-cmd-check        # 3. Check the tarball
 ```
 
+### Showcase package
+
+`examples/pigworld/` is the package of the full-project tutorial. Its recipes run
+the `minirextendr` functions that the tutorial teaches, from this checkout.
+
+```bash
+just showcase-build     # Regenerate wrappers, NAMESPACE and man/, then install
+just showcase-test      # Run its tests
+just showcase-check     # R CMD check --as-cran on its tarball
+just showcase-upgrade   # Bring its scaffold files in line with the templates
+just tutorial-check     # Compare the tutorial's snippets with the package
+```
+
+Its generated files are tracked. CI's Cross-Package Trait ABI and Showcase job
+fails when one of them is out of date, so commit what `showcase-build` and
+`showcase-upgrade` change after an edit to the wrapper generator or to the
+templates.
+
 ### Cross-package tests
 
 ```bash

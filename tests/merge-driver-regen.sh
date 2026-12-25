@@ -10,8 +10,9 @@
 #     side (our pins, plus the other side's non-conflicting lock edit), lists
 #     each path in $(git rev-parse --git-dir)/mx-regenerate, and says on
 #     stderr which side it kept of each;
-#   - the install recipe routes every cross-package generated path
-#     (NAMESPACE, R/*-wrappers.R, man/*.Rd and configure of both packages);
+#   - the install recipe routes every generated path of the cross-package
+#     packages and of pigworld (NAMESPACE, R/*-wrappers.R, man/*.Rd and
+#     configure);
 #   - a Cargo.lock conflict beyond the pins still stops the rebase, with
 #     conflict markers, and is not listed;
 #   - without the driver, the Cargo.lock pin conflict gets git's default text
@@ -132,9 +133,9 @@ make_repo "$tmp/installed" 0.2.171
 install_driver
 check "check-attr routes the -merge paths to the driver after install" \
   test "$(git check-attr merge -- rpkg/NAMESPACE)" = "rpkg/NAMESPACE: merge: mx-regen"
-for pkg in producer.pkg consumer.pkg; do
-  for path in NAMESPACE "R/$pkg-wrappers.R" man/some_topic.Rd configure; do
-    path="tests/cross-package/$pkg/$path"
+for pkg in tests/cross-package/producer.pkg tests/cross-package/consumer.pkg examples/pigworld; do
+  for path in NAMESPACE "R/${pkg##*/}-wrappers.R" man/some_topic.Rd configure; do
+    path="$pkg/$path"
     check "check-attr routes $path to the driver after install" \
       test "$(git check-attr merge -- "$path")" = "$path: merge: mx-regen"
   done

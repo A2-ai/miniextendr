@@ -86,7 +86,7 @@ PROFILES = {
             ("rpkg/src/rust/*", "fixtures"),
             ("rpkg/R/*", "fixtures"),
             ("tests/cross-package/*", "fixtures"),
-            ("examples/pigworld/*", "fixtures"),
+            ("examples/*", "fixtures"),
             ("tests/*", "tests"),
             ("justfile", "tooling"),
             ("scripts/*", "tooling"),

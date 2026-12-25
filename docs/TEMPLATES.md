@@ -132,6 +132,17 @@ just templates-sync
 just templates-check
 ```
 
+### 4. Update the showcase package
+
+`examples/pigworld/` is a scaffolded package, and CI checks that its scaffold
+files match the templates. After a template change, commit it and then run the
+upgrade a package author would run:
+
+```bash
+just showcase-upgrade
+git add examples/pigworld
+```
+
 ## Template Files
 
 ### Files That Need Sync
