@@ -710,6 +710,13 @@ The crate-wide default of the R-side type checks is a boolean, set once:
 nothing itself, `preconditions = true` keeps them even under the
 `no-preconditions-default` feature.
 
+### "Cargo.toml: [package.metadata.miniextendr] unknown key ..."
+
+A key directly in the table that miniextendr does not know is an error, so a
+misspelled setting cannot stay at its default unnoticed. The message lists the
+keys. Tables below it, such as `[package.metadata.miniextendr.other-tool]`, are
+not read.
+
 ### "`serde_error` is not a switch"
 
 Under the API crate's `serde` feature every `Result<T, E>` whose
