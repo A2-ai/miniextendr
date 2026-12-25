@@ -1401,8 +1401,8 @@ fn mxl302_catches_raw_values_before_deferred_and_generic_list_builds() {
     ])
 }
 fn eager() {
-    List::from_values(vec![1_i32.into_sexp(), 2_i32.into_sexp()]);
-    List::from_pairs(vec![("a", 1_i32.into_sexp()), ("b", 2_i32.into_sexp())]);
+    vec![1_i32.into_sexp(), 2_i32.into_sexp()].into_iter().collect::<BuiltList>();
+    vec![("a", 1_i32.into_sexp()), ("b", 2_i32.into_sexp())].into_iter().collect::<NamedList>();
 }
 fn typed() -> AsNamedList<Vec<(&'static str, RValue)>> {
     AsNamedList(vec![("a", RValue::from(1_i32)), ("b", RValue::from("two"))])

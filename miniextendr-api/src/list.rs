@@ -363,7 +363,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_pairs(vec![("x", vec![1, 2, 3])]);
+    /// let list = crate::list!(x = vec![1, 2, 3]);
     /// let df = list.set_class_str(&["data.frame"]);
     /// ```
     #[inline]
@@ -435,10 +435,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_pairs(vec![
-    ///     ("x", vec![1, 2, 3]),
-    ///     ("y", vec![4, 5, 6]),
-    /// ])
+    /// let list = crate::list!(x = vec![1, 2, 3], y = vec![4, 5, 6])
     /// .set_class_str(&["data.frame"])
     /// .set_row_names_int(3);  // Row names: "1", "2", "3"
     /// ```
@@ -468,9 +465,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_pairs(vec![
-    ///     ("x", vec![1, 2, 3]),
-    /// ])
+    /// let list = crate::list!(x = vec![1, 2, 3])
     /// .set_class_str(&["data.frame"])
     /// .set_row_names_str(&["row_a", "row_b", "row_c"]);
     /// ```
@@ -624,7 +619,7 @@ use crate::gc_protect::ProtectScope;
 /// ```
 ///
 /// When a child takes several allocations to build, build the list with
-/// [`List::from_values`] over a lazy iterator, which stores each child in the
+/// `collect::<BuiltList>()` over a lazy iterator, which stores each child in the
 /// list as the iterator makes it, or push each child into a
 /// [`ListAccumulator`].
 pub struct ListBuilder<'a> {
@@ -1099,84 +1094,34 @@ where
     }
 }
 
-impl List {
-    /// Build a named list from `(name, value)` pairs: a `Vec`, a map, or any
-    /// iterator.
-    ///
-    /// Each value is converted as the iterator yields it and stored straight
-    /// into the rooted list. An empty input gives `names = character(0)`.
-    ///
-    /// Pass typed values such as `i32` or [`crate::RValue`]. If you already
-    /// have raw [`SEXP`]s, keep each one rooted from its creation through
-    /// this call. Building the input and allocating the destination can both
-    /// trigger GC before the first pair is read. To add fresh raw values
-    /// one at a time, use [`NamedListBuilder::push_sexp`].
-    ///
-    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
-    /// is built, not on the protect stack: the iterator may be the caller's
-    /// code, protecting through an outer scope, which an entry held on the
-    /// stack would break. When a raw R error (such as "cannot allocate
-    /// vector") jumps out of the build, that root, with the values stored so
-    /// far, stays until the session ends. For pairs you already hold,
-    /// [`AsNamedList`](crate::convert::AsNamedList) roots the list on the
-    /// protect stack instead.
-    ///
-    /// The returned view is unrooted: root it before the next allocation.
-    pub fn from_pairs<I, N, T>(pairs: I) -> Self
-    where
-        I: IntoIterator<Item = (N, T)>,
-        N: AsRef<str>,
-        T: IntoR,
-    {
-        let pairs = pairs.into_iter();
-        let mut list = ListAccumulator::named(pairs.size_hint().0);
-        for (name, value) in pairs {
-            list.push_named(name.as_ref(), value);
-        }
-        List(list.into_sexp())
-    }
-
-    /// Build an unnamed list from values: a `Vec`, a set, or any iterator.
-    ///
-    /// Each value is converted as the iterator yields it and stored straight
-    /// into the rooted list. Pass typed values or build one element per
-    /// input row with a lazy iterator.
-    ///
-    /// ```ignore
-    /// let list = List::from_values(rows.iter().map(|row| row_to_list(row)));
-    /// // R: list(<row 1>, <row 2>, ...)
-    /// ```
-    ///
-    /// If you already have a `Vec<SEXP>`, keep each element rooted from
-    /// its creation through this call. Even allocating the destination can
-    /// trigger GC before the first element is read. To add fresh raw values
-    /// one at a time, use [`ListAccumulator::push`].
-    ///
-    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
-    /// is built, not on the protect stack: the iterator may be the caller's
-    /// code, protecting through an outer scope, which an entry held on the
-    /// stack would break. When a raw R error (such as "cannot allocate
-    /// vector") jumps out of the build, that root, with the values stored so
-    /// far, stays until the session ends. For a `Vec` or set you already hold,
-    /// [`IntoList::into_list`] roots the list on the protect stack instead.
-    ///
-    /// The returned view is unrooted: root it before the next allocation.
-    pub fn from_values<I>(values: I) -> Self
-    where
-        I: IntoIterator,
-        I::Item: IntoR,
-    {
+/// Collect values directly into a rooted list. Each child is stored before
+/// requesting the next item, even if the iterator has no known length.
+/// The destination takes over the accumulator’s [`crate::Preserved`] root.
+/// An iterator can therefore use its own protection scope between yields.
+/// Prefer typed values. Raw [`SEXP`]s already in an input collection must
+/// be rooted from their creation through collection, since allocating the
+/// destination can trigger GC before the first value is read.
+///
+/// ```no_run
+/// use miniextendr_api::BuiltList;
+/// let list: BuiltList = (0..5).map(|i| format!("row {i}")).collect();
+/// assert_eq!(list.len(), 5);
+/// ```
+impl<T: IntoR> FromIterator<T> for BuiltList {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let values = values.into_iter();
         let mut list = ListAccumulator::new(values.size_hint().0);
         for value in values {
             list.push(value);
         }
-        List(list.into_sexp())
+        list.into_list()
     }
+}
 
+impl List {
     /// Build an unnamed list from SEXPs that already exist.
     ///
-    /// Use [`crate::list!`] or [`Self::from_values`] to convert values as the list is built.
+    /// Use [`crate::list!`] or `collect::<BuiltList>()` to convert values as the list is built.
     ///
     /// # Safety
     ///
@@ -1287,7 +1232,7 @@ impl List {
 
     /// Build a list from `(name, SEXP)` pairs (heterogeneous-friendly).
     ///
-    /// Use [`crate::list!`] or [`Self::from_pairs`] to convert values as the list is built.
+    /// Use [`crate::list!`] or `collect::<NamedList>()` to convert values as the list is built.
     ///
     /// # Safety
     ///
@@ -1313,17 +1258,6 @@ impl List {
             list.get().set_names(names.get());
             List(list.get())
         }
-    }
-
-    /// Build an empty named-list SEXP (zero elements, `names` attribute set).
-    ///
-    /// Equivalent to [`Self::from_raw_pairs`]`(vec![])`, but avoids the
-    /// `Vec<(&str, SEXP)>` type annotation that Rust requires at empty-vector
-    /// callsites where type inference cannot resolve the element type.
-    #[must_use]
-    pub fn from_raw_pairs_empty() -> Self {
-        // SAFETY: there are no input values to root.
-        unsafe { Self::from_raw_pairs(Vec::<(&str, SEXP)>::new()) }
     }
 }
 

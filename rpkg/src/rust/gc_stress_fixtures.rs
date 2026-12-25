@@ -5353,8 +5353,7 @@ pub fn gc_stress_alloc_wrappers() -> i32 {
 /// Exercise the `AsNamedList<Vec<(String, V)>>` deferred-conversion path under
 /// GC pressure.
 ///
-/// `AsNamedList::into_sexp` goes through `List::from_pairs`, which allocates
-/// and protects the list first and stores each value as soon as it is
+/// `AsNamedList::into_sexp` allocates and protects the list first and stores each value as soon as it is
 /// converted. Before #1030 the values were collected unprotected
 /// (`.map(|(k, v)| (k, v.into_sexp())).collect()`), so an earlier value sat
 /// unrooted while a later value's `into_sexp()` allocated — a use-after-free
@@ -5365,7 +5364,7 @@ pub fn gc_stress_alloc_wrappers() -> i32 {
 /// This fixture drives a *typed* heterogeneous list (the GC-safe replacement
 /// for the old raw-`SEXP`-value fixture): a mix of character, integer and
 /// double scalar values (each scalar allocation can fire GC), repeated enough
-/// times that `from_pairs`'s own `charsxp`/`SET_VECTOR_ELT` allocations
+/// times that the builder’s `charsxp`/`SET_VECTOR_ELT` allocations
 /// interleave with the value builds. Honest readback: every element is read
 /// back through `VECTOR_ELT` and compared, so a collected value would surface
 /// as a wrong/garbage element rather than silently passing.
@@ -5392,7 +5391,7 @@ pub fn gc_stress_as_named_list_deferred() {
         })
         .collect();
 
-    // Drive the production conversion path (`List::from_pairs`).
+    // Drive the production `AsNamedList` conversion path.
     let sexp = AsNamedList(pairs).into_sexp();
 
     // Allocation-free honest readback: a collected value SEXP would be garbage.

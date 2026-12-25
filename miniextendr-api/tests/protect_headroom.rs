@@ -26,7 +26,8 @@ use miniextendr_api::rcall_value::RCallValue;
 use miniextendr_api::rvalue::RValue;
 use miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise;
 use miniextendr_api::{
-    Altrep, DataFrameRow, IntoList, List, NamedListBuilder, OwnedProtect, Preserved, SEXP, sys,
+    Altrep, BuiltList, DataFrameRow, IntoList, List, NamedList, NamedListBuilder, OwnedProtect,
+    Preserved, SEXP, sys,
 };
 
 // region: R setup and error capture
@@ -441,7 +442,7 @@ fn list_from_values() {
     with_r(|| {
         let values = ints();
         assert_eq!(
-            under_headroom(|| List::from_values(values).len()),
+            under_headroom(|| values.into_iter().collect::<BuiltList>().len()),
             N as isize
         );
     });
@@ -451,13 +452,15 @@ fn list_from_values() {
 fn list_from_pairs() {
     with_r(|| {
         let pairs = named_ints();
-        assert_eq!(under_headroom(|| List::from_pairs(pairs).len()), N as isize);
+        assert_eq!(
+            under_headroom(|| pairs.into_iter().collect::<NamedList>().len()),
+            N as isize
+        );
     });
 }
 
 #[test]
 fn generated_list_inserts_each_child_directly() {
-    use miniextendr_api::BuiltList;
     use miniextendr_api::list::StaticStrings;
 
     static NAMES: StaticStrings = StaticStrings::new(&["value"; N]);
@@ -525,7 +528,7 @@ fn list_entries_can_extend_an_outer_scope_in_order() {
 fn list_from_raw_values_and_pairs() {
     with_r(|| {
         // The inputs are the elements of a list rooted outside the harness.
-        let source = Preserved::new(List::from_values(ints()));
+        let source = ints().into_iter().collect::<BuiltList>();
         let values: Vec<SEXP> = (0..N as isize)
             .map(|i| source.as_sexp().vector_elt(i))
             .collect();

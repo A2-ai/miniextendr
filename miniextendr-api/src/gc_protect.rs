@@ -157,8 +157,7 @@
 //! scope takes at most [`ProtectScope::STACK_ROOTS`] protect-stack entries and
 //! keeps later values in one list held by one of them), but keeps every child alive
 //! until the scope drops. When building a child takes several allocations, build the
-//! list with [`List::from_values`](crate::list::List::from_values) over a lazy
-//! iterator, which stores each child in the list as it is made, or push each
+//! list by collecting a lazy iterator into [`crate::BuiltList`], which stores each child in the list as it is made, or push each
 //! one into a [`ListAccumulator`](crate::list::ListAccumulator).
 //!
 //! An [`OwnedProtect`] (or a bare `Rf_protect`) per element still takes one
