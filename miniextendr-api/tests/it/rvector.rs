@@ -5176,3 +5176,42 @@ fn generated_choice_and_retained_string_views_share_child_errors() {
         assert_eq!(choices.get(0).unwrap(), Choice::Light);
     });
 }
+
+#[test]
+fn indexed_children_reuse_regular_and_scattered_slots_after_retries() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let seen = Rc::new(RefCell::new([0; 257]));
+        let calls = seen.clone();
+        let x = RVector::try_indexed_fn(257, move |i| {
+            let mut reads = calls.borrow_mut();
+            reads[i] += 1;
+            if i % 7 == 0 && reads[i] == 1 {
+                return Err("retry");
+            }
+            Ok((i % 5 != 0).then(|| i.to_string()))
+        })
+        .unwrap();
+        let dup = RVector::<Option<String>>::try_from_sexp(sys::Rf_duplicate(x.as_sexp())).unwrap();
+        for i in (0..8)
+            .chain((8..257).rev().step_by(4))
+            .chain((8..257).step_by(5))
+            .chain((0..257).map(|i| (i * 37) % 257))
+            .chain((0..257).rev())
+        {
+            if i % 7 == 0 && seen.borrow()[i] == 0 {
+                assert!(x.get(i).is_err());
+            }
+            let expected = (i % 5 != 0).then(|| i.to_string());
+            assert_eq!(dup.get(i).unwrap(), expected);
+            assert_eq!(x.get(i).unwrap(), expected);
+        }
+        drop(x);
+        sys::R_gc();
+        for (i, label) in dup.try_to_vec().unwrap().into_iter().enumerate() {
+            assert_eq!(label, (i % 5 != 0).then(|| i.to_string()));
+            assert_eq!(seen.borrow()[i], 1 + usize::from(i % 7 == 0));
+        }
+        assert!(sys::DATAPTR_OR_NULL(dup.as_sexp()).is_null());
+    });
+}

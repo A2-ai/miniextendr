@@ -314,6 +314,9 @@ R asks for individual children, not regions. The first successful `get`
 at each index installs that child in R-traced storage. Reading the last
 child first does not generate its predecessors. Repeated reads and lazy
 duplicates share the same child, even for an R environment, `NULL` or `NA`.
+The cache indexes regular scans (including reverse and strided reads) as
+runs and keeps a sparse table for irregular positions. This compresses the
+index, not the children: a complete scan still retains every child in R.
 An edit materializes a private vector. A failed string conversion is not
 cached; a later read can retry it. Keep Rust data, not R roots, in the
 provider itself. Serialization saves the values, not the Rust provider.
