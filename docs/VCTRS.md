@@ -97,7 +97,7 @@ vctrs::vec_size(x)  # 2
 
 **Key behaviors:**
 - List-of vectors have `vctrs_list_of` in their class hierarchy
-- `ptype` attribute records the element prototype (e.g., `integer()`)
+- The object's `ptype` attribute is the element prototype (e.g., `integer()`), which vctrs casts every new element to. Elements may differ in size.
 - `x[[i]]` extracts the raw element; `x[i]` preserves the list-of class
 - `inherit_base` defaults to `true` for list types (required by vctrs)
 
@@ -191,7 +191,7 @@ pub struct DerivedIntLists {
 }
 ```
 
-The `ptype = "integer()"` attribute specifies that each list element must be an integer vector. This is evaluated as an R expression when the class is registered.
+The `ptype = "integer()"` attribute specifies that each list element must be an integer vector. It is an R expression, evaluated in your package's namespace the first time an object is built, and may call a function of your package.
 
 ### Step 2: Constructor (Accepts R List)
 
@@ -235,7 +235,7 @@ x[1:2]            #> derived_int_lists with 2 elements
 | `class = "name"` | Yes | R class name |
 | `base = "type"` | No | Defaults to `"double"` (also `"numeric"`). Other choices are `"integer"`, `"logical"`, `"character"`, `"raw"`, `"list"` and `"record"`. |
 | `abbr = "str"` | No | Abbreviation for `vec_ptype_abbr` (shown in tibble headers) |
-| `ptype = "expr"` | No | R expression for list-of prototype, e.g., `"integer()"` |
+| `ptype = "expr"` | With `base = "list"` | R expression for list-of prototype, e.g., `"integer()"` |
 | `coerce = "type"` | No | Generate coercion methods with this type (can repeat) |
 | `inherit_base = true` / `inherit_base = false` | No | Include the base type in the class vector. Defaults to `true` for list and record, `false` otherwise. |
 | `extends = "parent"` | No | Add a parent class after the child in the R class vector. Repeat for multiple parents with the same base type. For atomic vectors the generated `vec_ptype2` methods select the parent as the common type and `vec_cast` converts in either direction. |
@@ -473,9 +473,10 @@ miniextendr supports two ways to create vctrs classes:
 A type can also describe itself to Rust code without the derive. Implement
 `VctrsClass`, whose `KIND` is a `VctrsKind`: `Vctr` for an atomic vector, `Rcrd`
 for a record or `ListOf` for a list of one element type. A record adds
-`VctrsRecord` for its field names and a list-of adds `VctrsListOf` for its
-prototype. `IntoVctrs` then builds the object, and `AsVctrs(value)` returns it
-from a `#[miniextendr]` function. The derive writes all of these.
+`VctrsRecord` for its field names. A list-of names the prototype of its elements
+in `VctrsClass::PTYPE`, an R expression, and their size in `VctrsClass::SIZE` if
+they all have one. `IntoVctrs` then builds the object, and `AsVctrs(value)`
+returns it from a `#[miniextendr]` function. The derive writes all of these.
 
 The manual approach is demonstrated in `rpkg/src/rust/vctrs_class_example.rs` where a `percent` class implements all vctrs methods explicitly using `#[miniextendr(s3(generic = "vec_proxy", class = "percent"))]` and similar attributes.
 

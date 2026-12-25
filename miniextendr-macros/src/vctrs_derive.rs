@@ -939,10 +939,9 @@ fn base_to_r_as_func(base: &str) -> &'static str {
 /// (must be a non-generic struct with at least one named field and a `class` attribute),
 /// and generates:
 ///
-/// - `impl VctrsClass` -- class metadata (name, kind, base type, abbreviation)
+/// - `impl VctrsClass` -- class metadata (name, kind, base type, prototype, abbreviation)
 /// - `impl IntoVctrs` -- if a `#[vctrs(data)]` field is present
 /// - `impl VctrsRecord` -- if base is `"record"` (provides field names)
-/// - `impl VctrsListOf` -- if base is `"list"` with a `ptype`
 /// - `R_WRAPPERS_VCTRS_{Type}` static -- R S3 method wrapper registration
 pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
@@ -1019,6 +1018,24 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
         .inherit_base
         .unwrap_or(matches!(base, "list" | "record"));
 
+    // A list_of needs a prototype: without one, vctrs refuses the first subset.
+    let ptype_impl = match (base, &attrs.ptype) {
+        ("list", Some(ptype)) => quote! {
+            const PTYPE: ::core::option::Option<&'static str> = ::core::option::Option::Some(#ptype);
+        },
+        ("list", None) => {
+            return Err(syn::Error::new(
+                attrs
+                    .base
+                    .as_ref()
+                    .map_or_else(Span::call_site, syn::LitStr::span),
+                "`base = \"list\"` needs `ptype = \"...\"`, the prototype of the elements, \
+                 such as `ptype = \"integer()\"`",
+            ));
+        }
+        _ => TokenStream::new(),
+    };
+
     // Get abbreviation
     let abbr = match &attrs.abbr {
         Some(a) => quote! { ::core::option::Option::Some(#a) },
@@ -1048,6 +1065,7 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
             const BASE_TYPE: ::core::option::Option<::miniextendr_api::SEXPTYPE> = ::core::option::Option::Some(#sexptype);
             const INHERIT_BASE_TYPE: bool = #inherit_base;
             const ABBR: ::core::option::Option<&'static str> = #abbr;
+            #ptype_impl
             #additional_classes_impl
         }
     };
@@ -1105,25 +1123,20 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
             }
             "list" => {
                 // For list_of types
-                // The ptype is optional and passed via #[vctrs(ptype = "...")]
                 quote! {
                     impl #impl_generics ::miniextendr_api::vctrs::IntoVctrs for #name #ty_generics #where_clause {
                         fn into_vctrs(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::vctrs::VctrsBuildError> {
-                            use ::miniextendr_api::list::List;
-
                             #rooted_attrs
-                            // Hold the list across its length query and construction.
+                            // Hold the list while the prototype is evaluated on first use.
                             let data = unsafe { __scope.protect(::miniextendr_api::IntoR::into_sexp(self.#data_ident)) };
-                            let list = unsafe { List::from_raw(data.get()) };
-                            // For list_of, we pass size = list length, ptype = None (handled in R wrapper)
-                            let len = list.len();
-                            let size = i32::try_from(len).map_err(|_| {
-                                ::miniextendr_api::vctrs::VctrsBuildError::ListTooLong { len }
-                            })?;
+                            static PTYPE: ::std::sync::OnceLock<::miniextendr_api::SEXP> = ::std::sync::OnceLock::new();
+                            let ptype = <Self as ::miniextendr_api::vctrs::VctrsClass>::PTYPE
+                                .map(|expr| ::miniextendr_api::vctrs::__mx_ptype(&PTYPE, expr))
+                                .transpose()?;
                             ::miniextendr_api::vctrs::new_list_of(
-                                list,
-                                ::core::option::Option::None,  // ptype - handled in R wrapper via attribute
-                                ::core::option::Option::Some(size),
+                                unsafe { ::miniextendr_api::list::List::from_raw(data.get()) },
+                                ptype,
+                                <Self as ::miniextendr_api::vctrs::VctrsClass>::SIZE,
                                 #class_slice_expr,
                                 &attrs,
                             )
@@ -1174,23 +1187,6 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
         TokenStream::new()
     };
 
-    // Generate VctrsListOf implementation if base is "list" and ptype is specified
-    let listof_impl = if base == "list" {
-        if let Some(ptype) = &attrs.ptype {
-            quote! {
-                impl #impl_generics ::miniextendr_api::vctrs::VctrsListOf for #name #ty_generics #where_clause {
-                    fn ptype_expr() -> &'static str {
-                        #ptype
-                    }
-                }
-            }
-        } else {
-            TokenStream::new()
-        }
-    } else {
-        TokenStream::new()
-    };
-
     // Generate R wrapper code for vctrs S3 methods
     let record_field_names: Vec<String> = if base == "record" {
         fields
@@ -1231,7 +1227,6 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         #vctrs_class_impl
         #record_impl
-        #listof_impl
         #into_vctrs_impl
 
         /// Generated R wrapper code for vctrs S3 methods (distributed slice).

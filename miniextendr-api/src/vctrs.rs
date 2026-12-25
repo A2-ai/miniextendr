@@ -71,10 +71,13 @@ pub enum VctrsBuildError {
         size: i32,
     },
 
-    /// The list is too long for the integer `size` attribute of a list_of.
-    ListTooLong {
-        /// Number of list elements.
-        len: isize,
+    /// R raised an error for the prototype expression of a list_of
+    /// ([`VctrsClass::PTYPE`]).
+    Ptype {
+        /// The expression.
+        expr: &'static str,
+        /// R's error message.
+        message: String,
     },
 
     /// Class vector must not be empty.
@@ -119,13 +122,8 @@ impl std::fmt::Display for VctrsBuildError {
             VctrsBuildError::InvalidSize { size } => {
                 write!(f, "invalid size: {} (must be non-negative)", size)
             }
-            VctrsBuildError::ListTooLong { len } => {
-                write!(
-                    f,
-                    "a list_of can have at most {} elements, got {}",
-                    i32::MAX,
-                    len
-                )
+            VctrsBuildError::Ptype { expr, message } => {
+                write!(f, "can't evaluate the list_of's ptype `{expr}`: {message}")
             }
             VctrsBuildError::EmptyClass => {
                 write!(f, "class vector must not be empty")
@@ -539,6 +537,38 @@ pub fn new_list_of(
 
     Ok(data)
 }
+
+/// The value of a list_of's prototype expression ([`VctrsClass::PTYPE`]),
+/// evaluated in the package's namespace on first use and kept in `cell` for
+/// the session. `#[derive(Vctrs)]` calls it with one cell per type.
+#[doc(hidden)]
+pub fn __mx_ptype(
+    cell: &'static std::sync::OnceLock<SEXP>,
+    expr: &'static str,
+) -> Result<SEXP, VctrsBuildError> {
+    use crate::expression::{REnv, r_eval_str};
+
+    if let Some(&ptype) = cell.get() {
+        return Ok(ptype);
+    }
+    // SAFETY: vctrs objects are built on R's main thread, and the package name
+    // is a C string that lives for the session. A prototype such as
+    // `integer()` needs only base R, so code that runs outside a loaded
+    // package (an embedded R) evaluates it in the global environment.
+    let ptype = unsafe {
+        let package = core::ffi::CStr::from_ptr(crate::AltrepPkgName::as_ptr()).to_string_lossy();
+        let env = REnv::package_namespace(&package).unwrap_or_else(|_| REnv::global());
+        r_eval_str(expr, env.as_sexp())
+    }
+    .map_err(|error| VctrsBuildError::Ptype {
+        expr,
+        message: error.message().to_owned(),
+    })?;
+    // SAFETY: on R's main thread, right after the evaluation.
+    unsafe { crate::sys::R_PreserveObject(ptype) };
+    // The expression may itself have built an object of the class.
+    Ok(*cell.get_or_init(|| ptype))
+}
 // endregion
 
 // region: Phase C: Traits for ergonomic vctrs type creation
@@ -605,6 +635,17 @@ pub enum VctrsKind {
 ///     const BASE_TYPE: Option<SEXPTYPE> = Some(SEXPTYPE::REALSXP);
 ///     const INHERIT_BASE_TYPE: bool = false;
 /// }
+///
+/// /// A list of integer vectors, each of size 2.
+/// struct Pairs(Vec<Vec<i32>>);
+///
+/// impl VctrsClass for Pairs {
+///     const CLASS_NAME: &'static str = "vctrs_pairs";
+///     const KIND: VctrsKind = VctrsKind::ListOf;
+///     const INHERIT_BASE_TYPE: bool = true;
+///     const PTYPE: Option<&'static str> = Some("integer()");
+///     const SIZE: Option<i32> = Some(2);
+/// }
 /// ```
 pub trait VctrsClass {
     /// The primary class name for this type.
@@ -634,6 +675,19 @@ pub trait VctrsClass {
     ///
     /// If `None`, vctrs will use a default based on the class name.
     const ABBR: Option<&'static str> = None;
+
+    /// For a `ListOf`: an R expression for the prototype every element has,
+    /// such as `"integer()"`.
+    ///
+    /// `#[derive(Vctrs)]` sets it from `ptype = "..."`, and passes its value to
+    /// [`new_list_of`].
+    const PTYPE: Option<&'static str> = None;
+
+    /// For a `ListOf`: the size every element has, `None` when they may differ.
+    ///
+    /// A hand-written [`IntoVctrs`] passes it to [`new_list_of`]. It is not the
+    /// number of elements.
+    const SIZE: Option<i32> = None;
 
     /// Additional class names to include (after the primary class).
     ///
@@ -735,43 +789,6 @@ pub trait VctrsRecord: VctrsClass {
     /// These must match the order in which fields are added to the
     /// underlying list when implementing [`IntoVctrs`].
     fn field_names() -> &'static [&'static str];
-}
-
-/// Marker trait for vctrs list_of types.
-///
-/// list_of types are lists where all elements are expected to share
-/// a common prototype (element type).
-///
-/// # Example
-///
-/// ```ignore
-/// /// A list of integer vectors
-/// struct IntVecList(Vec<Vec<i32>>);
-///
-/// impl VctrsClass for IntVecList {
-///     const CLASS_NAME: &'static str = "vctrs_int_list";
-///     const KIND: VctrsKind = VctrsKind::ListOf;
-/// }
-///
-/// impl VctrsListOf for IntVecList {
-///     fn ptype_expr() -> &'static str {
-///         "integer()"
-///     }
-/// }
-/// ```
-pub trait VctrsListOf: VctrsClass {
-    /// An R expression that evaluates to the prototype.
-    ///
-    /// This is used in generated R code for `vec_ptype2` and `vec_cast`.
-    /// Common values: "integer()", "double()", "character()", etc.
-    fn ptype_expr() -> &'static str;
-
-    /// Optional fixed size for list elements.
-    ///
-    /// If `Some(n)`, all list elements are expected to have exactly `n` elements.
-    fn fixed_size() -> Option<i32> {
-        None
-    }
 }
 // endregion
 

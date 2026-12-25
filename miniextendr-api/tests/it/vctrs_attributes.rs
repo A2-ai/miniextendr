@@ -93,18 +93,44 @@ struct IntList {
     values: Vec<Vec<i32>>,
 }
 
+/// Build the list under gctorture, and check what vctrs reads from it: the
+/// prototype of the elements, and no `size`, since they may differ in size.
 #[test]
-fn list_derive_keeps_the_payload_for_its_size_and_construction() {
+fn list_derive_sets_the_prototype_and_no_size() {
     r_test_utils::with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
-        let data = IntList {
+        let make = || IntList {
             values: vec![vec![3, 5], vec![7]],
         };
-        assert!(data.attrs(&scope).is_empty());
-        let output = with_gctorture(|| scope.protect(data.into_vctrs().unwrap()));
-        assert_eq!(output.get_attr(SEXP::symbol("size")).as_integer(), Some(2));
+        assert!(make().attrs(&scope).is_empty());
+        let output = with_gctorture(|| scope.protect(make().into_vctrs().unwrap()));
+        let ptype = output.get_attr(SEXP::symbol("ptype"));
+        assert!(ptype.is_integer());
+        assert_eq!(ptype.xlength(), 0);
+        assert_eq!(output.get_attr(SEXP::symbol("size")), SEXP::nil());
         assert_eq!(output.vector_elt(0).as_slice::<i32>(), &[3, 5]);
         assert_eq!(output.vector_elt(1).as_slice::<i32>(), &[7]);
+
+        // The expression is evaluated once per type.
+        let again = with_gctorture(|| scope.protect(make().into_vctrs().unwrap()));
+        assert_eq!(again.get_attr(SEXP::symbol("ptype")), ptype);
+    });
+}
+
+#[derive(Vctrs)]
+#[vctrs(class = "bad_prototype", base = "list", ptype = "no_such_function()")]
+struct BadPrototype {
+    #[vctrs(data)]
+    values: Vec<Vec<i32>>,
+}
+
+#[test]
+fn a_prototype_r_refuses_is_an_error_that_names_it() {
+    r_test_utils::with_r_thread(|| {
+        let error = BadPrototype { values: vec![] }.into_vctrs().unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("`no_such_function()`"), "{message}");
+        assert!(message.contains("could not find function"), "{message}");
     });
 }
 

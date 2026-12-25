@@ -43,8 +43,12 @@ fn test_vctrs_build_error_display() {
         "invalid size: -1 (must be non-negative)"
     );
     assert_eq!(
-        VctrsBuildError::ListTooLong { len: 1 << 31 }.to_string(),
-        "a list_of can have at most 2147483647 elements, got 2147483648"
+        VctrsBuildError::Ptype {
+            expr: "intger()",
+            message: "could not find function \"intger\"".to_string(),
+        }
+        .to_string(),
+        "can't evaluate the list_of's ptype `intger()`: could not find function \"intger\""
     );
     assert_eq!(
         VctrsBuildError::EmptyClass.to_string(),
@@ -132,49 +136,23 @@ fn test_vctrs_record_trait() {
     assert_eq!(TestRational::field_names(), &["n", "d"]);
 }
 
-// Test struct implementing VctrsListOf
+// A list_of names its prototype and the size of its elements in the class
+// metadata; a class that says nothing has neither.
 struct TestIntList;
 
 impl VctrsClass for TestIntList {
     const CLASS_NAME: &'static str = "test_int_list";
     const KIND: VctrsKind = VctrsKind::ListOf;
-}
-
-impl VctrsListOf for TestIntList {
-    fn ptype_expr() -> &'static str {
-        "integer()"
-    }
-
-    fn fixed_size() -> Option<i32> {
-        Some(3)
-    }
+    const PTYPE: Option<&'static str> = Some("integer()");
+    const SIZE: Option<i32> = Some(3);
 }
 
 #[test]
-fn test_vctrs_list_of_trait() {
-    assert_eq!(TestIntList::CLASS_NAME, "test_int_list");
-    assert_eq!(TestIntList::KIND, VctrsKind::ListOf);
-    assert_eq!(TestIntList::ptype_expr(), "integer()");
-    assert_eq!(TestIntList::fixed_size(), Some(3));
-}
-
-// Test VctrsListOf with default fixed_size
-struct TestStringList;
-
-impl VctrsClass for TestStringList {
-    const CLASS_NAME: &'static str = "test_string_list";
-    const KIND: VctrsKind = VctrsKind::ListOf;
-}
-
-impl VctrsListOf for TestStringList {
-    fn ptype_expr() -> &'static str {
-        "character()"
-    }
-}
-
-#[test]
-fn test_vctrs_list_of_default_size() {
-    assert_eq!(TestStringList::fixed_size(), None);
+fn test_vctrs_list_of_constants() {
+    assert_eq!(TestIntList::PTYPE, Some("integer()"));
+    assert_eq!(TestIntList::SIZE, Some(3));
+    assert_eq!(TestPercent::PTYPE, None);
+    assert_eq!(TestPercent::SIZE, None);
 }
 
 // Test VctrsClass with custom additional_classes
