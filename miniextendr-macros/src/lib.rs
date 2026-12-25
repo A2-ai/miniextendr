@@ -3528,7 +3528,7 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
 ///   ordinary conversions below still use the local definition.
 /// - **Rows → R `data.frame`**: `rows.into_dataframe()?` produces a rooted
-///   `BuiltDataFrame`. Use `rows.into_dataframe_par()?` for the parallel
+///   `DataFrame`. Use `rows.into_dataframe_par()?` for the parallel
 ///   variant (both from `IntoDataFrame`), or `AsDataFrame(rows)` to defer
 ///   conversion until the return to R.
 /// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(&df)?` (parallel:
