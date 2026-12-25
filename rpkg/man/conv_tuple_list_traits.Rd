@@ -10,6 +10,6 @@ conv_tuple_list_traits(input)
 \item{input}{Unnamed list of an integer and a string.}
 }
 \description{
-Test \code{TryFromList} / \code{IntoList} for a tuple: reads \verb{(i32, String)} from a
+Test \verb{TryFrom<List>} / \code{IntoList} for a tuple: reads \verb{(i32, String)} from a
 list and returns \verb{(n + 1, s)} through \code{into_list}.
 }
