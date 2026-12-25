@@ -1,7 +1,8 @@
 # One argument-error condition whichever side catches a bad argument (#1591):
-# src/rust/argument_error_tests.rs. An R-side check (type / length, `no_na`,
-# `inherits`, choices) and a failed Rust conversion raise the same classes,
-# `kind = "conversion"` and `e$param`; the conversion adds `e$rust_type`.
+# src/rust/argument_error_tests.rs. An R guard (`no_na`, `inherits`, choices), the
+# frame entry's type and length check and a failed Rust conversion raise the
+# same classes, `kind = "conversion"` and `e$param`; the last two add
+# `e$rust_type`.
 # rpkg sets no `conversion_error_class`, so the classes are the plain
 # `rust_error` layering here; the configured case is in
 # tests/cross-package/producer.pkg/tests/testthat/test-conversion-error-class.R.
@@ -11,8 +12,8 @@ caught <- function(expr) tryCatch(expr, error = identity)
 
 # region: the issue's two paths
 
-test_that("the R-side check and the Rust conversion raise the same condition", {
-  # A scalar AsNumeric given two values: caught by the R-side length check.
+test_that("the length check and the conversion raise the same condition", {
+  # A scalar AsNumeric given two values: caught by the frame entry.
   e1 <- caught(miniextendr:::arg_error_ratio(c(1, 2), 3))
   # An AsNumericVec given a non-number: caught by the Rust conversion.
   e2 <- caught(miniextendr:::arg_error_peak(c("1", "BLQ")))
@@ -23,14 +24,13 @@ test_that("the R-side check and the Rust conversion raise the same condition", {
   expect_identical(e2$kind, "conversion")
   expect_identical(e1$param, "num")
   expect_identical(e2$param, "dv")
-  expect_identical(conditionMessage(e1), "'num' must have length 1")
+  expect_identical(conditionMessage(e1), "'num' must be a single number: got length 2")
   expect_identical(
     conditionMessage(e2),
     "'dv' must be numeric: non-numeric value(s): \"BLQ\" (element 2)"
   )
-  # The Rust type is for the package author, kept out of the message; the
-  # R-side check has none.
-  expect_null(e1$rust_type)
+  # The Rust type is for the package author, kept out of the message.
+  expect_identical(e1$rust_type, "AsNumeric")
   expect_identical(e2$rust_type, "AsNumericVec")
   # Both name the wrapper's call as written (what stopifnot() reports).
   expect_equal(conditionCall(e1), quote(miniextendr:::arg_error_ratio(c(1, 2), 3)))
@@ -75,34 +75,34 @@ test_that("under call = caller both paths name the caller's call", {
 # region: R wording of the conversion errors
 
 test_that("built-in conversion errors say what the argument must be", {
-  e <- caught(miniextendr:::arg_error_int_unchecked("a"))
+  e <- caught(miniextendr:::arg_error_int("a"))
   expect_identical(conditionMessage(e), "'x' must be a single integer: got character")
   expect_identical(e$rust_type, "i32")
   expect_identical(e$param, "x")
   expect_identical(class(e), layers)
   expect_identical(
-    conditionMessage(caught(miniextendr:::arg_error_int_unchecked(1:2))),
+    conditionMessage(caught(miniextendr:::arg_error_int(1:2))),
     "'x' must be a single integer: got length 2"
   )
   expect_identical(
-    conditionMessage(caught(miniextendr:::arg_error_int_unchecked(NA_integer_))),
+    conditionMessage(caught(miniextendr:::arg_error_int(NA_integer_))),
     "'x' must be a single integer: NA is not allowed"
   )
   expect_identical(
-    conditionMessage(caught(miniextendr:::arg_error_flag_unchecked(NA))),
+    conditionMessage(caught(miniextendr:::arg_error_flag(NA))),
     "'flag' must be TRUE or FALSE: NA is not allowed"
   )
   expect_identical(
-    conditionMessage(caught(miniextendr:::arg_error_string_unchecked(1))),
+    conditionMessage(caught(miniextendr:::arg_error_string(1))),
     "'s' must be a single string: got numeric"
   )
   expect_identical(
-    conditionMessage(caught(miniextendr:::arg_error_strings_unchecked(1:2))),
+    conditionMessage(caught(miniextendr:::arg_error_strings(1:2))),
     "'xs' must be character: got integer"
   )
   # No SEXPTYPE names and no variant prefix reach the message.
   for (msg in c(
-    conditionMessage(caught(miniextendr:::arg_error_int_unchecked("a"))),
+    conditionMessage(caught(miniextendr:::arg_error_int("a"))),
     conditionMessage(caught(miniextendr:::arg_error_peak(c("1", "BLQ"))))
   )) {
     expect_no_match(msg, "SXP|invalid value|failed to convert")
@@ -240,7 +240,7 @@ test_that("a custom message is the only difference from the generated one", {
   # Without a message, the type check keeps its generated one.
   expect_identical(
     conditionMessage(caught(miniextendr:::param_model_default(structure(1, class = "mx_model")))),
-    "'model' must be a list"
+    "'model' must be a list: got numeric"
   )
 })
 
@@ -696,13 +696,13 @@ test_that("an Either arm keeps the adapter's expectation for every kind of failu
 })
 
 test_that("strict input rejections are argument errors, batched over a vector", {
-  # The strict reader refuses every logical, so the R guard does.
+  # The strict reader refuses every logical, so the check of its type does.
   e <- caught(miniextendr:::arg_error_strict_inputs(TRUE, 1L))
   expect_identical(class(e), layers)
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "n")
-  expect_null(e$rust_type)
-  expect_identical(conditionMessage(e), "'n' must be numeric")
+  expect_identical(e$rust_type, "i64")
+  expect_identical(conditionMessage(e), "'n' must be a single whole number: got logical")
 
   e <- caught(miniextendr:::arg_error_strict_inputs(2.5, 1L))
   expect_identical(e$rust_type, "i64")

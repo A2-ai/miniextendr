@@ -4,10 +4,12 @@
 \alias{fdefault_checks_restored_i32}
 \title{fdefault_checks_restored_i32}
 \usage{
-fdefault_checks_restored_i32(x)
+fdefault_checks_restored_i32(x, .call = NULL)
 }
 \arguments{
 \item{x}{Integer-like scalar.}
+
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for this call, a frame such as \code{environment()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \description{
 Same as \code{fdefault_bare_i32} with \code{preconditions}: the checks are kept

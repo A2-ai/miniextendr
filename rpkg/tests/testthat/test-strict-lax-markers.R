@@ -8,18 +8,18 @@ test_that("markers select one input and retain conversion errors", {
   expect_identical(err$rust_type, "i64")
   expect_match(conditionMessage(err), "'b' must be a single whole number: value out of range")
 
-  # The Lax inputs override strict and no_coerce. Checked keeps its
-  # precondition, which for Strict requires integer or double storage.
+  # The Lax inputs override strict and no_coerce. Strict requires integer or
+  # double storage.
   expect_identical(policy_markers(2, TRUE, 4), 7L)
-  expect_error(policy_markers(2, TRUE, TRUE), "'c' must be numeric", fixed = TRUE)
+  expect_error(policy_markers(2, TRUE, TRUE), "'c' must be a single whole number: got logical", fixed = TRUE)
 })
 
-test_that("per-parameter opt-outs reach the R guards and Rust readers", {
+test_that("per-parameter opt-outs reach the type checks and Rust readers", {
   expect_identical(policy_flags(TRUE, 2L, TRUE), 4L)
   err <- tryCatch(policy_flags(TRUE, 2, TRUE), error = identity)
   expect_identical(err$param, "other.value")
-  expect_match(conditionMessage(err), "must be integer")
-  # Exercise the same policy with no wrapper precondition.
+  expect_match(conditionMessage(err), "must be a single integer: got numeric")
+  # The same policy in the C wrapper alone.
   value <- .Call(C_miniextendr_policy_flags, quote(policy_flags()), TRUE, 2, TRUE)
   expect_s3_class(value, "rust_condition_value")
   expect_identical(value$kind, "conversion")
@@ -40,13 +40,13 @@ test_that("strict optional integers preserve the Option contract", {
     expect_identical(policy_optional(x), NA_integer_)
   }
   expect_identical(policy_optional(4), 4L)
-  expect_error(policy_optional(TRUE), "'x' must be NULL or numeric", fixed = TRUE)
+  expect_error(policy_optional(TRUE), "'x' must be a single whole number: got logical", fixed = TRUE)
   expect_error(policy_optional(2.5), "precision loss")
   expect_error(policy_optional(NaN), "NaN cannot be converted")
   expect_identical(policy_optional_vec(c(NA_real_, 4)), c(NA_integer_, 4L))
   expect_error(
     policy_optional_vec(c(TRUE, NA)),
-    "'x' must be integer or whole-number numeric",
+    "'x' must be non-negative integer or whole-number numeric: got logical",
     fixed = TRUE
   )
 })
@@ -118,7 +118,8 @@ test_that("strict elements refuse storage before later arguments are evaluated",
     }), error = identity)
     expect_false(ran)
     expect_identical(err$param, "x")
-    expect_identical(conditionMessage(err), "'x' must be integer or whole-number numeric")
+    got <- if (is.factor(x)) "a factor" else typeof(x)
+    expect_identical(conditionMessage(err), paste("'x' must be integer or whole-number numeric: got", got))
   }
 })
 
@@ -138,21 +139,26 @@ test_that("strict elements of a plain vector are reported after later arguments"
   )
   # A refusal of a later argument comes first.
   expect_identical(conditionMessage(expect_error(policy_elements_then(c(1, 2.5), stop("later")))), "later")
-  expect_error(policy_elements_then(c(1, 2.5), 1), "'y' must be integer", fixed = TRUE)
+  expect_error(policy_elements_then(c(1, 2.5), 1), "'y' must be a single integer: got numeric", fixed = TRUE)
   expect_identical(policy_elements_then(c(1, 2), 3L), 6L)
 })
 
-test_that("the strict element guard tests storage only", {
-  # The guard on `x` neither dispatches nor scans, so it needs no isTRUE().
+test_that("the strict element guard of a method tests storage only", {
+  # A method keeps its type guards in R. This one neither dispatches nor
+  # scans, so it needs no isTRUE().
+  probe <- PolicyProbe$new()
   guards <- vapply(
-    as.list(body(policy_elements_then)),
+    as.list(body(probe$checked_elements)),
     function(e) paste(deparse(e, width.cutoff = 500L), collapse = " "),
     ""
   )
-  guard <- grep('.miniextendr_arg_error("x"', guards, fixed = TRUE, value = TRUE)
+  guard <- grep('.miniextendr_arg_error("wide.values"', guards, fixed = TRUE, value = TRUE)
   expect_identical(
     guard,
-    'if (!(is.integer(x) || is.double(x))) .miniextendr_arg_error("x", "must be integer or whole-number numeric")'
+    paste(
+      "if (!(is.integer(wide.values) || is.double(wide.values)))",
+      '.miniextendr_arg_error("wide.values", "must be integer or whole-number numeric")'
+    )
   )
   expect_false(grepl("isTRUE(", guard, fixed = TRUE))
   expect_false(grepl("trunc(", guard, fixed = TRUE))
@@ -187,9 +193,8 @@ test_that("strict readers refuse a double object that R does not call numeric", 
     expect_identical(err$param, "x")
     expect_match(conditionMessage(err), got, fixed = TRUE)
     # So do the readers called directly. Their `SexpError` reaches R in
-    # Rust's `Debug` form, which escapes the quotes. The outer marker's R
-    # guard refuses it first; a `.Call()` without that guard reaches its
-    # reader.
+    # Rust's `Debug` form, which escapes the quotes. The outer marker's type
+    # check refuses it first; a direct `.Call()` reaches its reader.
     for (read in list(policy_direct_elements, policy_direct_optional, policy_direct_scalar)) {
       err <- tryCatch(read(x), error = identity)
       expect_match(conditionMessage(err), "got an object of class", fixed = TRUE)
@@ -271,22 +276,28 @@ test_that("method policies apply by Rust name, including renamed trait parameter
   expect_error(PolicyProbe$PolicyOperation$total(probe, TRUE, 3), "'x' must be numeric", fixed = TRUE)
 })
 
-test_that("strict readers' guards refuse logical and raw storage before later arguments", {
+test_that("strict parameters refuse logical and raw storage before later arguments", {
   probe <- PolicyProbe$new()
   pair <- PolicyProbe$PolicyOperation$total
   numeric <- "must be numeric"
   whole <- "must be integer or whole-number numeric"
+  # A function's check says what it got; a method's R guard does not.
+  number <- "must be a single whole number: got %s"
+  count <- "must be a single non-negative whole number: got %s"
   cases <- list(
     # The markers.
-    list("x", numeric, function(v, y) policy_storage_marker(v, 1, 2, y)),
-    list("ids", whole, function(v, y) policy_storage_marker(1, v, 2, y)),
-    list("maybe", "must be NULL or numeric", function(v, y) policy_storage_marker(1, 1, v, y)),
+    list("x", number, function(v, y) policy_storage_marker(v, 1, 2, y)),
+    list(
+      "ids", "must be non-negative integer or whole-number numeric: got %s",
+      function(v, y) policy_storage_marker(1, v, 2, y)
+    ),
+    list("maybe", number, function(v, y) policy_storage_marker(1, 1, v, y)),
     # The parameter attribute.
-    list("x", numeric, function(v, y) policy_storage_attr(v, 1, y)),
-    list("ids", whole, function(v, y) policy_storage_attr(1, v, y)),
+    list("x", count, function(v, y) policy_storage_attr(v, 1, y)),
+    list("ids", paste0(whole, ": got %s"), function(v, y) policy_storage_attr(1, v, y)),
     # The function's and the impl's `strict`.
-    list("x", numeric, function(v, y) policy_storage_fn(v, 1, y)),
-    list("ids", whole, function(v, y) policy_storage_fn(1, v, y)),
+    list("x", count, function(v, y) policy_storage_fn(v, 1, y)),
+    list("ids", paste0(whole, ": got %s"), function(v, y) policy_storage_fn(1, v, y)),
     list("x", numeric, function(v, y) probe$storage(v, 1, y)),
     list("ids", whole, function(v, y) probe$storage(1, v, y)),
     # A method's and a trait method's `strict(x)`.
@@ -306,8 +317,10 @@ test_that("strict readers' guards refuse logical and raw storage before later ar
       expect_false(ran)
       expect_identical(err$param, case[[1]])
       expect_identical(err$kind, "conversion")
-      expect_null(err$rust_type)
-      expect_identical(conditionMessage(err), sprintf("'%s' %s", case[[1]], case[[2]]))
+      by_function <- grepl("%s", case[[2]], fixed = TRUE)
+      expect_identical(is.null(err$rust_type), !by_function)
+      requirement <- if (by_function) sprintf(case[[2]], typeof(v)) else case[[2]]
+      expect_identical(conditionMessage(err), sprintf("'%s' %s", case[[1]], requirement))
     }
   }
   expect_identical(policy_storage_marker(1L, c(1, 2), NA, 3L), "1:2:None:3")

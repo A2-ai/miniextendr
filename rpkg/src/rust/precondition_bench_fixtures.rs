@@ -1,10 +1,12 @@
-//! Benchmark fixtures: the R-side preconditions against the Rust conversion,
-//! and candidate places a moved check could run (#1661). The scripts in
-//! `rpkg/dev/bench-preconditions/` drive them; the results are in
-//! `miniextendr-bench/BENCH_RESULTS_2026-09-29-preconditions.md`.
+//! Benchmark fixtures: a generated wrapper's argument checks, and candidate
+//! places a check could run (#1661). The scripts in
+//! `rpkg/dev/bench-preconditions/` drive them. The results in
+//! `miniextendr-bench/BENCH_RESULTS_2026-09-29-preconditions.md` are from
+//! before the type guards moved to the frame entry (#2851); they also name
+//! `pcb_<case>_u` twins under `no_preconditions`, which a standalone function
+//! has no use for any more.
 //!
-//! Naming: `pcb_<case>` keeps the default R guards, `pcb_<case>_u` is the same
-//! function under `no_preconditions`. The `C_pcb_*` functions are raw
+//! The `C_pcb_*` functions are raw
 //! `extern "C-unwind"` entry points (no guard, no conversion) that run one
 //! check in the body, so the raw floor `C_pcb_raw_floor` subtracted from them
 //! isolates the check.
@@ -38,91 +40,49 @@ fn len_i32(n: usize) -> i32 {
 
 // region: scalars
 
-/// i32, R guards.
+/// i32.
 /// @param x Integer scalar.
 #[miniextendr(noexport)]
 pub fn pcb_i32(x: i32) -> i32 {
     x
 }
 
-/// i32, no R guards.
-/// @param x Integer scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_i32_u(x: i32) -> i32 {
-    x
-}
-
-/// f64, R guards.
+/// f64.
 /// @param x Double scalar.
 #[miniextendr(noexport)]
 pub fn pcb_f64(x: f64) -> f64 {
     x
 }
 
-/// f64, no R guards.
-/// @param x Double scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_f64_u(x: f64) -> f64 {
-    x
-}
-
-/// bool, R guards.
+/// bool.
 /// @param x Logical scalar.
 #[miniextendr(noexport)]
 pub fn pcb_bool(x: bool) -> bool {
     x
 }
 
-/// bool, no R guards.
-/// @param x Logical scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_bool_u(x: bool) -> bool {
-    x
-}
-
-/// &str, R guards.
+/// &str.
 /// @param x String scalar.
 #[miniextendr(noexport)]
 pub fn pcb_str(x: &str) -> i32 {
     len_i32(x.len())
 }
 
-/// &str, no R guards.
-/// @param x String scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_str_u(x: &str) -> i32 {
-    len_i32(x.len())
-}
-
-/// String, R guards.
+/// String.
 /// @param x String scalar.
 #[miniextendr(noexport)]
 pub fn pcb_string(x: String) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// String, no R guards.
-/// @param x String scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_string_u(x: String) -> i32 {
-    len_i32(black_box(x).len())
-}
-
-/// `Option<i32>`, R guards.
+/// `Option<i32>`.
 /// @param x NULL or integer scalar.
 #[miniextendr(noexport)]
 pub fn pcb_opt_i32(x: Option<i32>) -> i32 {
     x.unwrap_or(0)
 }
 
-/// `Option<i32>`, no R guards.
-/// @param x NULL or integer scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_opt_i32_u(x: Option<i32>) -> i32 {
-    x.unwrap_or(0)
-}
-
-/// Two params, R guards (reporting order when both are bad).
+/// Two params (reporting order when both are bad).
 /// @param a Integer scalar.
 /// @param b Double scalar.
 #[miniextendr(noexport)]
@@ -130,71 +90,35 @@ pub fn pcb_two(a: i32, b: f64) -> f64 {
     f64::from(a) + b
 }
 
-/// Two params, no R guards.
-/// @param a Integer scalar.
-/// @param b Double scalar.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_two_u(a: i32, b: f64) -> f64 {
-    f64::from(a) + b
-}
-
 // endregion
 
 // region: vectors
 
-/// &[f64], R guards.
+/// &[f64].
 /// @param x Double vector.
 #[miniextendr(noexport)]
 pub fn pcb_slice_f64(x: &[f64]) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// &[f64], no R guards.
-/// @param x Double vector.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_slice_f64_u(x: &[f64]) -> i32 {
-    len_i32(black_box(x).len())
-}
-
-/// `Vec<f64>`, R guards.
+/// `Vec<f64>`.
 /// @param x Double vector.
 #[miniextendr(noexport)]
 pub fn pcb_vec_f64(x: Vec<f64>) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// `Vec<f64>`, no R guards.
-/// @param x Double vector.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_vec_f64_u(x: Vec<f64>) -> i32 {
-    len_i32(black_box(x).len())
-}
-
-/// &[i32], R guards.
+/// &[i32].
 /// @param x Integer vector.
 #[miniextendr(noexport)]
 pub fn pcb_slice_i32(x: &[i32]) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// &[i32], no R guards.
-/// @param x Integer vector.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_slice_i32_u(x: &[i32]) -> i32 {
-    len_i32(black_box(x).len())
-}
-
-/// `Vec<i32>`, R guards.
+/// `Vec<i32>`.
 /// @param x Integer vector.
 #[miniextendr(noexport)]
 pub fn pcb_vec_i32(x: Vec<i32>) -> i32 {
-    len_i32(black_box(x).len())
-}
-
-/// `Vec<i32>`, no R guards.
-/// @param x Integer vector.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_vec_i32_u(x: Vec<i32>) -> i32 {
     len_i32(black_box(x).len())
 }
 
@@ -209,13 +133,6 @@ pub fn pcb_nona_slice_f64(#[miniextendr(no_na)] x: &[f64]) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// no_na &[f64] under no_preconditions (anyNA guard stays).
-/// @param x Double vector without NA.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_nona_slice_f64_u(#[miniextendr(no_na)] x: &[f64]) -> i32 {
-    len_i32(black_box(x).len())
-}
-
 /// no_na &[i32], R guards (is.integer + anyNA).
 /// @param x Integer vector without NA.
 #[miniextendr(noexport)]
@@ -223,17 +140,10 @@ pub fn pcb_nona_slice_i32(#[miniextendr(no_na)] x: &[i32]) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// no_na &[i32] under no_preconditions (anyNA guard stays).
-/// @param x Integer vector without NA.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_nona_slice_i32_u(#[miniextendr(no_na)] x: &[i32]) -> i32 {
-    len_i32(black_box(x).len())
-}
-
 /// Either<&[f64], String>: no R guard, no NA check (baseline for the Rust NA check).
 /// @param x Double vector or string.
 #[cfg(feature = "either")]
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_either_f64(x: Either<&[f64], String>) -> i32 {
     match black_box(x) {
         Either::Left(v) => len_i32(v.len()),
@@ -244,7 +154,7 @@ pub fn pcb_either_f64(x: Either<&[f64], String>) -> i32 {
 /// Either<&[f64], String> with no_na: the framework's Rust NA check, no R guard.
 /// @param x Double vector without NA, or a string.
 #[cfg(feature = "either")]
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_either_f64_nona(#[miniextendr(no_na)] x: Either<&[f64], String>) -> i32 {
     match black_box(x) {
         Either::Left(v) => len_i32(v.len()),
@@ -255,7 +165,7 @@ pub fn pcb_either_f64_nona(#[miniextendr(no_na)] x: Either<&[f64], String>) -> i
 /// Either<&[i32], String>: no R guard, no NA check.
 /// @param x Integer vector or string.
 #[cfg(feature = "either")]
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_either_i32(x: Either<&[i32], String>) -> i32 {
     match black_box(x) {
         Either::Left(v) => len_i32(v.len()),
@@ -266,7 +176,7 @@ pub fn pcb_either_i32(x: Either<&[i32], String>) -> i32 {
 /// Either<&[i32], String> with no_na: the framework's Rust NA check.
 /// @param x Integer vector without NA, or a string.
 #[cfg(feature = "either")]
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_either_i32_nona(#[miniextendr(no_na)] x: Either<&[i32], String>) -> i32 {
     match black_box(x) {
         Either::Left(v) => len_i32(v.len()),
@@ -287,7 +197,7 @@ pub fn pcb_either_i32_nona(#[miniextendr(no_na)] x: Either<&[i32], String>) -> i
 
 /// Floor: a bare SEXP (materialises ALTREP), no guard.
 /// @param x Anything.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_sexp_floor(x: SEXP) -> bool {
     black_box(x);
     false
@@ -295,7 +205,7 @@ pub fn pcb_sexp_floor(x: SEXP) -> bool {
 
 /// R `!anyNA(x)` guard on a bare SEXP.
 /// @param x Anything.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_sexp_rguard_nona(#[miniextendr(no_na)] x: SEXP) -> bool {
     black_box(x);
     false
@@ -303,7 +213,7 @@ pub fn pcb_sexp_rguard_nona(#[miniextendr(no_na)] x: SEXP) -> bool {
 
 /// R `inherits(x, "mx_cls")` guard on a bare SEXP.
 /// @param x Anything.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_sexp_rguard_inherits(#[miniextendr(inherits = "mx_cls")] x: SEXP) -> bool {
     black_box(x);
     false
@@ -311,7 +221,7 @@ pub fn pcb_sexp_rguard_inherits(#[miniextendr(inherits = "mx_cls")] x: SEXP) -> 
 
 /// Floor for ALTREP input: `AltrepSexp` does not materialise.
 /// @param x An ALTREP vector.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_altrep_floor(x: AltrepSexp) -> bool {
     black_box(&x);
     false
@@ -319,7 +229,7 @@ pub fn pcb_altrep_floor(x: AltrepSexp) -> bool {
 
 /// R `!anyNA(x)` guard on ALTREP input, no materialisation after it.
 /// @param x An ALTREP vector.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_altrep_rguard_nona(#[miniextendr(no_na)] x: AltrepSexp) -> bool {
     black_box(&x);
     false
@@ -622,7 +532,7 @@ pub extern "C-unwind" fn C_pcb_inherits(x: SEXP) -> SEXP {
 /// Rust class check for an arbitrary class name (for semantics comparison).
 /// @param x Anything.
 /// @param cls Class name.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_rust_inherits(x: SEXP, cls: &str) -> bool {
     let c = std::ffi::CString::new(cls).expect("class has no NUL");
     x.inherits_class(&c)
@@ -639,13 +549,6 @@ pub fn pcb_coerce_vec_i32(x: Vec<i32>) -> i32 {
     len_i32(black_box(x).len())
 }
 
-/// coerce `Vec<i32>` under no_preconditions: the Rust element check only.
-/// @param x Integer or whole-number double vector.
-#[miniextendr(noexport, coerce, no_preconditions)]
-pub fn pcb_coerce_vec_i32_u(x: Vec<i32>) -> i32 {
-    len_i32(black_box(x).len())
-}
-
 // endregion
 
 // region: inherits / data.frame
@@ -654,20 +557,6 @@ pub fn pcb_coerce_vec_i32_u(x: Vec<i32>) -> i32 {
 /// @param x A list of class mx_cls.
 #[miniextendr(noexport)]
 pub fn pcb_inherits_list(#[miniextendr(inherits = "mx_cls")] x: List) -> i32 {
-    len_i32(usize::try_from(black_box(x).len()).unwrap_or(0))
-}
-
-/// inherits + List under no_preconditions (inherits guard stays).
-/// @param x A list of class mx_cls.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_inherits_list_u(#[miniextendr(inherits = "mx_cls")] x: List) -> i32 {
-    len_i32(usize::try_from(black_box(x).len()).unwrap_or(0))
-}
-
-/// List, no guards at all (baseline).
-/// @param x A list.
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_list_u(x: List) -> i32 {
     len_i32(usize::try_from(black_box(x).len()).unwrap_or(0))
 }
 
@@ -722,13 +611,6 @@ pub fn pcb_choices(#[miniextendr(choices("fast", "slow", "debug"))] mode: &str) 
     len_i32(mode.len())
 }
 
-/// choices on &str under no_preconditions (the helper stays).
-/// @param mode One of "fast", "slow", "debug".
-#[miniextendr(noexport, no_preconditions)]
-pub fn pcb_choices_u(#[miniextendr(choices("fast", "slow", "debug"))] mode: &str) -> i32 {
-    len_i32(mode.len())
-}
-
 /// match_arg on an enum: R helper, then Rust `match_choice`.
 /// @param mode One of "fast", "slow", "debug".
 #[miniextendr(noexport)]
@@ -742,7 +624,7 @@ pub fn pcb_match_arg(#[miniextendr(match_arg)] mode: PcbMode) -> i32 {
 
 /// The enum without match_arg: Rust matching only (exact or unique prefix).
 /// @param mode One of "fast", "slow", "debug".
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport)]
 pub fn pcb_mode_rust(mode: PcbMode) -> i32 {
     match mode {
         PcbMode::Fast => 1,

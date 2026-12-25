@@ -108,17 +108,18 @@ test_that("conversions slices work", {
   expect_equal(conv_slice_rlog_len(c(TRUE, FALSE, TRUE)), 3L)
 })
 
-test_that("a borrowed scalar is checked in R like the scalar (#1675)", {
-  for (x in list(1.5, 1, "1", 1:2)) {
+test_that("a borrowed scalar is checked like the scalar (#1675)", {
+  for (x in list(1.5, 1, "1", 1:2, factor("a"))) {
     e <- tryCatch(conv_ref_i32_arg(x), error = identity)
-    expected <- if (length(x) == 1L) "'x' must be integer" else "'x' must have length 1"
-    expect_identical(conditionMessage(e), expected)
+    e_scalar <- tryCatch(conv_i32_arg(x), error = identity)
+    expect_match(conditionMessage(e), "^'x' must be a single integer: got ")
+    expect_identical(conditionMessage(e), conditionMessage(e_scalar))
     expect_identical(e$param, "x")
   }
   e <- tryCatch(conv_ref_mut_i32_add_one(2), error = identity)
-  expect_identical(conditionMessage(e), "'x' must be integer")
+  expect_identical(conditionMessage(e), "'x' must be a single integer: got numeric")
   expect_identical(e$param, "x")
-  # Past the R check, the C wrapper's conversion names the same expectation.
+  # A direct `.Call()`: the C wrapper's conversion words it alike.
   result <- .Call(miniextendr:::C_miniextendr_conv_ref_i32_arg, NULL, 1.5)
   expect_identical(result$kind, "conversion")
   expect_identical(result$error, "'x' must be a single integer: got numeric")

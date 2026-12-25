@@ -108,11 +108,10 @@ test_that("AsIntegerVec lists at most 10 values, then counts the rest", {
   )
 })
 
-test_that("AsIntegerVec refuses other types at the R boundary", {
-  msg <- "'x' must be numeric, logical, character, or factor"
-  expect_error(as_int_vec(list(1)), msg, fixed = TRUE)
-  expect_error(as_int_vec(as.raw(1)), msg, fixed = TRUE)
-  expect_error(as_int_vec(1i), msg, fixed = TRUE)
+test_that("AsIntegerVec refuses other types", {
+  expect_error(as_int_vec(list(1)), "'x' must be integer: got list", fixed = TRUE)
+  expect_error(as_int_vec(as.raw(1)), "'x' must be integer: got raw", fixed = TRUE)
+  expect_error(as_int_vec(1i), "'x' must be integer: got complex", fixed = TRUE)
 })
 
 # endregion
@@ -141,15 +140,15 @@ test_that("AsInteger reads one value of any accepted type", {
 })
 
 test_that("AsInteger requires length 1 and names a refused value", {
-  expect_error(as_int(c(1, 2)), "'x' must have length 1", fixed = TRUE)
-  expect_error(as_int(integer(0)), "'x' must have length 1", fixed = TRUE)
+  expect_error(as_int(c(1, 2)), "'x' must be a single whole number: got length 2", fixed = TRUE)
+  expect_error(as_int(integer(0)), "'x' must be a single whole number: got length 0", fixed = TRUE)
   expect_identical(
     tryCatch(as_int(3.5), error = conditionMessage),
     "'x' must be a single whole number: non-integer value(s): \"3.5\" (element 1)"
   )
   expect_error(
     as_int(list(1)),
-    "'x' must be numeric, logical, character, or factor",
+    "'x' must be a single whole number: got list",
     fixed = TRUE
   )
 })
@@ -160,7 +159,7 @@ test_that("Option<AsInteger> takes NULL and keeps the marker's rules", {
   expect_error(as_int_opt(4.5), 'non-integer value(s): "4.5" (element 1)', fixed = TRUE)
   expect_error(
     as_int_opt(list(1)),
-    "'x' must be NULL or numeric, logical, character, or factor",
+    "'x' must be NULL or a single whole number: got list",
     fixed = TRUE
   )
 })

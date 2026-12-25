@@ -1,13 +1,11 @@
-//! Fixtures exercising the `#[miniextendr(no_preconditions)]` option.
-//!
-//! These mirror the canonical identity-style `conv_i32_arg` / `conv_i32_ret`
-//! fns from `conversions.rs` but with the R-side type checks dropped, so that
-//! benchmarks can compare wrapper layers head-to-head with everything else
-//! held constant (same Rust body, same arg type, same return type).
+//! Benchmark fixtures: the plain wrapper of a standalone function, whose
+//! types are checked in Rust, and a class with and without the type guards its
+//! methods run in R (`#[miniextendr(no_preconditions)]`), with everything
+//! else held constant (same Rust body, same arg type, same return type).
 
 use miniextendr_api::{ExternalPtr, miniextendr};
 
-// region: variants on the i32 identity round-trip
+// region: standalone functions
 
 /// Identity (i32) with the standard wrapper. Baseline for comparison.
 /// @param x Input value.
@@ -17,32 +15,11 @@ pub fn fast_i32_default(x: i32) -> i32 {
     x
 }
 
-/// Identity (i32) with `no_preconditions` — wrapper drops the R-side type
-/// checks. TryFromSexp still raises on bad input, message comes from Rust.
-/// @param x Input value.
-/// @export
-#[miniextendr(no_preconditions)]
-pub fn fast_i32_no_preconditions(x: i32) -> i32 {
-    x
-}
-
-// endregion
-
-// region: multi-arg shape, to validate that preconditions scale by arg count
-
 /// Three-arg numeric sum, standard wrapper.
 /// @param a,b,c Numeric scalars.
 /// @export
 #[miniextendr]
 pub fn fast_sum3_default(a: i32, b: i32, c: i32) -> i32 {
-    a + b + c
-}
-
-/// Three-arg numeric sum, `no_preconditions` mode.
-/// @param a,b,c Numeric scalars.
-/// @export
-#[miniextendr(no_preconditions)]
-pub fn fast_sum3_no_preconditions(a: i32, b: i32, c: i32) -> i32 {
     a + b + c
 }
 

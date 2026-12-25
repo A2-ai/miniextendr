@@ -884,10 +884,10 @@ pub fn producer_count_twice(n: ProducerCount) -> i32 {
     n.0 * 2
 }
 
-/// Plain `SexpError` conversion (no R-side precondition): a bad `x` gets only
+/// Built-in type, refused in Rust: a bad `x` gets only
 /// the crate default, `c("producer_error_argument", "producer_error", "rust_error", ...)`.
 /// @param x An integer scalar.
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn producer_int_twice(x: i32) -> i32 {
     x * 2
 }

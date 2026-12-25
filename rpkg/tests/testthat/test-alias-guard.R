@@ -63,7 +63,7 @@ test_that("malformed input retains normal conversion errors", {
                     list(new.env(), 1L), list(list(NULL), 1L))) {
     err <- tryCatch(do.call(alias_list_mut_direct_shared, args), error = identity)
     expect_s3_class(err, "error")
-    expect_match(conditionMessage(err), "invalid 'a' argument|must be an integer vector")
+    expect_match(conditionMessage(err), "invalid 'a' argument|'b' must be integer: got character")
     expect_false(grepl("aliasing", conditionMessage(err), fixed = TRUE))
   }
 })
