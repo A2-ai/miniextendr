@@ -9,6 +9,7 @@ use crate::altrep_data::{
 use crate::externalptr::Sidecar;
 use crate::{IntoR, OwnedProtect, RLogical, RNativeType, Rcomplex, SEXP, SexpError, SexpExt};
 use std::any::{Any, TypeId};
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::convert::Infallible;
 use std::fmt::Display;
 use std::rc::Rc;
@@ -73,7 +74,7 @@ impl<T: MapInput> RVector<T> {
                     Source(x).visit::<T, _>(start, dst, |i, value, slot| {
                         match value.and_then(|v| f(v).map_err(|e| e.to_string().into())) {
                             Ok(v) => *slot = U::encode(v),
-                            Err(e) => report(i, e),
+                            Err(e) => report.push(i, e),
                         }
                     });
                 },
@@ -139,14 +140,19 @@ impl<T: MapInput> RVector<T> {
                             slot: &mut U::Slot| match (a, b) {
                 (Ok(a), Ok(b)) => match f(*a, *b) {
                     Ok(v) => *slot = U::encode(v),
-                    Err(e) => report(i, e.to_string().into()),
+                    Err(e) => report.push(i, e.to_string().into()),
                 },
+                // Only the terminal pair needs both labels for the same
+                // error. Duplicating it at each layer grows exponentially.
+                (Err(e), _) if shared && matches!(report, Report::Slots(_)) => {
+                    report.push(i, e.clone());
+                }
                 _ => {
                     if let Err(e) = a {
-                        report(i, format!("left input: {}", e.r_reason(false)).into());
+                        report.push(i, format!("left input: {}", e.r_reason(false)).into());
                     }
                     if let Err(e) = b {
-                        report(i, format!("right input: {}", e.r_reason(false)).into());
+                        report.push(i, format!("right input: {}", e.r_reason(false)).into());
                     }
                 }
             };
@@ -173,10 +179,15 @@ impl<T: MapInput> RVector<T> {
                 let mut rhs = [V::Raw::R_NA; BLOCK];
                 for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
                     let offset = start + chunk * BLOCK;
-                    x.read_region::<T>(offset, &mut lhs[..out.len()]);
-                    y.read_region::<V>(offset, &mut rhs[..out.len()]);
+                    let mut left = x.read_region::<T>(offset, &mut lhs[..out.len()]);
+                    let mut right = y.read_region::<V>(offset, &mut rhs[..out.len()]);
                     for (i, slot) in out.iter_mut().enumerate() {
-                        pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
+                        pair(
+                            offset + i,
+                            &left.decode::<T>(offset + i, lhs[i]),
+                            &right.decode::<V>(offset + i, rhs[i]),
+                            slot,
+                        );
                     }
                 }
             }
@@ -245,7 +256,7 @@ impl<T: MapOutput> RVector<T> {
                     source.visit::<T, _>(start.saturating_sub(base), out, |i, value, slot| {
                         match value {
                             Ok(v) => *slot = T::encode(v),
-                            Err(e) => report(base + i, e),
+                            Err(e) => report.push(base + i, e),
                         }
                     });
                 }
@@ -302,18 +313,64 @@ pub trait Family: Sized {
 #[derive(Clone)]
 pub(super) struct Source(pub(super) SEXP);
 
-impl Source {
-    pub(super) fn one<T: MapInput>(&self, i: usize) -> T {
-        self.try_one(i)
-            .unwrap_or_else(|e| panic!("element {}: {e}", i + 1))
+// Only failed inputs need storage. In particular, do not infer validity
+// from the slot: an NA may be a perfectly valid output of the producer.
+#[derive(Default)]
+struct Rejected(BTreeMap<usize, SexpError>);
+
+impl Rejected {
+    fn fill<S: RNativeType>(&mut self, source: &Source, start: usize, dst: &mut [S]) -> bool {
+        let mut report = Report::Slots(&mut |slot, e| {
+            // A failed pair can report both sides for the same slot.
+            match self.0.entry(slot) {
+                Entry::Vacant(v) => {
+                    v.insert(e);
+                }
+                Entry::Occupied(mut v) => {
+                    *v.get_mut() = format!("{}; {e}", v.get()).into();
+                }
+            }
+        });
+        // Option<i32> admits both INTSXP and REALSXP. Normalize the former
+        // to double slots here as in Input::fill, without crossing back into
+        // R and finalizing recoverable errors at the first failed block.
+        if TypeId::of::<S>() == TypeId::of::<f64>() && source.0.type_of() == crate::SEXPTYPE::INTSXP
+        {
+            return source.with_fill::<i32>(|input, fill| {
+                let mut raw = [i32::R_NA; BLOCK];
+                for (j, out) in dst.chunks_mut(BLOCK).enumerate() {
+                    let slots = &mut raw[..out.len()];
+                    fill.read_into(input, start + j * BLOCK, slots, &mut report);
+                    for (&n, result) in slots.iter().zip(out) {
+                        *(result as &mut dyn Any).downcast_mut::<f64>().unwrap() = if n == i32::R_NA
+                        {
+                            f64::R_NA
+                        } else {
+                            f64::from(n)
+                        };
+                    }
+                }
+            });
+        }
+        source.with_fill(|input, fill| fill.read_into(input, start, dst, &mut report))
     }
 
-    fn try_one<T: MapInput>(&self, i: usize) -> Result<T, SexpError> {
+    fn decode<T: MapInput>(&mut self, i: usize, raw: T::Raw) -> Result<T, SexpError> {
+        match self.0.remove(&i) {
+            Some(e) => Err(e),
+            None => T::decode(raw),
+        }
+    }
+}
+
+impl Source {
+    pub(super) fn try_one<T: MapInput>(&self, i: usize) -> Result<T, SexpError> {
         // A type-changing scalar read needs only one physical input slot.
         // Keep the R encoding boundary (including NA) even on the direct path.
         let mut raw = T::Raw::R_NA;
-        if self.with_fill(|input, fill| fill.read(input, i, std::slice::from_mut(&mut raw))) {
-            return T::decode(raw);
+        let mut rejected = Rejected::default();
+        if rejected.fill(self, i, std::slice::from_mut(&mut raw)) {
+            return rejected.decode::<T>(i, raw);
         }
         let x = self.0;
         let read = || {
@@ -348,12 +405,14 @@ impl Source {
         .unwrap_or(false)
     }
 
-    pub(super) fn read_region<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
-        if !self.with_fill(|input, fill| fill.read(input, start, dst)) {
+    fn read_region<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) -> Rejected {
+        let mut rejected = Rejected::default();
+        if !rejected.fill(self, start, dst) {
             // SAFETY: the owner roots and types the source. Read only the
             // requested range and never borrow R storage across user code.
             unsafe { T::fill(self.0, start, dst) }.unwrap_or_else(|e| panic!("{e}"));
         }
+        rejected
     }
 
     // Unary transforms and the varying side of broadcasts use the same
@@ -368,14 +427,15 @@ impl Source {
         // into our destination. Decode them in place: a native NA, e.g., must
         // become None when the next map reads it as an optional element.
         let same = TypeId::of::<T::Raw>() == TypeId::of::<S>();
+        let mut rejected = Rejected::default();
         if dst.len() == 1 {
             visit(start, self.try_one(start), &mut dst[0]);
-        } else if same && self.with_fill(|input, fill| fill.read(input, start, dst)) {
+        } else if same && rejected.fill(self, start, dst) {
             for (i, slot) in dst.iter_mut().enumerate() {
                 // Monomorphization folds the exact-type check. No bit casts
                 // between same-sized but differently interpreted R types.
                 let raw = *(&*slot as &dyn Any).downcast_ref::<T::Raw>().unwrap();
-                visit(start + i, T::decode(raw), slot);
+                visit(start + i, rejected.decode::<T>(start + i, raw), slot);
             }
         } else {
             let mut raw = [T::Raw::R_NA; BLOCK];
@@ -389,10 +449,14 @@ impl Source {
                     unsafe { T::fill(self.0, start + offset, input) }
                         .unwrap_or_else(|e| panic!("{e}"));
                 } else {
-                    self.read_region::<T>(start + offset, input);
+                    rejected = self.read_region::<T>(start + offset, input);
                 }
                 for (i, (&value, slot)) in input.iter().zip(out).enumerate() {
-                    visit(start + offset + i, T::decode(value), slot);
+                    visit(
+                        start + offset + i,
+                        rejected.decode::<T>(start + offset + i, value),
+                        slot,
+                    );
                 }
             }
         }
@@ -414,7 +478,20 @@ impl crate::TryFromSexp for Source {
     }
 }
 
-pub(super) type Report<'a> = dyn FnMut(usize, SexpError) + 'a;
+// Output slot and original diagnostic position coincide except through a
+// gather. Consumers decode by slot; a terminal read reports the original.
+pub enum Report<'a> {
+    Batch(&'a mut dyn FnMut(usize, SexpError)),
+    Slots(&'a mut dyn FnMut(usize, SexpError)),
+}
+
+impl Report<'_> {
+    pub(super) fn push(&mut self, i: usize, e: SexpError) {
+        match self {
+            Self::Batch(emit) | Self::Slots(emit) => emit(i, e),
+        }
+    }
+}
 
 // Keep the concrete producer behind the same Rc as a closure. A selection
 // can recognize another Gather without an extra allocation or side table.
@@ -426,7 +503,12 @@ pub trait Fill<S>: Any {
 
     fn read(&self, source: SEXP, start: usize, dst: &mut [S]) {
         let mut errors = ElementErrors::default();
-        self.read_into(source, start, dst, &mut |i, e| errors.push(i, e));
+        self.read_into(
+            source,
+            start,
+            dst,
+            &mut Report::Batch(&mut |i, e| errors.push(i, e)),
+        );
         errors
             .into_result((), "element")
             .unwrap_or_else(|e| panic!("{e}"));

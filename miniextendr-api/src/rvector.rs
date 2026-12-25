@@ -10,7 +10,7 @@ mod string;
 #[cfg(all(test, not(miri)))]
 mod tests;
 pub use lazy::LazyElement;
-pub(crate) use map::{Family, with_map};
+pub(crate) use map::{Family, Report, with_map};
 pub use map::{MapInput, MapOutput};
 pub use scoped::ScopedElement;
 pub use selection::IndexRange;

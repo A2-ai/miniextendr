@@ -363,7 +363,7 @@ integer vector converts `NA_integer_` to the number −2147483648.
 `bool` maps to logical slots and rejects missing inputs.
 To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
 `Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of
-`map`, `try_map`, `zip_map` or `try_zip_map`. The closure receives **every requested slot**, including
+`map`, `try_map`, `zip_map` or `try_zip_map`. The closure receives every successfully decoded value, including
 `None`: use `Option::map` to propagate it, or `unwrap_or` to replace it.
 Ordinary double `NaN` is `Some(NaN)`, not `None`. Outer `Option` means `NULL`:
 
@@ -387,7 +387,11 @@ a fractional or out-of-range double is an error when that position is read.
 values. Asking for position 500,000 does not call `f` on the preceding
 positions, even if some of those would fail. An error is reported when that
 position is read; it is not an NA. A region groups failures of the function
-by one-based input position. Reading a position again can run `f` again.
+by one-based input position. When maps are composed, a rejected input skips
+that call to the next closure. The other requested positions still contribute
+to the same diagnostic. After `select`, a downstream map numbers its input in
+selection order, including repeated positions. Reading a position again can
+run `f` again.
 A source that itself generates a sequential prefix still has to advance it.
 
 <!-- docs-examples-check -->

@@ -1,5 +1,5 @@
 //! One immutable row selection, shared by the selected columns and their copies.
-use super::map::{Family, Fill, Source};
+use super::map::{Family, Fill, Report, Source};
 use super::{BLOCK, ElementErrors, MapInput, RVector, RVectorElement};
 use crate::altrep_data::AltrepExtract;
 use crate::altrep_traits::{AltList, AltString, AltVec, Altrep};
@@ -581,13 +581,7 @@ impl Gather {
 }
 
 impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
-    fn read_into(
-        &self,
-        src: SEXP,
-        mut start: usize,
-        mut dst: &mut [T],
-        report: &mut super::map::Report<'_>,
-    ) {
+    fn read_into(&self, src: SEXP, mut start: usize, mut dst: &mut [T], report: &mut Report<'_>) {
         let rows = self.rows.len();
         let source = Source(src);
         // Split only at axis boundaries. No division or rank search per row.
@@ -639,19 +633,37 @@ impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
             // Resolve once per axis. Reentrant code can publish a buffer
             // between runs, after which the R values take precedence.
             let mut gather = |producer: Option<(SEXP, &dyn Fill<T>)>| {
-                let mut read = |offset, chunk: &mut [T]| {
+                let first = start - out.len();
+                let mut read = |offset: usize, dest: usize, reverse: bool, chunk: &mut [T]| {
                     if let Some((input, fill)) = producer
                         && unsafe { src.altrep_data2_raw() }.is_nil()
                     {
-                        fill.read_into(input, offset, chunk, report);
+                        match report {
+                            Report::Batch(_) => fill.read_into(input, offset, chunk, report),
+                            Report::Slots(emit) => {
+                                let n = chunk.len();
+                                fill.read_into(
+                                    input,
+                                    offset,
+                                    chunk,
+                                    &mut Report::Slots(&mut |slot, e| {
+                                        let i = slot - offset;
+                                        emit(first + dest + if reverse { n - 1 - i } else { i }, e);
+                                    }),
+                                );
+                            }
+                        }
                     } else if let [slot] = chunk {
-                        *slot = source.one(offset);
+                        *slot = source
+                            .try_one(offset)
+                            .unwrap_or_else(|e| panic!("element {}: {e}", offset + 1));
                     } else {
-                        source.read_region::<T>(offset, chunk);
+                        // SAFETY: admitted and rooted as above, and no active producer.
+                        unsafe { T::fill(src, offset, chunk) }.unwrap_or_else(|e| panic!("{e}"));
                     }
                 };
                 if let Some((offset, reverse)) = contiguous {
-                    read(offset, out);
+                    read(offset, 0, reverse, out);
                     if reverse {
                         out.reverse();
                     }
@@ -665,7 +677,7 @@ impl<T: RNativeType + MapInput<Raw = T>> Fill<T> for Gather {
                     while n < BLOCK && selected.next_if_eq(&(row + n)).is_some() {
                         n += 1;
                     }
-                    read(base + row, &mut out[offset..offset + n]);
+                    read(base + row, offset, false, &mut out[offset..offset + n]);
                     offset += n;
                 }
             };

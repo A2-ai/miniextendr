@@ -3202,6 +3202,146 @@ fn contiguous_selection_reports_the_whole_failed_source_region() {
 }
 
 #[test]
+fn shared_pair_failure_does_not_duplicate_the_cause_at_each_layer() {
+    r_test_utils::with_r_thread(|| {
+        let mut x =
+            RVector::try_indexed_fn(2, |i| if i == 0 { Err("bad") } else { Ok(1) }).unwrap();
+        for depth in 1..=12 {
+            x = x.zip_map(&x, |a, b| a + b).unwrap();
+            let msg = x.get(0).unwrap_err().to_string();
+            assert_eq!(msg.matches("bad").count(), 2, "depth {depth}");
+            assert!(msg.contains("left input: bad") && msg.contains("right input: bad"));
+            assert_eq!(x.get(1).unwrap(), 1 << depth);
+        }
+    });
+}
+
+#[test]
+fn composed_map_skips_rejected_slots_not_valid_na_or_reordered_neighbors() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let source = RVector::try_indexed_fn(12, |i| match i {
+            2 | 9 => Err("rejected"),
+            5 => Ok(i32::MIN),
+            _ => Ok(i32::try_from(i).unwrap()),
+        })
+        .unwrap();
+        for (positions, rejected, expected) in [
+            (vec![8, 9, 5, 2, 0, 9, 1], "2, 4, 6", vec![None, Some(0)]),
+            (
+                (0..12).rev().collect(),
+                "3, 10",
+                vec![
+                    Some(10),
+                    Some(8),
+                    Some(7),
+                    Some(6),
+                    None,
+                    Some(4),
+                    Some(3),
+                    Some(1),
+                ],
+            ),
+        ] {
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let selected = source.select(&positions).unwrap();
+            let view = RVector::<Option<i32>>::try_from(&selected).unwrap();
+            let seen = calls.clone();
+            let mapped = view.map(move |v| {
+                seen.borrow_mut().push(v);
+                v.unwrap_or(-1)
+            });
+            let end = positions.len() - 1;
+            let msg = mapped.try_copy(1..end).unwrap_err().to_string();
+            assert!(
+                msg.contains(&format!("rejected (elements {rejected})")),
+                "{msg}"
+            );
+            assert_eq!(*calls.borrow(), expected);
+            assert_eq!(mapped.get(1).is_err(), positions[1] == 9);
+            assert_eq!(
+                mapped.get(end).unwrap(),
+                i32::try_from(positions[end]).unwrap()
+            );
+        }
+    });
+}
+
+#[test]
+fn composed_producers_batch_both_inputs_and_both_sides_of_a_chain() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_indexed_fn(700, |i| match i {
+            3 | 401 | 590 | 591 => Err("refused"),
+            _ => Ok(i32::try_from(i).unwrap()),
+        })
+        .unwrap();
+        let y = RVector::try_lazy((0..700).map(|i| match i {
+            3 | 501 => Err("missing"),
+            _ => Ok(i),
+        }))
+        .unwrap();
+        let mapped = x.try_map(|v| {
+            if v == 280 {
+                Err("middle")
+            } else {
+                Ok(f64::from(v))
+            }
+        });
+        let pair = x
+            .try_zip_map(&y, |a, b| if a == 280 { Err("middle") } else { Ok(a + b) })
+            .unwrap();
+        let chain = x.chain(&y).unwrap();
+        for msg in [
+            mapped.try_copy(1..600).unwrap_err().to_string(),
+            mapped.try_copy_to_r(1..600).err().unwrap().to_string(),
+        ] {
+            assert!(
+                msg.contains("refused (elements 4, 402, 591, 592)")
+                    && msg.contains("middle (element 281)"),
+                "{msg}"
+            );
+        }
+        let msg = pair.try_copy(1..600).unwrap_err().to_string();
+        for reason in [
+            "left input: refused (elements 4, 402, 591, 592)",
+            "right input: missing (elements 4, 502)",
+            "middle (element 281)",
+        ] {
+            assert!(msg.contains(reason), "{msg}");
+        }
+        let msg = pair
+            .map(f64::from)
+            .try_copy(1..600)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("left input: refused; right input: missing (element 4)"),
+            "{msg}"
+        );
+        let msg = chain.try_copy(1..1300).unwrap_err().to_string();
+        assert!(
+            msg.contains("refused (elements 4, 402, 591, 592)")
+                && msg.contains("missing (elements 704, 1202)"),
+            "{msg}"
+        );
+        assert_eq!(pair.get(600).unwrap(), 1200);
+        assert_eq!(chain.get(704).unwrap(), 4);
+        let scalar = RVector::try_indexed_fn(1, |_| Err::<i32, _>("scalar")).unwrap();
+        let msg = x
+            .zip_map(&scalar, |_, _| -> i32 { unreachable!() })
+            .unwrap()
+            .try_copy(400..403)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("left input: refused (element 402)")
+                && msg.contains("right input: scalar (elements 401, 402, 403)"),
+            "{msg}"
+        );
+    });
+}
+
+#[test]
 fn scattered_reads_batch_selected_failures_across_runs_only() {
     use std::{cell::RefCell, rc::Rc};
     r_test_utils::with_r_thread(|| {
