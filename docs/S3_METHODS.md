@@ -639,8 +639,8 @@ string (`"f"`), so a `&str` or `String` parameter fits `$` and `$<-`.
 
 **`[[` and `[[<-` take `i: SEXP`.** `x[["f"]]` passes a string, `x[[2]]` a
 double and `lapply()` an integer. A `&str` parameter's generated check refuses
-the number before the method runs (`'<param>' must be character`, the error
-`$<-` gives for a number as its `name`), so take a `SEXP` and branch on its
+the number before the method runs (`'<param>' must be a single string: got
+numeric`, the error `$<-` gives for a number as its `name`), so take a `SEXP` and branch on its
 type, or use a type that converts from both.
 
 **`[<-` takes `&Dots` before `value`.** `x[i, j] <- v` passes `j` as a further
@@ -682,11 +682,10 @@ not generics: `attr(x, "a") <- v` and `class(x) <- v` never reach a method.
 so a `[[` method runs for them too and must accept positions. A `for` loop,
 `as.list()` and `unlist()` do not call it.
 
-**The generated checks apply.** Each parameter keeps its R-side check, which
-runs before the Rust function: `is.list(x)` for a `List` receiver
-(`'x' must be a list`), a length-1 character vector for `&str`
-(`'name' must be character`, `'name' must have length 1`). A `SEXP`
-parameter has none.
+**The generated checks apply.** Each parameter keeps its type check, which
+runs before the Rust function: a list for a `List` receiver
+(`'x' must be a list: got numeric`), a length-1 character vector for `&str`
+(`'name' must be a single string: got length 2`). A `SEXP` parameter has none.
 
 **The call a condition reports is the assignment.** R calls a replacement
 method with the temporary it assigns through and the whole new value,
@@ -697,7 +696,7 @@ hand-written method's `stop()` would name. A generated method reports
 `x$f$col <- big` is the evaluated inner value inlined. The same rewrite gives
 every generated S3 method the generic's call, `summary(x)` rather than
 `summary.thing(x)` and `x + 1` from an `Ops` method, for every condition it
-raises, the R-side checks above included; a method called directly by its
+raises, the checks above included; a method called directly by its
 name reports that call. See
 [CALL_ATTRIBUTION.md](CALL_ATTRIBUTION.md#s3-methods-the-generic-call)
 (#1851).

@@ -746,17 +746,22 @@ pub fn internal_function() {
 
 ## Type Conversion Errors
 
-A bad argument is caught in one of two places: by an R-side check in the
-generated wrapper (the type and length checks most built-in argument types
-get, `no_na`, `inherits`, `not_inherits`, and the `match_arg` / `choices` validation), or by
-the Rust conversion (`TryFromSexp`) for what only Rust can judge, such as a
-non-numeric string given to `AsNumeric` or a fraction given to `AsInteger`. The arguments without an R-side type
-check convert in Rust directly: every custom `TryFromSexp` type,
-`Either<L, R>`, the `AsFromStr` family, and every argument whose type checks
-are dropped (`Unchecked<T>`, `no_preconditions`, the crate's `preconditions =
-false`, or `no-preconditions-default`).
+A bad argument is caught in one of three places:
 
-Both places raise the same error condition (#1591):
+- by an **R guard** in the generated wrapper: `no_na`, `inherits`,
+  `not_inherits`, the `match_arg` / `choices` validation, and in some wrappers
+  the type and length checks
+  ([ARGUMENT_CHECKS.md](ARGUMENT_CHECKS.md#guards-that-stay-in-r) lists them);
+- by the **frame entry** of a standalone function, which checks the type and
+  length of a built-in argument type before it evaluates the next argument;
+- by the **Rust conversion** (`TryFromSexp`), for what only the value can say,
+  such as a non-numeric string given to `AsNumeric` or a fraction given to
+  `AsInteger`, and for the arguments without a type check: every custom
+  `TryFromSexp` type, `Either<L, R>`, the `AsFromStr` family, and an argument
+  whose R guards are dropped (`Unchecked<T>`, `no_preconditions`, the crate's
+  `preconditions = false`, or `no-preconditions-default`).
+
+All raise the same error condition (#1591):
 
 - the class vector `c("rust_error", "simpleError", "error", "condition")`,
   preceded by the crate's `conversion_error_class` when set
@@ -765,7 +770,7 @@ Both places raise the same error condition (#1591):
   own classes first ([below](#classed-conversion-errors));
 - `e$kind == "conversion"`;
 - `e$param`, the R name of the failing parameter;
-- a message in R terms. An R-side check says the one requirement that failed
+- a message in R terms. An R guard says the one requirement that failed
   (`'x' must have length 1`, `'x' must not contain NA`,
   `'mode' should be one of "fast", "slow"`), or gives the package author's
   own message for an `inherits` check (which also covers that parameter's
@@ -774,11 +779,12 @@ Both places raise the same error condition (#1591):
   An `inherits` check can also pick its message by the refused value's
   class: a `when(class = "data.frame", message = "...")` hint
   ([MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#hints-for-common-wrong-classes)).
-  A conversion says what the argument must be and why it is not:
+  The frame entry and the conversion say what the argument must be and why it
+  is not:
   `'<p>' must be <expected>: <reason>`, or `invalid '<p>' argument: <reason>`
   for an opaque custom type without an R-facing expectation;
-- on a conversion only, `e$rust_type`, the Rust type as written in the
-  signature, for the package author.
+- from the frame entry and the conversion only, `e$rust_type`, the Rust type
+  as written in the signature, for the package author.
 
 So one handler, `rust_error` or the crate's class, catches every argument
 error, whichever side found it:
@@ -792,15 +798,15 @@ pub fn peak(dv: AsNumericVec) -> Option<f64> { dv.0.into_iter().flatten().reduce
 ```
 
 ```r
-e1 <- tryCatch(ratio(c(1, 2), 3), error = identity)   # R-side length check
+e1 <- tryCatch(ratio(c(1, 2), 3), error = identity)   # length, in the frame entry
 class(e1)
 #> [1] "rust_error" "simpleError" "error" "condition"
 conditionMessage(e1)
-#> [1] "'num' must have length 1"
+#> [1] "'num' must be a single number: got length 2"
 e1$param
 #> [1] "num"
 
-e2 <- tryCatch(peak(c("1", "BLQ")), error = identity)  # Rust conversion
+e2 <- tryCatch(peak(c("1", "BLQ")), error = identity)  # the conversion
 class(e2)
 #> [1] "rust_error" "simpleError" "error" "condition"
 conditionMessage(e2)
@@ -865,7 +871,7 @@ storage type it names and reports a value that doesn't fit as
 
 ### Conversion wording
 
-The wrapper gets `<expected>` from the same type table as the R-side checks
+The wrapper gets `<expected>` from the same type table as the type checks
 (with `coerce` widening it the same way). When the table has no entry, it asks
 the type and then the error. The built-in errors (`SexpError` and its parts)
 give the `<reason>` in R terms.
@@ -903,6 +909,7 @@ give the `<reason>` in R terms.
 | Built-in error | `<reason>` |
 |----------------|------------|
 | type | `got character` (`expected integer, got character` without an `<expected>`) |
+| an object R does not call numeric, where the type reads numbers | `got an object of class "Date"` |
 | class (a `DataFrame` given a non-list, or a list that is not a data frame; an `RFunction` given a non-function) | `got list` (`expected a data frame, got list` without an `<expected>`) |
 | length | `got length 2` (`expected length 1, got length 2` without an `<expected>`) |
 | NA | `NA is not allowed` |
@@ -917,14 +924,10 @@ value out of range (elements 2, 4)`. The first 10 failing elements are
 listed, the rest counted (`; and 5 more`). The Rust type is in
 `e$rust_type`, not in the message.
 
-The examples below are for arguments without the R-side checks
-(`Unchecked<T>`, `no_preconditions`, the crate's `preconditions = false`,
-`no-preconditions-default`), where these values reach Rust.
-
 ### Type mismatch
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_integer(x: i32) -> i32 {
     x * 2
 }
@@ -1005,7 +1008,7 @@ NA-rejecting scalar types such as `i32` and `bool` report conversion errors;
 their `Option` forms preserve NA as `None`:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_value(x: i32) -> i32 { x }
 
 #[miniextendr]
@@ -1030,7 +1033,7 @@ pub fn needs_int(x: i32) -> i32 { x }
 ```
 
 ```r
-needs_int(1.5)   # Error: 'x' must be integer or whole-number numeric   (R-side check)
+needs_int(1.5)   # Error: 'x' must be a single whole number: precision loss
 needs_int(1e20)  # Error: 'x' must be a single whole number: value out of range
 ```
 
@@ -1152,10 +1155,10 @@ Rules:
   R6 active binding's or S7 property's condition call is the binding's own
   anonymous function, which does not name it.
 - **Strict mode** (`#[miniextendr(strict)]` on lossy integer types) rejects a
-  logical or raw input in the R wrapper (`'n' must be numeric`), and a
-  fractional, out-of-range or `NA` input in the conversion, with the same
-  condition (`'n' must be a single whole number: precision loss`), every
-  failing element of a vector at once. A strict *return value* that does not fit an R
+  logical or raw input before the next argument is evaluated (`'n' must be a
+  single whole number: got logical`), and a fractional, out-of-range or `NA`
+  input in the conversion, with the same condition (`'n' must be a single whole
+  number: precision loss`), every failing element of a vector at once. A strict *return value* that does not fit an R
   integer is still a panic (`kind = "panic"`): that is the function's fault,
   not the argument's.
 
