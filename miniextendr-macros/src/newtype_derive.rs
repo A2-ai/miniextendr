@@ -81,16 +81,13 @@ fn parse_newtype(input: &DeriveInput) -> syn::Result<Newtype> {
     };
     match &data.fields {
         Fields::Unnamed(fields) if fields.unnamed.len() == 1 => Ok(Newtype {
-            inner: fields.unnamed.first().unwrap().ty.clone(),
+            inner: fields.unnamed[0].ty.clone(),
             named_field: None,
         }),
-        Fields::Named(fields) if fields.named.len() == 1 => {
-            let field = fields.named.first().unwrap();
-            Ok(Newtype {
-                inner: field.ty.clone(),
-                named_field: Some(field.ident.clone().unwrap()),
-            })
-        }
+        Fields::Named(fields) if fields.named.len() == 1 => Ok(Newtype {
+            inner: fields.named[0].ty.clone(),
+            named_field: fields.named[0].ident.clone(),
+        }),
         fields => Err(crate::util::field_count_error(
             &input.ident,
             fields,

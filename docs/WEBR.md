@@ -451,8 +451,9 @@ rig-installed arm64 `R` on `PATH` (see "arm64-native dev image" below).
   `/opt/webr/wasm/R-<ver>/lib/R/lib/libR{blas,lapack}.so`; Phase 2 of the
   webR workflow (and `tests/webr-smoke.sh`) does the same with a wrapper
   makefile that includes webr-vars.mk and adds two `override` lines. The
-  wasm `dgemm_` / `dgesv_` signatures (15 / 8 `i32` parameters) match
-  `sys::dgemm_` / `sys::dgesv_`, the hidden CHARACTER lengths included. See
+  wasm libraries of webR 0.6.0 export every routine `sys` declares with the
+  same parameters, the hidden CHARACTER lengths included (`dgemm_` has 15
+  `i32` parameters: 13 arguments and two lengths). See
   [LINKING.md](LINKING.md#blas-and-lapack-blas-lapack).
 
 ## Running a webR session in Node (the two-bundle gotcha)

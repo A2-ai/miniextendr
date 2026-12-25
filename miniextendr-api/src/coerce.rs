@@ -343,6 +343,24 @@ impl TryCoerce<usize> for i32 {
         self.try_into().map_err(|_| CoerceError::Overflow)
     }
 }
+
+/// i32 -> i128: widening, always safe
+impl Coerce<i128> for i32 {
+    #[inline(always)]
+    fn coerce(self) -> i128 {
+        self.into()
+    }
+}
+
+/// i32 -> u128: can fail if negative
+impl TryCoerce<u128> for i32 {
+    type Error = CoerceError;
+
+    #[inline]
+    fn try_coerce(self) -> Result<u128, CoerceError> {
+        self.try_into().map_err(|_| CoerceError::Overflow)
+    }
+}
 // endregion
 
 // region: NonZero conversions (fallible - zero check)
@@ -757,7 +775,7 @@ impl TryCoerce<u32> for f64 {
 }
 // endregion
 
-// region: Float to i64/u64 (fallible)
+// region: Float to i64/u64/i128/u128 (fallible)
 //
 // These conversions validate that the f64 can be exactly represented as an integer.
 //
@@ -815,6 +833,52 @@ impl TryCoerce<u64> for f64 {
             return Err(CoerceError::PrecisionLoss);
         }
         Ok(self as u64)
+    }
+}
+
+/// Convert `f64` to `i128`, with the checks of `f64` to `i64`.
+impl TryCoerce<i128> for f64 {
+    type Error = CoerceError;
+
+    #[inline]
+    fn try_coerce(self) -> Result<i128, CoerceError> {
+        if self.is_nan() {
+            return Err(CoerceError::NaN);
+        }
+        if self.is_infinite() {
+            return Err(CoerceError::Overflow);
+        }
+        // `i128::MAX as f64` rounds up to 2^127, the first value out of range.
+        if self < i128::MIN as f64 || self >= i128::MAX as f64 {
+            return Err(CoerceError::Overflow);
+        }
+        if self.fract() != 0.0 {
+            return Err(CoerceError::PrecisionLoss);
+        }
+        Ok(self as i128)
+    }
+}
+
+/// Convert `f64` to `u128`, with the checks of `f64` to `u64`.
+impl TryCoerce<u128> for f64 {
+    type Error = CoerceError;
+
+    #[inline]
+    fn try_coerce(self) -> Result<u128, CoerceError> {
+        if self.is_nan() {
+            return Err(CoerceError::NaN);
+        }
+        if self.is_infinite() {
+            return Err(CoerceError::Overflow);
+        }
+        // `u128::MAX as f64` rounds up to 2^128, the first value out of range.
+        if self < 0.0 || self >= u128::MAX as f64 {
+            return Err(CoerceError::Overflow);
+        }
+        if self.fract() != 0.0 {
+            return Err(CoerceError::PrecisionLoss);
+        }
+        Ok(self as u128)
     }
 }
 

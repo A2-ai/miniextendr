@@ -53,6 +53,7 @@ serde_json = ["serde", "miniextendr-api/serde_json"]
 # Satellite-architecture experiment: a serde-only crate bridged to R. See satellite_bridge.rs.
 satellite = ["serde", "dep:satellite"]
 num-bigint = ["miniextendr-api/num-bigint"]
+num-rational = ["miniextendr-api/num-rational"]
 rust_decimal = ["miniextendr-api/rust_decimal"]
 ordered-float = ["miniextendr-api/ordered-float"]
 uuid = ["miniextendr-api/uuid"]
@@ -96,7 +97,7 @@ full = [
     "serde", "serde_json", "num-complex", "uuid", "url", "aho-corasick",
     "bitflags", "bitvec", "arrow", "datafusion", "toml", "time", "ndarray",
     "nalgebra", "indexmap", "tinyvec", "bytes", "raw_conversions", "vctrs",
-    "borsh", "ordered-float", "num-bigint", "rust_decimal", "regex",
+    "borsh", "ordered-float", "num-bigint", "num-rational", "rust_decimal", "regex",
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr",
     "either", "log", "macro-coverage",
     "growth-debug", "blake3", "md5", "globset", "zstd", "blas-lapack",

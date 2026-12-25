@@ -1431,8 +1431,13 @@ fn hand_written_r_files(
                 format!("{}/{name}", std::env::consts::FAMILY)
             };
             let bindings = parsed.map(|p| {
-                p.get::<Vec<String>>(&relative)
-                    .expect("parsed binding names")
+                p.get::<Vec<String>>(&relative).unwrap_or_else(|| {
+                    panic!(
+                        "tools/write-wrappers.R passed no binding names for R/{relative}. If the \
+                         file was added during this install, install again. Otherwise compare \
+                         tools/write-wrappers.R with the template of this miniextendr version"
+                    )
+                })
             });
             let bytes = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
@@ -2000,11 +2005,8 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
             continue;
         }
         let mut block = vec![line];
-        while lines
-            .peek()
-            .is_some_and(|line| unmark(line).trim_start().starts_with("#'"))
-        {
-            block.push(lines.next().unwrap());
+        while let Some(line) = lines.next_if(|line| unmark(line).trim_start().starts_with("#'")) {
+            block.push(line);
         }
         let default_page = block.iter().find_map(|line| {
             line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)?
@@ -4951,8 +4953,9 @@ pub unsafe extern "C" fn miniextendr_write_wrappers(path_sexp: crate::SEXP) -> c
             let bindings = path_sexp
                 .get_attr_opt(crate::sys::Rf_install(c"miniextendr_bindings".as_ptr()))
                 .map(|value| {
-                    crate::list::NamedList::try_from_sexp(value)
-                        .expect("named list of parsed R bindings")
+                    crate::list::NamedList::try_from_sexp(value).unwrap_or_else(|e| {
+                        panic!("the `miniextendr_bindings` attribute is no named list: {e}")
+                    })
                 });
             write_r_wrappers_with_bindings(path, r_dir, bindings.as_ref()).into_sexp()
         },

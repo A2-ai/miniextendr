@@ -205,6 +205,14 @@ pub use crate::{BigInt, BigUint, RBigIntOps, RBigUintOps};
 #[cfg(feature = "num-bigint")]
 pub use num_bigint;
 
+// --- num-rational ---
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use crate::BigRational;
+#[cfg(feature = "num-rational")]
+pub use crate::Ratio;
+#[cfg(feature = "num-rational")]
+pub use num_rational;
+
 // --- rust_decimal ---
 #[cfg(feature = "rust_decimal")]
 pub use crate::{Decimal, RDecimalOps};

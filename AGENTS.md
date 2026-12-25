@@ -230,6 +230,8 @@ run that skipped everything never replaces real results in the check list.
 
 The root `clippy.toml` sets `avoid-breaking-exported-api = false`, so the lints clippy normally skips on `pub` items (`wrong_self_convention`, `upper_case_acronyms`, …) fire there too. The root `Cargo.toml`'s `[workspace.lints.clippy]` also turns on the off-by-default lints of that set (`trivially_copy_pass_by_ref`, `needless_pass_by_ref_mut`, `unnecessary_wraps`, `unused_self`, `ref_option`, …) for every workspace crate (`[lints] workspace = true`; rpkg and the cross-package crates are separate workspaces). Fix the item; a deliberate exception carries `#[expect(clippy::<lint>, reason = "...")]` at the item, e.g. an R C-header name keeps its spelling under `upper_case_acronyms` (#2432).
 
+The macros, engine, lint and CLI crates also warn on `clippy::unwrap_used` outside tests, through an attribute in their `lib.rs` / `main.rs`; `miniextendr-api` will follow (#2455). For input a caller controls, return the error or raise a condition with a message the caller can act on; for an invariant, write `.expect("<why it holds>")`. The engine, lint and CLI crates warn on `expect_used` too. `just clippy-unwraps` lists both kinds in the others.
+
 ### sccache + `[profile.dev] incremental`
 
 CI uses sccache with `CARGO_INCREMENTAL=0`. Setting `[profile.dev] incremental = false` in a workspace's `Cargo.toml` jumps sccache hit rate to ~100% (incremental builds poison cache keys with per-invocation hashes). Trade-off: loses local incremental compilation — usually worth it for CI and agent worktrees (`cargo clean` often). Not set project-wide currently — flag in PR description if changing.

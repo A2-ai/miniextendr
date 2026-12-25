@@ -195,11 +195,9 @@ pub(crate) fn crate_prefix() -> String {
 /// Each component then has its byte length, even when it contains underscores
 /// or digits itself. Both host and wasm expansion use the same spelling.
 fn encoded_parts(parts: &[&str]) -> String {
-    use std::fmt::Write as _;
-
     let mut encoded = String::from("0");
     for part in parts {
-        write!(encoded, "_{}_{part}", part.len()).unwrap();
+        encoded.push_str(&format!("_{}_{part}", part.len()));
     }
     encoded
 }

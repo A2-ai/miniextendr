@@ -4,7 +4,7 @@
 \alias{blas_solve}
 \title{blas_solve}
 \usage{
-blas_solve(n, nrhs, a, b)
+blas_solve(n, nrhs, a, b, tol = .Machine$double.eps)
 }
 \arguments{
 \item{n}{Integer: columns of \code{B} and of the result; the order of \code{A} for
@@ -15,6 +15,9 @@ blas_solve(n, nrhs, a, b)
 \item{a}{Double vector: \code{A}, column-major.}
 
 \item{b}{Double vector: \code{B}, column-major.}
+
+\item{tol}{Double scalar: refuse \code{A} when its reciprocal condition number
+is below this, as \code{solve()} does. 0 skips the check.}
 }
 \value{
 Double vector: \code{X}, column-major, length \code{n * nrhs}.

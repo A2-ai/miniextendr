@@ -439,7 +439,9 @@ pub fn expand_miniextendr_impl_trait(
     // Ask the declaration for its R metadata before generating wrappers.
     // Rust imports/re-exports the metadata macro beside the trait itself.
     let mut macro_path = trait_path;
-    macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
+    if let Some(segment) = macro_path.segments.last_mut() {
+        segment.arguments = syn::PathArguments::None;
+    }
     quote::quote! {
         #macro_path! { @impl { #attr_tokens } { #impl_item } }
     }
@@ -1159,7 +1161,9 @@ fn generate_tpie_invocation(
     // Resolve metadata through the same path as the trait. The declaration
     // exports both in separate Rust namespaces.
     let mut macro_path = trait_path.clone();
-    macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
+    if let Some(segment) = macro_path.segments.last_mut() {
+        segment.arguments = syn::PathArguments::None;
+    }
     let class_system = attrs.class_system.to_ident();
     let internal = attrs.internal;
     let noexport = attrs.noexport;

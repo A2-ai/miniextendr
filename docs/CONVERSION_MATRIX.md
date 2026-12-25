@@ -158,6 +158,34 @@ Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected. The R 
 
 An explicitly strict `Option<T>` (`Strict<Option<T>>`, or `strict` on the parameter) reads `NULL` and a plain `NA` as `None` and rejects every other logical in R too.
 
+### 128-Bit Integers
+
+R has no type for `i128` and `u128`, so they travel as decimal text (`character`), and no feature is needed. Reading takes that text, or whole numbers under the rules of the strict `i64` and `u64` readers above:
+
+| Rust Type | STRSXP | INTSXP | REALSXP | RAWSXP | LGLSXP |
+|-----------|--------|--------|---------|--------|--------|
+| `i128` | Decimal digits with an optional sign, in the type's range | Widen i32->i128 | f64->i128 (reject frac/NaN/Inf) | Error | Error |
+| `u128` | As `i128`, without a minus sign | i32->u128 (reject neg) | f64->u128 (reject frac/neg/NaN/Inf) | Error | Error |
+
+A double is read as the integer it is, as for `i64`: above 2^53 it may already have been rounded in R, so pass text there. A factor is refused, and so is a double object for which R's `is.numeric()` returns `FALSE`, such as a `Date`.
+
+`Option<T>` reads `NULL`, a plain `NA` and an `NA` of any of the three accepted types as `None`. `Vec<T>` refuses `NA`, `Vec<Option<T>>` reads it as `None`, and both list every failing element in one error (`invalid integer: invalid digit found in string (elements 2, 4); NA is not allowed (element 3)`). `Box<[T]>` and `[T; N]` read as `Vec<T>` does.
+
+`strict` and `coerce` on a function change nothing for these types: the reader already refuses logical and raw input, and the output is exact. On the parameter itself both are compile errors.
+
+### Fractions (`num-rational`)
+
+`Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`, `BigRational` read as the 128-bit integers do, in the same shapes and from the same R types, with this text:
+
+| Input | Read as |
+|-------|---------|
+| `"6/-4"` | `-3/2`: reduced, with a positive denominator |
+| `"5"`, `5L`, `5` | `5/1` |
+| `0.5` | Error: `not a whole number, write a fraction as text such as "1/3"` |
+| `"1/0"` | Error: `invalid fraction: zero denominator` |
+| `"1/-9223372036854775808"` into `Ratio<i64>` | Error: `invalid fraction: value out of range`, since the reduced denominator is 2^63 |
+| `"0.5"`, `"1 / 2"`, `""` | Error: `invalid fraction: expected "p/q" or "p" with whole numbers` |
+
 ### Vector Types
 
 Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
@@ -358,6 +386,26 @@ These types use a **smart** conversion strategy: fit in i32 -> INTSXP, otherwise
 
 **Why `i32::MIN` is excluded from INTSXP**: In R, `i32::MIN` (`-2147483648`) is `NA_integer_`. Returning it as INTSXP would create an unintended NA value.
 
+### 128-Bit Integers (Text)
+
+`i128` and `u128` are always STRSXP: decimal digits, whatever the value, so the R type doesn't depend on the data. `Option<T>` gives `NA_character_` for `None`, and `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>`, `[T; N]` and `&[T]` give a character vector.
+
+```rust
+#[miniextendr]
+fn factorial(n: u32) -> Option<u128> {
+    (1..=u128::from(n)).try_fold(1u128, u128::checked_mul)
+}
+```
+
+```r
+factorial(20)
+#> [1] "2432902008176640000"
+factorial(35)
+#> [1] NA
+```
+
+`Ratio<i32>`, `Ratio<i64>` and `BigRational` (`num-rational`) return the same way, as `"p/q"`, or `"p"` when the denominator is one.
+
 ### Strict Output Conversion
 
 With `#[miniextendr(strict)]`, large integer types **panic** instead of falling back to REALSXP:
@@ -399,6 +447,7 @@ the moment it sees `NULL` instead.
 | `Option<Box<str>>` / `Option<Rc<str>>` / `Option<Arc<str>>` | `NA_character_` | `is.na(x)` | As `Option<String>` |
 | `Option<T>` with `#[derive(IntoR)]` on a newtype | As `Option<Inner>` | As for the inner type | Forwards the whole optional conversion |
 | `Option<PathBuf>` / `Option<OsString>` | `NA_character_` | `is.na(x)` | Lossy-string family; follows the same convention as owned scalars |
+| `Option<i128>` / `Option<u128>` / `Option<Ratio<T>>` | `NA_character_` | `is.na(x)` | The value is text |
 | `Option<Cow<str>>` | `NA_character_` | `is.na(x)` | Borrowed or owned, it follows `Option<String>` |
 | `Option<&str>` | `NA_character_` | `is.na(x)` | **Exception** to the `Option<&T>` row below: `str` is unsized, so it cannot use the generic `Copy`-bounded blanket impl. It has a hand-written impl instead that deliberately mirrors `Option<String>`. |
 | `Option<&T>` where `T: Copy` (e.g. `Option<&i32>`, `Option<&f64>`, `Option<&bool>`) | `NULL` | `is.null(x)` | A borrowed reference has nothing to copy on `None` — there is no NA representation for "no reference" |
@@ -458,8 +507,8 @@ vector rather than a `list(NULL, NULL, ...)`.
 `Vec<Option<scalar>>` lands as a typed R vector with NA sentinels. `Vec<Option<C>>` for collection element types lands as a list-column with `NULL` for `None` (see [Collection Types](#collection-types) below).
 
 Fixed-size array returns `[T; N]` delegate to `&[T]`: native, smart-integer,
-coerced numeric, `String`, `&str`, `bool` and `Rboolean` elements keep their
-slice representation and error type. Arrays with `#[derive(RFactor)]` or
+128-bit integer, coerced numeric, `String`, `&str`, `bool` and `Rboolean`
+elements keep their slice representation and error type. Arrays with `#[derive(RFactor)]` or
 `#[as_factor]` return factors. Arrays with `#[derive(MatchArg)]`
 return character vectors. Both conversions also accept input
 of exactly `N` elements (see [enum conversions](ENUMS_AND_FACTORS.md)).
@@ -709,6 +758,41 @@ directions.
 
 ---
 
+## JSON Values and Objects (Feature-Gated)
+
+With the `serde_json` feature, `serde_json::Value` (re-exported as `JsonValue`)
+and `serde_json::Map<String, Value>` are argument and return types.
+
+| Rust Type | Accepted R Type(s) | Notes |
+|-----------|--------------------|-------|
+| `JsonValue` | NULL, logical, integer, double, character, factor, list | A vector of length one is a scalar, any other vector an array; a list with names is an object, one without an array. An `NA` name becomes `V` plus its position, `""` stays a key |
+| `Map<String, JsonValue>` | A list whose elements all have a name; any empty list | Refuses `NULL`, atomic vectors, a list without names, and an `NA` or `""` name, listing their positions. A data frame is an object of its columns |
+| `Option<..>` of either | The same, or NULL | NULL -> `None` |
+| `Vec<..>` of either | VECSXP only | Each element converts by itself; all failing elements are in one error |
+| `Vec<Option<..>>` of either | VECSXP only | NULL element -> `None` |
+
+Both refuse a repeated name (`duplicate name 'a'`), since the object could keep
+only one of the elements.
+
+An object returns as a named list, an empty one as `structure(list(), names =
+character())`. Its elements convert as those of `JsonValue` do: `null` is
+`NULL`, an array of numbers, strings or booleans is a vector, any other array a
+list. A number is an R integer when it is written as one and fits, else a
+double. `None` is `NULL`.
+
+serde_json sorts an object's keys (by UTF-8 bytes, so `"B"` comes before
+`"a"`). A named list that goes through `JsonValue` or `Map` therefore comes back
+with its elements sorted by name. To keep the order of the list, enable
+serde_json's `preserve_order` feature in the package's own `Cargo.toml`. Cargo
+builds one serde_json for all crates, so another dependency can enable it too:
+don't rely on the sorted order either.
+
+An R double becomes a JSON float, also when it is whole: `5` is `5.0` and `5L`
+is `5`. [`JsonOptions`](FEATURES.md#json-options) changes that for
+`json_from_sexp_with()` and `json_object_from_sexp_with()`.
+
+---
+
 ## Special Values Quick Reference
 
 Bare `i32` scalars, slices and vectors preserve R's native integer storage.
@@ -759,6 +843,8 @@ fn flexible_input(x: i64) -> i64 {
     x * 2  // works with integer(1) or numeric(1) from R
 }
 ```
+
+For integers past 2^53, take `i128` or `u128`, which also read decimal text such as `"18446744073709551616"`.
 
 Or use `#[miniextendr(strict)]` to only accept INTSXP and REALSXP (no raw/logical):
 

@@ -666,8 +666,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
 /// Length-prefix every component so custom R names cannot change its framing.
 fn trait_abi_tag_path(trait_name: &syn::Ident, methods: &[MethodInfo]) -> String {
     fn push(out: &mut String, component: &str) {
-        use std::fmt::Write;
-        write!(out, "{}:{component}", component.len()).unwrap();
+        out.push_str(&format!("{}:{component}", component.len()));
     }
 
     let mut tag = String::from("miniextendr::trait-abi/v2;");
@@ -1155,9 +1154,14 @@ fn associated_method_shim(tokens: TokenStream) -> syn::TraitItemFn {
         }
     }
 
-    let mut shim: syn::TraitItemFn = syn::parse2(tokens).expect("generated method shim");
-    let syn::GenericParam::Type(implementation) =
-        shim.sig.generics.params.pop().unwrap().into_value()
+    let mut shim: syn::TraitItemFn =
+        syn::parse2(tokens).expect("the generated shim is a trait method");
+    let Some(syn::GenericParam::Type(implementation)) = shim
+        .sig
+        .generics
+        .params
+        .pop()
+        .map(|param| param.into_value())
     else {
         unreachable!("the final generated parameter is __ImplT")
     };

@@ -142,6 +142,7 @@
 //! | `jiff` | `Timestamp`, `Zoned`, civil types | R date/time classes | IANA timezone-aware conversions |
 //! | `ordered-float` | `OrderedFloat`, `NotNan` | `numeric` | Order or reject NaN values |
 //! | `num-bigint` | `BigInt`, `BigUint` | `character` | Arbitrary precision via strings |
+//! | `num-rational` | `Ratio<i32>`, `Ratio<i64>`, `BigRational` | `character` | Exact fractions as `"p/q"`; `BigRational` also needs `num-bigint` |
 //! | `rust_decimal` | `Decimal` | `character` | Fixed-point decimals |
 //! | `num-complex` | `Complex<f64>` | `complex` | Native R complex support |
 //! | `indexmap` | `IndexMap<String, T>` | named `list` | Preserves insertion order |
@@ -155,7 +156,7 @@
 //! |---------|-------|-------------|
 //! | `ndarray` | `Array1`–`Array6`, `ArrayD`, views | R vectors/matrices ↔ ndarray |
 //! | `nalgebra` | `DVector`, `DMatrix` | R vectors/matrices ↔ nalgebra |
-//! | `blas-lapack` | `linalg::{matrix_product, solve, symmetric_eigen}`, `sys::{dgemm_, dgesv_, dsyev_}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
+//! | `blas-lapack` | `linalg`: products, solves, Cholesky, QR, SVD, eigenvalues; `sys::{dgemm_, dgesv_, ...}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
 //!
 //! ### Serialization
 //!
@@ -228,6 +229,7 @@
 //! | `full-codegen` | Codegen/runtime selectors using `r6-default` (maintenance aggregate) |
 //! | `full-codegen-s7` | Codegen/runtime selectors using `s7-default` (maintenance aggregate) |
 //! | `full` | Integrations + `full-codegen` + diagnostics for local checks |
+
 // Re-export linkme for use by generated code (distributed_slice entries)
 #[doc(hidden)]
 pub use linkme;
@@ -446,6 +448,7 @@ pub(crate) fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
 
 mod tuple_macros;
 
+mod exact_numbers;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;
@@ -861,7 +864,7 @@ pub use typed_list::{
 // External pointer module - Box-like owned pointer wrapping R's EXTPTRSXP
 pub mod externalptr;
 
-// Matrix products, linear solves and symmetric eigenproblems through R’s BLAS and LAPACK
+// Dense linear algebra through R’s BLAS and LAPACK
 #[cfg(feature = "blas-lapack")]
 pub mod linalg;
 
@@ -1083,6 +1086,13 @@ pub use optionals::num_bigint_impl;
 #[cfg(feature = "num-bigint")]
 pub use optionals::{BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps};
 
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use optionals::BigRational;
+#[cfg(feature = "num-rational")]
+pub use optionals::Ratio;
+#[cfg(feature = "num-rational")]
+pub use optionals::num_rational_impl;
+
 #[cfg(feature = "rust_decimal")]
 pub use optionals::rust_decimal_impl;
 #[cfg(feature = "rust_decimal")]
@@ -1157,8 +1167,9 @@ pub use optionals::toml_impl;
 #[cfg(feature = "serde_json")]
 pub use optionals::{
     FactorHandling, JsonOptions, JsonValue, NaHandling, RDeserialize, RJsonBridge, RJsonValueOps,
-    RSerialize, SpecialFloatHandling, json_from_sexp, json_from_sexp_permissive,
-    json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    RSerialize, SpecialFloatHandling, WholeNumberHandling, json_from_sexp,
+    json_from_sexp_permissive, json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    json_object_from_sexp_with,
 };
 #[cfg(feature = "toml")]
 pub use optionals::{RTomlOps, TomlValue, toml_from_str, toml_to_string, toml_to_string_pretty};

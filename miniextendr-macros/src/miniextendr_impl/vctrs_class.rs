@@ -290,8 +290,7 @@ pub fn generate_vctrs_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
         let mx_doc = ctx.choice_param_docs();
         let method_name = ctx.method.r_method_name();
-        if is_protocol {
-            let proto = ctx.method.method_attrs.vctrs_protocol.as_ref().unwrap();
+        if let Some(proto) = &ctx.method.method_attrs.vctrs_protocol {
             let method_doc =
                 MethodDocBuilder::new(&class_name, &method_name, type_ident, &ctx.method.doc_tags)
                     .with_source_method(&ctx.method.ident)

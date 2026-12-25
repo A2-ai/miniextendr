@@ -415,6 +415,13 @@ Fix the item; a deliberate exception carries `#[expect(clippy::<lint>, reason
 = "...")]` at the item, e.g. an R C-header name keeps its spelling under
 `upper_case_acronyms` (#2432).
 
+The macros, engine, lint and CLI crates also warn on `clippy::unwrap_used`
+outside tests, through an attribute in their `lib.rs` / `main.rs`;
+`miniextendr-api` will follow (#2455). For input a caller controls, return the
+error or raise a condition with a message the caller can act on; for an
+invariant, write `.expect("<why it holds>")`. The engine, lint and CLI crates
+warn on `expect_used` too. `just clippy-unwraps` lists both kinds in the others.
+
 ### UI test snapshots
 
 `miniextendr-macros/tests/ui/*.stderr` files must be regenerated when error

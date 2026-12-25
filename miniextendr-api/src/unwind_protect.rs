@@ -779,7 +779,7 @@ where
     {
         assert!(!data.is_null(), "trampoline: data pointer is null");
         let data = unsafe { &mut *data.cast::<CallData<F, R>>() };
-        let f = data.f.take().expect("trampoline: closure already consumed");
+        let f = data.f.take().expect("R calls the trampoline once");
 
         match catch_unwind(AssertUnwindSafe(f)) {
             Ok(result) => {
@@ -844,7 +844,7 @@ where
                     let result = data
                         .result
                         .take()
-                        .expect("result not set after successful completion");
+                        .expect("the trampoline stores a result or a panic");
                     drop(data);
                     // Drain off-main-thread log records on the normal success path.
                     drain_log_queue_if_available();

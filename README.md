@@ -51,9 +51,9 @@ Feature families in the runtime crate include:
 - Serialization/data: `serde` (native R), `serde_json` (JSON), `borsh`,
   `arrow`, `datafusion`
 - Ecosystem conversions: `either`, `uuid`, `regex`, `url`, `time`, `jiff`,
-  `ordered-float`, `num-bigint`, `rust_decimal`, `num-complex`, `indexmap`,
-  `bitflags`, `bitvec`, `ndarray`, `nalgebra`, `tinyvec`, `bytes`,
-  `raw_conversions`, `aho-corasick`, `globset`, `toml`, `tabled`, `rand`,
+  `ordered-float`, `num-bigint`, `num-rational`, `rust_decimal`,
+  `num-complex`, `indexmap`, `bitflags`, `bitvec`, `ndarray`, `nalgebra`,
+  `tinyvec`, `bytes`, `raw_conversions`, `aho-corasick`, `globset`, `toml`, `tabled`, `rand`,
   `rand_distr`, `num-traits`, `sha2`, `blake3`, `md5`, `zstd`
 - Proc-macro defaults and diagnostics: `strict-default`, `coerce-default`,
   `r6-default`, `s7-default`, `doc-lint`, `growth-debug`,

@@ -94,7 +94,7 @@ fn split_names(input: SEXP) -> Result<Vec<String>, RSerdeError> {
 fn partition(input: SEXP, i: usize) -> OwnedProtect {
     // SAFETY: the index is bounded by the validated R list length. Protect
     // this particular element immediately, even when the parent is rooted.
-    let i = isize::try_from(i).expect("R list index fits isize");
+    let i = isize::try_from(i).expect("an index below an R length fits in isize");
     unsafe { OwnedProtect::new(input.vector_elt(i)) }
 }
 

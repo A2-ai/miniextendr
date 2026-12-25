@@ -888,8 +888,10 @@ pub(crate) fn describe_params_lines(
     let class_page = !crate::roxygen::joins_author_topic(doc_tags, Some(page));
     let mut lines = Vec::new();
     for tag in &other_tags {
-        if class_page && crate::roxygen::roxygen_tag_name(tag) == Some("description") {
-            let text = tag.trim_start().strip_prefix("@description").unwrap();
+        if class_page
+            && crate::roxygen::roxygen_tag_name(tag) == Some("description")
+            && let Some(text) = tag.trim_start().strip_prefix("@description")
+        {
             crate::roxygen::push_roxygen_tags_str(
                 &mut lines,
                 &[&format!("@description \\code{{{label}()}}:{text}")],

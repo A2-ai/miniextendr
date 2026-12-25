@@ -228,8 +228,9 @@ impl Seq {
     }
 }
 
+/// The length of a `Vec` of values being written, or an index into one.
 fn r_len(n: usize) -> isize {
-    n.try_into().expect("length exceeds isize::MAX")
+    isize::try_from(n).expect("a Vec of sized values has at most isize::MAX elements")
 }
 
 /// An atomic vector of `values`.

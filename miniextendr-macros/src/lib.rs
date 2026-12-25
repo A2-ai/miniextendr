@@ -150,6 +150,8 @@
 //! | `s7` | `new_class()` | `self` property |
 //! | `vctrs` | `new_vctr()`, `new_rcrd()` or `new_list_of()` | Static methods take the vector explicitly. |
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used))]
+
 // miniextendr-macros procedural macros
 
 mod altrep;
@@ -1331,7 +1333,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         let (package, generic) = crate::naming::split_generic(&generic);
         // s3_class is guaranteed to be Some here because MiniextendrFnAttrs::parse
         // validates that s3(...) always has class specified
-        let class = s3_class.as_ref().expect("s3_class validated at parse time");
+        let class = s3_class
+            .as_ref()
+            .expect("the attribute parser requires `class` in `s3(...)`");
         r_wrapper_ident_str = format!("{}.{}", generic, class);
         // Add @importFrom for vctrs generics so roxygen registers the dependency.
         // A qualified `vctrs::` generic registers lazily instead, so vctrs may
@@ -1703,7 +1707,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         let formal_names = frame_formals.iter().map(|formal| {
             syn::LitCStr::new(
                 std::ffi::CString::new(formal.as_str())
-                    .expect("an R formal holds no NUL")
+                    .expect("an R formal is a Rust identifier, without a NUL")
                     .as_c_str(),
                 proc_macro2::Span::call_site(),
             )
@@ -2668,14 +2672,14 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
         match &input.data {
             syn::Data::Struct(data) => match &data.fields {
                 syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                    let ty = fields.unnamed.first().unwrap().ty.clone();
+                    let ty = fields.unnamed[0].ty.clone();
                     let ctor = quote::quote! { Self(val) };
                     (ty, ctor, syn::Member::Unnamed(syn::Index::from(0)))
                 }
                 syn::Fields::Named(fields) if fields.named.len() == 1 => {
-                    let field = fields.named.first().unwrap();
+                    let field = &fields.named[0];
                     let ty = field.ty.clone();
-                    let field_name = field.ident.as_ref().unwrap();
+                    let field_name = field.ident.as_ref().expect("a named field has a name");
                     let ctor = quote::quote! { Self { #field_name: val } };
                     (ty, ctor, syn::Member::Named(field_name.clone()))
                 }

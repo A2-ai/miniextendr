@@ -28,6 +28,9 @@
 //! | [`collections`] | `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet` |
 //! | [`cow_and_paths`] | `Cow<[T]>`, `PathBuf`, `OsString`, string sets |
 //!
+//! `i128` and `u128` have no R type to match: they read decimal text or whole
+//! numbers, see [`exact_numbers`](crate::exact_numbers).
+//!
 //! # Choosing the right inbound conversion
 //!
 //! [`TryFromSexp`] is the strict inbound path: it returns `Result<T, SexpError>`

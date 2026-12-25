@@ -322,7 +322,46 @@ After `set.seed(1)`, `rng_demo()` returns
 `c(runif(1), rnorm(1), rexp(1), sample.int(100, 1) - 1)` as drawn after the same
 `set.seed(1)`.
 
-The raw functions are still in `miniextendr_api::sys` (`unsafe`, and they assume
+### Draws from a distribution
+
+The guard also has R's random functions, one draw at a time and under their R
+names: `runif`, `rnorm`, `rgamma`, `rbeta`, `rlnorm`, `rchisq`, `rnchisq`, `rf`,
+`rt`, `rbinom`, `rcauchy`, `rexp`, `rgeom`, `rhyper`, `rnbinom`, `rnbinom_mu`,
+`rpois`, `rweibull`, `rlogis`, `rwilcox`, `rsignrank` and `rmultinom`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RngGuard, miniextendr};
+
+/// Waiting times: a Poisson number of gamma draws, summed.
+#[miniextendr(rng)]
+pub fn total_wait(lambda: f64, shape: f64, scale: f64, rng: &RngGuard) -> f64 {
+    let mut total = 0.0;
+    let mut left = rng.rpois(lambda);
+    while left > 0.0 {
+        total += rng.rgamma(shape, scale);
+        left -= 1.0;
+    }
+    total
+}
+```
+
+They call the C routines behind the `stats` functions, so `n` calls after
+`set.seed()` give the values of one R call with that `n`. The arguments are
+those of the R function without its first one, with these differences:
+
+- `rgamma` and `rexp` take `scale`, not `rate`.
+- `rnchisq(df, ncp)` is `rchisq()` with `ncp`, and `rnbinom_mu(size, mu)` is
+  `rnbinom()` with `mu`.
+- `rmultinom(size, prob, counts)` stores its counts in a `&mut [i32]`. `prob`
+  must sum to 1: R raises an error otherwise.
+
+Counts are whole numbers in an `f64`. An invalid parameter gives NaN without R's
+"NAs produced" warning. The densities, probabilities and quantiles of the same
+distributions are in `miniextendr_api::rmath` and need no guard (see
+[Distribution and Special Functions](LINKING.md#distribution-and-special-functions-rmath)).
+
+The raw functions are in `miniextendr_api::sys` (`unsafe`, and they assume
 the state is loaded); the guard methods make them safe.
 
 ## `rand` integration (`feature = "rand"`)

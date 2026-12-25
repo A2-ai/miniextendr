@@ -1525,7 +1525,7 @@ fn detect_return_handling_from_type(ty: &syn::Type) -> ReturnHandling {
                 .map(|s| s.ident == "Option")
                 .unwrap_or(false) =>
         {
-            if let Some(inner_ty) = first_type_argument(p.path.segments.last().unwrap()) {
+            if let Some(inner_ty) = p.path.segments.last().and_then(first_type_argument) {
                 match inner_ty {
                     syn::Type::Tuple(t) if t.elems.is_empty() => ReturnHandling::OptionUnit,
                     syn::Type::Path(ip)
@@ -1567,15 +1567,16 @@ fn detect_return_handling_from_type(ty: &syn::Type) -> ReturnHandling {
                 .map(|s| s.ident == "Result")
                 .unwrap_or(false) =>
         {
-            let seg = p.path.segments.last().unwrap();
+            let seg = p.path.segments.last();
             // Special case: Result<T, ()> — unit error is a deliberate sentinel that maps to
             // R NULL, not a failure.
-            let err_is_unit = crate::second_type_argument(seg)
+            let err_is_unit = seg
+                .and_then(crate::second_type_argument)
                 .is_some_and(|ty| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()));
             if err_is_unit {
                 return ReturnHandling::ResultNullOnErr;
             }
-            if let Some(ok_ty) = first_type_argument(seg) {
+            if let Some(ok_ty) = seg.and_then(first_type_argument) {
                 match ok_ty {
                     syn::Type::Tuple(t) if t.elems.is_empty() => ReturnHandling::ResultUnit,
                     syn::Type::Path(ip)

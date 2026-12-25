@@ -648,6 +648,43 @@ fn hand_written_r_files_are_the_installed_code_files() {
     assert_eq!(files[1].text, "caf\u{fffd} <- function() \"\u{fffd}\"\n");
 }
 
+/// Bindings from the R writer that miss a file name it, not an `Option`.
+#[cfg(not(miri))]
+#[test]
+fn a_file_without_parsed_bindings_is_named() {
+    use crate::{IntoR, OwnedProtect, TryFromSexp, list::NamedList};
+
+    crate::tests::with_r_thread(|| {
+        let r_dir = std::env::temp_dir().join(format!(
+            "miniextendr-parsed-bindings-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&r_dir).unwrap();
+        for name in ["a.R", "late.R"] {
+            std::fs::write(r_dir.join(name), "f <- function() NULL\n").unwrap();
+        }
+        let elsewhere = r_dir.join("tmp").join("pkg-wrappers.R");
+        let parsed = std::collections::HashMap::from([("a.R".to_owned(), vec!["f".to_owned()])]);
+        let parsed = unsafe { OwnedProtect::new(parsed.into_sexp()) };
+        let parsed = NamedList::try_from_sexp(parsed.get()).unwrap();
+
+        let read = || hand_written_r_files(&r_dir, &elsewhere, Some(&parsed));
+        let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+        std::fs::remove_file(r_dir.join("late.R")).unwrap();
+        let files = read();
+        std::fs::remove_dir_all(&r_dir).unwrap();
+
+        let payload = refused.err().unwrap();
+        let message = crate::unwind_protect::panic_payload_to_string(&*payload);
+        assert!(
+            message.starts_with("tools/write-wrappers.R passed no binding names for R/late.R."),
+            "{message}"
+        );
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].bindings.as_deref(), Some(&["f".to_owned()][..]));
+    });
+}
+
 #[test]
 fn raw_namespace_exports_are_read_by_name() {
     let names: Vec<&str> = raw_namespace_exports(
