@@ -2680,7 +2680,14 @@ fn explicit_cross_class_returns_work_in_every_trait_wrapper_generator() {
 
 #[test]
 fn s3_operator_names_are_quoted_in_trait_wrappers() {
-    for generic in ["[", "[[", "$", "==", "+", "%custom%"] {
+    for (generic, receiver) in [
+        ("[", "x"),
+        ("[[", "x"),
+        ("$", "x"),
+        ("==", "e1"),
+        ("+", "e1"),
+        ("%custom%", "x"),
+    ] {
         let mut method = make_test_method("operator", true);
         method.r_name = Some(generic.to_string());
         let wrapper = render_trait_r_wrapper(
@@ -2692,12 +2699,12 @@ fn s3_operator_names_are_quoted_in_trait_wrappers() {
         )
         .unwrap();
         assert!(
-            wrapper.contains(&format!("`{generic}.Foo` <- function(x, ...)")),
+            wrapper.contains(&format!("`{generic}.Foo` <- function({receiver}, ...)")),
             "{wrapper}"
         );
         assert!(
             wrapper.contains(&format!(
-                "`{generic}` <- function(x, ...) UseMethod(\"{generic}\")"
+                "`{generic}` <- function({receiver}, ...) UseMethod(\"{generic}\")"
             )),
             "{wrapper}"
         );
@@ -3526,6 +3533,58 @@ fn trait_s3_s4_methods_match_existing_generic_formals() {
     );
 }
 
+/// A trait method on one of R's own generics takes that generic's first formal
+/// as its receiver, as an inherent method does (#1677).
+#[test]
+fn trait_methods_on_r_generics_take_their_receiver() {
+    let source: syn::ItemImpl = syn::parse_quote! {
+        impl Operations for Foo {
+            fn summary(&self) -> i32 { 1 }
+            #[miniextendr(s4(generic = "show", no_dots))]
+            fn show_value(&self) {}
+            fn update(&self, object: i32) -> i32 { object }
+        }
+    };
+    let methods =
+        super::vtable::extract_methods(&source, crate::roxygen::RdPage::Rendered, &[]).unwrap();
+    let generate = |method: &TraitMethod, system| {
+        render_trait_r_wrapper(
+            &format_ident!("Foo"),
+            &format_ident!("Operations"),
+            std::slice::from_ref(method),
+            &[],
+            opts(system, false, false, false),
+        )
+    };
+    let s3 = generate(&methods[0], ClassSystem::S3).unwrap();
+    for text in [
+        "  summary <- function(object, ...) UseMethod(\"summary\")\n",
+        "#' @param object An object\n",
+        "summary.Foo <- function(object, ...) {",
+        ".call = environment(), object)",
+    ] {
+        assert!(s3.contains(text), "no `{text}` in:\n{s3}");
+    }
+    let s4 = generate(&methods[1], ClassSystem::S4).unwrap();
+    for text in [
+        "methods::setMethod(\"show\", \"Foo\", function(object) {",
+        ".ptr <- object@ptr",
+    ] {
+        assert!(s4.contains(text), "no `{text}` in:\n{s4}");
+    }
+    // S4 and S7 trait generics are the package's own.
+    for system in [ClassSystem::S4, ClassSystem::S7] {
+        generate(&methods[2], system).unwrap();
+    }
+    let error = generate(&methods[2], ClassSystem::S3)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("R argument `object`, which is the receiver"),
+        "{error}"
+    );
+}
+
 #[test]
 fn trait_dots_check_uses_the_wrapper_formals_and_call() {
     let source: syn::ItemImpl = syn::parse_quote! {
@@ -3595,7 +3654,7 @@ fn trait_dots_check_requires_a_dots_formal() {
     method.sig = syn::parse_quote!(fn show_value(&self, rest: &Dots, flag: bool));
     for system in [ClassSystem::S3, ClassSystem::S4] {
         let r = generate(&method, system).unwrap();
-        assert!(r.contains("function(x, ..., flag)"), "{r}");
+        assert!(r.contains("function(object, ..., flag)"), "{r}");
         assert!(r.contains(".miniextendr_check_dots("), "{r}");
         assert!(r.contains("list(...), flag"), "{r}");
     }

@@ -212,7 +212,7 @@ pub fn generate_s4_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // the method's own roxygen comment by the `# source` line.
         let may_be_external =
             method.method_attrs.generic.is_some() && !method.method_attrs.owns_s4_generic;
-        let receiver = method.method_attrs.receiver.as_deref().unwrap_or("x");
+        let receiver = &*method.receiver(super::ClassSystem::S4);
         if !class_has_no_rd && !may_be_external {
             let dispatch = method
                 .method_attrs

@@ -72,10 +72,12 @@ pub(crate) fn should_export_from_tags(tags: &[String], noexport: bool) -> bool {
 /// The classifier shadows such bindings with a package-local generic and
 /// delegates the `default` method back to the masked closure, so ordinary
 /// (non-dispatching) calls like `var(1:10)` keep working. S3 generic formals
-/// are always `function(x, ...)`, so the delegation works positionally even
-/// when the masked closure's first argument has a different name (e.g.
-/// `reshape`'s is `data`) — S3 doesn't need S7's `dispatch_args`-mirroring
-/// `fallback_sig` machinery.
+/// are always `function(<receiver>, ...)`, so the delegation works
+/// positionally even when the masked closure's first argument has a different
+/// name (e.g. `reshape`'s is `data`) — S3 doesn't need S7's
+/// `dispatch_args`-mirroring `fallback_sig` machinery. `receiver` is the
+/// method's ([`generic_receiver`](crate::naming::generic_receiver)), so the
+/// two agree also where R's own generic of the name is not visible.
 ///
 /// The delegating default method is registered via `base::registerS3method()`
 /// so it lives ONLY in the namespace's S3 methods table
@@ -117,13 +119,14 @@ pub(crate) fn should_export_from_tags(tags: &[String], noexport: bool) -> bool {
 ///
 /// Use this for S3/vctrs class generators and trait-ABI wrappers. Do **not**
 /// use for S7 generics — those use `S7::new_generic()` / `S7::new_external_generic()`.
-pub(crate) fn emit_s3_generic_guard(name: &str) -> String {
+pub(crate) fn emit_s3_generic_guard(name: &str, receiver: &str) -> String {
     // The assignment target must be an R symbol; operator generics such as
     // `%custom%` need backticks there, while the string literals keep the bare
     // name (#1475).
     let symbol = crate::naming::r_def_name(name);
+    let x = crate::naming::r_def_name(receiver);
     format!(
-        "if (!base::exists(\"{name}\", mode = \"function\")) {{\n  {symbol} <- function(x, ...) UseMethod(\"{name}\")\n}} else if (local({{ .mx_gen <- base::get(\"{name}\", mode = \"function\"); !(is.primitive(.mx_gen) || isTRUE(utils::isS3stdGeneric(.mx_gen)) || methods::isGeneric(\"{name}\") || inherits(.mx_gen, \"S7_generic\")) }})) {{\n  # `{name}` is a plain closure that UseMethod dispatch will never consult.\n  # Shadow it with a package-local generic. The default method delegating to\n  # the masked closure is registered via registerS3method() so it lives ONLY\n  # in the namespace's S3 methods table: a literal `{name}.default` binding\n  # would trip roxygen2's dynamic S3 scan (warn_missing_s3_exports), and a\n  # static NAMESPACE S3method({name}, default) would break package load\n  # whenever this branch does not fire.\n  .mx_shadow_default <- local({{\n    .mx_masked <- base::get(\"{name}\", mode = \"function\")\n    function(x, ...) .mx_masked(x, ...)\n  }})\n  {symbol} <- function(x, ...) UseMethod(\"{name}\")\n  base::registerS3method(\"{name}\", \"default\", .mx_shadow_default, envir = base::environment())\n  base::rm(.mx_shadow_default)\n}}\n# else: existing usable generic (primitive/S3/S4/S7) — reuse as-is."
+        "if (!base::exists(\"{name}\", mode = \"function\")) {{\n  {symbol} <- function({x}, ...) UseMethod(\"{name}\")\n}} else if (local({{ .mx_gen <- base::get(\"{name}\", mode = \"function\"); !(is.primitive(.mx_gen) || isTRUE(utils::isS3stdGeneric(.mx_gen)) || methods::isGeneric(\"{name}\") || inherits(.mx_gen, \"S7_generic\")) }})) {{\n  # `{name}` is a plain closure that UseMethod dispatch will never consult.\n  # Shadow it with a package-local generic. The default method delegating to\n  # the masked closure is registered via registerS3method() so it lives ONLY\n  # in the namespace's S3 methods table: a literal `{name}.default` binding\n  # would trip roxygen2's dynamic S3 scan (warn_missing_s3_exports), and a\n  # static NAMESPACE S3method({name}, default) would break package load\n  # whenever this branch does not fire.\n  .mx_shadow_default <- local({{\n    .mx_masked <- base::get(\"{name}\", mode = \"function\")\n    function({x}, ...) .mx_masked({x}, ...)\n  }})\n  {symbol} <- function({x}, ...) UseMethod(\"{name}\")\n  base::registerS3method(\"{name}\", \"default\", .mx_shadow_default, envir = base::environment())\n  base::rm(.mx_shadow_default)\n}}\n# else: existing usable generic (primitive/S3/S4/S7) — reuse as-is."
     )
 }
 
@@ -156,7 +159,10 @@ pub(crate) fn constructor_ref(class_ref: &str) -> String {
 /// verbatim (for namespaced / non-identifier strings).
 pub(crate) fn class_ref_or_verbatim(name: &str) -> String {
     if is_bare_identifier(name) {
-        format!(".__MX_CLASS_REF_{name}__")
+        format!(
+            ".__MX_CLASS_REF_{}__",
+            crate::naming::placeholder_name(name)
+        )
     } else {
         name.to_string()
     }
@@ -192,7 +198,10 @@ pub(crate) fn class_ref_for(system: ClassSystem, name: &str) -> String {
 /// (`<Class>_<Trait>_<member>`, `<Class>_<method>`, #2285). `name` must be a
 /// bare identifier.
 pub(crate) fn quiet_class_ref(name: &str) -> String {
-    format!(".__MX_CLASS_REF_OR_BARE_{name}__")
+    format!(
+        ".__MX_CLASS_REF_OR_BARE_{}__",
+        crate::naming::placeholder_name(name)
+    )
 }
 
 pub(crate) use crate::match_arg_keys::{
@@ -219,7 +228,7 @@ pub(crate) fn choice_param_doc_map(
     let mut out = std::collections::HashMap::new();
     for (rust_name, attrs) in per_param {
         let doc = if attrs.match_arg {
-            match_arg_param_doc_placeholder(c_ident, &crate::match_arg_keys::param_key(rust_name))
+            match_arg_param_doc_placeholder(c_ident, rust_name)
         } else if let Some(doc) = attrs.literal_choices_doc() {
             doc
         } else {
@@ -272,9 +281,8 @@ pub(crate) fn build_match_arg_prelude(
         if !attrs.match_arg {
             continue;
         }
-        let key = crate::match_arg_keys::param_key(rust_name);
-        let placeholder = match_arg_placeholder(c_ident, &key);
-        let aliases = crate::match_arg_keys::aliases_placeholder(c_ident, &key);
+        let placeholder = match_arg_placeholder(c_ident, rust_name);
+        let aliases = crate::match_arg_keys::aliases_placeholder(c_ident, rust_name);
         lines.extend(attribution.match_arg_lines(
             &formals.of(rust_name),
             &placeholder,
@@ -402,11 +410,10 @@ pub(crate) fn effective_r_defaults(
         if !attrs.match_arg {
             continue;
         }
-        let key = crate::match_arg_keys::param_key(rust_name);
         // `Option<T>` (#1473): the formal is NULL (no choice); `no_default`
         // (#1828, refused with `defaults(p = ...)`): none. The prelude spells
         // the choices out through the placeholder either way.
-        if let Some(default) = attrs.choice_formal(&match_arg_placeholder(c_ident, &key)) {
+        if let Some(default) = attrs.choice_formal(&match_arg_placeholder(c_ident, rust_name)) {
             defaults.insert(formals.of(rust_name), default);
         }
     }
@@ -600,7 +607,8 @@ impl<'a> MethodContext<'a> {
             .build()
     }
 
-    /// Full R formals of a `<generic>.<Class>` S3 method: `"x, <params>, ..."`,
+    /// Full R formals of a `<generic>.<Class>` S3 method: the receiver
+    /// ([`ParsedMethod::receiver`]), the parameters and `...`,
     /// except that for a replacement generic (a name ending in `<-`, such as
     /// `[[<-` or `names<-`) the dispatch `...` goes before the last formal,
     /// `"x, i, ..., value"`. `R CMD check` (`tools::checkReplaceFuns()`)
@@ -608,15 +616,15 @@ impl<'a> MethodContext<'a> {
     /// impl-block check (`check_s3_replacement_methods`) makes sure it is
     /// (#1853). A method that takes `&Dots` keeps its own order.
     pub fn s3_method_formals(&self) -> String {
-        let receiver = self.method.method_attrs.receiver.as_deref().unwrap_or("x");
+        let receiver = crate::naming::r_def_name(&self.method.receiver(ClassSystem::S3));
         let dots = !self.method.method_attrs.no_dispatch_dots;
         if !dots || self.method.has_dots || !self.generic_name().ends_with("<-") {
-            return self.instance_formals_with_receiver(receiver, dots);
+            return self.instance_formals_with_receiver(&receiver, dots);
         }
         let mut formals = crate::roxygen::split_r_formals(&self.params);
         formals.retain(|formal| !formal.is_empty());
         let last = formals.pop();
-        let mut out = vec![receiver];
+        let mut out = vec![receiver.as_str()];
         out.extend(formals);
         out.push("...");
         out.extend(last);

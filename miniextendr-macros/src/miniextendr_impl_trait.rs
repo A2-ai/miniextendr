@@ -217,6 +217,25 @@ impl TraitMethod {
             .unwrap_or_else(|| crate::naming::ident_name(&self.ident))
     }
 
+    /// The R name of an instance method's receiver in an S3 or S4 trait impl:
+    /// the rule of
+    /// [`ParsedMethod::receiver`](crate::miniextendr_impl::ParsedMethod::receiver).
+    fn receiver(&self, class_system: ClassSystem) -> std::borrow::Cow<'_, str> {
+        if let Some(receiver) = &self.receiver {
+            return receiver.into();
+        }
+        match (&self.generic, class_system) {
+            (Some(generic), ClassSystem::S3) => crate::naming::generic_receiver(generic).into(),
+            (Some(generic), ClassSystem::S4) if !self.owns_s4_generic => {
+                crate::naming::generic_receiver(generic).into()
+            }
+            (None, ClassSystem::S3) => {
+                crate::naming::generic_receiver(&self.r_method_name()).into()
+            }
+            _ => "x".into(),
+        }
+    }
+
     /// Generates the C wrapper function identifier: `C_{crate}_{Type}__{Trait}__{method}`.
     ///
     /// This is the symbol name registered with R via `R_CallMethodDef` for `.Call()` access.

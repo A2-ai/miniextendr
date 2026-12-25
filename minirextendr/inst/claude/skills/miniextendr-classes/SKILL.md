@@ -180,10 +180,11 @@ otherwise.
   registered via `methods::setGeneric`/`setMethod`. Don't name Rust methods
   `s4_*` — the generator prefixes `s4_` itself, and the macro refuses a name
   that would become `s4_s4_*`.
-- **Existing S3/S4 generics**: `s3(generic = "summary", receiver = "object")`
-  or `s4(generic = "show", receiver = "object", no_dots)` adds a method to a
-  generic another package owns, with that generic's receiver formal, instead
-  of defining a new generic.
+- **Existing S3/S4 generics**: `s3(generic = "summary")` or
+  `s4(generic = "show", no_dots)` adds a method to a generic another package
+  owns instead of defining a new one. The wrapper takes the generic's first
+  argument as the receiver (`object` here) for R's own generics; for another
+  package's, name it with `receiver = "..."` unless it is `x`.
 - **S7**: properties come from `#[miniextendr(s7(getter))]` /
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.

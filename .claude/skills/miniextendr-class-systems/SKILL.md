@@ -210,6 +210,9 @@ S3 generates:
 - Constructor: `new_<class>(...)` (lowercase class name). Returns `structure(.val, class = "<Class>")`.
 - S3 generics: `if (!exists("generic", mode = "function")) { generic <- function(x, ...) UseMethod("generic") }` for each instance method.
 - S3 methods: `generic.<Class> <- function(x, ...) { ... }` dispatching via `.Call`.
+- The receiver of an S3, S4 or S7 method is its generic's first formal: `x`,
+  another one for R's own generics (`summary(object, ...)`;
+  `naming::generic_receiver`), or a declared `receiver` / `s7(dispatch)`.
 - Static methods: `<Class>_<method>(...)`.
 
 The conditional generic guard uses `if (!exists(...))` to avoid clobbering

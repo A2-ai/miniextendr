@@ -1,23 +1,15 @@
 //! #1677: conversions must not shadow raw arguments or receiver bindings.
+//! Names starting with `__mx_` or `__miniextendr_` are refused
+//! (`tests/ui/param_framework_prefix.rs`), so only the others are tried.
 #![allow(dead_code)]
 use miniextendr_api::dots::Dots;
 use miniextendr_api::{ExternalPtr, miniextendr};
-
-// The hidden R call object and the argument must have distinct bindings,
-// including while handling a fallible return.
-#[miniextendr]
-pub fn call_slot(__miniextendr_call: i32) -> Result<i32, String> {
-    Ok(__miniextendr_call)
-}
 
 #[derive(Clone, ExternalPtr)]
 pub struct Builder { value: i32 }
 
 #[miniextendr(env)]
 impl Builder {
-    pub fn call_slot(&self, __miniextendr_call: i32) -> Option<i32> {
-        Some(self.value + __miniextendr_call)
-    }
     // The first conversion used to overwrite the second raw SEXP slot.
     pub fn numbered(&self, arg_1: i32, value: i32) -> i32 {
         self.value + arg_1 + value
@@ -45,8 +37,8 @@ impl Builder {
     pub fn try_finish(self, self_slot: i32) -> Result<Self, String> {
         Ok(Self { value: self.value + self_slot })
     }
-    pub fn terminal(self, __mx_taken: i32) -> i32 {
-        self.value + __mx_taken
+    pub fn terminal(self, self_ptr: i32) -> i32 {
+        self.value + self_ptr
     }
 }
 
@@ -57,26 +49,6 @@ struct root;
 
 #[derive(miniextendr_api::TryFromSexp)]
 struct Pair<'__mx_call, '__mx_call_>((&'__mx_call i32, &'__mx_call_ i32));
-
-// The alias check of an `Either` argument (#1504) binds its prepared state,
-// borrows, arguments and selection: none may capture a parameter.
-#[miniextendr]
-pub fn either_preflight(
-    __mx_prepared_a: i32,
-    a: miniextendr_api::either_impl::Either<i32, &mut i32>,
-    __miniextendr_native_borrows: &i32,
-    __miniextendr_native_args: i32,
-    __miniextendr_select: i32,
-    __mx_preparation_roots: i32,
-    __mx_selected_inputs: i32,
-) -> i32 {
-    let a = match a {
-        miniextendr_api::either_impl::Either::Left(n) => n,
-        miniextendr_api::either_impl::Either::Right(r) => *r,
-    };
-    __mx_prepared_a + a + __miniextendr_native_borrows + __miniextendr_native_args
-        + __miniextendr_select + __mx_preparation_roots + __mx_selected_inputs
-}
 
 // The generated Dots owner must not replace the scalar parameter.
 #[miniextendr]

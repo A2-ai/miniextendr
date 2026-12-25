@@ -81,7 +81,7 @@ fn method_compares_each_field_with_its_settings() {
          \x20 .bare_pointer <- function(x) {{\n\
          \x20   if (is.object(x)) return(FALSE)\n\
          \x20   if (typeof(x) != \"list\") return(typeof(x) == \"externalptr\")\n\
-         \x20   for (element in x) if (.bare_pointer(element)) return(TRUE)\n\
+         \x20   for (.element in x) if (.bare_pointer(.element)) return(TRUE)\n\
          \x20   FALSE\n\
          \x20 }}\n\
          \x20 .settings <- list()\n\

@@ -103,9 +103,8 @@ Counter$new <- function(initial) {
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_mypkg_Counter__new, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Counter"
-  self
+  class(.val) <- "Counter"
+  .val
 }
 
 Counter$value <- function() {
@@ -501,7 +500,7 @@ impl Gene {
 
     /// `Invisible<()>`: a void method returns the object, and `show()` at
     /// the console would print it again (#1213)
-    #[miniextendr(s4(generic = "show", receiver = "object", no_dots))]
+    #[miniextendr(s4(generic = "show", no_dots))]
     pub fn display(&self) -> Invisible<()> {
         println!("Gene {} on chr{}", self.symbol, self.chromosome);
         Invisible(())
@@ -551,18 +550,33 @@ already exists: base's `print`, `format` or `summary`, `methods::show`, the
 primitive `length`, or a generic of an imported package. An S3 generic of a
 suggested package is named with its package, `s3(generic = "dplyr::dplyr_reconstruct")`,
 and the method is registered when that package loads
-([S3_METHODS.md](S3_METHODS.md#generics-from-a-suggests-package)). The method's receiver
-formal is `x`; when the generic names its first argument differently, say so
-with `receiver`, and drop the `...` the wrapper otherwise appends with
-`no_dots` when the generic has none:
+([S3_METHODS.md](S3_METHODS.md#generics-from-a-suggests-package)). Without
+`generic`, an S3 method attaches to the generic of its own R name: `fn summary`
+is a method of base's `summary()`.
+
+A method has to take its generic's arguments. Otherwise `summary(object = fit)`
+fails with `argument "x" is missing`, and `R CMD check` reports "S3
+generic/method consistency". The wrapper therefore names the receiver after the
+generic's first argument, which it knows for R's own generics (packages base,
+stats, utils, methods and graphics): `object` for `summary()`, `predict()` and
+`show()`, `con` for `close()`, `a` for `solve()`, `target` for `all.equal()`, and
+`x` for the rest. For a generic of another package that starts with something
+else, name it with `receiver`. When the generic has no `...`, `no_dots` drops the
+one the wrapper otherwise appends:
 
 ```rust
-#[miniextendr(s3(generic = "summary", receiver = "object"))]
+#[miniextendr(s3(generic = "summary"))]
 pub fn summarise(&self) -> String { ... }  // summary.Gene <- function(object, ...)
 
-#[miniextendr(s4(generic = "show", receiver = "object", no_dots))]
-pub fn display(&self) -> Invisible<()> { ... }  // setMethod("show", c(object = "Gene"), function(object) ...)
+#[miniextendr(s4(generic = "show", no_dots))]
+pub fn display(&self) -> Invisible<()> { ... }  // setMethod("show", "Gene", function(object) ...)
+
+#[miniextendr(s3(generic = "dplyr::dplyr_reconstruct", receiver = "data"))]
+pub fn reconstruct(&self, template: List) -> List { ... }  // dplyr_reconstruct.Gene <- function(data, template, ...)
 ```
+
+If your package defines its own generic under one of these names, with `x`
+first, write `receiver = "x"`.
 
 For a generic your package defines under an explicit name, use
 `s4(generic = "category", own)`. The package defines `category` in its
@@ -571,7 +585,7 @@ This works for inherent and trait instance methods.
 
 The receiver is what the wrapper reads the pointer from and what a void or
 `&mut self` method hands back. The generic's other formals are ordinary Rust
-parameters (`all.equal(target, current, ...)` is `receiver = "target"` plus a
+parameters (`all.equal(target, current, ...)` is the receiver `target` plus a
 `current` parameter); a parameter whose R name is the receiver is a compile
 error. A `&Dots` parameter still supplies `...` under `no_dots`. `receiver` and
 `no_dots` need `generic` and an instance method; trait impl methods accept all
@@ -801,8 +815,10 @@ and finds the package's S3 methods for them.
 ### Multiple dispatch
 
 `s7(dispatch = "x, other")` makes the generic dispatch on several arguments.
-The first name is the receiver (the object the method is defined on, `x` by
-default); the others are the method's leading parameters, in order:
+The first name is the receiver (the object the method is defined on; by default
+the generic's first argument, as for
+[S3 and S4](#methods-on-an-existing-generic-s3-and-s4)); the others are the
+method's leading parameters, in order:
 
 ```rust
 #[miniextendr(s7)]

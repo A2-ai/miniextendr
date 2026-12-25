@@ -2157,20 +2157,20 @@ fn raise_helper_resolves_the_conversion_class_marker() {
 }
 
 /// A `match_arg` check as the macro writes it, for `splice_match_arg_entry`.
-const ALIASES_CHECK: &str = "f <- function(mode = .__MX_MATCH_ARG_CHOICES_f_mode__) {\n  \
-        mode <- .miniextendr_match_arg(mode, .__MX_MATCH_ARG_CHOICES_f_mode__, \"mode\", \
-        .__MX_MATCH_ARG_ALIASES_f_mode__)\n}";
+const ALIASES_CHECK: &str = "f <- function(mode = .__MX_MATCH_ARG_CHOICES_C_f.mode.) {\n  \
+        mode <- .miniextendr_match_arg(mode, .__MX_MATCH_ARG_CHOICES_C_f.mode., \"mode\", \
+        .__MX_MATCH_ARG_ALIASES_C_f.mode.)\n}";
 
 fn aliases_entry(
     choices: &'static [&'static str],
     aliases: &'static [MatchArgAlias],
 ) -> MatchArgChoicesEntry {
     MatchArgChoicesEntry {
-        placeholder: ".__MX_MATCH_ARG_CHOICES_f_mode__",
+        placeholder: ".__MX_MATCH_ARG_CHOICES_C_f.mode.",
         choices,
         choice_docs: &[],
         preferred_default: "",
-        aliases_placeholder: ".__MX_MATCH_ARG_ALIASES_f_mode__",
+        aliases_placeholder: ".__MX_MATCH_ARG_ALIASES_C_f.mode.",
         aliases,
     }
 }
