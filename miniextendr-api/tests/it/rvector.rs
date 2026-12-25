@@ -471,6 +471,87 @@ fn try_zip_map_r_replays_bad_pairs_after_gc_and_preserves_na() {
 }
 
 #[test]
+fn repeated_self_pairs_read_each_requested_position_once() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let reads = Rc::new(Cell::new(0));
+        let mut x = RVector::<i32>::try_from_sexp(r("1:1000").get())
+            .unwrap()
+            .map({
+                let reads = reads.clone();
+                move |v| {
+                    reads.set(reads.get() + 1);
+                    v
+                }
+            });
+        for _ in 0..12 {
+            x = x.zip_map(&x.clone(), |a, b| a + b).unwrap();
+        }
+        let result = x
+            .try_zip_map(&x, |a, b| {
+                if a == 4096 {
+                    Err("first")
+                } else {
+                    Ok(f64::from(a + b))
+                }
+            })
+            .unwrap();
+        drop(x);
+        sys::R_gc();
+        assert_eq!(reads.get(), 0);
+        assert_eq!(result.get(999).unwrap(), 8_192_000.0);
+        assert_eq!(reads.replace(0), 1);
+        let block = result.try_copy(19..619).unwrap();
+        assert_eq!(reads.replace(0), 600);
+        assert_eq!(block[0], 20.0 * 8192.0);
+        assert_eq!(block[599], 619.0 * 8192.0);
+        for _ in 0..2 {
+            assert!(
+                result
+                    .get(0)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("first (element 1)")
+            );
+            assert_eq!(reads.replace(0), 1);
+        }
+        assert!(sys::DATAPTR_OR_NULL(result.as_sexp()).is_null());
+    });
+}
+
+#[test]
+fn shared_zip_preserves_both_diagnostics_and_distinct_slot_interpretations() {
+    use miniextendr_api::IsNA;
+    r_test_utils::with_r_thread(|| unsafe {
+        let raw = RVector::<f64>::try_from_sexp(r("c(2, 1.5, NA_real_)").get())
+            .unwrap()
+            .map(std::convert::identity);
+        let x = RVector::<Option<i32>>::try_from_sexp(raw.as_sexp()).unwrap();
+        let same = x.zip_map(&x, |a, b| a.zip(b).map(|(i, j)| i + j)).unwrap();
+        let mixed = raw.zip_map(&x, |a, b| a.is_na() && b.is_none()).unwrap();
+        let msg = same.get(1).unwrap_err().to_string();
+        for side in ["left", "right"] {
+            assert!(
+                msg.contains(&format!("{side} input: precision loss (element 2)")),
+                "{msg}"
+            );
+        }
+        let msg = mixed.get(1).unwrap_err().to_string();
+        assert!(
+            msg.contains("right input: precision loss (element 2)"),
+            "{msg}"
+        );
+        assert!(!msg.contains("left input"), "{msg}");
+        assert!(mixed.get(2).unwrap());
+        assert_eq!(same.get(2).unwrap(), None);
+        assert_eq!(same.get(0).unwrap(), Some(4));
+        // Force and edit the shared input after both pairs were constructed.
+        *f64::dataptr_mut(raw.as_sexp()) = 7.0;
+        assert_eq!(same.get(0).unwrap(), Some(14));
+    });
+}
+
+#[test]
 fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {

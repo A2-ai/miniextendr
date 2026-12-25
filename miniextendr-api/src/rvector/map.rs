@@ -133,18 +133,26 @@ impl<T: MapInput> RVector<T> {
         };
         let left_scalar = self.len() == 1;
         let right_scalar = other.len() == 1;
-        // Both R inputs are rooted. Keep their pair in one ordinary list so
-        // GC and mutable-borrow preflight see both edges, including shared DAGs.
-        let pair = unsafe {
-            OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
-                SEXP::alloc_list(2)
-            })?)
+        // A self-pair is a unary read. Keep just that edge in the sidecar:
+        // following two edges at every level doubles the work at each zip.
+        // A single SEXP may have different interpretations (e.g. f64 and
+        // Option<i32>); only reuse an identical decoder's result.
+        let shared = TypeId::of::<T>() == TypeId::of::<V>() && self.as_sexp() == other.as_sexp();
+        let inputs;
+        let source = if shared {
+            self.as_sexp()
+        } else {
+            // GC and mutable-borrow preflight must see both distinct edges.
+            inputs = unsafe {
+                OwnedProtect::new(crate::unwind_protect::call_r_callback(|| {
+                    SEXP::alloc_list(2)
+                })?)
+            };
+            inputs.get().set_vector_elt(0, self.as_sexp());
+            inputs.get().set_vector_elt(1, other.as_sexp());
+            inputs.get()
         };
-        pair.get().set_vector_elt(0, self.as_sexp());
-        pair.get().set_vector_elt(1, other.as_sexp());
-        let fill = move |pair: SEXP, start: usize, dst: &mut [U::Slot]| {
-            let x = Source(pair.vector_elt(0));
-            let y = Source(pair.vector_elt(1));
+        let fill = move |source: SEXP, start: usize, dst: &mut [U::Slot]| {
             // Keep one diagnostic for the entire requested region, not one
             // per scratch block. Neither failed input masks the other.
             let mut errors = ElementErrors::default();
@@ -165,23 +173,35 @@ impl<T: MapInput> RVector<T> {
                     }
                 }
             };
-            if left_scalar {
-                let a = x.try_one(0);
-                y.visit::<V, _>(start, dst, |i, b, slot| pair(i, &a, &b, slot));
-            } else if right_scalar {
-                let b = y.try_one(0);
-                x.visit::<T, _>(start, dst, |i, a, slot| pair(i, &a, &b, slot));
-            } else if dst.len() == 1 {
-                pair(start, &x.try_one(start), &y.try_one(start), &mut dst[0]);
+            if shared {
+                Source(source).visit::<T, _>(start, dst, |i, a, slot| {
+                    // The exact type check above folds away at monomorphization.
+                    let b = (&a as &dyn Any)
+                        .downcast_ref::<Result<V, SexpError>>()
+                        .unwrap();
+                    pair(i, &a, b, slot);
+                });
             } else {
-                let mut lhs = [T::Raw::R_NA; BLOCK];
-                let mut rhs = [V::Raw::R_NA; BLOCK];
-                for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
-                    let offset = start + chunk * BLOCK;
-                    x.read_block::<T>(offset, &mut lhs[..out.len()]);
-                    y.read_block::<V>(offset, &mut rhs[..out.len()]);
-                    for (i, slot) in out.iter_mut().enumerate() {
-                        pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
+                let x = Source(source.vector_elt(0));
+                let y = Source(source.vector_elt(1));
+                if left_scalar {
+                    let a = x.try_one(0);
+                    y.visit::<V, _>(start, dst, |i, b, slot| pair(i, &a, &b, slot));
+                } else if right_scalar {
+                    let b = y.try_one(0);
+                    x.visit::<T, _>(start, dst, |i, a, slot| pair(i, &a, &b, slot));
+                } else if dst.len() == 1 {
+                    pair(start, &x.try_one(start), &y.try_one(start), &mut dst[0]);
+                } else {
+                    let mut lhs = [T::Raw::R_NA; BLOCK];
+                    let mut rhs = [V::Raw::R_NA; BLOCK];
+                    for (chunk, out) in dst.chunks_mut(BLOCK).enumerate() {
+                        let offset = start + chunk * BLOCK;
+                        x.read_block::<T>(offset, &mut lhs[..out.len()]);
+                        y.read_block::<V>(offset, &mut rhs[..out.len()]);
+                        for (i, slot) in out.iter_mut().enumerate() {
+                            pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
+                        }
                     }
                 }
             }
@@ -189,9 +209,9 @@ impl<T: MapInput> RVector<T> {
                 .into_result((), "element")
                 .unwrap_or_else(|e| panic!("{e}"));
         };
-        // SAFETY: pair stays rooted until the sidecar adopts it; the private
-        // fill only accesses the two fixed, typed entries above.
-        Ok(unsafe { U::mapped(pair.get(), len, fill) })
+        // SAFETY: self or inputs roots the source until the sidecar adopts
+        // it. The private fill uses the same representation chosen above.
+        Ok(unsafe { U::mapped(source, len, fill) })
     }
 }
 
