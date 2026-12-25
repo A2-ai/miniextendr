@@ -12,10 +12,10 @@
 
 use miniextendr_api::linalg::{
     Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod, matrix_product,
-    reciprocal_condition, solve, tcrossprod, triangular_solve,
+    pivoted_qr, reciprocal_condition, solve, tcrossprod, triangular_solve,
 };
-use miniextendr_api::miniextendr;
 use miniextendr_api::sys::{dgemm_, dgesv_};
+use miniextendr_api::{IntoList, PreferList, miniextendr};
 use std::os::raw::{c_char, c_int};
 
 /// Dimensions arrive as R integers; negative ones are refused here.
@@ -170,6 +170,66 @@ pub fn blas_triangular_solve(
 ) -> Result<Vec<f64>, String> {
     let (n, nrhs) = (dim("n", n)?, dim("nrhs", nrhs)?);
     triangular_solve(n, nrhs, a, b, triangle(upper), transpose).map_err(|e| e.to_string())
+}
+
+/// The parts of a pivoted QR factorization, as an R list.
+#[derive(IntoList, PreferList)]
+pub struct BlasQr {
+    pub q: Vec<f64>,
+    pub r: Vec<f64>,
+    pub pivot: Vec<i32>,
+    pub rank: i32,
+}
+
+/// The QR factorization with column pivoting through `linalg::pivoted_qr`
+/// (DGEQP3, DORGQR).
+/// @param m Integer: rows of `A`.
+/// @param n Integer: columns of `A`.
+/// @param a Double vector: `A`, column-major.
+/// @param complete Logical scalar: return the whole `m x m` `Q` instead of
+///   its first `min(m, n)` columns.
+/// @param tol Double scalar: the tolerance of `rank`.
+/// @return List of `q`, `r` (`min(m, n) x n`), `pivot` (from 1) and `rank`.
+#[miniextendr]
+pub fn blas_qr(
+    m: i32,
+    n: i32,
+    a: &[f64],
+    complete: bool,
+    #[miniextendr(default = "1e-7")] tol: f64,
+) -> Result<BlasQr, String> {
+    let qr = pivoted_qr(dim("m", m)?, dim("n", n)?, a).map_err(|e| e.to_string())?;
+    Ok(BlasQr {
+        q: qr.q(complete).map_err(|e| e.to_string())?,
+        r: qr.r(),
+        pivot: qr.pivot().to_vec(),
+        rank: i32::try_from(qr.rank(tol)).expect("a rank is at most min(m, n)"),
+    })
+}
+
+/// The least squares solution of `A X = B` through
+/// `linalg::PivotedQr::least_squares` (DGEQP3, DORMQR, DTRTRS).
+/// @param m Integer: rows of `A` and `B`.
+/// @param n Integer: columns of `A`.
+/// @param nrhs Integer: columns of `B` (right-hand sides).
+/// @param a Double vector: `A`, column-major.
+/// @param b Double vector: `B`, column-major.
+/// @param tol Double scalar: refuse `A` when its rank by this tolerance is
+///   below `n`.
+/// @return Double vector: `X`, column-major, length `n * nrhs`.
+#[miniextendr]
+pub fn blas_least_squares(
+    m: i32,
+    n: i32,
+    nrhs: i32,
+    a: &[f64],
+    b: &[f64],
+    #[miniextendr(default = "1e-7")] tol: f64,
+) -> Result<Vec<f64>, String> {
+    let nrhs = dim("nrhs", nrhs)?;
+    pivoted_qr(dim("m", m)?, dim("n", n)?, a)
+        .and_then(|qr| qr.least_squares(nrhs, b, tol))
+        .map_err(|e| e.to_string())
 }
 
 /// Raw `dgemm_`: `alpha * op(A) * op(B) + beta * C`, with every argument

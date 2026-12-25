@@ -240,3 +240,37 @@ test_that("blas_triangular_solve matches backsolve() and forwardsolve()", {
   expect_error(blas_triangular_solve(3L, 4L, a, B, TRUE, FALSE), "pivot \\[2,2\\] is zero")
   expect_error(backsolve(a, B), "First zero in diagonal \\[2\\]")
 })
+
+test_that("blas_qr matches qr(LAPACK = TRUE) and reconstructs its input", {
+  skip_if_missing_feature("blas-lapack")
+  x <- matrix(rnorm(24), 6, 4)
+  for (a in list(x, t(x), S)) {
+    m <- nrow(a)
+    n <- ncol(a)
+    k <- min(m, n)
+    ours <- blas_qr(m, n, a, FALSE)
+    theirs <- qr(a, LAPACK = TRUE)
+    expect_identical(ours$pivot, theirs$pivot)
+    expect_identical(ours$rank, k)
+    q <- matrix(ours$q, m, k)
+    r <- matrix(ours$r, k, n)
+    expect_equal(q, qr.Q(theirs), tolerance = 1e-13)
+    expect_equal(r, qr.R(theirs), tolerance = 1e-13)
+    expect_equal(q %*% r, a[, ours$pivot], tolerance = 1e-13)
+    complete <- matrix(blas_qr(m, n, a, TRUE)$q, m, m)
+    expect_equal(crossprod(complete), diag(m), tolerance = 1e-13)
+  }
+  expect_error(blas_qr(1L, 1L, NaN, FALSE), "only finite numbers")
+})
+
+test_that("blas_least_squares matches lm.fit() and refuses dependent columns", {
+  skip_if_missing_feature("blas-lapack")
+  x <- cbind(1, matrix(rnorm(16), 8, 2))
+  y <- matrix(rnorm(16), 8, 2)
+  coef <- matrix(blas_least_squares(8L, 3L, 2L, x, y), 3)
+  expect_equal(coef, unname(lm.fit(x, y)$coefficients), tolerance = 1e-12)
+  expect_equal(crossprod(x, y - x %*% coef), matrix(0, 3, 2), tolerance = 1e-12)
+  x[, 3] <- x[, 1] - 2 * x[, 2]
+  expect_error(blas_least_squares(8L, 3L, 2L, x, y), "rank 2 for 3 columns")
+  expect_identical(blas_qr(8L, 3L, x, FALSE)$rank, 2L)
+})

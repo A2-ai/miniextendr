@@ -23,11 +23,13 @@ mod r_test_utils;
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::linalg::{
     LinalgError, Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod,
-    matrix_product, reciprocal_condition, solve, symmetric_eigen, tcrossprod, triangular_solve,
+    matrix_product, pivoted_qr, reciprocal_condition, solve, symmetric_eigen, tcrossprod,
+    triangular_solve,
 };
 use miniextendr_api::r_str;
 use miniextendr_api::sys::{
-    dgecon_, dgemm_, dgesv_, dgetrf_, dlange_, dpotrf_, dsyev_, dsyrk_, dtrsm_, dtrtrs_,
+    dgecon_, dgemm_, dgeqp3_, dgesv_, dgetrf_, dlange_, dorgqr_, dormqr_, dpotrf_, dsyev_, dsyrk_,
+    dtrsm_, dtrtrs_,
 };
 use std::os::raw::{c_char, c_int};
 
@@ -66,6 +68,12 @@ fn blas_lapack_suite() {
         cholesky_solve_and_inverse_match_r();
         cholesky_refuses_unsuitable_matrices();
         cholesky_edge_cases();
+        dgeqp3_dormqr_dorgqr_raw();
+        pivoted_qr_matches_r();
+        pivoted_qr_reconstructs_every_shape();
+        least_squares_matches_r();
+        least_squares_refuses_dependent_columns();
+        pivoted_qr_edge_cases();
         dsyev_reads_the_selected_triangle();
         symmetric_eigen_matches_r();
         symmetric_eigen_edge_cases();
@@ -1159,6 +1167,323 @@ fn cholesky_edge_cases() {
             Err(LinalgError::DimensionTooLarge { what: "n", .. })
         ));
     }
+}
+
+// endregion
+
+// region: QR with column pivoting
+
+/// Asserts that the `cols` columns of `q` are orthonormal.
+#[track_caller]
+fn assert_orthonormal(rows: usize, cols: usize, q: &[f64]) {
+    let gram = matrix_product(cols, cols, rows, &transpose(q, rows, cols), q).unwrap();
+    let identity: Vec<f64> = (0..cols * cols)
+        .map(|at| f64::from(at % cols == at / cols))
+        .collect();
+    assert_close(&gram, &identity, 1e-13);
+}
+
+/// The columns of the `rows x _` matrix `a` in the order `pivot` (from 1).
+fn permute_columns(rows: usize, a: &[f64], pivot: &[i32]) -> Vec<f64> {
+    let columns = pivot.iter().map(|&j| usize::try_from(j).unwrap() - 1);
+    columns
+        .flat_map(|j| a[j * rows..(j + 1) * rows].to_vec())
+        .collect()
+}
+
+fn dgeqp3_dormqr_dorgqr_raw() {
+    let x = r_reals(".mx_X"); // 6 x 4
+    // Column 3 is fixed at the front, the others are free.
+    let (mut qr, mut jpvt, mut tau) = (x.clone(), [0, 0, 1, 0], [0.0; 4]);
+    let (mut work, mut info) = ([0.0; 64], -99);
+    // SAFETY: qr is 6 x 4 with lda = 6, jpvt and tau hold 4 elements, and
+    // work holds 64 >= 3 * 4 + 1 doubles.
+    unsafe {
+        dgeqp3_(
+            &6,
+            &4,
+            qr.as_mut_ptr(),
+            &6,
+            jpvt.as_mut_ptr(),
+            tau.as_mut_ptr(),
+            work.as_mut_ptr(),
+            &64,
+            &mut info,
+        );
+    }
+    assert_eq!((info, jpvt[0]), (0, 3));
+    let mut sorted = jpvt;
+    sorted.sort_unstable();
+    assert_eq!(sorted, [1, 2, 3, 4]);
+
+    // The whole 6 x 6 Q from its 4 reflectors.
+    let mut q = qr.clone();
+    q.resize(36, 0.0);
+    // SAFETY: q is 6 x 6 with lda = 6; 4 <= 6 <= 6; work holds 64 >= 6.
+    unsafe {
+        dorgqr_(
+            &6,
+            &6,
+            &4,
+            q.as_mut_ptr(),
+            &6,
+            tau.as_ptr(),
+            work.as_mut_ptr(),
+            &64,
+            &mut info,
+        );
+    }
+    assert_eq!(info, 0);
+    assert_orthonormal(6, 6, &q);
+
+    // Q applied from either side, plain and transposed, against that Q.
+    let left = r_reals(".mx_X[, 1:2]"); // 6 x 2
+    let right = transpose(&left, 6, 2); // 2 x 6
+    for (trans, op_q) in [(c"N", q.clone()), (c"T", transpose(&q, 6, 6))] {
+        for (side, c, m, n) in [(c"L", &left, 6, 2), (c"R", &right, 2, 6)] {
+            let mut got = c.clone();
+            // SAFETY: Q has order 6 = lda on the chosen side; got is m x n
+            // with ldc = m; work holds 64 >= max(m, n).
+            unsafe {
+                dormqr_(
+                    side.as_ptr(),
+                    trans.as_ptr(),
+                    &to_c_int(m),
+                    &to_c_int(n),
+                    &4,
+                    qr.as_ptr(),
+                    &6,
+                    tau.as_ptr(),
+                    got.as_mut_ptr(),
+                    &to_c_int(m),
+                    work.as_mut_ptr(),
+                    &64,
+                    &mut info,
+                    1,
+                    1,
+                );
+            }
+            assert_eq!(info, 0);
+            let want = if side == c"L" {
+                matrix_product(6, 2, 6, &op_q, c)
+            } else {
+                matrix_product(2, 6, 6, c, &op_q)
+            };
+            assert_close(&got, &want.unwrap(), 1e-13);
+        }
+    }
+}
+
+fn pivoted_qr_matches_r() {
+    // The same DGEQP3 on the same numbers: signs included.
+    for (name, m, n) in [(".mx_X", 6, 4), (".mx_Y", 4, 7), (".mx_S", 4, 4)] {
+        r_str!(&format!(".mx_qr <- qr({name}, LAPACK = TRUE)")).unwrap();
+        let a = r_reals(name);
+        let qr = pivoted_qr(m, n, &a).unwrap();
+        assert_eq!(a, r_reals(name), "input unchanged");
+        let pivot: Vec<f64> = qr.pivot().iter().map(|&j| f64::from(j)).collect();
+        assert_eq!(pivot, r_reals("as.double(.mx_qr$pivot)"), "{name}");
+        assert_close(&qr.r(), &r_reals("unname(qr.R(.mx_qr))"), 1e-13);
+        assert_close(&qr.q(false).unwrap(), &r_reals("qr.Q(.mx_qr)"), 1e-13);
+        let complete = r_reals("qr.Q(.mx_qr, complete = TRUE)");
+        assert_close(&qr.q(true).unwrap(), &complete, 1e-13);
+        let y = r_reals(&format!("{name}[, 2:1]"));
+        for (transpose, r_name) in [(false, "qr.qy"), (true, "qr.qty")] {
+            let got = qr.multiply_q(2, &y, transpose).unwrap();
+            let want = r_reals(&format!("{r_name}(.mx_qr, {name}[, 2:1])"));
+            assert_close(&got, &want, 1e-13);
+        }
+    }
+}
+
+fn pivoted_qr_reconstructs_every_shape() {
+    // Tall, wide, square, single row, single column, rank one, zero, and
+    // values near both ends of the double range.
+    let ramp = |len: i32| (0..len).map(|i| f64::from((i * 7) % 11) - 4.0).collect();
+    let rank_one = [1.0, 2.0, 3.0, 2.0, 4.0, 6.0, -1.0, -2.0, -3.0].to_vec();
+    let tiny: Vec<f64> = rank_one.iter().map(|x| x * 1e-300).collect();
+    let cases: [(usize, usize, Vec<f64>, f64); 9] = [
+        (5, 3, ramp(15), 1.0),
+        (3, 5, ramp(15), 1.0),
+        (4, 4, ramp(16), 1.0),
+        (1, 4, ramp(4), 1.0),
+        (4, 1, ramp(4), 1.0),
+        (3, 3, rank_one, 1.0),
+        (3, 2, vec![0.0; 6], 1.0),
+        (3, 3, tiny, 1e-300),
+        (2, 2, vec![1e300, 2e300, -3e300, 1e300], 1e300),
+    ];
+    for (m, n, a, scale) in cases {
+        let k = m.min(n);
+        let qr = pivoted_qr(m, n, &a).unwrap();
+        let (q, r) = (qr.q(false).unwrap(), qr.r());
+        assert_eq!((q.len(), r.len()), (m * k, k * n));
+        assert_orthonormal(m, k, &q);
+        assert_orthonormal(m, m, &qr.q(true).unwrap());
+        let back = matrix_product(m, n, k, &q, &r).unwrap();
+        let scaled = |x: Vec<f64>| x.iter().map(|x| x / scale).collect::<Vec<_>>();
+        assert_close(
+            &scaled(back),
+            &scaled(permute_columns(m, &a, qr.pivot())),
+            1e-13,
+        );
+        // R is upper trapezoidal with a diagonal that never increases.
+        for j in 0..n {
+            for i in j + 1..k {
+                assert_eq!(r[i + j * k], 0.0);
+            }
+        }
+        let diagonal: Vec<f64> = (0..k).map(|i| r[i + i * k].abs()).collect();
+        let slack = 1e-13 * diagonal[0];
+        assert!(
+            diagonal.is_sorted_by(|a, b| a + slack >= *b),
+            "{diagonal:?}"
+        );
+    }
+}
+
+fn least_squares_matches_r() {
+    let (x, y) = (r_reals(".mx_X"), r_reals(".mx_X %*% .mx_Y[, 1:2] + 1:12"));
+    let qr = pivoted_qr(6, 4, &x).unwrap();
+    assert_eq!(qr.rank(1e-7), 4);
+    let coef = qr.least_squares(2, &y, 1e-7).unwrap();
+    let want = "qr.coef(qr(.mx_X, LAPACK = TRUE), .mx_X %*% .mx_Y[, 1:2] + 1:12)";
+    assert_close(&coef, &r_reals(want), 1e-12);
+    let want = "unname(lm.fit(.mx_X, .mx_X %*% .mx_Y[, 1:2] + 1:12)$coefficients)";
+    assert_close(&coef, &r_reals(want), 1e-12);
+    // The residuals are orthogonal to the columns of X.
+    let fitted = matrix_product(6, 2, 4, &x, &coef).unwrap();
+    let residuals: Vec<f64> = y.iter().zip(&fitted).map(|(y, f)| y - f).collect();
+    assert!(residuals.iter().any(|r| r.abs() > 0.1), "{residuals:?}");
+    let normal = matrix_product(4, 2, 6, &transpose(&x, 6, 4), &residuals).unwrap();
+    assert_close(&normal, &[0.0; 8], 1e-12);
+
+    // A square matrix: the same as solve().
+    let (s, b) = (r_reals(".mx_S"), r_reals(".mx_R"));
+    let got = pivoted_qr(4, 4, &s).unwrap().least_squares(3, &b, 1e-7);
+    assert_close(
+        &got.unwrap(),
+        &solve(4, 3, &s, &b, f64::EPSILON).unwrap(),
+        1e-12,
+    );
+}
+
+fn least_squares_refuses_dependent_columns() {
+    // The third column is the sum of the first two.
+    let a = [1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 2.0, 5.0, 1.0, 2.0, 3.0, 6.0];
+    let b = [1.0, 2.0, 3.0, 4.0];
+    let qr = pivoted_qr(4, 3, &a).unwrap();
+    assert_eq!(qr.rank(1e-7), 2);
+    let error = qr.least_squares(1, &b, 1e-7).unwrap_err();
+    assert_eq!(
+        error,
+        LinalgError::RankDeficient {
+            rank: 2,
+            columns: 3
+        }
+    );
+    assert!(
+        error.to_string().contains("rank 2 for 3 columns"),
+        "{error}"
+    );
+    // The columns the pivots name are independent, and fit as well as R's
+    // choice.
+    let columns = permute_columns(4, &a, &qr.pivot()[..2]);
+    let smaller = pivoted_qr(4, 2, &columns).unwrap();
+    let coef = smaller.least_squares(1, &b, 1e-7).unwrap();
+    let fitted = matrix_product(4, 1, 2, &columns, &coef).unwrap();
+    let want = r_reals(
+        "lm.fit(matrix(c(1, 1, 1, 1, 0, 1, 2, 5, 1, 2, 3, 6), 4), c(1, 2, 3, 4))$fitted.values",
+    );
+    assert_close(&fitted, &want, 1e-12);
+
+    // A wide matrix never has full column rank.
+    let wide = pivoted_qr(2, 3, &[1.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+    assert_eq!(
+        wide.least_squares(1, &[1.0, 1.0], 0.0),
+        Err(LinalgError::RankDeficient {
+            rank: 2,
+            columns: 3
+        })
+    );
+    // The zero matrix has rank 0 for every tol, and a negative tol lets the
+    // zero through to the division, where it is caught.
+    let zero = pivoted_qr(2, 2, &[0.0; 4]).unwrap();
+    for tol in [0.0, 1e-7, f64::NAN] {
+        assert_eq!(
+            zero.least_squares(1, &[1.0, 1.0], tol),
+            Err(LinalgError::RankDeficient {
+                rank: 0,
+                columns: 2
+            })
+        );
+    }
+    let column = pivoted_qr(2, 1, &[3.0, 4.0]).unwrap();
+    assert_eq!(column.rank(0.0), 1);
+    assert_eq!(column.rank(2.0), 0, "a tol of 1 or more refuses even that");
+}
+
+fn pivoted_qr_edge_cases() {
+    // Without columns Q is the identity, or empty.
+    let qr = pivoted_qr(2, 0, &[]).unwrap();
+    assert_eq!((qr.r(), qr.pivot()), (vec![], &[][..]));
+    assert_eq!(qr.q(false), Ok(vec![]));
+    assert_eq!(qr.q(true), Ok(vec![1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(qr.rank(0.0), 0);
+    assert_eq!(qr.multiply_q(1, &[3.0, 4.0], true), Ok(vec![3.0, 4.0]));
+    assert_eq!(qr.least_squares(1, &[3.0, 4.0], 0.0), Ok(vec![]));
+    // Without rows R has none either, but the columns keep their order.
+    let qr = pivoted_qr(0, 3, &[]).unwrap();
+    assert_eq!((qr.r(), qr.pivot()), (vec![], &[1, 2, 3][..]));
+    assert_eq!((qr.q(false), qr.q(true)), (Ok(vec![]), Ok(vec![])));
+    assert_eq!(
+        qr.least_squares(1, &[], 0.0),
+        Err(LinalgError::RankDeficient {
+            rank: 0,
+            columns: 3
+        })
+    );
+    assert_eq!(pivoted_qr(0, 0, &[]).unwrap().q(true), Ok(vec![]));
+
+    let qr = pivoted_qr(2, 1, &[3.0, 4.0]).unwrap();
+    assert_eq!(qr.least_squares(0, &[], 0.0), Ok(vec![]));
+    assert_eq!(qr.multiply_q(0, &[], false), Ok(vec![]));
+    let x = qr.least_squares(1, &[f64::NAN, 1.0], 0.0).unwrap();
+    assert!(x[0].is_nan(), "{x:?}");
+    let short = Err(LinalgError::LengthMismatch {
+        what: "b",
+        expected: 2,
+        actual: 3,
+    });
+    assert_eq!(qr.least_squares(1, &[0.0; 3], 0.0), short);
+    assert_eq!(qr.multiply_q(1, &[0.0; 3], false), short);
+    assert!(matches!(
+        qr.multiply_q(usize::MAX, &[], false),
+        Err(LinalgError::DimensionTooLarge {
+            what: "columns",
+            ..
+        })
+    ));
+
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            pivoted_qr(2, 1, &[1.0, bad]),
+            Err(LinalgError::NonFiniteMatrix)
+        );
+    }
+    // A column whose norm is beyond the largest double.
+    assert_eq!(
+        pivoted_qr(2, 1, &[f64::MAX, f64::MAX]),
+        Err(LinalgError::InvalidOutput { routine: "DGEQP3" })
+    );
+    assert!(matches!(
+        pivoted_qr(2, 2, &[0.0; 3]),
+        Err(LinalgError::LengthMismatch { what: "a", .. })
+    ));
+    assert!(matches!(
+        pivoted_qr(0, usize::MAX, &[]),
+        Err(LinalgError::DimensionTooLarge { what: "n", .. })
+    ));
 }
 
 // endregion

@@ -2376,6 +2376,99 @@ unsafe extern "C-unwind" {
         diag_len: FC_LEN_T,
     );
 
+    /// QR factorisation with column pivoting, `A P = Q R`, of a general
+    /// `m x n` matrix: `F77_NAME(dgeqp3)` from `R_ext/Lapack.h` (the routine
+    /// behind `base::qr(LAPACK = TRUE)`).
+    ///
+    /// `a` (`lda x n`, `lda >= max(1, m)`) is overwritten with `R` on and
+    /// above the diagonal and the reflectors that make up `Q` below it, and
+    /// `tau` receives their `min(m, n)` scalar factors. On entry a nonzero
+    /// `jpvt[j]` moves column `j` to the front and fixes it there, and zero
+    /// leaves it free; on exit column `j` of `A P` is column `jpvt[j]`
+    /// (1-based) of `A`. `work` holds `lwork >= 3 * n + 1` doubles; with
+    /// `lwork = -1` only the best size is computed and stored in `work[0]`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap. R's `xerbla`
+    /// raises an R error (a longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgeqp3_(
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        jpvt: *mut ::std::os::raw::c_int,
+        tau: *mut f64,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+    );
+
+    /// Multiply a matrix by the `Q` of a QR factorisation without forming
+    /// `Q`: `F77_NAME(dormqr)` from `R_ext/Lapack.h`.
+    ///
+    /// The `m x n` matrix `c` (`ldc >= max(1, m)`) is overwritten with
+    /// `op(Q) C` (`side = L`) or `C op(Q)` (`side = R`), where `trans`
+    /// selects `Q` (`N`) or `Q'` (`T`). `a` and `tau` hold `k` reflectors
+    /// from [`dgeqp3_`]; the order of `Q` (`m` for `L`, `n` for `R`) is at
+    /// least `k` and at most `lda`. `work` holds `lwork >= max(1, n)` doubles
+    /// for `L` and `max(1, m)` for `R`; with `lwork = -1` only the best size
+    /// is computed and stored in `work[0]`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for both
+    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dormqr_(
+        side: *const ::std::os::raw::c_char,
+        trans: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        k: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        tau: *const f64,
+        c: *mut f64,
+        ldc: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        side_len: FC_LEN_T,
+        trans_len: FC_LEN_T,
+    );
+
+    /// Form the first `n` columns of the `m x m` `Q` of a QR factorisation:
+    /// `F77_NAME(dorgqr)` from `R_ext/Lapack.h`.
+    ///
+    /// On entry the first `k` columns of `a` (`lda x n`, `lda >= max(1, m)`)
+    /// and `tau` hold `k` reflectors from [`dgeqp3_`]; on exit `a` holds the
+    /// columns of `Q`. The sizes must satisfy `k <= n <= m`. `work` holds
+    /// `lwork >= max(1, n)` doubles; with `lwork = -1` only the best size is
+    /// computed and stored in `work[0]`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap. R's `xerbla`
+    /// raises an R error (a longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dorgqr_(
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        k: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        tau: *const f64,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+    );
+
     /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.
     ///
     /// `jobz` selects eigenvalues alone (`N`) or also eigenvectors (`V`).

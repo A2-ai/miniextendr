@@ -38,8 +38,10 @@ use std::os::raw::c_int;
 use crate::{TryCoerce, sys};
 
 mod cholesky;
+mod qr;
 
 pub use cholesky::{cholesky, cholesky_inverse, cholesky_solve};
+pub use qr::{PivotedQr, pivoted_qr};
 
 /// Which triangle of a square matrix, diagonal included, holds the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,13 +124,25 @@ pub enum LinalgError {
         /// Order of the leading minor (DPOTRF's INFO).
         order: usize,
     },
+    /// The columns of the matrix are linearly dependent, up to the tolerance
+    /// given, so least squares has no unique solution.
+    RankDeficient {
+        /// The numerical rank.
+        rank: usize,
+        /// The number of columns.
+        columns: usize,
+    },
     /// The matrix contains NaN or an infinite value, which the routine
     /// cannot work with.
     NonFiniteMatrix,
     /// The two triangles of the matrix differ.
     NotSymmetric,
-    /// The required LAPACK workspace is too large or its query was invalid.
-    InvalidWorkspace,
+    /// The workspace a LAPACK routine needs exceeds R's 32-bit BLAS/LAPACK
+    /// INTEGER, or its size query gave no usable answer.
+    InvalidWorkspace {
+        /// The routine.
+        routine: &'static str,
+    },
     /// DSYEV did not converge (`INFO > 0`).
     NonConvergence {
         /// Number of off-diagonal entries that did not converge to zero.
@@ -181,9 +195,16 @@ impl fmt::Display for LinalgError {
                 f,
                 "matrix is not positive definite: its leading minor of order {order} is not positive"
             ),
+            Self::RankDeficient { rank, columns } => write!(
+                f,
+                "matrix is rank-deficient: rank {rank} for {columns} columns"
+            ),
             Self::NonFiniteMatrix => f.write_str("the matrix must contain only finite numbers"),
             Self::NotSymmetric => f.write_str("the matrix must be symmetric"),
-            Self::InvalidWorkspace => f.write_str("invalid DSYEV workspace size"),
+            Self::InvalidWorkspace { routine } => write!(
+                f,
+                "the workspace {routine} needs does not fit R's 32-bit BLAS/LAPACK integer"
+            ),
             Self::NonConvergence { remaining } => write!(
                 f,
                 "DSYEV failed to converge ({remaining} off-diagonal entries remaining)"
@@ -243,6 +264,31 @@ fn check_info(
             position: count,
         }),
     }
+}
+
+/// Runs a LAPACK routine that needs a workspace. The first call is the size
+/// query (`lwork = -1`), the second gets a buffer of the size asked for, and
+/// at least `minimum`, the size the routine's documentation gives: a value
+/// that wrapped around in the query never makes the buffer too small. `call`
+/// passes WORK and LWORK on and returns INFO.
+fn with_workspace(
+    routine: &'static str,
+    minimum: usize,
+    positive: impl Fn(usize) -> LinalgError,
+    mut call: impl FnMut(&mut [f64], &c_int) -> c_int,
+) -> Result<(), LinalgError> {
+    let invalid = LinalgError::InvalidWorkspace { routine };
+    let Ok(minimum) = c_int::try_from(minimum) else {
+        return Err(invalid);
+    };
+    let mut query = [0.0];
+    check_info(routine, call(&mut query, &-1), &positive)?;
+    let Ok(best): Result<c_int, _> = query[0].try_coerce() else {
+        return Err(invalid);
+    };
+    let lwork = best.max(minimum).max(1);
+    let len = usize::try_from(lwork).expect("a positive c_int fits usize");
+    check_info(routine, call(&mut vec![0.0; len], &lwork), positive)
 }
 
 /// The matrix product `A B` through R's BLAS (`dgemm`).
@@ -697,46 +743,36 @@ pub fn symmetric_eigen(n: usize, a: &[f64], vectors: bool) -> Result<SymmetricEi
         return Err(LinalgError::NotSymmetric);
     }
 
-    let minimum = order.checked_mul(3).ok_or(LinalgError::InvalidWorkspace)? - 1;
     let jobz = if vectors { c"V" } else { c"N" };
     let mut matrix = a.to_vec();
     let mut values = vec![f64::NAN; n];
-    let mut run = |work: &mut [f64], lwork: c_int| {
-        let mut info = 0;
-        // SAFETY: n is positive, lda = n and all buffers are disjoint.
-        // The query writes one double. The second call gets the checked
-        // workspace size, at least 3*n-1. Both flags have length one.
-        unsafe {
-            sys::dsyev_(
-                jobz.as_ptr(),
-                c"U".as_ptr(),
-                &order,
-                matrix.as_mut_ptr(),
-                &order,
-                values.as_mut_ptr(),
-                work.as_mut_ptr(),
-                &lwork,
-                &mut info,
-                1,
-                1,
-            );
-        }
-        check_info("DSYEV", info, |remaining| LinalgError::NonConvergence {
-            remaining,
-        })
-    };
-
-    let mut query = [0.0];
-    run(&mut query, -1)?;
-    let lwork: c_int = query[0]
-        .try_coerce()
-        .map_err(|_| LinalgError::InvalidWorkspace)?;
-    if lwork < minimum {
-        return Err(LinalgError::InvalidWorkspace);
-    }
-    let len = usize::try_from(lwork).map_err(|_| LinalgError::InvalidWorkspace)?;
-    run(&mut vec![0.0; len], lwork)?;
-
+    with_workspace(
+        "DSYEV",
+        n.saturating_mul(3) - 1,
+        |remaining| LinalgError::NonConvergence { remaining },
+        |work, lwork| {
+            let mut info = 0;
+            // SAFETY: n is positive, lda = n and all buffers are disjoint.
+            // work holds lwork doubles, or one for the query. Both flags
+            // are valid and have one hidden length.
+            unsafe {
+                sys::dsyev_(
+                    jobz.as_ptr(),
+                    Triangle::Upper.flag().as_ptr(),
+                    &order,
+                    matrix.as_mut_ptr(),
+                    &order,
+                    values.as_mut_ptr(),
+                    work.as_mut_ptr(),
+                    lwork,
+                    &mut info,
+                    1,
+                    1,
+                );
+            }
+            info
+        },
+    )?;
     if !values.is_sorted()
         || !values.iter().all(|v| v.is_finite())
         || (vectors && !matrix.iter().all(|v| v.is_finite()))
