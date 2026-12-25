@@ -485,7 +485,7 @@ pub(crate) fn validate_param_type(ty: &syn::Type, span: proc_macro2::Span) -> sy
             "class return markers are return-position only",
         ));
     }
-    if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "argument") {
+    if let Some(err) = crate::type_inspect::visibility_marker_argument(ty) {
         return Err(err);
     }
     if let Some(inner) = get_missing_inner_type(ty) {

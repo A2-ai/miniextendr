@@ -787,6 +787,7 @@ mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;
+pub mod return_marker;
 /// Return-visibility markers (`Invisible<T>` / `Visible<T>`).
 pub mod visibility;
 pub use visibility::{Invisible, Visible};

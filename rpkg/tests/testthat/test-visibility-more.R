@@ -72,7 +72,38 @@ test_that("unit-NULL bare functions stay invisible; markers override in both dir
   expect_identical(res$value, NA_integer_)
 })
 
+test_that("a marker inside a container makes the function invisible, None included", {
+  res <- withVisible(marker_invisible_in_result("12"))
+  expect_false(res$visible)
+  expect_identical(res$value, 12L)
+  expect_error(marker_invisible_in_result("twelve"), "invalid digit", class = "rust_error")
+
+  res <- withVisible(marker_invisible_in_option(TRUE))
+  expect_false(res$visible)
+  expect_identical(res$value, 3L)
+  res <- withVisible(marker_invisible_in_option(FALSE))
+  expect_false(res$visible)
+  expect_identical(res$value, NA_integer_)
+
+  res <- withVisible(marker_invisible_in_nullable(TRUE))
+  expect_false(res$visible)
+  expect_identical(res$value, 3L)
+  res <- withVisible(marker_invisible_in_nullable(FALSE))
+  expect_false(res$visible)
+  expect_null(res$value)
+
+  res <- withVisible(marker_visible_in_result())
+  expect_true(res$visible)
+  expect_null(res$value)
+})
+
 test_that("R6 receiver-returning methods are visible unless marked", {
+  counter <- VisibilityCounter$new()
+
+  res <- withVisible(counter$add_parsed("2"))
+  expect_false(res$visible)
+  expect_identical(res$value, counter)
+  expect_error(counter$add_parsed("two"), "invalid digit")
   counter <- VisibilityCounter$new()
 
   res <- withVisible(counter$tick())

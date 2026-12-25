@@ -26,50 +26,146 @@ pub(crate) fn second_type_argument(seg: &syn::PathSegment) -> Option<&syn::Type>
     nth_type_argument(seg, 1)
 }
 
-/// Peel a return-visibility marker (`Invisible<T>` / `Visible<T>`, matched
-/// on the last path segment like `Dots` / `Missing`).
+/// What the markers of a return type say (`miniextendr_api::return_marker`),
+/// and where they were.
 ///
-/// Returns `(Some(true), &T)` for `Invisible<T>`, `(Some(false), &T)` for
-/// `Visible<T>`, and `(None, ty)` for anything else, including a bare
-/// `Invisible` with no type argument (left alone; the fail-safe direction is
-/// "not a marker", and `IntoR` on the marker types keeps the conversion
-/// correct). Nested markers are the caller's error to report; see
-/// [`visibility_marker_error`].
-pub(crate) fn peel_visibility_marker(ty: &syn::Type) -> (Option<bool>, &syn::Type) {
-    let syn::Type::Path(p) = ty else {
-        return (None, ty);
-    };
-    let Some(seg) = p.path.segments.last() else {
-        return (None, ty);
-    };
-    let invisible = match seg.ident.to_string().as_str() {
-        "Invisible" => true,
-        "Visible" => false,
-        _ => return (None, ty),
-    };
-    match first_type_argument(seg) {
-        Some(inner) => (Some(invisible), inner),
-        None => (None, ty),
-    }
+/// [`Self::peel`] takes them off the return type, so the rest of the analysis
+/// (`Option` / `Result` shapes, `Self`, class wraps) sees exactly what it
+/// would without them, and [`Self::unwrap`] takes them off the returned value.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReturnMarkers {
+    /// `Invisible<T>` (`Some(true)`) or `Visible<T>` (`Some(false)`), #1213.
+    pub(crate) invisible: Option<bool>,
+    /// Where each marker around the whole value is written, outermost first.
+    whole: Vec<proc_macro2::Span>,
+    /// The same for the markers around the value inside [`Self::container`].
+    payload: Vec<proc_macro2::Span>,
+    /// The `Result`, `Option` or `Nullable` whose value `payload` marks.
+    container: Option<ReturnContainer>,
 }
 
-/// [`peel_visibility_marker`] over a whole `syn::ReturnType`: returns the
-/// marker's decision and an owned return type with the marker removed, so the
-/// rest of the analysis (`Option`/`Result` shapes, `Self`, thread strategy)
-/// sees exactly what it would without the marker.
-pub(crate) fn peel_return_visibility(output: &syn::ReturnType) -> (Option<bool>, syn::ReturnType) {
-    match output {
-        syn::ReturnType::Type(arrow, ty) => {
-            let (marker, inner) = peel_visibility_marker(ty);
-            match marker {
-                Some(_) => (
-                    marker,
-                    syn::ReturnType::Type(*arrow, Box::new(inner.clone())),
+/// A container whose value may carry the return markers, so that `?` works in
+/// the body of a function that returns `Result<Invisible<T>, E>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReturnContainer {
+    /// `Result<T, E>` or `Option<T>`: both have `map`.
+    Mapped,
+    /// `Nullable<T>`, a newtype around an `Option<T>`.
+    Nullable,
+}
+
+impl ReturnMarkers {
+    /// Take the markers off a return type: around the whole of it, and around
+    /// the value of a `Result`, `Option` or `Nullable`. Matched on the last
+    /// path segment like `Dots` / `Missing`, with one type argument; a bare
+    /// `Invisible` is some other type.
+    ///
+    /// Two markers that decide the same thing are an error, and so is a
+    /// parameter marker (`Checked<T>`), which a return type can't carry.
+    pub(crate) fn peel(output: &syn::ReturnType) -> syn::Result<(Self, syn::ReturnType)> {
+        let mut markers = Self::default();
+        let syn::ReturnType::Type(arrow, ty) = output else {
+            return Ok((markers, output.clone()));
+        };
+        let mut whole = Vec::new();
+        let mut peeled = markers.peel_layers(ty, &mut whole)?;
+        markers.whole = whole;
+        if let Some((param_marker, _)) = outer_param_marker(&peeled)
+            && !matches!(param_marker, ParamMarker::Strict { .. })
+        {
+            return Err(syn::Error::new_spanned(
+                ty,
+                format!(
+                    "`{}<T>` marks a parameter only; it cannot be used as a return type (return \
+                     the inner `T`)",
+                    param_marker.name()
                 ),
-                None => (None, output.clone()),
+            ));
+        }
+        if let syn::Type::Path(path) = &mut peeled
+            && let Some(seg) = path.path.segments.last_mut()
+            && let Some(container) = match seg.ident.to_string().as_str() {
+                "Result" | "Option" => Some(ReturnContainer::Mapped),
+                "Nullable" => Some(ReturnContainer::Nullable),
+                _ => None,
+            }
+            && let syn::PathArguments::AngleBracketed(args) = &mut seg.arguments
+            && let Some(syn::GenericArgument::Type(value)) = args.args.first_mut()
+        {
+            let mut payload = Vec::new();
+            let inner = markers.peel_layers(value, &mut payload)?;
+            if !payload.is_empty() {
+                *value = inner;
+                markers.payload = payload;
+                markers.container = Some(container);
             }
         }
-        syn::ReturnType::Default => (None, output.clone()),
+        Ok((markers, syn::ReturnType::Type(*arrow, Box::new(peeled))))
+    }
+
+    /// The type inside the markers directly around `ty`, whose places go to
+    /// `layers`.
+    fn peel_layers(
+        &mut self,
+        ty: &syn::Type,
+        layers: &mut Vec<proc_macro2::Span>,
+    ) -> syn::Result<syn::Type> {
+        let mut inner = ty;
+        while let syn::Type::Path(path) = inner
+            && let Some(seg) = path.path.segments.last()
+            && let Some(value) = sole_type_argument(seg)
+        {
+            match seg.ident.to_string().as_str() {
+                name @ ("Invisible" | "Visible") => {
+                    if self.invisible.replace(name == "Invisible").is_some() {
+                        return Err(syn::Error::new_spanned(
+                            ty,
+                            "visibility markers cannot be nested; use a single `Invisible<T>` or \
+                             `Visible<T>` around the return type",
+                        ));
+                    }
+                }
+                _ => break,
+            }
+            layers.push(seg.ident.span());
+            inner = value;
+        }
+        Ok(inner.clone())
+    }
+
+    /// The returned value `call` without its markers, as [`Self::peel`] left
+    /// its type. `ReturnMarker` refuses a type that only shares a marker's
+    /// name, at the place where the return type names it.
+    pub(crate) fn unwrap(&self, call: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+        // The binding and the calls that unwrap it, all located at the markers.
+        let layers = |spans: &[proc_macro2::Span]| {
+            let marked = syn::Ident::new(
+                "__mx_marked",
+                proc_macro2::Span::call_site().located_at(spans[0]),
+            );
+            let value = spans.iter().fold(quote::quote!(#marked), |value, span| {
+                quote::quote_spanned! {proc_macro2::Span::call_site().located_at(*span)=>
+                    ::miniextendr_api::return_marker::ReturnMarker::__mx_into_value(#value)
+                }
+            });
+            (marked, value)
+        };
+        let value = if self.whole.is_empty() {
+            call
+        } else {
+            let (marked, value) = layers(&self.whole);
+            quote::quote!({ let #marked = #call; #value })
+        };
+        let Some(container) = self.container else {
+            return value;
+        };
+        let (marked, inner) = layers(&self.payload);
+        match container {
+            ReturnContainer::Mapped => quote::quote!((#value).map(|#marked| #inner)),
+            ReturnContainer::Nullable => {
+                quote::quote!(::miniextendr_api::Nullable((#value).0.map(|#marked| #inner)))
+            }
+        }
     }
 }
 
@@ -88,17 +184,13 @@ pub(crate) fn serialize_return_type(output: &syn::ReturnType, serialize: bool) -
 }
 
 /// Prepare the value to match the type used by return analysis. Both functions
-/// and method/shim paths unwrap visibility before applying serde transport.
+/// and method/shim paths unwrap the markers before applying serde transport.
 pub(crate) fn prepare_return_value(
     call: proc_macro2::TokenStream,
-    visibility_marker: Option<bool>,
+    markers: &ReturnMarkers,
     serialize: bool,
 ) -> proc_macro2::TokenStream {
-    let value = if visibility_marker.is_some() {
-        quote::quote! { (#call).0 }
-    } else {
-        call
-    };
+    let value = markers.unwrap(call);
     if serialize {
         quote::quote! { ::miniextendr_api::serde::AsSerialize(#value) }
     } else {
@@ -127,36 +219,16 @@ pub(crate) fn resolve_visibility(
     }
 }
 
-/// The error for a marker that cannot be honoured: a nested marker
-/// (`Invisible<Visible<T>>`), a marker in argument position, or, the mirror
-/// case, a parameter marker (`Checked<T>` / `Unchecked<T>`) in return
-/// position (also inside a visibility marker).
-pub(crate) fn visibility_marker_error(ty: &syn::Type, what: &str) -> Option<syn::Error> {
-    let (marker, inner) = peel_visibility_marker(ty);
-    if what == "return"
-        && let Some((param_marker, _)) = outer_param_marker(inner)
-        && !matches!(param_marker, ParamMarker::Strict { .. })
+/// The error for a visibility marker in argument position.
+pub(crate) fn visibility_marker_argument(ty: &syn::Type) -> Option<syn::Error> {
+    if let syn::Type::Path(path) = ty
+        && let Some(seg) = path.path.segments.last()
+        && (seg.ident == "Invisible" || seg.ident == "Visible")
+        && first_type_argument(seg).is_some()
     {
         return Some(syn::Error::new_spanned(
             ty,
-            format!(
-                "`{}<T>` marks a parameter only; it cannot be used as a return type (return the \
-                 inner `T`)",
-                param_marker.name()
-            ),
-        ));
-    }
-    marker?;
-    if what == "argument" {
-        return Some(syn::Error::new_spanned(
-            ty,
             "`Invisible<T>` / `Visible<T>` mark the return type only; they cannot be used as a parameter type",
-        ));
-    }
-    if peel_visibility_marker(inner).0.is_some() {
-        return Some(syn::Error::new_spanned(
-            ty,
-            "visibility markers cannot be nested; use a single `Invisible<T>` or `Visible<T>` around the return type",
         ));
     }
     None
@@ -757,7 +829,7 @@ impl ParamMarker {
 }
 
 /// The marker a type's outermost segment names, with its single type
-/// argument. Matched on the last path segment like [`peel_visibility_marker`];
+/// argument. Matched on the last path segment like [`ReturnMarkers::peel`];
 /// a bare `Checked` (no type argument) or one with two is not a marker (the
 /// fail-safe direction: the type then fails to convert).
 fn outer_param_marker(ty: &syn::Type) -> Option<(ParamMarker, &syn::Type)> {
@@ -766,18 +838,15 @@ fn outer_param_marker(ty: &syn::Type) -> Option<(ParamMarker, &syn::Type)> {
     };
     let seg = p.path.segments.last()?;
     let marker = ParamMarker::from_ident(&seg.ident)?;
-    let syn::PathArguments::AngleBracketed(ab) = &seg.arguments else {
-        return None;
-    };
-    let mut types = ab.args.iter().filter_map(|arg| match arg {
-        syn::GenericArgument::Type(t) => Some(t),
-        _ => None,
-    });
-    let inner = types.next()?;
-    if types.next().is_some() {
-        return None;
+    Some((marker, sole_type_argument(seg)?))
+}
+
+/// The type argument of a path segment that has exactly one.
+fn sole_type_argument(seg: &syn::PathSegment) -> Option<&syn::Type> {
+    match second_type_argument(seg) {
+        Some(_) => None,
+        None => first_type_argument(seg),
     }
-    Some((marker, inner))
 }
 
 /// Replace the single inner type of a recognized `Missing` or `Vec`.

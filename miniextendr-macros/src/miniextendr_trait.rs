@@ -1058,6 +1058,8 @@ fn generate_method_shim(
         )
     };
 
+    let method_call = method.markers.unwrap(method_call);
+
     // Generate result conversion: a failed `IntoR` is a classed `result_err`
     // condition (#2272), returned to the View like any other tagged value.
     let result_conversion = if method.return_type.is_some() {
@@ -1195,6 +1197,9 @@ struct MethodInfo {
     param_names: Vec<syn::Ident>,
     /// Return type. `None` when the method returns `()` (unit type or no return annotation).
     return_type: Option<syn::Type>,
+    /// The markers `return_type` no longer has, which the shim takes off the
+    /// returned value.
+    markers: crate::type_inspect::ReturnMarkers,
     /// Whether method is marked `#[miniextendr(skip)]`, excluding it from codegen.
     skip: bool,
     /// Override the R-facing method name (from `#[miniextendr(r_name = "...")]`).
@@ -1707,18 +1712,16 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
         }
     }
 
-    // Extract return type. A visibility marker (`Invisible<T>` / `Visible<T>`,
-    // #1213) only steers the implementing package's R wrapper; the View and
+    // Extract return type. The return markers (`Invisible<T>`, #1213, and its
+    // siblings) only steer the implementing package's R wrapper; the View and
     // the vtable bounds work on the inner type.
+    let mut markers = crate::type_inspect::ReturnMarkers::default();
     let return_type = match &method.sig.output {
         syn::ReturnType::Default => None,
         syn::ReturnType::Type(_, ty) if skip => Some((**ty).clone()),
         syn::ReturnType::Type(_, ty) => {
-            if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return") {
-                return Err(err);
-            }
-            let (_, ty) = crate::type_inspect::peel_visibility_marker(ty);
-            let output: syn::ReturnType = syn::parse_quote!(-> #ty);
+            let (peeled, output) = crate::type_inspect::ReturnMarkers::peel(&method.sig.output)?;
+            markers = peeled;
             crate::conversion_policy::strict_return(&output, false, true)?;
             let (wrap, output) = crate::return_wrap::resolve(&output, None)?;
             if wrap.as_ref().is_some_and(|wrap| wrap.conversion.is_some()) {
@@ -1748,6 +1751,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
         param_types,
         param_names,
         return_type,
+        markers,
         skip,
         r_name,
         convert,

@@ -127,13 +127,13 @@ struct TraitMethod {
     inherited_signature: bool,
     /// Rust method identifier (e.g., `value`, `increment`).
     ident: syn::Ident,
-    /// Full method signature including self receiver and all parameters. A
-    /// return-visibility marker is already peeled (see `invisible`).
+    /// Full method signature including self receiver and all parameters. The
+    /// return markers are already peeled (see `markers`).
     sig: syn::Signature,
-    /// Return-type visibility marker (#1213): `Some(true)` for
-    /// `-> Invisible<T>`, `Some(false)` for `-> Visible<T>`, stripped from
-    /// `sig.output`. The C wrapper unwraps the newtype before conversion.
-    invisible: Option<bool>,
+    /// The return-type markers (`-> Invisible<T>`, #1213, and its siblings),
+    /// stripped from `sig.output`. The C wrapper unwraps the value before
+    /// conversion.
+    markers: crate::type_inspect::ReturnMarkers,
     /// Whether the method has a receiver (`&self`, `&mut self`).
     /// False for static/associated methods.
     has_self: bool,
@@ -258,7 +258,7 @@ impl TraitMethod {
     /// (#1213): set by an `Invisible<T>` return-type marker on the method.
     /// Trait methods are visible by default, void ones included.
     fn is_invisible(&self) -> bool {
-        self.invisible == Some(true)
+        self.markers.invisible == Some(true)
     }
 
     /// Returns true if this method has no return type (returns unit `()`).
@@ -937,19 +937,16 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 }
             });
 
-            // Peel a return-visibility marker (#1213) so the return-shape
-            // predicates and the C wrapper see the inner type.
-            let (invisible, sig) = {
-                let (marker, output) = crate::type_inspect::peel_return_visibility(&sig.output);
-                let mut sig = sig;
-                sig.output = output;
-                (marker, sig)
-            };
+            // Peel the return markers (#1213) so the return-shape predicates
+            // and the C wrapper see the inner type.
+            let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&sig.output)
+                .expect("the declaration validated its return markers");
+            sig.output = output;
             TraitMethod {
                 inherited_signature: true,
                 ident: sig.ident.clone(),
                 sig,
-                invisible,
+                markers,
                 has_self,
                 is_mut,
                 coerce: false,

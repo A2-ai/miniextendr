@@ -991,17 +991,12 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Extract references to parsed components
     let rust_ident = parsed.ident();
     let all_inputs = parsed.inputs();
-    // Return-visibility markers (`Invisible<T>` / `Visible<T>`, #1213) are
-    // peeled here so every later analysis sees the inner type; the marker's
-    // decision is folded in below, next to the attribute form.
-    let (visibility_marker, peeled_output) = {
-        let output = parsed.output();
-        if let syn::ReturnType::Type(_, ty) = output
-            && let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return")
-        {
-            return err.into_compile_error().into();
-        }
-        crate::type_inspect::peel_return_visibility(output)
+    // The return markers (`Invisible<T>`, #1213, and its siblings) are peeled
+    // here so every later analysis sees the inner type; their decisions are
+    // folded in below, next to the attribute forms.
+    let (markers, peeled_output) = match crate::type_inspect::ReturnMarkers::peel(parsed.output()) {
+        Ok(peeled) => peeled,
+        Err(err) => return err.into_compile_error().into(),
     };
     if let Err(error) = conversion_policy::strict_return(&peeled_output, serialize, false) {
         return error.into_compile_error().into();
@@ -1368,7 +1363,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Marker (`Invisible<T>` / `Visible<T>`) > attribute (`invisible` /
     // `visible`) > shape default (unit-`NULL` returns are invisible).
     let is_invisible_return_type = match crate::type_inspect::resolve_visibility(
-        visibility_marker,
+        markers.invisible,
         force_invisible,
         return_type_analysis::returns_invisibly(output, unwrap_in_r),
         syn::spanned::Spanned::span(parsed.output()),
@@ -1430,14 +1425,14 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     }
 
     // Build the call expression: rust_ident(rust_input_1, rust_input_2, ...).
-    // A visibility marker is a transparent newtype: unwrap it so the return
-    // conversion works on the inner value (the analysis above saw the inner type).
+    // The return markers come off the value too, so the return conversion works
+    // on the type the analysis above saw.
     let fn_call_expr = crate::type_inspect::prepare_return_value(
         miniextendr_fn::resolve_call(
             &parsed.item().sig,
             quote::quote! { #rust_ident(#(#rust_inputs),*) },
         ),
-        visibility_marker,
+        &markers,
         serialize,
     );
     let fn_call_expr = match &return_wrap {

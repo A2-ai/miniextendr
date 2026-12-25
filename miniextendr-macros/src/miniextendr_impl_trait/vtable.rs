@@ -583,12 +583,12 @@ fn generate_concrete_vtable_shims(
         // Generate method call using fully-qualified syntax to avoid ambiguity
         // with generic trait paths like `RExtend<i32>::method()` where `<` would
         // be parsed as a comparison operator in expression position.
-        // A visibility marker (`Invisible<T>`, #1213) is a transparent newtype
-        // around the real return; `method.sig.output` is already peeled, so
-        // unwrap it here before the conversion below.
+        // `method.sig.output` is already without its return markers
+        // (`Invisible<T>`, #1213), so take them off the value here, before the
+        // conversion below.
         let unwrap_marker = |call: TokenStream| -> TokenStream {
             let call =
-                crate::type_inspect::prepare_return_value(call, method.invisible, method.serialize);
+                crate::type_inspect::prepare_return_value(call, &method.markers, method.serialize);
             match &method.return_wrap {
                 Some(wrap) => wrap.prepare_value(call),
                 None => call,
@@ -967,15 +967,9 @@ pub(super) fn extract_methods(
                 doc_tags = crate::roxygen::declaration_roxygen_tags(&declared.attrs);
             }
 
-            // Validate and peel a return-visibility marker (#1213): the
-            // codegen sees the inner type, `.0` unwraps the value.
-            if let syn::ReturnType::Type(_, ty) = &method.sig.output
-                && let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return")
-            {
-                return Err(err);
-            }
-            let (invisible, output) =
-                crate::type_inspect::peel_return_visibility(&method.sig.output);
+            // Validate and peel the return markers (#1213): the codegen sees
+            // the inner type.
+            let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&method.sig.output)?;
             crate::conversion_policy::strict_return(&output, attrs.serialize, true)?;
             let (return_wrap, output) = crate::return_wrap::resolve(&output, attrs.wrap)?;
             if return_wrap
@@ -999,7 +993,7 @@ pub(super) fn extract_methods(
                 inherited_signature: false,
                 ident: method.sig.ident.clone(),
                 sig,
-                invisible,
+                markers,
                 has_self,
                 is_mut,
                 coerce: attrs.coerce,
@@ -1664,12 +1658,9 @@ pub(super) fn generate_trait_method_c_wrapper(
         let call_expr = quote::quote! {
             <#type_ident as #trait_path>::#method_ident(#self_ref, #(#call_args),*)
         };
-        // Unwrap a visibility-marker newtype (#1213); the output type is peeled.
-        let call_expr = crate::type_inspect::prepare_return_value(
-            call_expr,
-            method.invisible,
-            method.serialize,
-        );
+        // Take the return markers off (#1213); the output type is peeled.
+        let call_expr =
+            crate::type_inspect::prepare_return_value(call_expr, &method.markers, method.serialize);
         let call_expr = match &method.return_wrap {
             Some(wrap) => wrap.prepare_value(call_expr),
             None => call_expr,
@@ -1684,11 +1675,8 @@ pub(super) fn generate_trait_method_c_wrapper(
         let call_expr = quote::quote! {
             <#type_ident as #trait_path>::#method_ident(#(#call_args),*)
         };
-        let call_expr = crate::type_inspect::prepare_return_value(
-            call_expr,
-            method.invisible,
-            method.serialize,
-        );
+        let call_expr =
+            crate::type_inspect::prepare_return_value(call_expr, &method.markers, method.serialize);
         let call_expr = match &method.return_wrap {
             Some(wrap) => wrap.prepare_value(call_expr),
             None => call_expr,

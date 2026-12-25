@@ -1,5 +1,6 @@
 mod frame_wrappers;
 mod generated_std_names;
+mod return_markers;
 
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
 /// `_: ...` (rustc's fix for a bare `...`, #1743) and a bare `...` (which

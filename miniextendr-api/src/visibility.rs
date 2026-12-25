@@ -41,7 +41,13 @@
 //! The marker is transparent everywhere else: `Invisible<Option<i32>>` gives
 //! `NA_integer_` for `None`, as `Option<i32>` does, `Invisible<Self>` still wraps the
 //! returned handle in the class, `Invisible<Result<T, E>>` still raises on
-//! `Err`. Both types implement [`IntoR`] by forwarding to `T`, so a value that
+//! `Err`. It may also sit inside: `Result<Invisible<T>, E>` and
+//! `Option<Invisible<T>>` are the same functions to R as
+//! `Invisible<Result<T, E>>` and `Invisible<Option<T>>`, so the `NA` or `NULL`
+//! of a `None` is invisible too, and `?` works in the body of the `Result`
+//! form.
+//!
+//! Both types implement [`IntoR`] by forwarding to `T`, so a value that
 //! reaches a conversion without the macro having peeled the marker (a type
 //! alias, a `use Invisible as Quiet` rename) still converts correctly; only
 //! the visibility falls back to the default. Markers are return-position only:
@@ -49,59 +55,23 @@
 //! marker inside another.
 
 use crate::into_r::IntoR;
+use crate::return_marker::return_marker;
 
-/// Return-position marker: the R wrapper returns this value with
-/// `invisible()`. See the [module docs](self).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct Invisible<T>(pub T);
+return_marker!(
+    /// Return-position marker: the R wrapper returns this value with
+    /// `invisible()`. See the [module docs](self).
+    Invisible
+);
 
-/// Return-position marker: the R wrapper returns this value visibly even where
-/// the default is invisible (a `NULL` from a unit-returning function). See the
-/// [module docs](self).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct Visible<T>(pub T);
+return_marker!(
+    /// Return-position marker: the R wrapper returns this value visibly even where
+    /// the default is invisible (a `NULL` from a unit-returning function). See the
+    /// [module docs](self).
+    Visible
+);
 
-macro_rules! marker_impls {
+macro_rules! forward_into_r {
     ($name:ident) => {
-        impl<T> $name<T> {
-            /// Wrap a value.
-            #[inline]
-            pub const fn new(value: T) -> Self {
-                $name(value)
-            }
-
-            /// Unwrap the value.
-            #[inline]
-            pub fn into_inner(self) -> T {
-                self.0
-            }
-        }
-
-        impl<T> From<T> for $name<T> {
-            #[inline]
-            fn from(value: T) -> Self {
-                $name(value)
-            }
-        }
-
-        impl<T> ::std::ops::Deref for $name<T> {
-            type Target = T;
-
-            #[inline]
-            fn deref(&self) -> &T {
-                &self.0
-            }
-        }
-
-        impl<T> ::std::ops::DerefMut for $name<T> {
-            #[inline]
-            fn deref_mut(&mut self) -> &mut T {
-                &mut self.0
-            }
-        }
-
         /// Forwards to `T`: the marker only informs the generated R wrapper.
         impl<T: IntoR> IntoR for $name<T> {
             type Error = T::Error;
@@ -120,8 +90,8 @@ macro_rules! marker_impls {
     };
 }
 
-marker_impls!(Invisible);
-marker_impls!(Visible);
+forward_into_r!(Invisible);
+forward_into_r!(Visible);
 
 #[cfg(test)]
 mod tests;
