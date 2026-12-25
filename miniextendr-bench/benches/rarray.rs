@@ -18,6 +18,20 @@ fn fixtures() -> miniextendr_bench::Fixtures {
     miniextendr_bench::fixtures()
 }
 
+/// What a matrix argument costs before anything reads it.
+#[divan::bench(sample_size = 1000)]
+fn rmatrix_admit(bencher: divan::Bencher) {
+    let sexp = fixtures().real_matrix(0);
+    bencher.bench_local(|| RMatrix::<f64>::try_from_sexp(divan::black_box(sexp)).unwrap());
+}
+
+/// A second handle on an argument that is already rooted.
+#[divan::bench(sample_size = 1000)]
+fn rmatrix_clone(bencher: divan::Bencher) {
+    let mat = RMatrix::<f64>::try_from_sexp(fixtures().real_matrix(0)).unwrap();
+    bencher.bench_local(|| divan::black_box(&mat).clone());
+}
+
 #[divan::bench(args = [0usize, 1])]
 fn rmatrix_sum_as_slice(size_idx: usize) {
     let sexp = fixtures().real_matrix(size_idx);

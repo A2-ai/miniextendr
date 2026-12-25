@@ -217,6 +217,11 @@ impl<T> RVector<T> {
     /// Check the current rank and shape, sharing this vector's existing root.
     /// No payload elements are read. An absent `dim` means rank one.
     pub fn array<const N: usize>(&self) -> Result<RArray<T, N>, SexpError> {
+        self.clone().into_array()
+    }
+
+    // An argument moves its only root into the array handle.
+    fn into_array<const N: usize>(self) -> Result<RArray<T, N>, SexpError> {
         let dim = self.as_sexp().get_dim();
         let mut dims = [0; N];
         if dim.is_nil() {
@@ -234,8 +239,6 @@ impl<T> RVector<T> {
                     "expected integer array dimensions".into(),
                 ));
             }
-            // A reentrant provider can replace the attribute during Length or Elt.
-            let _guard = unsafe { crate::OwnedProtect::new(dim) };
             let read = || {
                 let actual = dim.len();
                 if actual != N {
@@ -255,6 +258,8 @@ impl<T> RVector<T> {
                 Ok::<_, SexpError>(shape)
             };
             dims = if dim.is_altrep() {
+                // A reentrant provider can replace the attribute during Length or Elt.
+                let _guard = unsafe { crate::OwnedProtect::new(dim) };
                 unsafe { crate::unwind_protect::call_r_callback(read)? }
             } else {
                 read()
@@ -265,10 +270,7 @@ impl<T> RVector<T> {
                 "array dimensions do not match its length".into(),
             ));
         }
-        Ok(RArray {
-            values: self.clone(),
-            dims,
-        })
+        Ok(RArray { values: self, dims })
     }
 }
 
@@ -277,7 +279,7 @@ impl<T: RVectorElement, const N: usize> TryFromSexp for RArray<T, N> {
     const NATIVE_BORROW: Option<NativeBorrow> = RVector::<T>::NATIVE_BORROW;
     crate::owned_sexp!();
     fn try_from_sexp(x: SEXP) -> Result<Self, SexpError> {
-        RVector::<T>::try_from_sexp(x)?.array()
+        RVector::<T>::try_from_sexp(x)?.into_array()
     }
 }
 
@@ -287,7 +289,7 @@ impl<T: RVectorElement, const N: usize> TryFromSexp for Option<RArray<T, N>> {
     crate::owned_sexp!();
     fn try_from_sexp(x: SEXP) -> Result<Self, SexpError> {
         Option::<RVector<T>>::try_from_sexp(x)?
-            .map(|v| v.array())
+            .map(RVector::into_array)
             .transpose()
     }
 }

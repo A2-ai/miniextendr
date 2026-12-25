@@ -112,6 +112,13 @@ pub struct ProtectKey {
     generation: u32,
 }
 
+impl ProtectKey {
+    /// The index of the slot, for a table kept beside the pool.
+    pub(crate) fn slot(self) -> usize {
+        usize::try_from(self.slot).expect("slot exceeds usize::MAX")
+    }
+}
+
 /// Enforces `!Send + !Sync` (R API is not thread-safe).
 type NoSendSync = PhantomData<Rc<()>>;
 

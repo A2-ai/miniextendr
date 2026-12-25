@@ -45,13 +45,13 @@ use crate::{
 /// assert_sync::<miniextendr_api::RVector<f64>>();
 /// ```
 #[derive(Clone)]
-pub struct RObject(Rc<PoolRoot>);
+pub struct RObject(PoolRoot);
 
 impl RObject {
     pub(crate) fn root(x: SEXP) -> Self {
         // SAFETY: conversion and list access run on R's thread. The pool
         // protects a fresh child before growing its backing list.
-        Self(Rc::new(unsafe { PoolRoot::new(x) }))
+        Self(unsafe { PoolRoot::new(x) })
     }
 
     /// The original SEXP, rooted while a handle is alive.
@@ -61,6 +61,11 @@ impl RObject {
 
     /// Check storage and semantic type without requesting a data pointer.
     pub fn vector<T: RVectorElement>(&self) -> Result<RVector<T>, SexpError> {
+        self.clone().into_vector()
+    }
+
+    // An argument moves its only root into the vector handle.
+    fn into_vector<T: RVectorElement>(self) -> Result<RVector<T>, SexpError> {
         let x = self.0.get();
         T::check(x)?;
         let len = if x.is_altrep() {
@@ -69,7 +74,7 @@ impl RObject {
             x.len()
         };
         Ok(RVector {
-            object: self.clone(),
+            object: self,
             len,
             marker: PhantomData,
         })
@@ -140,7 +145,7 @@ impl<T: RVectorElement> TryFromSexp for RVector<T> {
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::lazy());
     crate::owned_sexp!();
     fn try_from_sexp(x: SEXP) -> Result<Self, Self::Error> {
-        RObject::root(x).vector()
+        RObject::root(x).into_vector()
     }
 }
 

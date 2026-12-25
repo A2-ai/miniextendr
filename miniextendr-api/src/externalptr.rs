@@ -1378,6 +1378,8 @@ pub(crate) fn unroot_owned(key: ProtectKey) {
 /// roots taken in any other order release in quadratic time. The pool
 /// releases in O(1) whatever the order.
 ///
+/// A clone shares the slot. The slot is released with the last handle.
+///
 /// Raw-pointer marker: `!Send` and `!Sync`, so it is dropped on the thread
 /// that took it.
 pub(crate) struct PoolRoot {
@@ -1406,11 +1408,37 @@ impl PoolRoot {
     }
 }
 
+thread_local! {
+    /// Per pool slot, how many [`PoolRoot`]s share it beyond the first. Only
+    /// `clone` adds to it, so a root that is never cloned costs one lookup.
+    static SHARES: RefCell<ManuallyDrop<Vec<u32>>> =
+        const { RefCell::new(ManuallyDrop::new(Vec::new())) };
+}
+
+impl Clone for PoolRoot {
+    fn clone(&self) -> Self {
+        let slot = self.key.slot();
+        SHARES.with_borrow_mut(|shares| {
+            if shares.len() <= slot {
+                shares.resize(slot + 1, 0);
+            }
+            shares[slot] = shares[slot].checked_add(1).expect("too many handles");
+        });
+        Self { ..*self }
+    }
+}
+
 impl Drop for PoolRoot {
     fn drop(&mut self) {
+        let shared = SHARES.with_borrow_mut(|shares| {
+            let extra = shares.get_mut(self.key.slot()).filter(|n| **n != 0);
+            extra.map(|n| *n -= 1).is_some()
+        });
         // Releasing a slot neither allocates nor runs finalizers, so this is
         // sound inside a finalizer too.
-        unroot_owned(self.key);
+        if !shared {
+            unroot_owned(self.key);
+        }
     }
 }
 // endregion
