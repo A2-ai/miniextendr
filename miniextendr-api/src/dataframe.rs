@@ -15,7 +15,7 @@
 use crate::from_r::{SexpClassError, SexpError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::list::{List, NamedList};
-use crate::rvector::{MapInput, Rows};
+use crate::rvector::{IndexRange, MapInput, Rows};
 use crate::typed_list::{TypedList, TypedListError, TypedListSpec, validate_list};
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 
@@ -722,6 +722,29 @@ impl DataFrame {
         unsafe {
             let out = select_frame_rows(self.as_sexp(), &rows);
             DataFrame::from_built_sexp(*out)
+        }
+    }
+
+    /// Select regularly spaced rows with `rev`, `skip`, `take` and `step_by`.
+    /// The closure runs once on `0..self.nrow()`. All columns use the same
+    /// positions, including the first dimension of matrix and array columns.
+    /// Names and attributes follow [`Self::select_rows`].
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{DataFrame, SexpError};
+    /// fn newest(frame: &DataFrame) -> Result<DataFrame, SexpError> {
+    ///     frame.project_rows(|rows| rows.rev().step_by(2).take(100))
+    /// }
+    /// ```
+    pub fn project_rows<I: IndexRange>(
+        &self,
+        positions: impl FnOnce(std::ops::Range<usize>) -> I,
+    ) -> Result<Self, SexpError> {
+        let rows = Rows::project(self.nrow(), positions)?;
+        // SAFETY: the validated endpoints bound every selected row.
+        unsafe {
+            let out = select_frame_rows(self.as_sexp(), &rows);
+            Ok(Self::from_built_sexp(*out))
         }
     }
 

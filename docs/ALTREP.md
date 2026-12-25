@@ -2525,6 +2525,33 @@ A last-element read costs a full traversal and a full prefix cache. Prefer
 reads of an R vector, or `RVector::try_from_iter` when the final length of
 a finite filter is unknown. A size hint alone is not a length contract.
 
+### Indexed projections without a prefix cache
+
+For regularly spaced positions in an existing vector, run the standard
+adapters on **indices**, not values. `project` calls the closure once with
+`0..x.len()` and keeps the source visible to R's garbage collector.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn newest(x: &RVector<f64>, n: usize) -> Result<RVector<f64>, SexpError> {
+    x.project(|indices| indices.rev().step_by(2).take(n))
+}
+```
+
+For a million-element input, reading the last of 500,000 outputs reads
+index 1 in Rust (position 2 in R). No other value is requested from the
+source. The projection stores only a start, direction, step and length.
+Names are selected eagerly, and an underlying one-pass producer may still
+need to fill its own cache to reach a requested position.
+
+Combine `rev`, `skip`, `take` and `step_by` in any order. As in Rust,
+`step_by` requires a positive step. Use `select` for arbitrary positions
+or repetitions, `filter` for value predicates and `map` to transform values.
+For a data frame, `frame.project_rows(|i| i.rev().take(100))` applies one
+selection to every column, including the first axis of matrix columns.
+
 ### Custom classes and data adaptors
 
 The `*Data` types below are **data adaptors**: they implement only the

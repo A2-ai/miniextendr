@@ -309,3 +309,11 @@ pub fn rvector_lazy_errors() -> Result<RVector<f64>, SexpError> {
         .into_iter(),
     )
 }
+
+#[miniextendr(noexport)]
+pub fn rvector_project(x: RVector<f64>, step: usize, n: usize) -> Result<RVector<f64>, SexpError> {
+    if step == 0 {
+        return Err("step must be positive".into());
+    }
+    x.project(|i| i.rev().step_by(step).take(n))
+}
