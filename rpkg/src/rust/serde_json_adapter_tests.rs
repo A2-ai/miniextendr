@@ -217,3 +217,43 @@ pub fn json_object_vec_option_roundtrip(
 }
 
 // endregion
+
+// region: Whole numbers in JsonOptions
+
+/// Serialize an R object to JSON with whole doubles written as integers.
+/// @param value R object to serialize.
+#[miniextendr]
+pub fn json_options_whole_number(value: miniextendr_api::prelude::SEXP) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{JsonOptions, WholeNumberHandling, json_from_sexp_with};
+
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    json_from_sexp_with(value, &opts)
+        .map(|v| v.to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "crate::serde")]
+struct Run {
+    seed: u64,
+    tries: u8,
+    sizes: Vec<u32>,
+}
+
+/// Fill a struct with integer fields from R numbers, through a JSON object
+/// whose whole doubles are integers.
+/// @param settings Named list with seed, tries and sizes.
+#[miniextendr]
+pub fn json_run_settings(settings: miniextendr_api::prelude::SEXP) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{
+        JsonOptions, WholeNumberHandling, json_object_from_sexp_with,
+    };
+
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    let object = json_object_from_sexp_with(settings, &opts).map_err(|e| e.r_reason(false))?;
+    let Run { seed, tries, sizes } =
+        serde_json::from_value(JsonValue::Object(object)).map_err(|e| e.to_string())?;
+    Ok(format!("seed {seed}, tries {tries}, sizes {sizes:?}"))
+}
+
+// endregion

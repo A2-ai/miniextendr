@@ -196,7 +196,9 @@ Do you need NA-awareness?
         &[T] for borrowed read-only slices (no copying)
     Is it a JSON object (serde_json feature)?
       → serde_json::Map<String, serde_json::Value> for a named list,
-        serde_json::Value for any R value.
+        serde_json::Value for any R value. A whole double is a float there
+        (5 -> 5.0) unless JsonOptions::whole_number says Integer
+        (json_from_sexp_with / json_object_from_sexp_with).
     Is it a factor?
       → a #[derive(RFactor)] enum E: E, Option<E>, Vec<E>, Box<[E]>,
         Vec<Option<E>> (factor NA → None). Returned, Vec<E> / Box<[E]> /

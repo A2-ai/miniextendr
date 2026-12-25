@@ -81,6 +81,26 @@ pub enum FactorHandling {
     Index,
 }
 
+/// How to write a whole R double (`5`, `c(1, 2)`) to JSON.
+///
+/// A number typed in R without the `L` suffix is a double, so `5` becomes the
+/// JSON float `5.0`. Code that wants an integer fails on that:
+/// [`JsonValue::as_u64`] gives `None`, and [`serde_json::from_value`] refuses
+/// it for an integer field. [`JsonOptions`] shows a struct read with
+/// [`Integer`](Self::Integer).
+#[derive(Debug, Clone, Default)]
+pub enum WholeNumberHandling {
+    /// Write every double as a float, `5` as `5.0` (default).
+    #[default]
+    Float,
+    /// Write a double as an integer when that is exact: it has no fractional
+    /// part and its magnitude is below 2^53, from where on a double can stand
+    /// for more than one integer. `5` is `5` and `-5` is `-5`. Every other
+    /// double stays a float: `2.5`, `1e300`, and `-0.0`, whose sign an
+    /// integer would lose.
+    Integer,
+}
+
 /// Options for converting R objects to JSON.
 ///
 /// # Example
@@ -95,6 +115,42 @@ pub enum FactorHandling {
 ///
 /// let json = json_from_sexp_with(sexp, &opts)?;
 /// ```
+///
+/// # Whole numbers
+///
+/// `whole_number` applies to each double on its own, in scalars, vectors,
+/// nested lists and data frame columns: `c(1, 2.5)` becomes `[1, 2.5]`. A JSON
+/// array has no element type, so an element is written as it would be alone,
+/// and a fraction or an `NA` elsewhere in the vector doesn't change it.
+///
+/// A class on a double vector is not read, with either choice. A `Date` is
+/// its number of days since 1970-01-01, a `POSIXct` its number of seconds, so
+/// [`WholeNumberHandling::Integer`] writes days and whole seconds as integers
+/// and a time with a fraction of a second as a float.
+///
+/// [`json_into_sexp`] reads an integer back as an R integer when one holds it,
+/// so `5` comes back as `5L`; a float stays a double.
+///
+/// To fill a Rust type, try [`from_r`](crate::serde::from_r) or
+/// [`AsDeserialize`](crate::serde::AsDeserialize) first. They need no JSON
+/// value and read whole doubles into `i32`, `i64`, `u32` and `u64` fields.
+/// Inside a `#[serde(flatten)]` struct or an internally tagged enum they
+/// can't, because serde stores the value there before it knows the field's
+/// type. This option is for those, and for code that needs a [`JsonValue`]:
+///
+/// ```rust,ignore
+/// #[derive(serde::Deserialize)]
+/// struct Run { seed: u64, sizes: Vec<u32> }
+///
+/// // run(list(seed = 42, sizes = c(10, 20)))
+/// #[miniextendr]
+/// fn run(settings: SEXP) -> Result<String, String> {
+///     let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+///     let json = json_from_sexp_with(settings, &opts).map_err(|e| e.to_string())?;
+///     let run: Run = serde_json::from_value(json).map_err(|e| e.to_string())?;
+///     Ok(format!("{} {:?}", run.seed, run.sizes))
+/// }
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct JsonOptions {
     /// How to handle NA values.
@@ -105,10 +161,13 @@ pub struct JsonOptions {
     pub inf: SpecialFloatHandling,
     /// How to serialize factors.
     pub factor: FactorHandling,
+    /// How to write whole doubles.
+    pub whole_number: WholeNumberHandling,
 }
 
 impl JsonOptions {
-    /// Create new options with defaults (NA→null, NaN/Inf→error, factors→labels).
+    /// Create new options with defaults (NA→null, NaN/Inf→error, factors→labels,
+    /// doubles→floats).
     pub fn new() -> Self {
         Self::default()
     }
@@ -120,6 +179,7 @@ impl JsonOptions {
             nan: SpecialFloatHandling::Error,
             inf: SpecialFloatHandling::Error,
             factor: FactorHandling::Label,
+            whole_number: WholeNumberHandling::Float,
         }
     }
 
@@ -130,6 +190,7 @@ impl JsonOptions {
             nan: SpecialFloatHandling::Null,
             inf: SpecialFloatHandling::Null,
             factor: FactorHandling::Label,
+            whole_number: WholeNumberHandling::Float,
         }
     }
 
@@ -156,7 +217,14 @@ impl JsonOptions {
         self.factor = handling;
         self
     }
+
+    /// Set whole-number handling.
+    pub fn whole_number(mut self, handling: WholeNumberHandling) -> Self {
+        self.whole_number = handling;
+        self
+    }
 }
+use crate::coerce::TryCoerce;
 use crate::from_r::{
     BatchedErrors, SexpClassError, SexpError, TryFromSexp, impl_option_try_from_sexp,
     impl_vec_option_try_from_sexp_list, impl_vec_try_from_sexp_list, try_charsxp_to_str,
@@ -263,7 +331,8 @@ pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, 
 /// - `NULL` -> `Null`
 /// - Scalar `LGLSXP` -> `Bool` (NA -> `Null`)
 /// - Scalar `INTSXP` -> `Number` (NA -> `Null`)
-/// - Scalar `REALSXP` -> `Number` (NA -> `Null`, NaN/Inf -> error)
+/// - Scalar `REALSXP` -> `Number`, a float also for a whole number (NA -> `Null`,
+///   NaN/Inf -> error; see [`JsonOptions::whole_number`])
 /// - Scalar `STRSXP` -> `String` (NA -> `Null`)
 /// - Vector of length > 1 -> `Array`
 /// - Named `VECSXP` -> `Object` (an NA name becomes `V` plus its 1-based position)
@@ -585,6 +654,14 @@ fn real_to_json(val: f64, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
                 }
             }
         };
+    }
+
+    if matches!(opts.whole_number, WholeNumberHandling::Integer)
+        && let Ok(whole) = TryCoerce::<i64>::try_coerce(val)
+        && whole.unsigned_abs() < 1 << f64::MANTISSA_DIGITS
+        && (whole != 0 || val.is_sign_positive())
+    {
+        return Ok(JsonValue::from(whole));
     }
 
     serde_json::Number::from_f64(val)
@@ -1108,8 +1185,10 @@ pub trait RJsonBridge: Serialize + for<'de> Deserialize<'de> {
 
     /// Create a value of this type from an R object via `serde_json::Value`.
     ///
-    /// The R object is first converted to a `serde_json::Value`, then
-    /// deserialized into the target type.
+    /// The R object is first converted to a `serde_json::Value` with the
+    /// default [`JsonOptions`], then deserialized into the target type. An R
+    /// double is a JSON float there, so `5` does not fill an integer field
+    /// and `5L` does. [`JsonOptions`] shows how to read whole doubles.
     fn from_r_list(sexp: SEXP) -> Result<Self, String>;
 }
 

@@ -64,6 +64,27 @@ Rust returned it takes [`Exact<T>`](#exact-round-trips) instead. For a live reso
 allocations, including when exposing handles through a lazy ALTREP list.
 Deserializing a value cannot recover the original handle's identity.
 
+### Whole numbers
+
+A number typed in R without `L` is a double. The reader takes a whole double for
+an integer the Rust type asks for: `list(seed = 42, n = 3)` fills
+`struct { seed: u64, n: i32 }`. A fraction or a value outside the type's range is
+an error.
+
+| Field type | From `5` | From `c(5, 6)` | From `5L`, `c(5L, 6L)` |
+|---|---|---|---|
+| `i32`, `i64`, `u32`, `u64`, `isize`, `usize`, `Option` of one | yes | | yes |
+| `i8`, `i16`, `u8`, `u16` | no | | yes |
+| `Vec<i32>` | yes | yes | yes |
+| `Vec` of another integer type | no | no | yes |
+
+Inside a `#[serde(flatten)]` struct, an internally tagged enum or an untagged
+enum, serde stores the value before it knows the field's type, so a double
+arrives as a float and an integer field refuses it. `AsDeserialize<serde_json::Value>` gives
+floats for the same reason. Pass `5L` from R, or read a JSON value with whole
+doubles as integers and hand it to `serde_json::from_value()`: see the
+[`whole_number` option](FEATURES.md#json-options) of the `serde_json` feature.
+
 ## Returning serde values
 
 `#[miniextendr(serialize)]` converts a function or method return through the same
@@ -161,6 +182,7 @@ use `serialize`.
 |--------|-----------|-------|
 | `logical(1)` | `bool` | Bare (non-`Option`) target: NA is an error |
 | `integer(1)` or an integral double | `i32` | Accepts the full Rust `i32` range. NA requires `Option` |
+| `integer(1)` or an integral double | `u32` / `i64` / `u64` | The value must be in the type's range; see [whole numbers](#whole-numbers) |
 | `numeric(1)` | `f64` | Bare (non-`Option`) target: NA is an error |
 | `character(1)` | `String` | Bare (non-`Option`) target: NA is an error |
 | `integer` or integral `numeric` vector | `Vec<i32>` | Each value must be in range |
