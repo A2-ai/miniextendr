@@ -425,3 +425,59 @@ fn real_range_sums_use_the_same_slots_and_accumulator_as_r() {
         }
     });
 }
+
+#[test]
+fn compact_ranges_round_trip_in_all_r_serialization_modes() {
+    use miniextendr_api::{
+        TryFromSexp,
+        expression::{r_eval_str, r_eval_str_global},
+        sys,
+    };
+    r_test_utils::with_r_thread(|| unsafe {
+        let env = OwnedProtect::new(r_eval_str_global("new.env()").unwrap());
+        let sources: [fn() -> miniextendr_api::SEXP; 4] = [
+            || (-7i64..-2).into_sexp_altrep(),
+            || (-3i64..4).into_sexp_altrep(),
+            || (0.12345678901234567f64..4.0).into_sexp_altrep(),
+            || (i32::MIN..i32::MIN + 4).into_sexp_altrep(),
+        ];
+        for create in sources {
+            let source = OwnedProtect::new(create());
+            sys::Rf_defineVar(sys::Rf_install(c"x".as_ptr()), source.get(), env.get());
+            for mode in ["FALSE", "TRUE", "NA"] {
+                let code = format!("unserialize(serialize(x, NULL, ascii={mode}, version=3))");
+                let y = OwnedProtect::new(r_eval_str(&code, env.get()).unwrap());
+                assert!(sys::DATAPTR_OR_NULL(y.get()).is_null());
+                sys::Rf_defineVar(sys::Rf_install(c"y".as_ptr()), y.get(), env.get());
+                let equal = OwnedProtect::new(
+                    r_eval_str("identical(x,y,num.eq=FALSE)", env.get()).unwrap(),
+                );
+                assert!(bool::try_from_sexp(equal.get()).unwrap(), "ascii={mode}");
+            }
+        }
+    });
+}
+
+#[test]
+fn wide_range_state_is_exact_little_endian_and_fixed_length() {
+    use miniextendr_api::{TryFromSexp, altrep_data::AltrepSerialize};
+    use std::ops::Range;
+    r_test_utils::with_r_thread(|| unsafe {
+        let start = (1_i64 << 53) + 1;
+        let wide = start..start + 2;
+        let state = OwnedProtect::new(AltrepSerialize::serialized_state(&wide));
+        assert_eq!(
+            <[u8; 16]>::try_from_sexp(state.get()).unwrap(),
+            [1, 0, 0, 0, 0, 0, 32, 0, 3, 0, 0, 0, 0, 0, 32, 0]
+        );
+        assert_eq!(
+            <Range<i64> as AltrepSerialize>::unserialize(state.get()),
+            Some(wide)
+        );
+        for len in [0, 15, 17] {
+            let short = OwnedProtect::new(vec![0u8; len].into_sexp());
+            assert!(<Range<i64> as AltrepSerialize>::unserialize(short.get()).is_none());
+            assert!(<Range<f64> as AltrepSerialize>::unserialize(short.get()).is_none());
+        }
+    });
+}

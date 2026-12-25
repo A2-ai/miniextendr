@@ -464,56 +464,43 @@ impl AltStringData for Box<[String]> {
 // endregion
 
 // region: AltrepSerialize implementations for Range types
-// Ranges serialize to a 2-element integer/real vector [start, end].
-
 impl AltrepSerialize for Range<i32> {
     fn serialized_state(&self) -> SEXP {
         use crate::into_r::IntoR;
-        vec![self.start, self.end].into_sexp()
+        [self.start, self.end].into_sexp()
     }
 
     fn unserialize(state: SEXP) -> Option<Self> {
         use crate::from_r::TryFromSexp;
-        let v = Vec::<i32>::try_from_sexp(state).ok()?;
-        if v.len() == 2 { Some(v[0]..v[1]) } else { None }
+        let [start, end] = <[i32; 2]>::try_from_sexp(state).ok()?;
+        Some(start..end)
     }
 }
 
-impl AltrepSerialize for Range<i64> {
-    fn serialized_state(&self) -> SEXP {
-        use crate::into_r::IntoR;
-        // Store i64 bit patterns in f64 slots for lossless round-trip.
-        // Plain `as f64` loses precision for values > 2^53.
-        vec![
-            f64::from_bits(self.start as u64),
-            f64::from_bits(self.end as u64),
-        ]
-        .into_sexp()
-    }
+// R's text serializers can round doubles and discard NaN payloads (including
+// negative i64 endpoints bit-cast to doubles). Raw bytes survive all modes.
+macro_rules! range_state_64 {
+    ($ty:ty) => {
+        impl AltrepSerialize for Range<$ty> {
+            fn serialized_state(&self) -> SEXP {
+                use crate::into_r::IntoR;
+                [self.start.to_le_bytes(), self.end.to_le_bytes()]
+                    .as_flattened()
+                    .into_sexp()
+            }
 
-    fn unserialize(state: SEXP) -> Option<Self> {
-        use crate::from_r::TryFromSexp;
-        let v = Vec::<f64>::try_from_sexp(state).ok()?;
-        if v.len() == 2 {
-            Some((v[0].to_bits() as i64)..(v[1].to_bits() as i64))
-        } else {
-            None
+            fn unserialize(state: SEXP) -> Option<Self> {
+                use crate::from_r::TryFromSexp;
+                let bytes = <[u8; 16]>::try_from_sexp(state).ok()?;
+                let (ends, _) = bytes.as_chunks::<8>();
+                Some(<$ty>::from_le_bytes(ends[0])..<$ty>::from_le_bytes(ends[1]))
+            }
         }
-    }
+    };
 }
 
-impl AltrepSerialize for Range<f64> {
-    fn serialized_state(&self) -> SEXP {
-        use crate::into_r::IntoR;
-        vec![self.start, self.end].into_sexp()
-    }
-
-    fn unserialize(state: SEXP) -> Option<Self> {
-        use crate::from_r::TryFromSexp;
-        let v = Vec::<f64>::try_from_sexp(state).ok()?;
-        if v.len() == 2 { Some(v[0]..v[1]) } else { None }
-    }
-}
+range_state_64!(i64);
+range_state_64!(f64);
 // endregion
 
 // region: Built-in implementations for Range types
