@@ -38,11 +38,39 @@ such as `"42"` with [AsNumeric](#numbers-from-text-factors-or-numbers-asnumeric)
 or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
 
 For Rust-to-R returns, `[T; N]` uses the same conversion as `&[T]`, without
-an intermediate Rust allocation. This includes native values, smart integers
-(`i64`, `u64`, `isize`, `usize`, `u32`), coerced numbers, `String`, `&str`,
-`bool` and `Rboolean`. Arrays produce a vector, including typed empty vectors
+an intermediate `Vec<T>`. This includes native values, smart integers
+(`i64`, `u64`, `isize`, `usize`, `u32`), 128-bit integers, coerced numbers,
+`String`, `&str`, `bool` and `Rboolean`. Arrays produce a vector, including typed empty vectors
 for `N = 0`; they do not add a `dim` attribute. Direct `IntoR` conversion of
 `Option<[T; N]>` maps `None` to `NULL` and `Some` through the array conversion.
+
+### 128-Bit Integers
+
+`i128` and `u128` convert as decimal text, since no R type holds them. A
+returned value is always `character`, even one an R integer could hold.
+An argument takes that text, or whole numbers in an integer or double vector:
+
+```rust
+#[miniextendr]
+pub fn next_id(id: u128) -> u128 { id + 1 }
+```
+
+```r
+next_id("18446744073709551615")
+#> [1] "18446744073709551616"
+next_id(41)
+#> [1] "42"
+next_id("-1")
+# Error: 'id' must be a single non-negative whole number or integer string:
+#   invalid non-negative integer: invalid digit found in string
+```
+
+`Option<T>`, `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>` and `[T; N]` work both ways,
+with `None` as `NA_character_`. A fraction, a value outside the type's range,
+empty or other text, and logical or raw input are errors; a vector's error
+lists every failing element. A number above 2^53 may already have been rounded
+when R read it, so write it as text. `#[derive(DataFrameRow)]` stores such a
+field as a character column.
 
 ### Nested Collection Types
 
@@ -348,6 +376,7 @@ Coerced numeric types also support `Vec<Option<T>>` (accepts INTSXP, REALSXP, RA
 | `Vec<Option<i64>>` | INTSXP, REALSXP, RAWSXP, LGLSXP | `NA_integer_`/`NA_real_` → `None` |
 | `Vec<Option<u64>>` | INTSXP, REALSXP, RAWSXP, LGLSXP | `NA_integer_`/`NA_real_` → `None` |
 | `Vec<Option<i8>>`, `Vec<Option<i16>>`, etc. | INTSXP, REALSXP, RAWSXP, LGLSXP | NA → `None` |
+| `Vec<Option<i128>>`, `Vec<Option<u128>>` | STRSXP, INTSXP, REALSXP | NA of any of them → `None` |
 
 **Output (Rust → R):**
 
@@ -357,6 +386,7 @@ Coerced numeric types also support `Vec<Option<T>>` (accepts INTSXP, REALSXP, RA
 | `Vec<Option<f64>>` | REALSXP | `NA_real_` |
 | `Vec<Option<bool>>` | LGLSXP | `NA` (logical) |
 | `Vec<Option<String>>` | STRSXP | `NA_character_` |
+| `Vec<Option<i128>>`, `Vec<Option<u128>>` | STRSXP | `NA_character_` |
 
 ### Reading Vectors with NA
 

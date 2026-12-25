@@ -446,6 +446,7 @@ pub(crate) fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
 
 mod tuple_macros;
 
+mod exact_numbers;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;

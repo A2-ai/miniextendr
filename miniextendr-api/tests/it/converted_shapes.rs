@@ -21,6 +21,7 @@ mod arrow;
 mod ndarray;
 mod optionals;
 mod std_types;
+mod wide_integers;
 
 /// The rows of one table that failed, one message each.
 #[derive(Default)]

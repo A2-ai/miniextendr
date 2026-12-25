@@ -451,6 +451,7 @@ mod url_adapter_tests;
 mod uuid_adapter_tests;
 mod vec_externalptr_tests;
 mod visibility_tests;
+mod wide_integer_tests;
 mod worker_pump_tests;
 mod zero_copy_tests;
 #[cfg(feature = "zstd")]

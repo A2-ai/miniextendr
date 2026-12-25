@@ -42,6 +42,10 @@ needed; explicit `<'a>` lifetimes are also fine (type/const generics are not).
 Large-integer output without strict mode uses smart widening: fits in i32 →
 `integer()`, otherwise → `double()` (precision loss possible above 2^53).
 
+`i128` and `u128` are exact: they return as decimal text (`character()`,
+always) and read that text or whole numbers, never logicals or raws. Use them
+for IDs and counts past 2^53, and compare them in R as strings.
+
 ## NA handling — the part everyone trips on
 
 R's NAs are type-specific sentinels, and Rust types must opt in to them:
@@ -88,8 +92,8 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
 - For owned records, enable `serde` and use
   `miniextendr_api::serde::{from_r, to_r}` to work with native R values.
 - For a value R only stores and passes back, return and accept
-  `miniextendr_api::serde::Exact<T>`. It keeps `i128`, `u128` and maps with
-  keys that are not strings. R code must keep the `serde` attributes on it,
+  `miniextendr_api::serde::Exact<T>`. It keeps any serde value, including
+  128-bit integers inside a struct and maps with keys that are not strings. R code must keep the `serde` attributes on it,
   and a 128-bit integer inside an untagged or internally tagged enum or a
   flattened struct does not read back.
 - `Strict<T>` checks ordinary R numbers (returning 3000000000 as `Strict<i64>` is an error); `Exact<T>` hands any serde value to R in its own encoding (`"3000000000"` with `serde = "int"`) and reads it back.
