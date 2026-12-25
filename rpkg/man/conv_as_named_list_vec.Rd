@@ -7,5 +7,5 @@
 conv_as_named_list_vec()
 }
 \description{
-Return test: \verb{AsNamedList<Vec<(String, i32)>>} -> R named list.
+Return a vector of pairs as an R named list.
 }

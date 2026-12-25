@@ -7,5 +7,5 @@
 conv_as_named_vector_i32()
 }
 \description{
-Return test: \verb{AsNamedVector<Vec<(String, i32)>>} -> R named integer vector.
+Return a named integer vector.
 }

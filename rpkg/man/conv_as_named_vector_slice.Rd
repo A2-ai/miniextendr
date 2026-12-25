@@ -7,5 +7,5 @@
 conv_as_named_vector_slice()
 }
 \description{
-Return test: \code{AsNamedVector} from a borrowed slice -> R named double vector via SEXP.
+Return borrowed pairs as a named double vector.
 }

@@ -7,5 +7,5 @@
 conv_as_named_list_empty()
 }
 \description{
-Return test: empty \code{AsNamedList} -> R empty named list.
+An empty collection still produces a named list.
 }
