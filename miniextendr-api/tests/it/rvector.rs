@@ -940,6 +940,29 @@ fn indexed_region_rejects_wrong_counts_and_allows_later_reads() {
 }
 
 #[test]
+fn a_panicking_position_does_not_end_the_reads_of_an_indexed_source() {
+    fn check<T: miniextendr_api::rvector::LazyElement>(make: impl Fn(usize) -> T + Copy + 'static) {
+        let x = RVector::indexed_fn(4, move |i| {
+            assert_ne!(i, 2, "no value here");
+            make(i)
+        })
+        .unwrap();
+        assert!(x.get(0).is_ok());
+        for _ in 0..2 {
+            let error = x.get(2).err().unwrap().to_string();
+            assert!(error.contains("no value here"), "{error}");
+        }
+        assert!(x.get(0).is_ok());
+        assert!(x.get(3).is_ok());
+    }
+    r_test_utils::with_r_thread(|| {
+        check(|i| f64::from(u32::try_from(i).unwrap()));
+        check(|i| i.to_string());
+        check(|i| RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp()).unwrap());
+    });
+}
+
+#[test]
 fn chained_maps_read_only_requested_elements_and_trace_their_sources() {
     r_test_utils::with_r_thread(|| unsafe {
         use std::{cell::Cell, rc::Rc};
