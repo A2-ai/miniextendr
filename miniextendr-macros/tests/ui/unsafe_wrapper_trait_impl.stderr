@@ -1,12 +1,14 @@
 error[E0053]: method `read` has an incompatible type for trait
   --> tests/ui/unsafe_wrapper_trait_impl.rs:18:5
    |
+17 | impl Safe for Host {
 18 |     unsafe fn read(&self) -> i32 { 1 }
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected safe fn, found unsafe fn
    |
 note: type in trait
   --> tests/ui/unsafe_wrapper_trait_impl.rs:13:5
    |
+12 | pub trait Safe {
 13 |     fn read(&self) -> i32;
    |     ^^^^^^^^^^^^^^^^^^^^^^
    = note: expected signature `fn(&Host) -> i32`
