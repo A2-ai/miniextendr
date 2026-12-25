@@ -264,6 +264,23 @@ fn test_import_from_fn() {
     );
 }
 
+/// A stage says nothing about the export: `@keywords internal`, which the
+/// generators read as "not exported", is the author's to write.
+#[test]
+fn badge_adds_no_keywords() {
+    for stage in [
+        LifecycleStage::Experimental,
+        LifecycleStage::Superseded,
+        LifecycleStage::SoftDeprecated,
+        LifecycleStage::Deprecated,
+        LifecycleStage::Defunct,
+    ] {
+        let mut tags = vec!["@title My function".to_string()];
+        inject_lifecycle_badge(&mut tags, &LifecycleSpec::new(stage));
+        assert!(!tags.iter().any(|t| t.starts_with("@keywords")), "{tags:?}");
+    }
+}
+
 #[test]
 fn test_inject_lifecycle_imports_deprecated() {
     let spec = LifecycleSpec::new(LifecycleStage::Deprecated);

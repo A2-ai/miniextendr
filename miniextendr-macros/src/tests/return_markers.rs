@@ -306,3 +306,44 @@ fn as_result_contradictions() {
         );
     }
 }
+
+/// A stage leaves the export alone: a `pub` function is exported at any stage,
+/// and `noexport`, `internal` and a private function stay out.
+#[test]
+fn a_stage_leaves_the_export_alone() {
+    let exported = |attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream| {
+        fn_r_wrapper(attr, item)
+            .lines()
+            .any(|line| line == "#' @export")
+    };
+    for (stage, marker) in STAGES {
+        let marker = quote::format_ident!("{marker}");
+        let public = quote!(
+            pub fn f(x: i32) -> i32 {
+                x
+            }
+        );
+        assert!(
+            exported(quote!(lifecycle = #stage), public.clone()),
+            "{stage}"
+        );
+        assert!(exported(
+            quote!(),
+            quote!(pub fn f(x: i32) -> #marker<i32> { #marker(x) })
+        ));
+        for hidden in [quote!(noexport), quote!(internal)] {
+            assert!(
+                !exported(quote!(#hidden, lifecycle = #stage), public.clone()),
+                "{hidden}, {stage}"
+            );
+        }
+        assert!(!exported(
+            quote!(),
+            quote!(fn f(x: i32) -> #marker<i32> { #marker(x) })
+        ));
+        assert!(exported(
+            quote!(export),
+            quote!(fn f(x: i32) -> #marker<i32> { #marker(x) })
+        ));
+    }
+}

@@ -13104,3 +13104,64 @@ fn literal_choice_labels_in_method_wrappers() {
     assert!(wrapper.matches(choices).count() >= 2, "{wrapper}");
     assert!(wrapper.contains(r#"\verb{"C:\\\\temp"}"#), "{wrapper}");
 }
+
+/// A stage on a constructor, an instance method or a static one, by marker or
+/// by attribute, changes neither the exports of the class nor the keywords of
+/// its page.
+#[test]
+fn lifecycle_stages_keep_the_class_exports() {
+    let exports = |class_system: ClassSystem, item: syn::ItemImpl| -> Vec<String> {
+        generate_class_wrapper(&parse_impl(class_system, item))
+            .render()
+            .lines()
+            .filter(|line| {
+                line.starts_with("#'") && (line.contains("export") || line.contains("@keywords"))
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    for class_system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::S4,
+        ClassSystem::S7,
+    ] {
+        let plain = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    pub fn new() -> Self { unimplemented!() }
+                    pub fn count(&self) -> i32 { unimplemented!() }
+                    pub fn limit() -> i32 { unimplemented!() }
+                }
+            },
+        );
+        assert!(!plain.is_empty(), "{class_system:?}");
+        let marked = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    pub fn new() -> Experimental<Self> { unimplemented!() }
+                    pub fn count(&self) -> Experimental<i32> { unimplemented!() }
+                    pub fn limit() -> Experimental<i32> { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(marked, plain, "{class_system:?}");
+        let tagged = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn new() -> Self { unimplemented!() }
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn count(&self) -> i32 { unimplemented!() }
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn limit() -> i32 { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(tagged, plain, "{class_system:?}");
+    }
+}

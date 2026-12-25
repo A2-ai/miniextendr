@@ -128,19 +128,6 @@ impl LifecycleStage {
             Self::Defunct => Some("deprecate_stop"),
         }
     }
-
-    /// Get the roxygen `@keywords` value, if this stage needs one.
-    ///
-    /// Only `Experimental` adds `@keywords internal` to keep the function
-    /// off the main package index. Returns `None` for all other stages.
-    pub fn keywords(self) -> Option<&'static str> {
-        match self {
-            Self::Experimental => Some("internal"),
-            Self::Stable => None,
-            Self::Superseded => None,
-            Self::SoftDeprecated | Self::Deprecated | Self::Defunct => None,
-        }
-    }
 }
 
 impl fmt::Display for LifecycleStage {
@@ -538,13 +525,6 @@ pub fn inject_lifecycle_badge(tags: &mut Vec<String>, spec: &LifecycleSpec) {
     } else {
         // Insert new description with just the badge at the start
         tags.insert(0, format!("@description {}", badge));
-    }
-
-    // Add keywords if needed and not present
-    if let Some(keywords) = stage.keywords()
-        && !tags.iter().any(|t| t.starts_with("@keywords"))
-    {
-        tags.push(format!("@keywords {}", keywords));
     }
 
     // Add @importFrom for the lifecycle signal function and badge
