@@ -26,7 +26,15 @@ a data pointer (`x + 1L`, `sort(x)`) still work.
 For bridge-backed character vectors, R can read the length and any populated
 slot directly from the ordinary character cache. These reads call no provider
 and allocate nothing. `NA_character_` is a cached value; only an empty slot
-(C `NULL`) requires a guarded conversion. Low-level `AltString` implementations
+(C `NULL`) requires a guarded conversion.
+
+`Dataptr` fills only the missing slots under one checked owner borrow. A
+failed fill leaves partial results for a retry, never a published pointer.
+`Dataptr_or_null` returns null until a full pointer request succeeds, then
+returns that same buffer without a scan. A read-only fill does not invalidate
+Rust answers; `Set_elt` and writable pointer requests still do. The completion
+and write markers belong to the private cache, not the public vector.
+Low-level `AltString` implementations
 own their `data2` and do not opt into this shortcut by default.
 
 ## Syntax

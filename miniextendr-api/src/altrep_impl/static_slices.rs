@@ -356,7 +356,7 @@ impl crate::altrep_traits::Altrep for &'static [String] {
     }
 }
 
-impl crate::altrep_traits::AltVec for &'static [String] {}
+crate::__impl_altvec_string_dataptr!(&'static [String]);
 
 impl crate::altrep_traits::AltString for &'static [String] {
     const USES_STRING_CACHE: bool = true;
@@ -397,7 +397,7 @@ impl crate::altrep_traits::Altrep for &'static [&'static str] {
     }
 }
 
-impl crate::altrep_traits::AltVec for &'static [&'static str] {}
+crate::__impl_altvec_string_dataptr!(&'static [&'static str]);
 
 impl crate::altrep_traits::AltString for &'static [&'static str] {
     const USES_STRING_CACHE: bool = true;

@@ -8,7 +8,7 @@ use miniextendr_api::altrep_data::{
     materialized_altrep_data2,
 };
 use miniextendr_api::altrep_traits::{AltString, AltVec};
-use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt, TryFromSexp};
+use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt, TryFromSexp, sys};
 
 #[derive(miniextendr_api::AltrepString)]
 #[altrep(manual, class = "StringStorageAudit")]
@@ -98,6 +98,11 @@ fn each_element_is_converted_once_and_a_failed_fill_keeps_its_progress() {
             <LazyStrings as AltVec>::dataptr(x.get(), false);
         }));
         assert!(failed.is_err());
+        unsafe {
+            sys::R_gc();
+            assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+            assert!(!altrep_values_written(x.get()));
+        }
         assert_eq!(
             unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.calls.get()) },
             3
@@ -110,7 +115,13 @@ fn each_element_is_converted_once_and_a_failed_fill_keeps_its_progress() {
             unsafe { LazyStrings::with_altrep_data(x.get(), |data| data.calls.get()) },
             4
         );
-        assert_eq!(<LazyStrings as AltVec>::dataptr(x.get(), false), pointer);
+        assert!(!pointer.is_null());
+        unsafe {
+            sys::R_gc();
+            assert_eq!(sys::DATAPTR_OR_NULL(x.get()), pointer.cast_const());
+            assert_eq!(sys::DATAPTR_RO(x.get()), pointer.cast_const());
+            assert!(!altrep_values_written(x.get()));
+        }
         assert_eq!(
             <LazyStrings as AltString>::elt(x.get(), 1),
             SEXP::na_string()
@@ -123,6 +134,46 @@ fn each_element_is_converted_once_and_a_failed_fill_keeps_its_progress() {
             Vec::<Option<String>>::try_from_sexp(x.get()).unwrap(),
             [Some("first".to_owned()), None, Some("last".to_owned())]
         );
+    });
+}
+
+#[test]
+fn a_full_elt_scan_needs_no_owner_to_publish_the_pointer() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let owner = lazy(vec![None, Some("last".into())]);
+        let x = owner.get();
+        assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        assert!(materialized_altrep_data2(x).is_none());
+        assert_eq!(x.string_elt(0), SEXP::na_string());
+        assert_eq!(x.string_elt_str(1), Some("last"));
+        // Elt never counts slots or scans the vector to decide completeness.
+        assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        LazyStrings::with_altrep_data_mut(x, |data| {
+            let ptr = <LazyStrings as AltVec>::dataptr(x, false);
+            assert_eq!(sys::DATAPTR_OR_NULL(x), ptr.cast_const());
+            assert_eq!(<LazyStrings as AltVec>::dataptr(x, true), ptr);
+            assert!(altrep_values_written(x));
+            assert_eq!(data.calls.get(), 2);
+        });
+    });
+}
+
+#[test]
+fn a_prior_write_survives_bulk_fill_and_later_edits_use_the_same_slots() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let owner = lazy(vec![Some("one".into()), Some("two".into()), None]);
+        let x = owner.get();
+        x.set_string_elt(1, SEXP::na_string());
+        assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        let ptr = sys::DATAPTR_RO(x).cast::<SEXP>();
+        assert!(altrep_values_written(x));
+        assert_eq!(*ptr.add(1), SEXP::na_string());
+        assert_eq!(*ptr.add(2), SEXP::na_string());
+        x.set_string_elt(0, SEXP::blank_string());
+        sys::R_gc();
+        assert_eq!(sys::DATAPTR_OR_NULL(x), ptr.cast());
+        assert_eq!(*ptr, SEXP::blank_string());
+        assert_eq!(LazyStrings::with_altrep_data(x, |data| data.calls.get()), 2);
     });
 }
 

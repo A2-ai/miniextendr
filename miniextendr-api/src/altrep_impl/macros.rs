@@ -333,11 +333,7 @@ macro_rules! __impl_altvec_string_dataptr {
             const HAS_DATAPTR_OR_NULL: bool = true;
 
             fn dataptr_or_null(x: $crate::SEXP) -> *const ::core::ffi::c_void {
-                // Always return null. The data2 cache may still hold unfilled
-                // (C NULL) slots, which R must never read; null makes R go
-                // through Elt. Dataptr fills every slot before exposing it.
-                let _ = x;
-                ::core::ptr::null()
+                unsafe { $crate::altrep_impl::altstring_dataptr_or_null(x) }
             }
         }
     };
