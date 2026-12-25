@@ -70,7 +70,12 @@ impl RSymbol {
     /// If `name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
     pub unsafe fn new(name: &str) -> Self {
-        let c_name = CString::new(name).expect("symbol name must not contain null bytes");
+        let c_name = CString::new(name).unwrap_or_else(|e| {
+            panic!(
+                "symbol name contains a NUL at byte offset {}",
+                e.nul_position()
+            )
+        });
         unsafe { Self::from_cstr(&c_name) }
     }
 
@@ -620,7 +625,12 @@ impl RCall {
     /// If `fun_name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
     pub unsafe fn new(fun_name: &str) -> Self {
-        let c_name = CString::new(fun_name).expect("function name must not contain null bytes");
+        let c_name = CString::new(fun_name).unwrap_or_else(|e| {
+            panic!(
+                "function name contains a NUL at byte offset {}",
+                e.nul_position()
+            )
+        });
         unsafe { Self::from_cstr(&c_name) }
     }
 
@@ -691,7 +701,12 @@ impl RCall {
     /// If `name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
     pub fn named_arg(self, name: &str, value: SEXP) -> Self {
-        let c_name = CString::new(name).expect("argument name must not contain null bytes");
+        let c_name = CString::new(name).unwrap_or_else(|e| {
+            panic!(
+                "argument name contains a NUL at byte offset {}",
+                e.nul_position()
+            )
+        });
         self.push(Some(&c_name), value)
     }
 
@@ -843,7 +858,12 @@ impl RCall {
             }),
             "cannot bind an argument to `{name}`: R reads it from a function's dots"
         );
-        let c_name = CString::new(name).expect("a binding name must not contain null bytes");
+        let c_name = CString::new(name).unwrap_or_else(|e| {
+            panic!(
+                "binding name contains a NUL at byte offset {}",
+                e.nul_position()
+            )
+        });
         // SAFETY: the builder stays on R's thread. An inline value must
         // survive the allocations below.
         let _value = needs_root(value).then(|| unsafe { OwnedProtect::new(value) });
@@ -1766,8 +1786,7 @@ pub(crate) unsafe fn condition_message(cond: SEXP) -> String {
         }
         if cond.type_of() == crate::SEXPTYPE::VECSXP {
             let names = string_vector(cond.get_names());
-            if let Some(i) = names.iter().position(|name| name == "message") {
-                let i = isize::try_from(i).expect("list index exceeds isize::MAX");
+            if let Some((i, _)) = (0..).zip(&names).find(|(_, name)| *name == "message") {
                 let lines = string_vector(cond.vector_elt(i));
                 if !lines.is_empty() {
                     return lines.join("\n");
@@ -1821,10 +1840,9 @@ pub(crate) unsafe fn without_try_catch_frame_call(cond: SEXP) -> SEXP {
             return cond;
         }
         let names = string_vector(cond.get_names());
-        let Some(i) = names.iter().position(|name| name == "call") else {
+        let Some((i, _)) = (0..).zip(&names).find(|(_, name)| *name == "call") else {
             return cond;
         };
-        let i = isize::try_from(i).expect("list index exceeds isize::MAX");
         if !is_try_catch_frame_call(cond.vector_elt(i)) {
             return cond;
         }

@@ -92,6 +92,7 @@
 
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
+use crate::into_r_error::r_length;
 use crate::sys::{R_PreserveObject, R_ReleaseObject, Rf_allocVector, Rf_protect, Rf_unprotect};
 use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 use std::marker::PhantomData;
@@ -175,7 +176,8 @@ impl ProtectPool {
     ///
     /// # Panics
     ///
-    /// Panics if `capacity` exceeds `R_xlen_t::MAX`.
+    /// Raises an R error if `capacity` exceeds R's vector limit (2^52
+    /// elements, 2^31 - 1 on 32-bit platforms).
     pub fn new(capacity: usize) -> Self {
         Self::with_capacity(capacity)
     }
@@ -187,10 +189,11 @@ impl ProtectPool {
     ///
     /// # Panics
     ///
-    /// Panics if `capacity` exceeds `R_xlen_t::MAX`.
+    /// Raises an R error if `capacity` exceeds R's vector limit (2^52
+    /// elements, 2^31 - 1 on 32-bit platforms).
     pub fn with_capacity(capacity: usize) -> Self {
         let capacity = capacity.max(1);
-        let r_cap = R_xlen_t::try_from(capacity).expect("capacity exceeds R_xlen_t::MAX");
+        let r_cap = r_length(capacity).unwrap_or_else(|e| e.raise());
         // SAFETY: R's main thread (the pool's contract). The new list stays
         // protected while `R_PreserveObject` allocates its cell.
         let backing = unsafe {
@@ -254,13 +257,12 @@ impl ProtectPool {
             unsafe { OwnedProtect::new(sexp) }
         });
         let slot = self.alloc_slot();
-        // slot < capacity ≤ R_xlen_t::MAX (checked in with_capacity/grow),
-        // so this conversion is safe.
-        let r_slot = R_xlen_t::try_from(slot).expect("slot exceeds R_xlen_t::MAX");
+        // with_capacity/grow made a backing list with room for `slot`.
+        let r_slot = R_xlen_t::try_from(slot).expect("a slot is an index of the R backing list");
         self.backing.set_vector_elt(r_slot, sexp);
         self.len += 1;
         ProtectKey {
-            slot: u32::try_from(slot).expect("slot exceeds u32::MAX"),
+            slot: u32::try_from(slot).expect("a ProtectPool holds at most 2^32 objects"),
             generation: self.generations[slot],
         }
     }
@@ -377,11 +379,8 @@ impl ProtectPool {
     /// Double the backing list. It allocates, so the caller keeps any object
     /// it is about to store reachable.
     fn grow(&mut self) {
-        let new_cap = self
-            .capacity
-            .checked_mul(2)
-            .expect("ProtectPool capacity overflow");
-        let r_new_cap = R_xlen_t::try_from(new_cap).expect("new capacity exceeds R_xlen_t::MAX");
+        let new_cap = self.capacity.saturating_mul(2);
+        let r_new_cap = r_length(new_cap).unwrap_or_else(|e| e.raise());
         // SAFETY: R's main thread (the pool's contract). The new list stays
         // protected while `R_PreserveObject` allocates; copying and releasing
         // allocate nothing.
@@ -389,9 +388,8 @@ impl ProtectPool {
             let new_backing = Rf_protect(Rf_allocVector(SEXPTYPE::VECSXP, r_new_cap));
             R_PreserveObject(new_backing);
 
-            for i in 0..self.capacity {
-                let r_i = R_xlen_t::try_from(i).expect("index exceeds R_xlen_t::MAX");
-                new_backing.set_vector_elt(r_i, self.backing.vector_elt(r_i));
+            for i in 0..self.backing.xlength() {
+                new_backing.set_vector_elt(i, self.backing.vector_elt(i));
             }
 
             R_ReleaseObject(self.backing);

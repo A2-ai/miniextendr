@@ -3724,7 +3724,7 @@ impl SerdeErrorSpec {
                 }
             }
             syn::Meta::List(list) if FieldType::from_path(&list.path).is_some() => {
-                let ty = FieldType::from_path(&list.path).expect("matched above");
+                let ty = FieldType::from_path(&list.path).expect("the match guard found a type");
                 let option = ty.option();
                 for lit in field_names(list, option, errors) {
                     let name = lit.value();
@@ -3760,7 +3760,7 @@ impl SerdeErrorSpec {
             }
             syn::Meta::NameValue(nv) if FieldType::from_path(&nv.path).is_some() => {
                 let option = FieldType::from_path(&nv.path)
-                    .expect("matched above")
+                    .expect("the match guard found a type")
                     .option();
                 errors.push(syn::Error::new_spanned(
                     nv,
@@ -4271,7 +4271,7 @@ pub(crate) fn check_rng_seed(
         all
     }) {
         Some(error) => Err(error),
-        None => Ok(formal.expect("checked above")),
+        None => Ok(formal.expect("a missing formal was recorded as an error")),
     }
 }
 

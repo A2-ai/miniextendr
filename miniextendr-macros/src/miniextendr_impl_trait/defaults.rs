@@ -50,8 +50,8 @@ struct Substitution {
 
 impl Substitution {
     fn new(generics: &syn::Generics, trait_path: &syn::Path) -> syn::Result<Self> {
-        let supplied: Vec<_> = match &trait_path.segments.last().unwrap().arguments {
-            syn::PathArguments::AngleBracketed(args) => args.args.iter().collect(),
+        let supplied: Vec<_> = match trait_path.segments.last().map(|s| &s.arguments) {
+            Some(syn::PathArguments::AngleBracketed(args)) => args.args.iter().collect(),
             _ => Vec::new(),
         };
         let mut supplied = supplied.into_iter().peekable();
@@ -59,10 +59,10 @@ impl Substitution {
         for param in &generics.params {
             match param {
                 syn::GenericParam::Type(param) => {
-                    let ty = match supplied.next() {
-                        Some(syn::GenericArgument::Type(ty)) => ty.clone(),
-                        None if param.default.is_some() => {
-                            let mut ty = param.default.clone().unwrap();
+                    let ty = match (supplied.next(), &param.default) {
+                        (Some(syn::GenericArgument::Type(ty)), _) => ty.clone(),
+                        (None, Some(default)) => {
+                            let mut ty = default.clone();
                             // Only declaration defaults refer to earlier parameters;
                             // supplied arguments already belong to the impl's scope.
                             result.visit_type_mut(&mut ty);
@@ -81,13 +81,15 @@ impl Substitution {
                     result.types.insert(param.ident.clone(), ty);
                 }
                 syn::GenericParam::Const(param) => {
-                    let value = match supplied.next() {
-                        Some(syn::GenericArgument::Const(value)) => value.clone(),
+                    let value = match (supplied.next(), &param.default) {
+                        (Some(syn::GenericArgument::Const(value)), _) => value.clone(),
                         // syn parses a bare const name as a Type until its
                         // declaration tells us which kind of parameter it is.
-                        Some(syn::GenericArgument::Type(ty)) => syn::parse2(quote::quote!(#ty))?,
-                        None if param.default.is_some() => {
-                            let mut value = param.default.clone().unwrap();
+                        (Some(syn::GenericArgument::Type(ty)), _) => {
+                            syn::parse2(quote::quote!(#ty))?
+                        }
+                        (None, Some(default)) => {
+                            let mut value = default.clone();
                             result.visit_expr_mut(&mut value);
                             value
                         }
@@ -134,9 +136,9 @@ impl VisitMut for Substitution {
             let mut associated = path.path.clone();
             associated.segments = associated.segments.into_iter().skip(1).collect();
             self.visit_path_mut(&mut associated);
-            let concrete = self.self_type.as_ref().unwrap();
-            let trait_path = self.trait_path.as_ref().unwrap();
-            *ty = syn::parse_quote!(<#concrete as #trait_path>::#associated);
+            if let (Some(concrete), Some(trait_path)) = (&self.self_type, &self.trait_path) {
+                *ty = syn::parse_quote!(<#concrete as #trait_path>::#associated);
+            }
             return;
         }
         if let syn::Type::Path(path) = ty

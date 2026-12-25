@@ -335,8 +335,7 @@ unsafe fn data_mask(data: SEXP, enclos: SEXP) -> SEXP {
         let env = crate::expression::REnv::from_sexp(mask.get());
         let names = data.get_names();
         if names.type_of() == SEXPTYPE::STRSXP {
-            for i in (0..n).rev() {
-                let i = isize::try_from(i).expect("list index fits in isize");
+            for i in (0..data.xlength()).rev() {
                 let name = names.string_elt(i);
                 if name.is_na_string() || name.len() == 0 {
                     continue;

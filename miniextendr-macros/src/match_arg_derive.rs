@@ -319,7 +319,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
         for (i, name) in choice_names.iter().enumerate() {
             if !seen.insert(name.as_str()) {
                 return Err(syn::Error::new_spanned(
-                    &variants.iter().nth(i).unwrap().ident,
+                    variant_idents[i],
                     format!("duplicate choice name {:?} in #[derive(MatchArg)]", name),
                 ));
             }

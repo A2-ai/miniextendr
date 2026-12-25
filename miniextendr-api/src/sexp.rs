@@ -203,9 +203,12 @@ impl SEXP {
     // region: String construction
 
     /// Create a CHARSXP from a Rust `&str` (UTF-8).
+    ///
+    /// Raises an R error for a string of more than `i32::MAX` bytes, which R
+    /// can't hold.
     #[inline]
     pub fn charsxp(s: &str) -> SEXP {
-        let len: i32 = s.len().try_into().expect("string exceeds i32::MAX bytes");
+        let len = crate::into_r_error::r_string_length(s.len()).unwrap_or_else(|e| e.raise());
         unsafe { Rf_mkCharLenCE(s.as_ptr().cast(), len, CE_UTF8) }
     }
 

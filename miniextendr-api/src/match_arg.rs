@@ -1328,7 +1328,7 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
             aliases: T::ALIASES,
         });
     }
-    let mut matched = Vec::with_capacity(usize::try_from(len).expect("R length fits usize"));
+    let mut matched = Vec::with_capacity(len.unsigned_abs());
     let mut index = Vec::new();
     let mut first = None;
     let mut rejected_na = false;
@@ -1340,7 +1340,7 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
         match choice {
             Ok(value) => matched.push(value),
             Err(error) => {
-                index.push(usize::try_from(i + 1).expect("positive R index fits usize"));
+                index.push((i + 1).unsigned_abs());
                 match error {
                     MatchArgError::IsNa { .. } => rejected_na = true,
                     MatchArgError::NoMatch { input, .. } => {

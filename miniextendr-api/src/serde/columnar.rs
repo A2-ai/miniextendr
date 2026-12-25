@@ -1195,7 +1195,7 @@ impl<T: Serialize> SerdeRowBuilder<T> {
             None
         };
 
-        let schema = self.schema.as_ref().expect("schema set above");
+        let schema = self.schema.as_ref().expect("the first push set the schema");
         let ncol = schema.fields.len();
 
         let filler = ColumnFiller {
@@ -1248,7 +1248,10 @@ impl<T: Serialize> SerdeRowBuilder<T> {
     fn absorb_new_fields(&mut self, row: &T) -> Result<Option<PreviousLayout>, RSerdeError> {
         let mut discoverer = SchemaDiscoverer::default();
         row.serialize(&mut discoverer)?;
-        let schema = self.schema.as_mut().expect("schema set by push gating");
+        let schema = self
+            .schema
+            .as_mut()
+            .expect("rows are probed for new fields only after the first set the schema");
         if !schema.field_map.lacks_any(&discoverer.shape) {
             return Ok(None);
         }
@@ -3335,12 +3338,10 @@ pub fn vec_to_dataframe_split<T: Serialize>(
             // Single-variant short-circuit: collapse to a bare data.frame. The
             // variant name lives in the tag column already if requested; for
             // PerVariantList it lives on neither side (historical behaviour).
-            if partitions.len() == 1 {
-                let (_name, df) = partitions.into_iter().next().expect("len == 1");
-                Ok(DataFrameShape::Bare(df))
-            } else {
-                Ok(DataFrameShape::PerVariantList(partitions))
-            }
+            Ok(match <[_; 1]>::try_from(partitions) {
+                Ok([(_name, df)]) => DataFrameShape::Bare(df),
+                Err(partitions) => DataFrameShape::PerVariantList(partitions),
+            })
         }
     }
 }

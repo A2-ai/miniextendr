@@ -229,6 +229,7 @@
 //! | `full-codegen` | Codegen/runtime selectors using `r6-default` (maintenance aggregate) |
 //! | `full-codegen-s7` | Codegen/runtime selectors using `s7-default` (maintenance aggregate) |
 //! | `full` | Integrations + `full-codegen` + diagnostics for local checks |
+
 // Re-export linkme for use by generated code (distributed_slice entries)
 #[doc(hidden)]
 pub use linkme;

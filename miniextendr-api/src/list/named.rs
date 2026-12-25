@@ -53,8 +53,7 @@ impl NamedList {
         for (i, s) in list.text_names() {
             if !s.is_empty() && !index.contains_key(s) {
                 // text_names yields only positions in 0..list.len().
-                let i: usize = i.try_into().expect("list position is non-negative");
-                index.insert(s.to_owned(), i);
+                index.insert(s.to_owned(), i.unsigned_abs());
             }
         }
 
