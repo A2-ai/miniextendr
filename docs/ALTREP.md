@@ -1454,7 +1454,10 @@ A lazy named list works like this:
   the replacement, even when it is `NULL`.
 - **Errors.** Until a slot is replaced, a failed conversion raises the
   error the ordinary list would have raised, on every read. The other
-  children still work. For an unshared list, try `x[i] <- list(value)` to
+  children still work. A request for the entire list pointer tries all
+  remaining conversions and reports every failed key in `e$errors`. Retrying
+  reads the cached results, including the failures. For an unshared list,
+  try `x[i] <- list(value)` to
   replace a failed child without reading it. `x[[i]] <- value` can read the
   old child first. Neither form guarantees recovery if R has to duplicate the
   list. To save only the good children, subset by position before serializing.

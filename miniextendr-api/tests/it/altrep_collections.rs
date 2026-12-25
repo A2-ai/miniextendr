@@ -746,3 +746,76 @@ fn a_non_forcing_list_pointer_requires_every_child_in_one_flat_buffer() {
         }
     });
 }
+
+#[test]
+fn a_map_pointer_collects_cached_and_new_failures_before_exposing_any_buffer() {
+    use miniextendr_api::condition::RError;
+    struct Value(usize, Rc<Cell<usize>>);
+    impl IntoR for Value {
+        type Error = RError;
+        const OUTLIVES_CALL: bool = true;
+        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+            self.1.set(self.1.get() + 1);
+            match self.0 {
+                0..10 | 511 => Err(RError::new("bad level").class("pkg_error_level")),
+                512 => Err(RError::new("bad key").class("pkg_error_key")),
+                _ => Ok(SEXP::nil()),
+            }
+        }
+    }
+
+    // Let R catch a failed pointer request without jumping over any Rust guards.
+    unsafe extern "C-unwind" fn force(x: SEXP) -> SEXP {
+        unsafe { sys::DATAPTR_RO(x) };
+        SEXP::nil()
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let count = Rc::new(Cell::new(0));
+        let map = (0..514)
+            .map(|i| (format!("k{i:03}"), Value(i, count.clone())))
+            .collect::<BTreeMap<_, _>>();
+        let x = OwnedProtect::new(Altrep(map).into_sexp());
+        let address = OwnedProtect::new(sys::R_MakeExternalPtrFn(
+            Some(std::mem::transmute::<
+                unsafe extern "C-unwind" fn(SEXP) -> SEXP,
+                unsafe extern "C-unwind" fn() -> *mut std::ffi::c_void,
+            >(force)),
+            sys::Rf_install(c"native symbol".as_ptr()),
+            SEXP::nil(),
+        ));
+        x.get()
+            .set_attr(SEXP::symbol("force_address"), address.get());
+        check_in_r(
+            x.get(),
+            "e <- tryCatch(x[[512]], pkg_error_level = identity)
+            stopifnot(identical(e$errors[[1]]$key, 'k511'), length(e$errors) == 1L)",
+        );
+        assert_eq!(count.get(), 1);
+        check_in_r(
+            x.get(),
+            "for (i in 1:2) {
+            gc()
+            e <- tryCatch(.Call(attr(x, 'force_address'), x), error = identity)
+            pos <- c(1:10, 512L, 513L)
+            stopifnot(identical(e$kind, 'result_err'), !inherits(e, 'pkg_error_level'),
+                identical(vapply(e$errors, `[[`, integer(1), 'index'), pos),
+                identical(vapply(e$errors, `[[`, character(1), 'key'), names(x)[pos]),
+                inherits(e$errors[[11]]$condition, 'pkg_error_level'),
+                inherits(e$errors[[12]]$condition, 'pkg_error_key'), is.null(x[[514]]))
+        }",
+        );
+        assert_eq!(count.get(), 514);
+        assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+        x.get().set_vector_elt(512, SEXP::nil());
+        check_in_r(
+            x.get(),
+            "e <- tryCatch(.Call(attr(x, 'force_address'), x), pkg_error_level = identity)
+            stopifnot(length(e$errors) == 11L)",
+        );
+        for i in (0..10).chain([511]) {
+            x.get().set_vector_elt(i, SEXP::nil());
+        }
+        assert!(!sys::DATAPTR_RO(x.get()).is_null());
+        assert_eq!(count.get(), 514);
+    });
+}

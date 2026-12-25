@@ -187,6 +187,29 @@ pub struct FailedElement {
 }
 
 impl FailedElement {
+    /// Capture one cause before its original conversion error is dropped.
+    #[track_caller]
+    pub(crate) fn new<E: RConditionData + ?Sized>(
+        index: usize,
+        key: Option<String>,
+        error: &E,
+    ) -> Self {
+        let parts = crate::condition::into_r_err_parts(error);
+        Self {
+            index: vec![index + 1],
+            key,
+            condition: RCondition {
+                kind: ConditionKind::ResultErr,
+                message: parts.message,
+                class: parts.class,
+                data: parts.data,
+                call: parts.call,
+                r_condition: parts.r_condition,
+                parent: parts.parent,
+            },
+        }
+    }
+
     /// The element's position, numbered as R counts: one number for a field
     /// or an element, the row then the field for a `Vec` of tuples.
     pub fn index(&self) -> &[usize] {
@@ -281,23 +304,15 @@ impl ElementFailures {
         key: Option<String>,
         error: &E,
     ) {
-        let parts = crate::condition::into_r_err_parts(error);
-        self.share(parts.class.clone());
-        let reason = parts.message.clone();
-        self.elements.push(FailedElement {
-            index: vec![index + 1],
-            key,
-            condition: RCondition {
-                kind: ConditionKind::ResultErr,
-                message: parts.message,
-                class: parts.class,
-                data: parts.data,
-                call: parts.call,
-                r_condition: parts.r_condition,
-                parent: parts.parent,
-            },
-        });
-        self.batch.push(index, || reason);
+        self.push_failed(FailedElement::new(index, key, error));
+    }
+
+    /// Add a converted cause, including one cached by a lazy map.
+    pub(crate) fn push_failed(&mut self, failed: FailedElement) {
+        self.share(failed.condition.class.clone());
+        self.batch
+            .push(failed.index[0] - 1, || failed.condition.message.clone());
+        self.elements.push(failed);
     }
 
     /// Record the failure of the row at 0-based `row`, itself a container

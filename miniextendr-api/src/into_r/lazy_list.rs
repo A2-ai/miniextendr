@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use indexmap::IndexMap;
 
 use crate::altrep_data::AltrepExtract;
-use crate::condition::{ConditionKind, ErrParts, RCondition, into_r_err_parts, plain_err_parts};
-use crate::into_r_error::{ElementFailures, r_length};
+use crate::condition::{ConditionKind, RCondition, into_r_err_parts, plain_err_parts};
+use crate::into_r_error::{ElementFailures, FailedElement, r_length};
 use crate::unwind_protect::return_altrep_error;
 use crate::{Altrep, IntoR, IntoRAltrep, OwnedProtect, R_xlen_t, SEXP, SexpExt, sys};
 
@@ -36,7 +36,7 @@ enum Child<V> {
     /// is gone either way.
     Taken,
     /// The conversion failed. Every read raises the same condition.
-    Failed(Box<ErrParts>),
+    Failed(Box<FailedElement>),
 }
 
 // Keep each key beside its value until it reaches its final position. A hash
@@ -140,7 +140,7 @@ impl<V: IntoR + 'static> LazyList<V> {
     ///
     /// # Safety
     /// `x` is a protected list of this class on R's thread, `i` in bounds.
-    unsafe fn read(x: SEXP, i: R_xlen_t) -> SEXP {
+    unsafe fn read(x: SEXP, i: R_xlen_t) -> Result<SEXP, Box<FailedElement>> {
         let index = usize::try_from(i).expect("R list position");
         unsafe {
             // Release the borrow before the conversion can re-enter the list.
@@ -157,36 +157,34 @@ impl<V: IntoR + 'static> LazyList<V> {
                 Child::Waiting(value) => value,
                 Child::InR => {
                     let (children, offset) = Self::slot(x, i, len);
-                    return children.vector_elt(offset);
+                    return Ok(children.vector_elt(offset));
                 }
-                Child::Failed(error) => return_altrep_error(*error),
+                Child::Failed(error) => return Err(error),
                 Child::Taken => return_altrep_error(plain_err_parts(format!(
                     "element {} of this list is not available: its conversion is still \
                          running, or an error interrupted it",
                     i + 1
                 ))),
             };
-            let child = OwnedProtect::new(value.try_into_sexp().unwrap_or_else(|error| {
-                let mut failed = ElementFailures::default();
+            let child = OwnedProtect::new(value.try_into_sexp().map_err(|error| {
                 let names = x.get_names();
                 let key = (names.type_of() == crate::SEXPTYPE::STRSXP)
                     .then(|| names.string_elt_str(i).map(str::to_owned))
                     .flatten();
-                failed.push_entry(index, key, &error);
-                let error = into_r_err_parts(&failed.into_error());
+                let error = Box::new(FailedElement::new(index, key, &error));
                 // A reentrant setter may already own the slot, even the last one.
                 Self::with_altrep_data(x, |list| {
                     if let Some(slot @ Child::Taken) = list.children.borrow_mut().get_mut(index) {
-                        *slot = Child::Failed(Box::new(error.clone()));
+                        *slot = Child::Failed(error.clone());
                     }
                 });
-                return_altrep_error(error)
-            }));
+                error
+            })?);
             let (children, offset) = Self::slot(x, i, len);
             if Self::with_altrep_data(x, |list| list.mark_in_r(index)).is_some() {
                 children.set_vector_elt(offset, child.get());
             }
-            children.vector_elt(offset)
+            Ok(children.vector_elt(offset))
         }
     }
 }
@@ -251,8 +249,14 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltVec for LazyList<V> {
                 x.set_altrep_data2(flat.get());
             }
             if remaining != 0 {
+                let mut failed = ElementFailures::default();
                 for i in 0..len {
-                    Self::read(x, i);
+                    if let Err(error) = Self::read(x, i) {
+                        failed.push_failed(*error);
+                    }
+                }
+                if !failed.is_empty() {
+                    return_altrep_error(into_r_err_parts(&failed.into_error()));
                 }
             }
             sys::DATAPTR_RO(x.altrep_data2_raw()).cast_mut()
@@ -264,7 +268,11 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltList for LazyList<V> {
     fn elt(x: SEXP, i: R_xlen_t) -> SEXP {
         // SAFETY: R calls this for a live vector and one of its positions. It
         // turns GC off around the call; a direct caller may not.
-        unsafe { Self::read(OwnedProtect::new(x).get(), i) }
+        unsafe { Self::read(OwnedProtect::new(x).get(), i) }.unwrap_or_else(|error| {
+            let mut failed = ElementFailures::default();
+            failed.push_failed(*error);
+            return_altrep_error(into_r_err_parts(&failed.into_error()))
+        })
     }
 
     const HAS_SET_ELT: bool = true;
