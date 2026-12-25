@@ -154,6 +154,14 @@ impl fmt::Display for RCoerceError {
 
 impl std::error::Error for RCoerceError {}
 
+/// The condition an `RCoerceError` raises in R: its message, no class or
+/// fields.
+impl crate::condition::RConditionData for RCoerceError {
+    fn message(&self) -> String {
+        self.to_string()
+    }
+}
+
 // Implement From<String> for convenient error creation
 impl From<String> for RCoerceError {
     fn from(s: String) -> Self {
