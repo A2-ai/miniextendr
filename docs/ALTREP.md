@@ -2543,14 +2543,23 @@ fn newest(x: &RVector<f64>, n: usize) -> Result<RVector<f64>, SexpError> {
 For a million-element input, reading the last of 500,000 outputs reads
 index 1 in Rust (position 2 in R). No other value is requested from the
 source. The projection stores only a start, direction, step and length.
-Names are selected eagerly, and an underlying one-pass producer may still
-need to fill its own cache to reach a requested position.
+Names use the same lazy projection. An underlying one-pass producer may
+still need to fill its own cache to reach a requested position.
+
+Chaining regular projections over the same axis combines their indices. For
+example, `x.project(|i| i.step_by(2))?.project(|i| i.rev())?` reads directly
+from `x`. If the intermediate view already has an R buffer, the next view
+reads that buffer instead so it sees edits. An arbitrary permutation or a
+change of axis also keeps the intermediate view.
 
 Combine `rev`, `skip`, `take` and `step_by` in any order. As in Rust,
 `step_by` requires a positive step. Use `select` for arbitrary positions
 or repetitions, `filter` for value predicates and `map` to transform values.
 For a data frame, `frame.project_rows(|i| i.rev().take(100))` applies one
 selection to every column, including the first axis of matrix columns.
+Character row names and first-axis labels are projected lazily. Because a
+stride visits a row at most once, unique row names remain unique without a
+scan. `select_rows` still repairs duplicate row names for repeated indices.
 
 ### Custom classes and data adaptors
 

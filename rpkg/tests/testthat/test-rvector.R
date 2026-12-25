@@ -570,6 +570,14 @@ test_that("projected maps retain their source under GC torture", {
     result <- miniextendr:::rvector_project(miniextendr:::rvector_map(as.double(1:12), 2), 3L, 4L)
     gc()
     expect_identical(result, c(24, 18, 12, 6))
+    project <- miniextendr:::rvector_project
+    x <- setNames(as.double(1:12), letters[1:12])
+    a <- project(x, 2L, 6L)
+    b <- project(a, 2L, 3L)
+    names(a)[6] <- "changed"
+    gc()
+    expect_identical(b, x[c(2L, 6L, 10L)])
+    expect_identical(unserialize(serialize(b, NULL)), b)
   }
   with_gc_torture(run())
 })

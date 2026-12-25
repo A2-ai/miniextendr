@@ -42,9 +42,13 @@ impl<T: MapInput> RVector<T> {
         // SAFETY: the source is rooted by self and has T slots. Only the
         // private callback reads it, through the R-traced sidecar.
         unsafe {
-            U::mapped(self.as_sexp(), self.len(), move |x, start, dst| {
-                Source(x).apply::<T, U>(start, dst, &f);
-            })
+            U::mapped(
+                self.as_sexp(),
+                self.len(),
+                move |x, start, dst: &mut [U::Slot]| {
+                    Source(x).apply::<T, U>(start, dst, &f);
+                },
+            )
         }
     }
 
@@ -167,11 +171,7 @@ pub trait Family: Sized {
     /// # Safety
     /// `source` is rooted through construction. The fill closure may access
     /// it only while the bridge holds the owner and only at admitted indices.
-    unsafe fn mapped(
-        source: SEXP,
-        len: usize,
-        fill: impl Fn(SEXP, usize, &mut [Self::Slot]) + 'static,
-    ) -> RVector<Self>;
+    unsafe fn mapped(source: SEXP, len: usize, fill: impl Fill<Self::Slot>) -> RVector<Self>;
 }
 
 // Sidecar access uses TryFromSexp. The ordinary SEXP conversion forces an
@@ -201,12 +201,12 @@ impl Source {
     // Resolve the producer on each read. A writable pointer obtained even
     // *after* composition makes that layer's R buffer authoritative. Never
     // assume matching SEXPTYPE implies a compatible Rust slot (newtypes).
-    pub(super) fn with_fill<S: RNativeType>(&self, visit: impl FnOnce(SEXP, &Fill<S>)) -> bool {
+    pub(super) fn with_fill<S: RNativeType>(&self, visit: impl FnOnce(SEXP, &dyn Fill<S>)) -> bool {
         // SAFETY: the enclosing reader roots the intermediate and the call
         // stays inside its checked borrow, including reentrant callbacks.
         unsafe {
             with_map(self.0, |source, producer| {
-                let Some(fill) = producer.downcast_ref::<Rc<Fill<S>>>() else {
+                let Some(fill) = producer.downcast_ref::<Rc<dyn Fill<S>>>() else {
                     return false;
                 };
                 visit(source, fill.as_ref());
@@ -217,7 +217,7 @@ impl Source {
     }
 
     pub(super) fn read_block<T: MapInput>(&self, start: usize, dst: &mut [T::Raw]) {
-        if !self.with_fill(|input, fill| fill(input, start, dst)) {
+        if !self.with_fill(|input, fill| fill.read(input, start, dst)) {
             // SAFETY: the owner roots and types the source. Read only the
             // requested range and never borrow R storage across user code.
             unsafe { T::fill(self.0, start, dst) }.unwrap_or_else(|e| panic!("{e}"));
@@ -239,7 +239,7 @@ impl Source {
             Ok(v) => *slot = U::encode(f(v)),
             Err(e) => errors.push(start + i, e),
         };
-        if same && self.with_fill(|input, fill| fill(input, start, dst)) {
+        if same && self.with_fill(|input, fill| fill.read(input, start, dst)) {
             for (i, slot) in dst.iter_mut().enumerate() {
                 // Monomorphization folds the exact-type check. No bit casts
                 // between same-sized but differently interpreted R types.
@@ -288,7 +288,17 @@ impl crate::TryFromSexp for Source {
     }
 }
 
-pub(super) type Fill<U> = dyn Fn(SEXP, usize, &mut [U]);
+// Keep the concrete producer behind the same Rc as a closure. A selection
+// can recognize another Gather without an extra allocation or side table.
+pub trait Fill<S>: Any {
+    fn read(&self, source: SEXP, start: usize, dst: &mut [S]);
+}
+
+impl<S, F: Fn(SEXP, usize, &mut [S]) + 'static> Fill<S> for F {
+    fn read(&self, source: SEXP, start: usize, dst: &mut [S]) {
+        self(source, start, dst);
+    }
+}
 
 macro_rules! mapped {
     ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty, $($result:ty => $encode:expr),+;)+) => {
@@ -320,7 +330,7 @@ macro_rules! mapped {
             #[r_data(ref)]
             source: Sidecar<Source>,
             len: usize,
-            fill: Rc<Fill<$out>>,
+            fill: Rc<dyn Fill<$out>>,
         }
 
         impl AltrepLen for $reader<'_> {
@@ -332,7 +342,7 @@ macro_rules! mapped {
         impl $data for $reader<'_> {
             fn elt(&self, i: usize) -> $elt {
                 let mut value = [<$out as RNativeType>::R_NA];
-                (self.owner.fill)($class::source(&self.owner).0, i, &mut value);
+                self.owner.fill.read($class::source(&self.owner).0, i, &mut value);
                 <$elt>::from(value[0])
             }
             fn get_region(&self, start: usize, len: usize, buf: &mut [$slot]) -> usize {
@@ -342,7 +352,7 @@ macro_rules! mapped {
                     // repr(transparent) RLogical wrapper (all bits valid).
                     // All other families use identical types on both sides.
                     let slots = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<$out>(), n) };
-                    (self.owner.fill)($class::source(&self.owner).0, start, slots);
+                    self.owner.fill.read($class::source(&self.owner).0, start, slots);
                 }
                 n
             }
@@ -353,7 +363,7 @@ macro_rules! mapped {
         impl Family for $result {
             type Slot = $out;
             fn encode(value: Self) -> $out { ($encode)(value) }
-            unsafe fn mapped(source: SEXP, len: usize, fill: impl Fn(SEXP, usize, &mut [$out]) + 'static) -> RVector<Self> {
+            unsafe fn mapped(source: SEXP, len: usize, fill: impl Fill<$out>) -> RVector<Self> {
                 let mapped = $class {
                     source: Sidecar::new(Source(source)),
                     len,

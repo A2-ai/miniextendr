@@ -1427,6 +1427,114 @@ fn projection_matches_standard_adapters_at_both_ends_and_across_blocks() {
 }
 
 #[test]
+fn projection_composes_until_an_intermediate_has_its_own_buffer() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = RVector::<i32>::try_from_sexp(r("1:17").get()).unwrap();
+        let first = source.project(|i| i.step_by(2)).unwrap();
+        let second = first.project(|i| i.rev().skip(1)).unwrap();
+        let last = second.project(|i| i.step_by(3).rev()).unwrap();
+        // Force and edit *after* composition. The existing views should
+        // refer directly to the original, not inspect these private copies.
+        *i32::dataptr_mut(first.as_sexp()).add(7) = 80;
+        *i32::dataptr_mut(second.as_sexp()) = 90;
+        assert_eq!(last.try_to_vec().unwrap(), [3, 9, 15]);
+        // Projecting an already edited view must see the private buffer.
+        assert_eq!(
+            first.project(|i| i.rev().skip(1)).unwrap().get(0).unwrap(),
+            80
+        );
+        assert_eq!(second.project(|i| i.take(1)).unwrap().get(0).unwrap(), 90);
+        let irregular = source.select(&[7, 3, 7, 0]).unwrap();
+        assert_eq!(
+            irregular
+                .project(|i| i.rev())
+                .unwrap()
+                .try_to_vec()
+                .unwrap(),
+            [1, 8, 4, 8]
+        );
+        let singleton = last.project(|i| i.rev().step_by(usize::MAX)).unwrap();
+        assert_eq!(singleton.get(0).unwrap(), 15);
+        assert!(singleton.project(|i| i.take(0)).unwrap().is_empty());
+    });
+}
+
+#[test]
+fn projection_composes_text_names_and_lists_across_gc() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let text =
+            RVector::<String>::try_from_sexp(r("c(a='A', b='B', c='C', d='D')").get()).unwrap();
+        let list = RVector::<RObject>::try_from_sexp(r("list(1L, NULL, 3L, 4L)").get()).unwrap();
+        let a = text.project(|i| i.rev()).unwrap();
+        let b = list.project(|i| i.rev()).unwrap();
+        let names = a.as_sexp().get_names();
+        assert!(names.is_altrep());
+        let letters = a.project(|i| i.step_by(2)).unwrap();
+        let values = b.project(|i| i.step_by(2)).unwrap();
+        a.as_sexp().set_string_elt(0, SEXP::charsxp("edit"));
+        names.set_string_elt(0, SEXP::charsxp("edited"));
+        b.as_sexp().set_vector_elt(0, SEXP::nil());
+        let changed = a.project(|i| i.take(1)).unwrap();
+        let missing = b.project(|i| i.take(1)).unwrap();
+        drop((text, list, a, b));
+        sys::R_gc();
+        assert_eq!(letters.try_to_vec().unwrap(), ["D", "B"]);
+        assert_eq!(
+            Vec::<String>::try_from_sexp(letters.as_sexp().get_names()).unwrap(),
+            ["d", "b"]
+        );
+        assert_eq!(values.get(0).unwrap().as_sexp().integer_elt(0), 4);
+        assert!(values.get(1).unwrap().as_sexp().is_nil());
+        assert_eq!(changed.get(0).unwrap(), "edit");
+        assert_eq!(
+            Vec::<String>::try_from_sexp(changed.as_sexp().get_names()).unwrap(),
+            ["edited"]
+        );
+        assert!(missing.get(0).unwrap().as_sexp().is_nil());
+    });
+}
+
+#[test]
+fn projection_preserves_frame_axes_and_repairs_only_repeated_rows() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let input = r(
+            "local({d <- data.frame(id=1:9, row.names=letters[1:9]); d$m <- matrix(1:27, 9, dimnames=list(rownames(d),LETTERS[1:3])); d$s <- matrix(letters[1:18],9); d})",
+        );
+        let frame = DataFrame::from_sexp(input.get()).unwrap();
+        let a = frame.project_rows(|i| i.rev().step_by(2)).unwrap();
+        let b = a.project_rows(|i| i.rev().skip(1).step_by(2)).unwrap();
+        assert!(b.as_sexp().get_row_names().is_altrep());
+        assert!(
+            b.as_sexp()
+                .vector_elt(1)
+                .get_dimnames()
+                .vector_elt(0)
+                .is_altrep()
+        );
+        let expected = frame.select_rows(&[2, 6]);
+        let flat = RVector::<i32>::try_from_sexp(a.as_sexp().vector_elt(1)).unwrap();
+        // The middle two slots straddle a column boundary: this is not a
+        // simple stride over the original matrix's flat storage.
+        let crossing = flat.project(|i| i.skip(3).take(4)).unwrap();
+        drop((flat, a));
+        sys::R_gc();
+        assert_eq!(crossing.try_to_vec().unwrap(), [3, 1, 18, 16]);
+        assert!(
+            RCall::from_cstr(c"identical")
+                .arg(b.as_sexp())
+                .arg(expected.as_sexp())
+                .eval_base_as::<bool>()
+                .unwrap()
+        );
+        let repeated = b.select_rows(&[1, 0, 1]);
+        assert_eq!(
+            Vec::<String>::try_from_sexp(repeated.as_sexp().get_row_names()).unwrap(),
+            ["g", "c", "g.1"]
+        );
+    });
+}
+
+#[test]
 fn projection_of_frame_rows_matches_explicit_selection_across_dimensions() {
     r_test_utils::with_r_thread(|| unsafe {
         let frame = r(
