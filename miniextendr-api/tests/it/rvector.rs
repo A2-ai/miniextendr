@@ -174,6 +174,153 @@ fn chained_maps_read_only_requested_elements_and_trace_their_sources() {
 }
 
 #[test]
+fn try_map_reads_only_the_requested_position_and_replays_failures() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let count = Rc::new(Cell::new(0));
+        let calls = count.clone();
+        let input = RVector::<i32>::try_from_sexp(r("1:1000000").get()).unwrap();
+        let checked = input.try_map(move |i| {
+            calls.set(calls.get() + 1);
+            if i == 2 {
+                Err("bad input")
+            } else {
+                Ok(f64::from(i))
+            }
+        });
+        let result = checked.map(|v| v > 0.0).map(i32::from);
+        assert_eq!(count.get(), 0);
+        drop(input);
+        drop(checked);
+        sys::R_gc();
+        assert_eq!(result.get(999_999).unwrap(), 1);
+        assert_eq!(count.get(), 1);
+        for _ in 0..2 {
+            let message = result.get(1).unwrap_err().to_string();
+            assert!(
+                message.contains("bad input") && message.contains("element 2"),
+                "{message}"
+            );
+        }
+        assert_eq!(count.get(), 3);
+        assert_eq!(result.get(0).unwrap(), 1);
+        assert!(sys::DATAPTR_OR_NULL(result.as_sexp()).is_null());
+    });
+}
+
+#[test]
+fn try_map_batches_decoding_and_closure_errors_at_absolute_positions() {
+    r_test_utils::with_r_thread(|| {
+        let input =
+            RVector::<Option<i32>>::try_from_sexp(r("c(1, 2, 1.5, -4, NA, -6, 7)").get()).unwrap();
+        let result = input.try_map(|v| match v {
+            Some(n) if n < 0 => Err("negative"),
+            other => Ok(other.map(f64::from)),
+        });
+        let message = result.try_copy(2..7).unwrap_err().to_string();
+        for expected in ["precision loss (element 3)", "negative (elements 4, 6)"] {
+            assert!(message.contains(expected), "{message}");
+        }
+        assert_eq!(result.get(4).unwrap(), None);
+        assert_eq!(result.get(6).unwrap(), Some(7.0));
+        let errors = RVector::<i32>::try_from_sexp(r("1:700").get())
+            .unwrap()
+            .try_map(|n| {
+                if n == 280 || n == 281 {
+                    Err("bad boundary")
+                } else {
+                    Ok(f64::from(n))
+                }
+            });
+        let message = errors.try_copy(24..540).unwrap_err().to_string();
+        assert!(
+            message.contains("bad boundary (elements 280, 281)"),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn try_map_honors_a_materialized_intermediate_across_type_changes() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let input = RVector::<i32>::try_from_sexp(r("1:3").get()).unwrap();
+        let middle = input.map(f64::from);
+        let result = middle.try_map(|v| if v < 0.0 { Err("edited") } else { Ok(v > 1.0) });
+        assert!(result.get(1).unwrap());
+        let writer = f64::dataptr_mut(middle.as_sexp());
+        *writer.add(1) = -2.0;
+        assert!(result.get(1).unwrap_err().to_string().contains("edited"));
+        *writer.add(1) = 0.0;
+        assert!(!result.get(1).unwrap());
+        assert_eq!(result.try_copy(0..3).unwrap(), [false, false, true]);
+        assert_eq!(input.get(1).unwrap(), 2);
+    });
+}
+
+#[test]
+fn array_try_map_preserves_dimnames_and_column_major_error_positions() {
+    r_test_utils::with_r_thread(|| {
+        let a = RMatrix::<i32>::try_from_sexp(
+            r("matrix(1:6, 2, dimnames = list(c('x','y'), NULL))").get(),
+        )
+        .unwrap();
+        let out = a.try_map(|i| {
+            if i == 4 {
+                Err("bad cell")
+            } else {
+                Ok(f64::from(i))
+            }
+        });
+        assert_eq!(out.dims(), [2, 3]);
+        // SAFETY: both arrays root the label lists and this runs on R's thread.
+        assert!(unsafe {
+            RCall::from_cstr(c"identical")
+                .arg(out.as_sexp().get_dimnames())
+                .arg(a.as_sexp().get_dimnames())
+                .eval_base_as::<bool>()
+                .unwrap()
+        });
+        assert_eq!(out.get([0, 2]).unwrap(), 5.0);
+        let message = out.get([1, 1]).unwrap_err().to_string();
+        assert!(
+            message.contains("element 4") && message.contains("bad cell"),
+            "{message}"
+        );
+    });
+}
+
+#[test]
+fn try_map_r_can_catch_an_error_and_read_the_same_chain_again() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let env = r("new.env()");
+        let mapped = RVector::<i32>::try_from_sexp(r("1:4").get())
+            .unwrap()
+            .map(f64::from)
+            .try_map(|v| {
+                if v == 2.0 {
+                    Err("invalid reading")
+                } else {
+                    Ok(v > 2.0)
+                }
+            })
+            .map(i32::from);
+        sys::Rf_defineVar(sys::Rf_install(c"x".as_ptr()), mapped.as_sexp(), env.get());
+        drop(mapped);
+        let ok = OwnedProtect::new(
+            r_eval_str(
+                "gc(); first <- tryCatch(x[[2]], error = conditionMessage); gc();
+             second <- tryCatch(x[[2]], error = conditionMessage);
+             identical(first, second) && grepl('invalid reading', first) &&
+             grepl('element 2', first) && identical(x[[4]], 1L) && identical(x[[1]], 0L)",
+                env.get(),
+            )
+            .unwrap(),
+        );
+        assert!(bool::try_from_sexp(ok.get()).unwrap());
+    });
+}
+
+#[test]
 fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {

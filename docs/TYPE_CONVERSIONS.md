@@ -214,7 +214,7 @@ integer vector converts `NA_integer_` to the number −2147483648.
 `bool` maps to logical slots and rejects missing inputs.
 To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
 `Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of
-`map` or `zip_map`. The closure receives **every requested slot**, including
+`map`, `try_map` or `zip_map`. The closure receives **every requested slot**, including
 `None`: use `Option::map` to propagate it, or `unwrap_or` to replace it.
 Ordinary double `NaN` is `Some(NaN)`, not `None`. Outer `Option` means `NULL`:
 
@@ -233,6 +233,28 @@ A lazy `Option<i32>` **map result always uses R doubles**. This stores every
 or running the closure twice. In contrast, an already populated `Vec<Option<i32>>`
 only needs doubles if a present value collides with R's integer NA. On input,
 a fractional or out-of-range double is an error when that position is read.
+
+`x.try_map(f)` applies a fallible function by position. Construction reads no
+values. Asking for position 500,000 does not call `f` on the preceding
+positions, even if some of those would fail. An error is reported when that
+position is read; it is not an NA. A region groups failures of the function
+by one-based input position. Reading a position again can run `f` again.
+A source that itself generates a sequential prefix still has to advance it.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::RVector;
+
+fn checked_roots(x: &RVector<Option<f64>>) -> RVector<Option<f64>> {
+    x.try_map(|value| match value {
+        Some(v) if v < 0.0 => Err("negative input"),
+        other => Ok(other.map(f64::sqrt)),
+    })
+}
+```
+
+Use `RVector::try_lazy` instead for a one-pass iterator that caches results
+and errors. Use `try_update` to validate all elements before replacing a handle.
 
 `x.select(&[4, 0, 4])?` selects positions in the given order without reading
 other values. `x.filter(|v| *v > 0.0)?` scans a native or nullable vector in
@@ -273,7 +295,9 @@ pub fn differences(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, Sex
 As with `map`, the vector result has no attributes. Use [array maps](RARRAY.md)
 to preserve shape and axis labels.
 
-Consecutive maps can share a region read. For example, in
+Consecutive maps can share a scalar or region read. A scalar read can go
+straight to the preceding Rust producer even when storage types change;
+it still encodes and decodes each intermediate slot, including R missing values. For example, in
 `x.zip_map(&y, |a, b| a - b)?.map(|v| v * v)` on doubles, the subtraction
 fills the requested output slots and the square updates them in place. This
 saves a trip through R for each intermediate block, not the arithmetic itself.
