@@ -504,28 +504,6 @@ fn difftime_unit_seconds(sexp: SEXP) -> Result<f64, SexpError> {
     )))
 }
 
-fn set_difftime_secs_class(sexp: SEXP) {
-    unsafe {
-        use crate::SexpExt as _;
-        // Build class = "difftime"
-        {
-            let class_sexp = Rf_allocVector(SEXPTYPE::STRSXP, 1);
-            let _guard = crate::OwnedProtect::new(class_sexp);
-            class_sexp.set_string_elt(0, SEXP::charsxp("difftime"));
-            sexp.set_class(class_sexp);
-        }
-
-        // Set units = "secs"
-        {
-            let units_sym = SEXP::symbol("units");
-            let units_sexp = Rf_allocVector(SEXPTYPE::STRSXP, 1);
-            let _guard = crate::OwnedProtect::new(units_sexp);
-            units_sexp.set_string_elt(0, SEXP::charsxp("secs"));
-            sexp.set_attr(units_sym, units_sexp);
-        }
-    }
-}
-
 impl_realsxp_datetime!(
     SignedDuration,
     "difftime",
@@ -547,7 +525,7 @@ impl_realsxp_datetime!(
         Ok::<SignedDuration, SexpError>(SignedDuration::new(whole, frac_nanos))
     },
     |d: SignedDuration| d.as_secs_f64(),
-    |sexp: SEXP| set_difftime_secs_class(sexp),
+    |sexp: SEXP| crate::cached_class::set_difftime_secs(sexp),
     seconds_per_unit = difftime_unit_seconds
 );
 

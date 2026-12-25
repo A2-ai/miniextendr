@@ -111,11 +111,13 @@ items use the narrowest `#[cfg]` that covers their callers:
 | `rust_condition_class_sexp()` | (none) |
 | `condition_names_sexp()` | (none) |
 | `rust_condition_attr_symbol()` | (none) |
-| `posixct_class_sexp()` | `any(time, arrow)` |
-| `date_class_sexp()` | `any(time, arrow)` |
-| `tzone_symbol()` | `any(time, arrow)` |
-| `set_posixct_utc()` | `time` |
-| `utc_tzone_sexp()` | `time` |
+| `posixct_class_sexp()` | `any(time, jiff, arrow)` |
+| `date_class_sexp()` | `any(time, jiff, arrow)` |
+| `tzone_symbol()` | `any(time, jiff, arrow)` |
+| `set_posixct_utc()` | `any(time, jiff)` |
+| `utc_tzone_sexp()` | `any(time, jiff)` |
+| `set_posixct_tz()` | `any(jiff, arrow)` |
+| `set_difftime_secs()`, `difftime_class_sexp()`, `secs_units_sexp()`, `units_symbol()` | `any(jiff, arrow)` |
 | `mx_raw_type_symbol()` | `raw_conversions` |
 | `ptype_symbol()` | `vctrs` |
 | `size_symbol()` | `vctrs` |

@@ -709,6 +709,23 @@ directions.
 
 ---
 
+## Arrow Conversions (Feature-Gated)
+
+Enabled with `features = ["arrow"]`. [Arrow](ARROW.md#which-array-each-r-type-gives)
+has the full tables.
+
+| Rust Type | From R | To R |
+|-----------|--------|------|
+| `Float64Array`, `Int32Array`, `UInt8Array` | double, integer, raw, without a copy | The same vector when the buffer is still R's, otherwise a copy |
+| `BooleanArray`, `StringArray` | logical, character | logical, character |
+| `StringDictionaryArray` | factor | factor; an error when the dictionary's values are not strings |
+| `Date32Array` | `Date`, double or integer: the floor of a fractional day; an infinite or out-of-range date is an error | `Date` |
+| `TimestampSecondArray`, `TimestampMillisecondArray`, `TimestampMicrosecondArray`, `TimestampNanosecondArray` | None; `posixct_to_timestamp()` reads a `POSIXct` into a `TimestampMicrosecondArray` | `POSIXct`, the time zone as `tzone` |
+| `ArrayRef` | double, integer, logical, character or raw, ignoring the class | By its Arrow type; an error for a type without an R equivalent |
+| `RecordBatch` | data frame or named list: `Date` as `Date32`, `POSIXct` as `Timestamp(Microsecond)`, factor as a dictionary | data frame; one error names every column whose Arrow type has no R equivalent |
+
+---
+
 ## Special Values Quick Reference
 
 Bare `i32` scalars, slices and vectors preserve R's native integer storage.
