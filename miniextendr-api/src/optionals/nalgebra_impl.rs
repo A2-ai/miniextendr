@@ -142,6 +142,7 @@ where
 /// Convert `DVector<T>` to R vector.
 impl<T: RNativeType + Scalar> IntoR for DVector<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let data: Vec<T> = self.data.into();
@@ -162,6 +163,7 @@ impl<T: RNativeType + Scalar> IntoR for DVector<T> {
 /// nalgebra stores data in column-major order (same as R), so this is efficient.
 impl<T: RNativeType + Scalar> IntoR for DMatrix<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let nrow = self.nrows();
@@ -295,6 +297,7 @@ where
 /// nalgebra stores data in column-major order (same as R), so this is efficient.
 impl<T: RNativeType + Scalar, const R: usize, const C: usize> IntoR for SMatrix<T, R, C> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(unsafe {
@@ -346,6 +349,7 @@ where
 
 impl<T: RNativeType + Scalar, const R: usize, const C: usize> IntoR for Option<SMatrix<T, R, C>> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -919,6 +923,7 @@ where
     Coerced<T, R>: Scalar,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -941,6 +946,7 @@ where
     Coerced<T, R>: Scalar,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {

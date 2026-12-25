@@ -419,6 +419,7 @@ fn align_slice<T: Pod>(bytes: &[u8], zero_sized_count: usize) -> Result<Vec<T>, 
 
 impl<T: Pod> IntoR for Raw<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let bytes = bytemuck::bytes_of(&self.0);
         unsafe {
@@ -433,6 +434,7 @@ impl<T: Pod> IntoR for Raw<T> {
 
 impl<T: Pod> IntoR for RawSlice<T> {
     type Error = RError;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         if mem::size_of::<T>() == 0 && !self.0.is_empty() {
             return Err(RError::new(
@@ -488,6 +490,7 @@ fn tagged_raw_sexp<T: Pod>(header: RawHeader, value_bytes: &[u8]) -> SEXP {
 
 impl<T: Pod> IntoR for RawTagged<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(tagged_raw_sexp::<T>(
             RawHeader::new_single::<T>(),
@@ -498,6 +501,7 @@ impl<T: Pod> IntoR for RawTagged<T> {
 
 impl<T: Pod> IntoR for RawSliceTagged<T> {
     type Error = RError;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let count = u32::try_from(self.0.len())
             .map_err(|_| RError::new("RawSliceTagged element count exceeds u32::MAX"))?;

@@ -104,6 +104,7 @@ impl_option_try_from_sexp!(RBitVec);
 
 impl IntoR for RBitVec {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -127,6 +128,7 @@ impl IntoR for RBitVec {
 
 impl IntoR for Option<RBitVec> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -182,6 +184,7 @@ impl_option_try_from_sexp!(BitVec<u8, Msb0>);
 
 impl IntoR for BitVec<u8, Msb0> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -205,6 +208,7 @@ impl IntoR for BitVec<u8, Msb0> {
 
 impl IntoR for Option<BitVec<u8, Msb0>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

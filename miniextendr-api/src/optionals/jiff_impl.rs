@@ -179,6 +179,7 @@ impl TryFromSexp for Zoned {
 
 impl IntoR for Zoned {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -239,6 +240,7 @@ impl TryFromSexp for Option<Zoned> {
 
 impl IntoR for Option<Zoned> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -324,6 +326,7 @@ fn timestamp_out_of_range(e: impl std::fmt::Display) -> String {
 
 impl IntoR for Vec<Zoned> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -433,6 +436,7 @@ impl TryFromSexp for Vec<Option<Zoned>> {
 
 impl IntoR for Vec<Option<Zoned>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

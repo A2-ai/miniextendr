@@ -155,6 +155,7 @@ impl Default for NamedListBuilder {
 
 impl IntoR for NamedListBuilder {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(mut self) -> Result<SEXP, Self::Error> {
         self.finish();
@@ -316,6 +317,7 @@ impl std::ops::Deref for BuiltList {
 
 impl IntoR for BuiltList {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // As with DataFrame, the IntoR caller takes responsibility for

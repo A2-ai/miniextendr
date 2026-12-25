@@ -1442,9 +1442,13 @@ A lazy named list works like this:
   with `IntoR::OUTLIVES_CALL`. It is `true` for numbers, strings, vectors,
   collections and structs made of them, and for rooted `RVector<T>`, `RObject`
   and `ExternalPtr` handles. A map can forward the original rooted child,
-  including its attributes, without copying its elements. It is `false`
+  including its attributes, without copying its elements. The owned types of
+  the optional crates promise it too, such as `ndarray` and `nalgebra` arrays,
+  `JsonValue` and `Zoned`. It is `false`
   for `SEXP`, `List`, borrowed slices and **your own type with a handwritten
-  `IntoR`**: `Altrep` of a map of those is a compile error. Return the map
+  `IntoR`**: `Altrep` of a map of those is a compile error. The same goes for
+  `Bytes` and for `AsSerialize`, `AsJson` and `Borsh`, which can hold data
+  borrowed from an argument. Return the map
   without `Altrep` to convert its values during the call, or add
   `const OUTLIVES_CALL: bool = true;` to your `IntoR` impl when the type owns
   its data. The error comes from code generation, so `cargo build` shows it
