@@ -189,6 +189,37 @@ fn every_other_reversed(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
 }
 ```
 
+When Rust already owns the collection and will keep working with it, use
+`RVector::try_from(values)?`. It chooses the element reader and roots the
+existing ALTREP conversion in one step. No bare R handle crosses your code.
+Use `Altrep(values)` instead if the next step is simply returning it to R.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+use std::collections::VecDeque;
+
+fn total(samples: VecDeque<Option<i32>>) -> Result<i64, SexpError> {
+    let x = RVector::try_from(samples)?;
+    x.try_with_slices(|front, back| {
+        front.iter().chain(back).flatten().copied().map(i64::from).sum()
+    })
+}
+```
+
+This is different from `values.into_iter().collect::<RVector<_>>()`, which
+writes an ordinary R vector. The owner determines what can be reused: a
+native `Vec` or `BinaryHeap` keeps its buffer, a native `VecDeque` can stay
+split, and sets and linked lists move into indexed storage in iteration
+order. Nullable integer deques scan both segments for `Some(i32::MIN)` without
+rotating. `try_with_slices` visits the two segments without joining them.
+`try_with_slice` takes a snapshot when the values are split. After a writable
+pointer or R edit, both methods use current values rather than stale storage.
+A supported string-keyed map becomes a named `RVector<RObject>` (a list);
+`RVector::try_from(NamedVector(map))?` chooses an atomic vector instead.
+For a custom owner or a different compatible reader, name the reader in
+`RVector::<T>::try_from(Altrep(owner))?`.
+
 When Rust can compute any position independently, give `RVector::indexed`
 an owned `IndexedSource`. Supply the length and a zero-based lookup. No
 per-source R registration, index vector or prefix cache is needed.

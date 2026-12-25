@@ -135,6 +135,61 @@ impl<T> Clone for RVector<T> {
     }
 }
 
+/// Move an ALTREP owner into a rooted vector, checking the requested reader
+/// without touching the payload. Prefer `RVector::try_from(values)` for a
+/// standard collection whose element type already determines the reader.
+impl<C: crate::IntoRAltrep, T: RVectorElement> TryFrom<crate::Altrep<C>> for RVector<T> {
+    type Error = SexpError;
+
+    fn try_from(owner: crate::Altrep<C>) -> Result<Self, Self::Error> {
+        Self::try_from_sexp(owner.into_sexp())
+    }
+}
+
+/// The same conversion for vector owners deferred with [`crate::Lazy`].
+impl<C: crate::IntoRAltrep, T: RVectorElement> TryFrom<crate::Lazy<C>> for RVector<T> {
+    type Error = SexpError;
+
+    fn try_from(owner: crate::Lazy<C>) -> Result<Self, Self::Error> {
+        Self::try_from(crate::Altrep(owner.into_inner()))
+    }
+}
+
+// Keep the owner-specific ALTREP implementation (including optional integer
+// widening) and infer the reader from the collection, not its storage tag.
+macro_rules! vector_owner {
+    ({$($gen:tt)*} $owner:ty => $item:ty) => {
+        impl<$($gen)*> TryFrom<$owner> for RVector<$item>
+        where
+            $owner: crate::IntoRAltrep,
+            $item: RVectorElement,
+        {
+            type Error = SexpError;
+
+            fn try_from(owner: $owner) -> Result<Self, Self::Error> {
+                Self::try_from(crate::Altrep(owner))
+            }
+        }
+    };
+}
+
+vector_owner!({T} Vec<T> => T);
+vector_owner!({T} Box<[T]> => T);
+vector_owner!({T} Rc<[T]> => T);
+vector_owner!({T} std::sync::Arc<[T]> => T);
+vector_owner!({T: Clone + 'static} std::borrow::Cow<'static, [T]> => T);
+vector_owner!({T,const N:usize} [T;N] => T);
+vector_owner!({T} std::collections::VecDeque<T> => T);
+vector_owner!({T} std::collections::BinaryHeap<T> => T);
+vector_owner!({T} std::collections::LinkedList<T> => T);
+vector_owner!({T} std::collections::BTreeSet<T> => T);
+vector_owner!({T,S} std::collections::HashSet<T,S> => T);
+vector_owner!({V} std::collections::BTreeMap<String,V> => RObject);
+vector_owner!({V,S} std::collections::HashMap<String,V,S> => RObject);
+#[cfg(feature = "indexmap")]
+vector_owner!({V,S} indexmap::IndexMap<String,V,S> => RObject);
+vector_owner!({T,M: IntoIterator<Item=(String,T)>} crate::NamedVector<M> => T);
+
 impl<T: RVectorElement> TryFromSexp for RVector<T> {
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = Some(NativeBorrow::lazy());
@@ -432,8 +487,34 @@ impl<T: RVectorElement> RVector<T> {
     /// }
     /// ```
     pub fn try_with_slice<U>(&self, read: impl FnOnce(&[T]) -> U) -> Result<U, SexpError> {
+        self.try_with_storage(false, |values, _| read(values))
+    }
+
+    /// Read the logical sequence as `front` followed by `back`, like
+    /// [`VecDeque::as_slices`](std::collections::VecDeque::as_slices).
+    /// A wrapped Rust deque can lend both segments without rearranging them.
+    /// Other owners and snapshots pass the whole vector in `front`.
+    /// As with [`Self::try_with_slice`], neither borrow can escape the callback.
+    ///
+    /// ```compile_fail
+    /// fn escape(v: &miniextendr_api::RVector<i32>) -> &[i32] {
+    ///     v.try_with_slices(|_, back| back).unwrap()
+    /// }
+    /// ```
+    pub fn try_with_slices<U>(&self, read: impl FnOnce(&[T], &[T]) -> U) -> Result<U, SexpError> {
+        self.try_with_storage(true, read)
+    }
+
+    // Decide whether to borrow before invoking user code. A single-slice
+    // snapshot must run *after* releasing the split owner's borrow.
+    fn try_with_storage<U>(
+        &self,
+        split: bool,
+        read: impl FnOnce(&[T], &[T]) -> U,
+    ) -> Result<U, SexpError> {
         use crate::altrep_data::{OptionalIntegers, altrep_values_written, with_data_borrow};
         use crate::externalptr::ErasedExternalPtr;
+        use std::collections::VecDeque;
         use std::sync::Arc;
 
         let x = self.as_sexp();
@@ -442,6 +523,9 @@ impl<T: RVectorElement> RVector<T> {
             // this DLL load. In particular a foreign data1 need not be Rust.
             macro_rules! owner {
                 ($ty:ty) => {
+                    owner!($ty, |value| (value.as_ref(), &[]))
+                };
+                ($ty:ty, $slices:expr) => {
                     if let Some(class) = crate::altrep::registered_class::<$ty>()
                         && unsafe { class.inherits(x) }
                     {
@@ -458,10 +542,16 @@ impl<T: RVectorElement> RVector<T> {
                                 SexpError::InvalidValue("ALTREP owner is borrowed mutably".into())
                             })?
                         {
-                            let values: &[T] = guard.as_ref();
-                            if values.len() == self.len && T::can_lend(values) {
+                            let parts: fn(&$ty) -> (&[T], &[T]) = $slices;
+                            let (front, back) = parts(&guard);
+                            if (split || back.is_empty())
+                                && front.len() + back.len() == self.len
+                                && T::can_lend(front)
+                                && T::can_lend(back)
+                            {
                                 return Ok(with_data_borrow((guard, root), |(data, _)| {
-                                    read(data.as_ref())
+                                    let (front, back) = parts(data);
+                                    read(front, back)
                                 }));
                             }
                         }
@@ -472,10 +562,13 @@ impl<T: RVectorElement> RVector<T> {
             owner!(Box<[T]>);
             owner!(Rc<[T]>);
             owner!(Arc<[T]>);
-            owner!(OptionalIntegers<false, Vec<T>>);
-            owner!(OptionalIntegers<true, Vec<T>>);
+            owner!(VecDeque<T>, VecDeque::as_slices);
+            owner!(OptionalIntegers<false, Vec<T>>, |v| (v.as_ref().as_slice(), &[]));
+            owner!(OptionalIntegers<true, Vec<T>>, |v| (v.as_ref().as_slice(), &[]));
+            owner!(OptionalIntegers<false, VecDeque<T>>, |v| v.as_ref().as_slices());
+            owner!(OptionalIntegers<true, VecDeque<T>>, |v| v.as_ref().as_slices());
         }
-        Ok(read(&self.try_to_vec()?))
+        Ok(read(&self.try_to_vec()?, &[]))
     }
 
     /// Read all values into independent Rust storage.

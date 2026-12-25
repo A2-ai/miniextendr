@@ -217,14 +217,6 @@ indexed!({T} LinkedList<T>);
 indexed!({T} BTreeSet<T>);
 indexed!({T, S} HashSet<T, S>);
 
-// A present i32::MIN can change the R type. Reuse the Vec scan after
-// rotating the ring in its existing allocation.
-impl IntoRAltrep for VecDeque<Option<i32>> {
-    fn into_sexp_altrep(self) -> SEXP {
-        Vec::from(self).into_sexp_altrep()
-    }
-}
-
 // Names and values must come from the *same* traversal. Moving String
 // handles retains their buffers. No CHARSXP conversion or key lookup here.
 impl<M, V> IntoRAltrep for NamedVector<M>

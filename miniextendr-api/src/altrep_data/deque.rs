@@ -65,6 +65,10 @@ macro_rules! impl_native_deque {
         }
 
         impl AltrepDataptr<$elem> for VecDeque<$elem> {
+            // A writer can keep this allocation after make_contiguous returns.
+            // RVector must not lend it to Rust after that point.
+            const TRACK_WRITABLE: bool = true;
+
             fn dataptr(&mut self, _writable: bool) -> Option<*mut $elem> {
                 Some(self.make_contiguous().as_mut_ptr())
             }
