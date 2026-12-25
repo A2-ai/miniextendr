@@ -1,16 +1,17 @@
-use super::{LinalgError, dsyev_status};
+use super::{LinalgError, check_info};
 
 #[test]
-fn dsyev_status_distinguishes_nonconvergence_from_invalid_arguments() {
-    assert_eq!(dsyev_status(0), Ok(()));
+fn check_info_separates_failures_from_invalid_arguments() {
+    let positive = |index| LinalgError::Singular { index };
+    assert_eq!(check_info("DGESV", 0, positive), Ok(()));
     assert_eq!(
-        dsyev_status(2),
-        Err(LinalgError::NonConvergence { remaining: 2 })
+        check_info("DGESV", 2, positive),
+        Err(LinalgError::Singular { index: 2 })
     );
     assert_eq!(
-        dsyev_status(-8),
+        check_info("DGESV", -8, positive),
         Err(LinalgError::InvalidArgument {
-            routine: "DSYEV",
+            routine: "DGESV",
             position: 8
         })
     );

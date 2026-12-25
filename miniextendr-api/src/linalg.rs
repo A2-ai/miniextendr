@@ -28,7 +28,7 @@
 //!
 //! // [2 1] x = [3]  =>  x = [1, 1]
 //! // [1 3]     [4]
-//! let x = solve(2, 1, &[2.0, 1.0, 1.0, 3.0], &[3.0, 4.0])?;
+//! let x = solve(2, 1, &[2.0, 1.0, 1.0, 3.0], &[3.0, 4.0], f64::EPSILON)?;
 //! ```
 
 use std::fmt;
@@ -36,24 +36,33 @@ use std::os::raw::c_int;
 
 use crate::{TryCoerce, sys};
 
+/// Which norm a condition number is measured in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Norm {
+    /// The one norm, the largest column sum of absolute values.
+    One,
+    /// The infinity norm, the largest row sum of absolute values.
+    Infinity,
+}
+
 /// Why a BLAS or LAPACK adapter refused its input or failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LinalgError {
     /// A dimension exceeds R's 32-bit BLAS/LAPACK INTEGER (`i32::MAX`).
     DimensionTooLarge {
-        /// Which dimension (`"m"`, `"n"`, `"k"`, `"nrhs"`).
+        /// Which dimension, by its parameter name.
         what: &'static str,
         /// The dimension given.
         value: usize,
     },
     /// The element count of a matrix overflows `usize`.
     SizeOverflow {
-        /// Which matrix (`"a"`, `"b"`, `"result"`).
+        /// Which matrix, by its parameter name, or `"result"`.
         what: &'static str,
     },
     /// A buffer's length does not match its dimensions.
     LengthMismatch {
-        /// Which buffer (`"a"`, `"b"`).
+        /// Which buffer, by its parameter name.
         what: &'static str,
         /// Rows times columns.
         expected: usize,
@@ -66,7 +75,14 @@ pub enum LinalgError {
         /// 1-based index of the zero pivot.
         index: usize,
     },
-    /// The matrix supplied to [`symmetric_eigen`] contains a non-finite value.
+    /// [`solve`] found the matrix singular to working precision: its
+    /// reciprocal condition number is below `tol`.
+    ComputationallySingular {
+        /// The estimated reciprocal condition number in the one norm.
+        rcond: f64,
+    },
+    /// The matrix contains NaN or an infinite value, which the routine
+    /// cannot work with.
     NonFiniteMatrix,
     /// The two triangles of the matrix differ.
     NotSymmetric,
@@ -77,8 +93,12 @@ pub enum LinalgError {
         /// Number of off-diagonal entries that did not converge to zero.
         remaining: usize,
     },
-    /// DSYEV returned non-finite values or vectors, or unsorted eigenvalues.
-    InvalidEigenOutput,
+    /// A routine answered finite input with NaN, infinite or unsorted
+    /// numbers, most likely because a value overflowed on the way.
+    InvalidOutput {
+        /// The routine.
+        routine: &'static str,
+    },
     /// LAPACK reported argument `position` (1-based) as invalid (`INFO < 0`).
     /// Under R this is not reached: R's `xerbla` raises an R error first,
     /// and the arguments are validated before the call anyway.
@@ -112,6 +132,10 @@ impl fmt::Display for LinalgError {
                 f,
                 "matrix is exactly singular: U[{index},{index}] = 0 (DGESV)"
             ),
+            Self::ComputationallySingular { rcond } => write!(
+                f,
+                "matrix is computationally singular: reciprocal condition number = {rcond:e}"
+            ),
             Self::NonFiniteMatrix => f.write_str("the matrix must contain only finite numbers"),
             Self::NotSymmetric => f.write_str("the matrix must be symmetric"),
             Self::InvalidWorkspace => f.write_str("invalid DSYEV workspace size"),
@@ -119,7 +143,12 @@ impl fmt::Display for LinalgError {
                 f,
                 "DSYEV failed to converge ({remaining} off-diagonal entries remaining)"
             ),
-            Self::InvalidEigenOutput => f.write_str("DSYEV returned an invalid eigendecomposition"),
+            Self::InvalidOutput { routine } => {
+                write!(
+                    f,
+                    "{routine} returned NaN, infinite or unsorted numbers for finite input"
+                )
+            }
             Self::InvalidArgument { routine, position } => {
                 write!(f, "{routine} reported argument {position} as invalid")
             }
@@ -151,6 +180,24 @@ fn check_len(what: &'static str, rows: usize, cols: usize, buf: &[f64]) -> Resul
 fn elements(what: &'static str, rows: usize, cols: usize) -> Result<usize, LinalgError> {
     rows.checked_mul(cols)
         .ok_or(LinalgError::SizeOverflow { what })
+}
+
+/// Turns a routine's INFO into a result. `positive` names the failure a
+/// positive INFO stands for; a negative one is an invalid argument.
+fn check_info(
+    routine: &'static str,
+    info: c_int,
+    positive: impl FnOnce(usize) -> LinalgError,
+) -> Result<(), LinalgError> {
+    let count = usize::try_from(info.unsigned_abs()).expect("a c_int magnitude fits usize");
+    match info {
+        0 => Ok(()),
+        1.. => Err(positive(count)),
+        _ => Err(LinalgError::InvalidArgument {
+            routine,
+            position: count,
+        }),
+    }
 }
 
 /// The matrix product `A B` through R's BLAS (`dgemm`).
@@ -231,14 +278,23 @@ pub fn matrix_product(
 /// and LAPACK is not called, so `A` is not inspected (`base::solve()`
 /// errors in both cases instead).
 ///
-/// There is no fallback (no pseudoinverse, no regularisation), and only an
-/// exactly zero pivot is reported: unlike `base::solve()`, which also
-/// rejects a reciprocal condition number below `tol`, a nearly singular `A`
-/// returns an inaccurate `X`.
+/// `tol` is the check `base::solve()` makes: an `A` whose reciprocal
+/// condition number, estimated from the LU factors in the one norm (DGECON),
+/// is below `tol` is refused as computationally singular. `base::solve()`'s
+/// default is [`f64::EPSILON`]. With the check, `A` must be finite
+/// (`base::solve()` skips the check instead). It is skipped unless
+/// `tol > 0.0`: then a nearly singular `A` returns an inaccurate `X`, and
+/// for NaN or infinite values in `A` DGESV returns NaN or, by some LAPACKs,
+/// a zero pivot.
+///
+/// There is no fallback (no pseudoinverse, no regularisation).
 ///
 /// # Errors
 ///
 /// [`LinalgError::Singular`] when DGESV finds an exactly zero pivot,
+/// [`LinalgError::ComputationallySingular`] and
+/// [`LinalgError::NonFiniteMatrix`] from the `tol` check,
+/// [`LinalgError::InvalidOutput`] when the norm of `A` overflows in it,
 /// [`LinalgError::DimensionTooLarge`] when `n` or `nrhs` exceeds
 /// `i32::MAX`, [`LinalgError::SizeOverflow`] when an element count
 /// overflows `usize`, and [`LinalgError::LengthMismatch`] when
@@ -247,12 +303,21 @@ pub fn matrix_product(
 /// # Panics
 ///
 /// Off R's main thread (through the checked [`sys::dgesv_`]).
-pub fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<Vec<f64>, LinalgError> {
+pub fn solve(
+    n: usize,
+    nrhs: usize,
+    a: &[f64],
+    b: &[f64],
+    tol: f64,
+) -> Result<Vec<f64>, LinalgError> {
     let (n_int, nrhs_int) = (blas_int("n", n)?, blas_int("nrhs", nrhs)?);
     check_len("a", n, n, a)?;
     check_len("b", n, nrhs, b)?;
     if n == 0 || nrhs == 0 {
         return Ok(Vec::new());
+    }
+    if tol > 0.0 && !a.iter().all(|x| x.is_finite()) {
+        return Err(LinalgError::NonFiniteMatrix);
     }
     let mut lu = a.to_vec();
     let mut x = b.to_vec();
@@ -275,14 +340,119 @@ pub fn solve(n: usize, nrhs: usize, a: &[f64], b: &[f64]) -> Result<Vec<f64>, Li
             &mut info,
         );
     }
-    let position = || usize::try_from(info.unsigned_abs()).expect("a c_int magnitude fits usize");
-    match info {
-        0 => Ok(x),
-        1.. => Err(LinalgError::Singular { index: position() }),
-        _ => Err(LinalgError::InvalidArgument {
-            routine: "DGESV",
-            position: position(),
-        }),
+    check_info("DGESV", info, |index| LinalgError::Singular { index })?;
+    if tol > 0.0 {
+        let rcond = factored_rcond(&n_int, a, &lu, Norm::One)?;
+        if rcond < tol {
+            return Err(LinalgError::ComputationallySingular { rcond });
+        }
+    }
+    Ok(x)
+}
+
+/// The reciprocal condition number of a square matrix, estimated through R's
+/// LAPACK (`dlange`, `dgetrf`, `dgecon`) as `base::rcond()` does.
+///
+/// `a` is `n x n`, column-major. The result is near 1 for a well-conditioned
+/// matrix, near [`f64::EPSILON`] or below for one that is singular to working
+/// precision, and exactly 0 when the LU factorisation meets a zero pivot.
+/// For `n = 0` it is 1 and LAPACK is not called.
+///
+/// # Errors
+///
+/// [`LinalgError::DimensionTooLarge`], [`LinalgError::SizeOverflow`] and
+/// [`LinalgError::LengthMismatch`] for dimensions that don't fit R's LAPACK
+/// or `a`, [`LinalgError::NonFiniteMatrix`] when `a` contains NaN or an
+/// infinite value, and [`LinalgError::InvalidOutput`] when its norm
+/// overflows.
+///
+/// # Panics
+///
+/// Off R's main thread (through the checked [`sys::dgetrf_`]).
+pub fn reciprocal_condition(n: usize, a: &[f64], norm: Norm) -> Result<f64, LinalgError> {
+    let order = blas_int("n", n)?;
+    check_len("a", n, n, a)?;
+    if n == 0 {
+        return Ok(1.0);
+    }
+    if !a.iter().all(|x| x.is_finite()) {
+        return Err(LinalgError::NonFiniteMatrix);
+    }
+    let mut lu = a.to_vec();
+    let mut ipiv: Vec<c_int> = vec![0; n];
+    let mut info: c_int = 0;
+    // SAFETY: n is positive and fits c_int; lu is n x n with lda = n and ipiv
+    // holds n entries, both fresh buffers.
+    unsafe {
+        sys::dgetrf_(
+            &order,
+            &order,
+            lu.as_mut_ptr(),
+            &order,
+            ipiv.as_mut_ptr(),
+            &mut info,
+        );
+    }
+    match check_info("DGETRF", info, |index| LinalgError::Singular { index }) {
+        Ok(()) => factored_rcond(&order, a, &lu, norm),
+        Err(LinalgError::Singular { .. }) => Ok(0.0),
+        Err(error) => Err(error),
+    }
+}
+
+/// The reciprocal condition number of the finite, non-empty `order x order`
+/// matrix `a` whose LU factors are `lu`.
+fn factored_rcond(order: &c_int, a: &[f64], lu: &[f64], norm: Norm) -> Result<f64, LinalgError> {
+    let flag = match norm {
+        Norm::One => c"1",
+        Norm::Infinity => c"I",
+    };
+    // DGECON needs 4 * n doubles and n integers, DLANGE n doubles.
+    let n = usize::try_from(*order).expect("a checked dimension is not negative");
+    let mut work = vec![0.0; 4 * n];
+    let mut iwork: Vec<c_int> = vec![0; n];
+    // SAFETY: a is order x order with lda = order; work holds more than the
+    // order doubles DLANGE needs. One hidden length for the flag.
+    let anorm = unsafe {
+        sys::dlange_(
+            flag.as_ptr(),
+            order,
+            order,
+            a.as_ptr(),
+            order,
+            work.as_mut_ptr(),
+            1,
+        )
+    };
+    // The entries are finite, their sum need not be. Some LAPACK versions
+    // call xerbla for a norm that is not a number.
+    if !anorm.is_finite() {
+        return Err(LinalgError::InvalidOutput { routine: "DLANGE" });
+    }
+    let (mut rcond, mut info) = (0.0, 0);
+    // SAFETY: lu is order x order with lda = order, anorm is finite and not
+    // negative, and the workspaces have the documented sizes. The buffers
+    // are disjoint, the flag is valid and has one hidden length.
+    unsafe {
+        sys::dgecon_(
+            flag.as_ptr(),
+            order,
+            lu.as_ptr(),
+            order,
+            &anorm,
+            &mut rcond,
+            work.as_mut_ptr(),
+            iwork.as_mut_ptr(),
+            &mut info,
+            1,
+        );
+    }
+    let invalid = LinalgError::InvalidOutput { routine: "DGECON" };
+    check_info("DGECON", info, |_| invalid.clone())?;
+    if rcond.is_finite() {
+        Ok(rcond)
+    } else {
+        Err(invalid)
     }
 }
 
@@ -358,7 +528,9 @@ pub fn symmetric_eigen(n: usize, a: &[f64], vectors: bool) -> Result<SymmetricEi
                 1,
             );
         }
-        dsyev_status(info)
+        check_info("DSYEV", info, |remaining| LinalgError::NonConvergence {
+            remaining,
+        })
     };
 
     let mut query = [0.0];
@@ -376,24 +548,12 @@ pub fn symmetric_eigen(n: usize, a: &[f64], vectors: bool) -> Result<SymmetricEi
         || !values.iter().all(|v| v.is_finite())
         || (vectors && !matrix.iter().all(|v| v.is_finite()))
     {
-        return Err(LinalgError::InvalidEigenOutput);
+        return Err(LinalgError::InvalidOutput { routine: "DSYEV" });
     }
     Ok(SymmetricEigen {
         values,
         vectors: vectors.then_some(matrix),
     })
-}
-
-fn dsyev_status(info: c_int) -> Result<(), LinalgError> {
-    let count = usize::try_from(info.unsigned_abs()).expect("a c_int magnitude fits usize");
-    match info {
-        0 => Ok(()),
-        1.. => Err(LinalgError::NonConvergence { remaining: count }),
-        _ => Err(LinalgError::InvalidArgument {
-            routine: "DSYEV",
-            position: count,
-        }),
-    }
 }
 
 #[cfg(test)]

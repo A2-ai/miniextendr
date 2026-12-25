@@ -1,18 +1,19 @@
 //! Integration tests for the `R_ext/BLAS.h` / `R_ext/Lapack.h` declarations
-//! in `miniextendr_api::sys` (`dgemm_`, `dgesv_`, `dsyev_`) and the safe adapters in
+//! in `miniextendr_api::sys` and the safe adapters in
 //! `miniextendr_api::linalg`, against R's BLAS/LAPACK in an embedded R.
 //!
 //! Products are checked three ways: against products worked out by hand,
 //! against a naive Rust triple loop (integer-valued inputs, so every
 //! summation order gives the exact same doubles), and against R's own `%*%`
-//! and `solve()` on matrices built in R and read back. `solve()` calls the
-//! same DGESV on copies of the same inputs, so its results must be
-//! bit-identical. The raw `dgemm_` calls cover all four transpose flag
-//! combinations on non-square shapes, which is where the hidden CHARACTER
-//! length arguments (`FC_LEN_T`) sit, and a wrong leading dimension would
-//! show. No case passes an invalid argument: R's `xerbla` would raise an R
-//! error (a longjmp); that path is exercised through `.Call` in the rpkg
-//! testthat suite.
+//! on matrices built in R and read back. Where a base R function calls the
+//! same routine on copies of the same inputs (`solve()` and DGESV), the
+//! results must be bit-identical. Every routine is also checked against an
+//! identity that uses none of R's results, such as `A X = B`. The raw calls
+//! cover each value of the CHARACTER flags on non-square shapes, which is
+//! where the hidden length arguments (`FC_LEN_T`) sit, and a wrong leading
+//! dimension would show. No case passes an invalid argument: R's `xerbla`
+//! would raise an R error (a longjmp); that path is exercised through
+//! `.Call` in the rpkg testthat suite.
 
 #![cfg(feature = "blas-lapack")]
 
@@ -20,9 +21,11 @@
 mod r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
-use miniextendr_api::linalg::{LinalgError, matrix_product, solve, symmetric_eigen};
+use miniextendr_api::linalg::{
+    LinalgError, Norm, matrix_product, reciprocal_condition, solve, symmetric_eigen,
+};
 use miniextendr_api::r_str;
-use miniextendr_api::sys::{dgemm_, dgesv_, dsyev_};
+use miniextendr_api::sys::{dgecon_, dgemm_, dgesv_, dgetrf_, dlange_, dsyev_};
 use std::os::raw::{c_char, c_int};
 
 #[test]
@@ -41,7 +44,12 @@ fn blas_lapack_suite() {
         solve_matches_r_with_pivoting();
         solve_singular();
         solve_zero_sizes();
+        solve_tol_matches_r();
         solve_rejects_bad_input();
+        dlange_all_norms();
+        dgecon_from_dgetrf_factors();
+        reciprocal_condition_matches_r();
+        reciprocal_condition_edge_cases();
         dsyev_reads_the_selected_triangle();
         symmetric_eigen_matches_r();
         symmetric_eigen_edge_cases();
@@ -96,6 +104,19 @@ fn transpose(x: &[f64], rows: usize, cols: usize) -> Vec<f64> {
         }
     }
     t
+}
+
+/// Asserts that two buffers agree element by element within `tol`, relative
+/// to the larger of 1 and the wanted value.
+#[track_caller]
+fn assert_close(got: &[f64], want: &[f64], tol: f64) {
+    assert_eq!(got.len(), want.len());
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        assert!(
+            (g - w).abs() <= tol * w.abs().max(1.0),
+            "element {i}: {g} is not within {tol} of {w}"
+        );
+    }
 }
 
 fn to_c_int(x: usize) -> c_int {
@@ -241,14 +262,7 @@ fn matrix_product_matches_r() {
     let x = r_reals(".mx_X");
     let y = r_reals(".mx_Y");
     let got = matrix_product(6, 7, 4, &x, &y).unwrap();
-    let want = r_reals(".mx_X %*% .mx_Y");
-    assert_eq!(got.len(), want.len());
-    for (i, (g, w)) in got.iter().zip(&want).enumerate() {
-        assert!(
-            (g - w).abs() <= 1e-13 * w.abs().max(1.0),
-            "element {i}: {g} vs R's {w}"
-        );
-    }
+    assert_close(&got, &r_reals(".mx_X %*% .mx_Y"), 1e-13);
 }
 
 fn matrix_product_vector_shapes() {
@@ -383,7 +397,7 @@ fn solve_hand_example() {
     // The first column is exact; 0.2 and 0.6 are not binary fractions.
     let a = [2.0, 1.0, 1.0, 3.0];
     let b = [3.0, 4.0, 1.0, 2.0];
-    let x = solve(2, 2, &a, &b).unwrap();
+    let x = solve(2, 2, &a, &b, f64::EPSILON).unwrap();
     assert_eq!(&x[..2], [1.0, 1.0]);
     assert!(
         (x[2] - 0.2).abs() < 1e-15 && (x[3] - 0.6).abs() < 1e-15,
@@ -396,7 +410,7 @@ fn solve_matches_r_with_pivoting() {
     let r = r_reals(".mx_R");
     let (s_before, r_before) = (s.clone(), r.clone());
     // Multiple right-hand sides; .mx_S[1, 1] == 0 forces a row interchange.
-    let x = solve(4, 3, &s, &r).unwrap();
+    let x = solve(4, 3, &s, &r, f64::EPSILON).unwrap();
     assert_eq!(
         x,
         r_reals("solve(.mx_S, .mx_R)"),
@@ -406,18 +420,16 @@ fn solve_matches_r_with_pivoting() {
 
     // Independent check: the residual S X - R is small.
     let sx = matrix_product(4, 3, 4, &r_reals(".mx_S"), &x).unwrap();
-    for (i, (got, want)) in sx.iter().zip(r_reals(".mx_R")).enumerate() {
-        assert!((got - want).abs() < 1e-12, "residual {i}: {got} vs {want}");
-    }
+    assert_close(&sx, &r_reals(".mx_R"), 1e-12);
 
     // A single right-hand side and the identity (B = I gives the inverse).
     let one = r_reals(".mx_R[, 2]");
     assert_eq!(
-        solve(4, 1, &r_reals(".mx_S"), &one).unwrap(),
+        solve(4, 1, &r_reals(".mx_S"), &one, f64::EPSILON).unwrap(),
         r_reals("solve(.mx_S, .mx_R[, 2])")
     );
     assert_eq!(
-        solve(4, 4, &r_reals(".mx_S"), &r_reals("diag(4)")).unwrap(),
+        solve(4, 4, &r_reals(".mx_S"), &r_reals("diag(4)"), 0.0).unwrap(),
         r_reals("solve(.mx_S)")
     );
 }
@@ -427,7 +439,12 @@ fn solve_singular() {
     let a = [1.0, 3.0, 5.0, 0.0, 0.0, 0.0, 2.0, 4.0, 6.0];
     let b = [1.0, 2.0, 3.0];
     let (a_before, b_before) = (a, b);
-    assert_eq!(solve(3, 1, &a, &b), Err(LinalgError::Singular { index: 2 }));
+    for tol in [0.0, f64::EPSILON] {
+        assert_eq!(
+            solve(3, 1, &a, &b, tol),
+            Err(LinalgError::Singular { index: 2 })
+        );
+    }
     assert_eq!((a, b), (a_before, b_before), "inputs unchanged");
     // R's solve() reports the same pivot.
     let msg = r_str!(
@@ -440,12 +457,12 @@ fn solve_singular() {
 
     // Rows that are exact power-of-two multiples: 2 - 0.5 * 4 == 0 exactly.
     assert_eq!(
-        solve(2, 2, &[1.0, 2.0, 2.0, 4.0], &[1.0, 0.0, 0.0, 1.0]),
+        solve(2, 2, &[1.0, 2.0, 2.0, 4.0], &[1.0, 0.0, 0.0, 1.0], 0.0),
         Err(LinalgError::Singular { index: 2 })
     );
     // The zero matrix fails at the first pivot.
     assert_eq!(
-        solve(2, 1, &[0.0; 4], &[1.0, 1.0]),
+        solve(2, 1, &[0.0; 4], &[1.0, 1.0], 0.0),
         Err(LinalgError::Singular { index: 1 })
     );
     let shown = LinalgError::Singular { index: 2 }.to_string();
@@ -453,15 +470,92 @@ fn solve_singular() {
 }
 
 fn solve_zero_sizes() {
-    assert_eq!(solve(0, 3, &[], &[]).unwrap(), Vec::<f64>::new());
-    assert_eq!(solve(0, 0, &[], &[]).unwrap(), Vec::<f64>::new());
-    // nrhs = 0: nothing to solve, A is not factored (so not inspected).
-    assert_eq!(solve(2, 0, &[0.0; 4], &[]).unwrap(), Vec::<f64>::new());
+    for tol in [0.0, f64::EPSILON] {
+        assert_eq!(solve(0, 3, &[], &[], tol).unwrap(), Vec::<f64>::new());
+        assert_eq!(solve(0, 0, &[], &[], tol).unwrap(), Vec::<f64>::new());
+        // nrhs = 0: nothing to solve, A is not factored (so not inspected).
+        assert_eq!(solve(2, 0, &[0.0; 4], &[], tol).unwrap(), Vec::<f64>::new());
+    }
+}
+
+fn solve_tol_matches_r() {
+    // The Hilbert matrix of order 13 has no zero pivot, but a condition
+    // number beyond double precision.
+    r_str!(".mx_H <- 1 / outer(1:13, 1:13, function(i, j) i + j - 1)").unwrap();
+    let h = r_reals(".mx_H");
+    let b = vec![1.0; 13];
+    let Err(LinalgError::ComputationallySingular { rcond }) = solve(13, 1, &h, &b, f64::EPSILON)
+    else {
+        panic!("a Hilbert matrix of order 13 must be refused");
+    };
+    let estimate = r_reals("rcond(.mx_H)")[0];
+    assert!(
+        rcond > 0.0 && rcond < f64::EPSILON && (rcond / estimate - 1.0).abs() < 0.5,
+        "{rcond} vs R's {estimate}"
+    );
+    let msg = r_str!("tryCatch(solve(.mx_H, rep(1, 13)), error = function(e) conditionMessage(e))")
+        .expect("R solve()");
+    let msg = String::try_from_sexp(msg).unwrap();
+    assert!(msg.contains("computationally singular"), "R said: {msg}");
+    let shown = LinalgError::ComputationallySingular { rcond }.to_string();
+    assert!(
+        shown.contains("computationally singular: reciprocal condition number = "),
+        "{shown}"
+    );
+    // Without the check, or with a tol below the estimate, it is solved.
+    for tol in [0.0, rcond / 4.0] {
+        assert!(
+            solve(13, 1, &h, &b, tol)
+                .unwrap()
+                .iter()
+                .all(|x| x.is_finite())
+        );
+    }
+
+    // The reciprocal condition number of diag(1, 2, 4) is exactly 1 / 4. A
+    // tol of the same size passes: the comparison is strict, as in R.
+    let d = [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 4.0];
+    let b = [1.0, 1.0, 1.0];
+    assert_eq!(solve(3, 1, &d, &b, 0.25), Ok(vec![1.0, 0.5, 0.25]));
+    assert_eq!(
+        solve(3, 1, &d, &b, 0.26),
+        Err(LinalgError::ComputationallySingular { rcond: 0.25 })
+    );
+    // A tol that is not positive skips the check.
+    for tol in [-1.0, f64::NAN] {
+        assert_eq!(solve(3, 1, &d, &b, tol), Ok(vec![1.0, 0.5, 0.25]));
+    }
+
+    // The check needs a finite matrix; without it DGESV sees the NaN.
+    let nan = [f64::NAN, 1.0, 1.0, 1.0];
+    assert_eq!(
+        solve(2, 1, &nan, &[1.0, 1.0], f64::EPSILON),
+        Err(LinalgError::NonFiniteMatrix)
+    );
+    // OpenBLAS calls a NaN pivot zero.
+    match solve(2, 1, &nan, &[1.0, 1.0], 0.0) {
+        Ok(x) => assert!(x.iter().all(|v| v.is_nan()), "{x:?}"),
+        Err(error) => assert!(matches!(error, LinalgError::Singular { .. }), "{error}"),
+    }
+    // A non-finite right-hand side is not the matrix's problem.
+    let x = solve(2, 1, &[1.0, 0.0, 0.0, 1.0], &[f64::NAN, 1.0], f64::EPSILON).unwrap();
+    assert!(x[0].is_nan(), "{x:?}");
+    // Finite entries whose sum overflows leave nothing to measure.
+    assert_eq!(
+        solve(
+            2,
+            1,
+            &[1e308, 1e308, 1e308, -1e308],
+            &[1.0, 1.0],
+            f64::EPSILON
+        ),
+        Err(LinalgError::InvalidOutput { routine: "DLANGE" })
+    );
 }
 
 fn solve_rejects_bad_input() {
     assert_eq!(
-        solve(2, 1, &[0.0; 3], &[0.0; 2]),
+        solve(2, 1, &[0.0; 3], &[0.0; 2], 0.0),
         Err(LinalgError::LengthMismatch {
             what: "a",
             expected: 4,
@@ -469,7 +563,7 @@ fn solve_rejects_bad_input() {
         })
     );
     assert_eq!(
-        solve(2, 2, &[1.0, 0.0, 0.0, 1.0], &[0.0; 2]),
+        solve(2, 2, &[1.0, 0.0, 0.0, 1.0], &[0.0; 2], 0.0),
         Err(LinalgError::LengthMismatch {
             what: "b",
             expected: 4,
@@ -478,12 +572,132 @@ fn solve_rejects_bad_input() {
     );
     let too_big = usize::try_from(c_int::MAX).unwrap() + 1;
     assert_eq!(
-        solve(0, too_big, &[], &[]),
+        solve(0, too_big, &[], &[], 0.0),
         Err(LinalgError::DimensionTooLarge {
             what: "nrhs",
             value: too_big
         })
     );
+}
+
+// endregion
+
+// region: norms and condition numbers
+
+fn dlange_all_norms() {
+    let x = r_reals(".mx_X"); // 6 x 4
+    let mut work = [0.0; 6];
+    for (flag, r_type) in [
+        (c"M", "M"),
+        (c"1", "O"),
+        (c"O", "O"),
+        (c"o", "O"),
+        (c"I", "I"),
+        (c"F", "F"),
+        (c"E", "F"),
+    ] {
+        // SAFETY: x is 6 x 4 with lda = 6 and work holds the 6 doubles the
+        // infinity norm needs. One hidden length for the flag.
+        let norm = unsafe { dlange_(flag.as_ptr(), &6, &4, x.as_ptr(), &6, work.as_mut_ptr(), 1) };
+        assert_eq!(
+            norm,
+            r_reals(&format!("norm(.mx_X, '{r_type}')"))[0],
+            "{flag:?}"
+        );
+    }
+}
+
+fn dgecon_from_dgetrf_factors() {
+    // diag(1, 2, 4): both norms are 4 and those of the inverse 1, so the
+    // reciprocal condition number is exactly 1 / 4.
+    let mut a = [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 4.0];
+    let mut ipiv: [c_int; 3] = [0; 3];
+    let mut info = -99;
+    // SAFETY: a is 3 x 3 with lda = 3 and ipiv holds 3 integers.
+    unsafe {
+        dgetrf_(&3, &3, a.as_mut_ptr(), &3, ipiv.as_mut_ptr(), &mut info);
+    }
+    assert_eq!((info, ipiv), (0, [1, 2, 3]));
+    for flag in [c"1", c"O", c"I"] {
+        let (mut rcond, mut work, mut iwork) = (-1.0, [0.0; 12], [0; 3]);
+        // SAFETY: a holds the factors, work 4 * 3 doubles, iwork 3 integers.
+        unsafe {
+            dgecon_(
+                flag.as_ptr(),
+                &3,
+                a.as_ptr(),
+                &3,
+                &4.0,
+                &mut rcond,
+                work.as_mut_ptr(),
+                iwork.as_mut_ptr(),
+                &mut info,
+                1,
+            );
+        }
+        assert_eq!((info, rcond), (0, 0.25), "{flag:?}");
+    }
+
+    // A wide matrix has min(m, n) pivots.
+    let mut a = [0.0, 2.0, 1.0, 1.0, 3.0, 5.0];
+    let mut ipiv: [c_int; 2] = [0; 2];
+    // SAFETY: a is 2 x 3 with lda = 2 and ipiv holds min(2, 3) integers.
+    unsafe {
+        dgetrf_(&2, &3, a.as_mut_ptr(), &2, ipiv.as_mut_ptr(), &mut info);
+    }
+    assert_eq!((info, ipiv), (0, [2, 2]));
+    assert_eq!(a, [2.0, 0.0, 1.0, 1.0, 5.0, 3.0]);
+}
+
+fn reciprocal_condition_matches_r() {
+    let s = r_reals(".mx_S");
+    let before = s.clone();
+    for (norm, r_norm) in [(Norm::One, "O"), (Norm::Infinity, "I")] {
+        let got = reciprocal_condition(4, &s, norm).unwrap();
+        let want = r_reals(&format!("rcond(.mx_S, '{r_norm}')"));
+        assert_close(&[got], &want, 1e-13);
+        // The exact value from the explicit inverse. The estimate may exceed
+        // it a little, never fall below it by more than rounding.
+        let exact = r_reals(&format!(
+            "1 / (norm(.mx_S, '{r_norm}') * norm(solve(.mx_S), '{r_norm}'))"
+        ))[0];
+        assert!(
+            got >= exact * (1.0 - 1e-12) && got <= 3.0 * exact,
+            "{got} vs {exact}"
+        );
+    }
+    assert_eq!(s, before, "input unchanged");
+}
+
+fn reciprocal_condition_edge_cases() {
+    for norm in [Norm::One, Norm::Infinity] {
+        assert_eq!(reciprocal_condition(0, &[], norm), Ok(1.0));
+        assert_eq!(reciprocal_condition(1, &[-3.0], norm), Ok(1.0));
+        // An exact zero pivot, and the zero matrix.
+        assert_eq!(
+            reciprocal_condition(2, &[1.0, 2.0, 2.0, 4.0], norm),
+            Ok(0.0)
+        );
+        assert_eq!(reciprocal_condition(2, &[0.0; 4], norm), Ok(0.0));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                reciprocal_condition(2, &[1.0, bad, 0.0, 1.0], norm),
+                Err(LinalgError::NonFiniteMatrix)
+            );
+        }
+        assert_eq!(
+            reciprocal_condition(2, &[1e308, 1e308, 1e308, -1e308], norm),
+            Err(LinalgError::InvalidOutput { routine: "DLANGE" })
+        );
+    }
+    assert!(matches!(
+        reciprocal_condition(2, &[0.0; 3], Norm::One),
+        Err(LinalgError::LengthMismatch { what: "a", .. })
+    ));
+    assert!(matches!(
+        reciprocal_condition(usize::MAX, &[], Norm::One),
+        Err(LinalgError::DimensionTooLarge { what: "n", .. })
+    ));
 }
 
 // endregion

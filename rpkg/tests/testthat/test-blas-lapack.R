@@ -161,3 +161,29 @@ test_that("an invalid dgesv_ argument raises R's xerbla error", {
   # lda = 1 < n = 2 is argument 4.
   expect_error(blas_dgesv_info(2L, 1L, diag(2), 1L, c(1, 1), 2L), "DGESV")
 })
+
+test_that("blas_solve refuses a computationally singular matrix like solve()", {
+  skip_if_missing_feature("blas-lapack")
+  hilbert <- 1 / outer(1:13, 1:13, function(i, j) i + j - 1)
+  b <- rep(1, 13)
+  computationally <- "computationally singular: reciprocal condition number = "
+  expect_error(blas_solve(13L, 1L, hilbert, b), computationally)
+  expect_error(solve(hilbert, b), computationally)
+  expect_length(blas_solve(13L, 1L, hilbert, b, tol = 0), 13L)
+  # The comparison is strict: rcond(diag(c(1, 2, 4))) is exactly 1 / 4.
+  d <- diag(c(1, 2, 4))
+  expect_identical(blas_solve(3L, 1L, d, c(1, 1, 1), tol = 0.25), solve(d, c(1, 1, 1), tol = 0.25))
+  expect_error(blas_solve(3L, 1L, d, c(1, 1, 1), tol = 0.26), "number = 2.5e-1")
+  expect_error(solve(d, c(1, 1, 1), tol = 0.26), "number = 0.25")
+  # A matrix that is not finite has no condition number to check.
+  expect_error(blas_solve(2L, 1L, matrix(c(NA, 1, 1, 1), 2), c(1, 1)), "only finite numbers")
+})
+
+test_that("blas_rcond matches rcond()", {
+  skip_if_missing_feature("blas-lapack")
+  expect_equal(blas_rcond(4L, S, FALSE), rcond(S, "O"), tolerance = 1e-13)
+  expect_equal(blas_rcond(4L, S, TRUE), rcond(S, "I"), tolerance = 1e-13)
+  expect_identical(blas_rcond(2L, matrix(c(1, 2, 2, 4), 2), FALSE), 0)
+  expect_identical(blas_rcond(0L, double(), FALSE), 1)
+  expect_error(blas_rcond(1L, NaN, FALSE), "only finite numbers")
+})

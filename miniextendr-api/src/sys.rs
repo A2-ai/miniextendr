@@ -1940,10 +1940,11 @@ unsafe extern "C-unwind" {
 //
 // The BLAS and LAPACK that R itself was built with (`libRblas` / `libRlapack`
 // or an external library chosen at R's configure time). `tools:::funAPI()`
-// lists `dgemm_` (`R_ext/BLAS.h`), `dgesv_` and `dsyev_` (`R_ext/Lapack.h`)
-// as API. All three are declared on the R 4.4 floor. The `blas-lapack`
-// feature gates them only because they live in libraries a package must link
-// itself: `PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`.
+// lists every routine here as API (`R_ext/BLAS.h`, `R_ext/Lapack.h`), and
+// each has the same prototype in the headers of R 4.4 to 4.7. The
+// `blas-lapack` feature gates them only because they live in libraries a
+// package must link itself:
+// `PKG_LIBS = $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`.
 //
 // The ABI is Fortran's, as `R_ext/RS.h` and `R_ext/BLAS.h` spell it:
 //
@@ -2116,6 +2117,89 @@ unsafe extern "C-unwind" {
         b: *mut f64,
         ldb: *const ::std::os::raw::c_int,
         info: *mut ::std::os::raw::c_int,
+    );
+
+    /// LU factorisation `A = P L U` of a general `m x n` matrix with partial
+    /// pivoting: `F77_NAME(dgetrf)` from `R_ext/Lapack.h`.
+    ///
+    /// `a` (`lda x n`, `lda >= max(1, m)`) is overwritten with `L` (unit
+    /// diagonal not stored) and `U`, and `ipiv` receives `min(m, n)` pivot
+    /// indices (1-based). A positive `info = i` means that `U(i, i)` is
+    /// exactly zero: the factorisation is complete, but dividing by `U`
+    /// fails.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap. R's `xerbla`
+    /// raises an R error (a longjmp) on an invalid argument.
+    pub fn dgetrf_(
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        ipiv: *mut ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+    );
+
+    /// A norm of a general `m x n` matrix: `F77_NAME(dlange)` from
+    /// `R_ext/Lapack.h` (the routine behind `base::norm()`).
+    ///
+    /// `norm` selects the largest absolute value (`M`), the one norm (`1`,
+    /// `O`: largest column sum), the infinity norm (`I`: largest row sum) or
+    /// the Frobenius norm (`F`, `E`). `a` is `lda x n` with
+    /// `lda >= max(1, m)` and is only read. `work` is used for `I` alone,
+    /// which needs `m` doubles.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. DLANGE checks no argument: another flag gives an
+    /// undefined result.
+    pub fn dlange_(
+        norm: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        norm_len: FC_LEN_T,
+    ) -> f64;
+
+    /// Estimate the reciprocal condition number of a square matrix from its
+    /// LU factors: `F77_NAME(dgecon)` from `R_ext/Lapack.h` (the routine
+    /// behind `base::rcond()` and the `tol` check of `base::solve()`).
+    ///
+    /// `norm` selects the one norm (`1`, `O`) or the infinity norm (`I`).
+    /// `a` (`lda x n`) holds the factors from [`dgetrf_`] or [`dgesv_`], and
+    /// `anorm` the same norm of the original matrix ([`dlange_`]). `rcond`
+    /// receives the estimate. `work` needs `4 * n` doubles and `iwork` `n`
+    /// integers.
+    ///
+    /// A NaN `anorm` is an invalid argument: depending on the LAPACK version
+    /// DGECON calls `xerbla` or returns `info = -5`. LAPACK 3.12 also
+    /// returns `info = -5` for an infinite one and `info = 1` when the
+    /// estimate is not a number.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgecon_(
+        norm: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        anorm: *const f64,
+        rcond: *mut f64,
+        work: *mut f64,
+        iwork: *mut ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        norm_len: FC_LEN_T,
     );
 
     /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.

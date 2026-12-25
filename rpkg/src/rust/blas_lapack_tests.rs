@@ -10,7 +10,7 @@
 //! through without validation: an invalid one reaches R's `xerbla`, whose R
 //! error the `#[miniextendr]` body catches.
 
-use miniextendr_api::linalg::{matrix_product, solve};
+use miniextendr_api::linalg::{Norm, matrix_product, reciprocal_condition, solve};
 use miniextendr_api::miniextendr;
 use miniextendr_api::sys::{dgemm_, dgesv_};
 use std::os::raw::{c_char, c_int};
@@ -55,10 +55,31 @@ pub fn blas_matrix_product(
 /// @param nrhs Integer: columns of `B` (right-hand sides).
 /// @param a Double vector: `A`, column-major.
 /// @param b Double vector: `B`, column-major.
+/// @param tol Double scalar: refuse `A` when its reciprocal condition number
+///   is below this, as `solve()` does. 0 skips the check.
 /// @return Double vector: `X`, column-major, length `n * nrhs`.
 #[miniextendr]
-pub fn blas_solve(n: i32, nrhs: i32, a: &[f64], b: &[f64]) -> Result<Vec<f64>, String> {
-    solve(dim("n", n)?, dim("nrhs", nrhs)?, a, b).map_err(|e| e.to_string())
+pub fn blas_solve(
+    n: i32,
+    nrhs: i32,
+    a: &[f64],
+    b: &[f64],
+    #[miniextendr(default = ".Machine$double.eps")] tol: f64,
+) -> Result<Vec<f64>, String> {
+    solve(dim("n", n)?, dim("nrhs", nrhs)?, a, b, tol).map_err(|e| e.to_string())
+}
+
+/// The reciprocal condition number of a square matrix through
+/// `linalg::reciprocal_condition` (DLANGE, DGETRF, DGECON).
+/// @param n Integer: order of `A`.
+/// @param a Double vector: `A`, column-major.
+/// @param infinity Logical scalar: use the infinity norm instead of the one
+///   norm.
+/// @return Double scalar, as `rcond()` gives.
+#[miniextendr]
+pub fn blas_rcond(n: i32, a: &[f64], infinity: bool) -> Result<f64, String> {
+    let norm = if infinity { Norm::Infinity } else { Norm::One };
+    reciprocal_condition(dim("n", n)?, a, norm).map_err(|e| e.to_string())
 }
 
 /// Raw `dgemm_`: `alpha * op(A) * op(B) + beta * C`, with every argument
