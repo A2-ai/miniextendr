@@ -17,6 +17,8 @@ use std::fmt::{Debug, Display};
 
 #[cfg(feature = "arrow")]
 mod arrow;
+#[cfg(feature = "num-rational")]
+mod fractions;
 #[cfg(feature = "ndarray")]
 mod ndarray;
 mod optionals;

@@ -44,7 +44,9 @@ Large-integer output without strict mode uses smart widening: fits in i32 →
 
 `i128` and `u128` are exact: they return as decimal text (`character()`,
 always) and read that text or whole numbers, never logicals or raws. Use them
-for IDs and counts past 2^53, and compare them in R as strings.
+for IDs and counts past 2^53, and compare them in R as strings. With the
+`num-rational` feature, `Ratio<i64>` does the same for exact fractions as
+`"p/q"`; a fractional double such as `0.5` is refused, so pass `"1/2"`.
 
 ## NA handling — the part everyone trips on
 

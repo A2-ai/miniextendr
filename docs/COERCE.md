@@ -620,7 +620,7 @@ it holds, which may already be rounded, so use text for such values.
 
 | Target Type | Accepts | Behavior |
 |-------------|---------|----------|
-| `BigInt` | R character (`STRSXP`) | Parses string, supports hex (`0x`), octal (`0o`), binary (`0b`) |
+| `BigInt` | R character (`STRSXP`) | Decimal digits with an optional sign |
 | `BigUint` | R character (`STRSXP`) | Same, but rejects negative values |
 | `Vec<BigInt>` | Character vector | Element-wise, NA values error |
 
@@ -630,10 +630,19 @@ it holds, which may already be rounded, so use text for such values.
 ```r
 # Correct - string input preserves full precision
 big <- bigint_from_str("123456789012345678901234567890")
-
-# Also supported
-hex <- bigint_from_str("0xDEADBEEF")
 ```
+
+#### `num-rational` Feature
+
+| Target Type | Accepts | Behavior |
+|-------------|---------|----------|
+| `Ratio<i32>`, `Ratio<i64>` | R character (`STRSXP`), integer or double | Text: `"p/q"` or `"p"`, reduced. Numbers: whole ones, as `p/1` |
+| `BigRational` | Same | Same, without a range; needs `num-bigint` too |
+| `Option<Ratio<T>>` | Same + NA | `NA` → `None` |
+| `Vec<Ratio<T>>` | Same, as a vector | Element-wise, NA values error |
+
+A fractional double is an error that names the text form, not a guess at the
+nearest fraction.
 
 #### `uuid` Feature
 
@@ -736,6 +745,7 @@ fn process_matrix(m: DMatrix<Coerced<f32, f64>>) -> f64 {
 | `rust-decimal` | numeric | character | String for exact values |
 | none (`i128`, `u128`) | character | integer, numeric | Text for values above 2^53 |
 | `num-bigint` | character | - | String only (precision) |
+| `num-rational` | character | integer, whole numeric | Fractions as `"p/q"` |
 | `uuid` | character | - | UUID string formats |
 | `time` | Date/POSIXct/numeric | - | Depends on target type |
 | `tinyvec` | Any via `Coerced` | Direct | Flexible with wrapper |

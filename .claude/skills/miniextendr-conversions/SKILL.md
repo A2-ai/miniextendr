@@ -149,6 +149,11 @@ mode. `strict` and `coerce` on a function leave them alone. There is no R
 guard: the reader's `R_EXPECTATION` words the argument error. The impls come
 from `exact_number!` in `miniextendr-api/src/exact_numbers.rs`.
 
+`Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`, `BigRational` (feature
+`num-rational`) use the same macro with the text form `"p/q"`. They read whole
+numbers as `p/1` and refuse a fractional double. A primitive `Ratio` reduces
+text in the next wider integer, because `Ratio::new` overflows on `MIN`.
+
 ## How it works
 
 ### Normal call path

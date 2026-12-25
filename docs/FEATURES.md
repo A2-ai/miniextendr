@@ -29,6 +29,7 @@ Only `default` features are enabled automatically.
 | `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
+| `num-rational` | Exact fractions (`Ratio<i32>`, `Ratio<i64>`; `BigRational` with `num-bigint`) | num-rational |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
 | `ordered-float` | Order or reject NaN values (`OrderedFloat`, `NotNan`) | ordered-float |
 | `num-complex` | Complex numbers (`Complex<f64>`) | num-complex |
@@ -431,6 +432,61 @@ bigint_add("12345678901234567890", "98765432109876543210")
 
 bigint_choose("100", "50")
 #> [1] "100891344545564193334812497256"
+```
+
+### `num-rational`
+
+Exact fractions as text.
+
+| Rust Type | R Type | Conversion |
+|-----------|--------|------------|
+| `Ratio<i32>`, `Ratio<i64>` | `character(1)` | `"p/q"`, or `"p"` for a whole number |
+| `BigRational` (`Ratio<BigInt>`, also needs `num-bigint`) | `character(1)` | Same, of any size |
+
+`Option<T>`, `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>` and `[T; N]` convert too,
+with `NA` as `None`. A returned fraction is always character, in lowest terms
+as the arithmetic of `num-rational` leaves it. Text is read as `"p/q"` or
+`"p"` and reduced. Integers and whole doubles are read as `p/1`. A fractional
+double is refused, because `1/3` computed in R is not exactly a third: write
+`"1/3"`. A zero denominator, and a fraction whose reduced form does not fit the
+integer type, are argument errors.
+
+The feature adds conversions only. Use `num_rational`'s own methods for the
+arithmetic; `Ratio<i64>` arithmetic overflows as `i64` does, and `BigRational`
+doesn't.
+
+#### Example
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::prelude::*;
+
+#[miniextendr]
+pub fn add_fractions(a: Ratio<i64>, b: Ratio<i64>) -> Ratio<i64> {
+    a + b
+}
+
+#[miniextendr]
+pub fn total(x: Vec<BigRational>) -> Option<BigRational> {
+    x.into_iter().reduce(|a, b| a + b)
+}
+```
+
+In R:
+
+```r
+add_fractions("1/3", "1/6")
+#> [1] "1/2"
+
+add_fractions("1/3", 1L)
+#> [1] "4/3"
+
+add_fractions("1/3", 0.5)
+# Error: 'b' must be a single whole number or "p/q" string: not a whole number,
+#   write a fraction as text such as "1/3"
+
+total(c("1/2", "1/3", "1/6"))
+#> [1] "1"
 ```
 
 ### `rust_decimal`

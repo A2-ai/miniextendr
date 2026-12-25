@@ -142,6 +142,7 @@
 //! | `jiff` | `Timestamp`, `Zoned`, civil types | R date/time classes | IANA timezone-aware conversions |
 //! | `ordered-float` | `OrderedFloat`, `NotNan` | `numeric` | Order or reject NaN values |
 //! | `num-bigint` | `BigInt`, `BigUint` | `character` | Arbitrary precision via strings |
+//! | `num-rational` | `Ratio<i32>`, `Ratio<i64>`, `BigRational` | `character` | Exact fractions as `"p/q"`; `BigRational` also needs `num-bigint` |
 //! | `rust_decimal` | `Decimal` | `character` | Fixed-point decimals |
 //! | `num-complex` | `Complex<f64>` | `complex` | Native R complex support |
 //! | `indexmap` | `IndexMap<String, T>` | named `list` | Preserves insertion order |
@@ -1083,6 +1084,13 @@ pub use optionals::{DMatrix, DVector, RMatrixOps, RVectorOps, SMatrix, SVector};
 pub use optionals::num_bigint_impl;
 #[cfg(feature = "num-bigint")]
 pub use optionals::{BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps};
+
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use optionals::BigRational;
+#[cfg(feature = "num-rational")]
+pub use optionals::Ratio;
+#[cfg(feature = "num-rational")]
+pub use optionals::num_rational_impl;
 
 #[cfg(feature = "rust_decimal")]
 pub use optionals::rust_decimal_impl;

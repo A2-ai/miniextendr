@@ -952,6 +952,7 @@ Many additional types are available via Cargo features:
 | Feature | Types |
 |---------|-------|
 | `num-bigint` | `BigInt`, `BigUint` |
+| `num-rational` | `Ratio<i32>`, `Ratio<i64>`; `BigRational` with `num-bigint` |
 | `rust_decimal` | `Decimal` |
 | `uuid` | `Uuid` |
 | `time` | `Date`, `OffsetDateTime` |

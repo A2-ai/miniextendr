@@ -113,6 +113,9 @@ macro_rules! exact_number {
     };
 }
 
+#[cfg(feature = "num-rational")]
+pub(crate) use exact_number;
+
 // region: i128 and u128
 
 impl crate::from_r::ParseRStr for i128 {

@@ -173,6 +173,19 @@ A double is read as the integer it is, as for `i64`: above 2^53 it may already h
 
 `strict` and `coerce` on a function change nothing for these types: the reader already refuses logical and raw input, and the output is exact. On the parameter itself both are compile errors.
 
+### Fractions (`num-rational`)
+
+`Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`, `BigRational` read as the 128-bit integers do, in the same shapes and from the same R types, with this text:
+
+| Input | Read as |
+|-------|---------|
+| `"6/-4"` | `-3/2`: reduced, with a positive denominator |
+| `"5"`, `5L`, `5` | `5/1` |
+| `0.5` | Error: `not a whole number, write a fraction as text such as "1/3"` |
+| `"1/0"` | Error: `invalid fraction: zero denominator` |
+| `"1/-9223372036854775808"` into `Ratio<i64>` | Error: `invalid fraction: value out of range`, since the reduced denominator is 2^63 |
+| `"0.5"`, `"1 / 2"`, `""` | Error: `invalid fraction: expected "p/q" or "p" with whole numbers` |
+
 ### Vector Types
 
 Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
@@ -391,6 +404,8 @@ factorial(35)
 #> [1] NA
 ```
 
+`Ratio<i32>`, `Ratio<i64>` and `BigRational` (`num-rational`) return the same way, as `"p/q"`, or `"p"` when the denominator is one.
+
 ### Strict Output Conversion
 
 With `#[miniextendr(strict)]`, large integer types **panic** instead of falling back to REALSXP:
@@ -432,7 +447,7 @@ the moment it sees `NULL` instead.
 | `Option<Box<str>>` / `Option<Rc<str>>` / `Option<Arc<str>>` | `NA_character_` | `is.na(x)` | As `Option<String>` |
 | `Option<T>` with `#[derive(IntoR)]` on a newtype | As `Option<Inner>` | As for the inner type | Forwards the whole optional conversion |
 | `Option<PathBuf>` / `Option<OsString>` | `NA_character_` | `is.na(x)` | Lossy-string family; follows the same convention as owned scalars |
-| `Option<i128>` / `Option<u128>` | `NA_character_` | `is.na(x)` | The value is decimal text |
+| `Option<i128>` / `Option<u128>` / `Option<Ratio<T>>` | `NA_character_` | `is.na(x)` | The value is text |
 | `Option<Cow<str>>` | `NA_character_` | `is.na(x)` | Borrowed or owned, it follows `Option<String>` |
 | `Option<&str>` | `NA_character_` | `is.na(x)` | **Exception** to the `Option<&T>` row below: `str` is unsized, so it cannot use the generic `Copy`-bounded blanket impl. It has a hand-written impl instead that deliberately mirrors `Option<String>`. |
 | `Option<&T>` where `T: Copy` (e.g. `Option<&i32>`, `Option<&f64>`, `Option<&bool>`) | `NULL` | `is.null(x)` | A borrowed reference has nothing to copy on `None` — there is no NA representation for "no reference" |

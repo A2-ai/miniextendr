@@ -84,6 +84,7 @@
 //! - `time_adapter_tests`: Time/date type adapter (feature: `time`)
 //! - `ordered_float_adapter_tests`: OrderedFloat adapter (feature: `ordered-float`)
 //! - `bigint_adapter_tests`: BigInt type adapter (feature: `num-bigint`)
+//! - `num_rational_adapter_tests`: Exact fractions (feature: `num-rational`)
 //! - `decimal_adapter_tests`: Decimal type adapter (feature: `rust_decimal`)
 //! - `indexmap_adapter_tests`: IndexMap type adapter (feature: `indexmap`)
 //! - `bytes_adapter_tests`: Bytes/BytesMut adapter (feature: `bytes`)
@@ -319,6 +320,8 @@ mod none_error_name_tests;
 mod nullable_argument_tests;
 #[cfg(feature = "num-complex")]
 mod num_complex_adapter_tests;
+#[cfg(feature = "num-rational")]
+mod num_rational_adapter_tests;
 #[cfg(feature = "num-traits")]
 mod num_traits_adapter_tests;
 mod option_self_tests;
@@ -2312,6 +2315,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "num-bigint") {
         features.push("num-bigint");
+    }
+    if cfg!(feature = "num-rational") {
+        features.push("num-rational");
     }
     if cfg!(feature = "rust_decimal") {
         features.push("rust_decimal");
