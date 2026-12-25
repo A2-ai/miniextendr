@@ -8020,6 +8020,21 @@ pub fn gc_stress_scoped_edits()
 #[miniextendr(noexport)]
 pub fn gc_stress_rvector_lazy() {
     use miniextendr_api::RVector;
+    struct Positions;
+    impl miniextendr_api::IndexedSource for Positions {
+        type Item = i32;
+        fn len(&self) -> usize {
+            4
+        }
+        fn get(&self, i: usize) -> i32 {
+            unsafe { miniextendr_api::sys::R_gc() };
+            i32::try_from(i).unwrap()
+        }
+    }
+    let indexed = RVector::indexed(Positions).unwrap().map(|v| v + 1);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(indexed.get(3).unwrap(), 4);
+    assert_eq!(indexed.try_copy(0..3).unwrap(), [1, 2, 3]);
     let x = RVector::lazy((1..5).inspect(|_| unsafe { miniextendr_api::sys::R_gc() })).unwrap();
     let y = x.map(|i| i * 2);
     assert_eq!(x.get(1).unwrap(), 2);

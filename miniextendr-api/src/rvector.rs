@@ -203,6 +203,85 @@ impl<T> RVector<T> {
     }
 }
 
+/// An owned, replayable Rust source for [`RVector::indexed`].
+///
+/// Implement `len` and `get`. Override `region` when you can decode a whole
+/// run more cheaply. All reads must agree, in any order, for the lifetime of
+/// the source. Keep only owned Rust data here: R cannot trace a Rust capture.
+/// For a transformation of an R vector, use [`RVector::map`] instead.
+///
+/// ```no_run
+/// use miniextendr_api::{IndexedSource, RVector, SexpError};
+///
+/// struct Ramp { start: f64, n: usize }
+/// impl IndexedSource for Ramp {
+///     type Item = f64;
+///     fn len(&self) -> usize { self.n }
+///     fn get(&self, i: usize) -> f64 { self.start + f64::from(u32::try_from(i).unwrap()) }
+/// }
+///
+/// let x = RVector::indexed(Ramp { start: 0.5, n: 1_000_000 })?;
+/// assert_eq!(x.get(999_999)?, 999_999.5);
+/// # Ok::<(), SexpError>(())
+/// ```
+pub trait IndexedSource {
+    /// A native, logical or nullable value, encoded as for [`RVector::map`].
+    type Item: MapOutput;
+
+    /// Fixed length, checked once at construction.
+    fn len(&self) -> usize;
+
+    /// Whether there are no elements.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Value at a zero-based index strictly below [`Self::len`].
+    fn get(&self, index: usize) -> Self::Item;
+
+    /// Yield exactly the requested values in order. The range is in bounds.
+    /// A short or long iterator fails the read. The default calls [`Self::get`]
+    /// once per position. Single-element reads use `get` directly.
+    fn region(&self, range: Range<usize>) -> impl Iterator<Item = Self::Item> + '_ {
+        range.map(|i| self.get(i))
+    }
+}
+
+impl<T: MapOutput> RVector<T> {
+    /// Give an indexed Rust source to R without allocating a vector of indices
+    /// or advancing a prefix. Unlike [`Self::lazy`], repeated reads can rerun
+    /// the provider. R can materialize the result; edits to that buffer then
+    /// take precedence. Serialization saves the values, not the Rust source.
+    pub fn indexed(source: impl IndexedSource<Item = T> + 'static) -> Result<Self, SexpError> {
+        let len = source.len();
+        crate::into_r_error::r_length(len)?;
+        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot]| {
+            if let [slot] = dst {
+                *slot = T::encode(source.get(start));
+                return;
+            }
+            let end = start + dst.len();
+            let mut values = source.region(start..end);
+            for (offset, slot) in dst.iter_mut().enumerate() {
+                let value = values.next().unwrap_or_else(|| {
+                    panic!(
+                        "indexed region {start}..{end} ended before element {}",
+                        start + offset + 1
+                    )
+                });
+                *slot = T::encode(value);
+            }
+            assert!(
+                values.next().is_none(),
+                "indexed region {start}..{end} returned extra values"
+            );
+        };
+        // SAFETY: R's NULL is permanently rooted. The provider owns its data,
+        // and the mapped family bounds requests by the checked length.
+        Ok(unsafe { T::mapped(SEXP::nil(), len, fill) })
+    }
+}
+
 /// Indexed, fallible reads from a borrowed or owned [`RVector`]. Cloning
 /// copies the remaining range and shares the vector, not its elements.
 /// `nth`, `nth_back` and `last` request only the chosen index; `count` uses

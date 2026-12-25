@@ -326,6 +326,30 @@ fn chained_native_maps_use_constant_protect_headroom() {
 }
 
 #[test]
+fn indexed_source_uses_constant_protect_headroom() {
+    struct Positions;
+    impl miniextendr_api::IndexedSource for Positions {
+        type Item = i32;
+        fn len(&self) -> usize {
+            N
+        }
+        fn get(&self, i: usize) -> i32 {
+            i32::try_from(i).unwrap()
+        }
+    }
+    with_r(|| {
+        let copy = under_headroom(|| {
+            miniextendr_api::RVector::indexed(Positions)
+                .unwrap()
+                .try_copy_to_r(..)
+                .unwrap()
+        });
+        assert_eq!(copy.len(), N);
+        assert_eq!(copy.get(N - 1).unwrap(), 4_999);
+    });
+}
+
+#[test]
 fn indexed_chain_copies_across_the_join_with_constant_headroom() {
     with_r(|| {
         let x = miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();

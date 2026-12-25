@@ -3,8 +3,9 @@ use crate::r_test_utils;
 use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep as AltrepLength};
 use miniextendr_api::expression::{RCall, r_eval_str, r_eval_str_global};
 use miniextendr_api::{
-    Altrep, DataFrame, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix, RNativeType, RObject,
-    RVector, RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp, sys,
+    Altrep, DataFrame, IndexedSource, IntoR, OwnedProtect, R_xlen_t, RLogical, RMatrix,
+    RNativeType, RObject, RVector, RVectorElement, Rcomplex, SEXP, SexpError, SexpExt, TryFromSexp,
+    sys,
 };
 use std::fmt::Debug;
 
@@ -132,6 +133,151 @@ fn every_native_family_reads_the_same_from_every_source() {
         let doubles: Vec<f64> = (1..=600).map(f64::from).collect();
         native_reads::<f64>(r("as.double(1:600)").get(), &doubles);
         assert!(r("as.double(1:600)").get().is_altrep());
+    });
+}
+
+#[test]
+fn indexed_source_defaults_read_only_requested_positions() {
+    use std::{cell::Cell, rc::Rc};
+    struct Doubles(Rc<Cell<usize>>);
+    impl IndexedSource for Doubles {
+        type Item = i32;
+        fn len(&self) -> usize {
+            1_000_000
+        }
+        fn get(&self, i: usize) -> i32 {
+            self.0.set(self.0.get() + 1);
+            2 * i32::try_from(i).unwrap()
+        }
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let reads = Rc::new(Cell::new(0));
+        let x = RVector::indexed(Doubles(reads.clone())).unwrap();
+        assert_eq!(x.len(), 1_000_000);
+        assert_eq!(x.iter().count(), x.len());
+        assert!(x.get(x.len()).is_err());
+        assert_eq!(reads.get(), 0);
+        assert_eq!(x.iter().next_back().unwrap().unwrap(), 1_999_998);
+        assert_eq!(x.get(999_999).unwrap(), 1_999_998);
+        assert_eq!(reads.replace(0), 2);
+        let block = x.try_copy(123_456..123_969).unwrap();
+        assert_eq!(block, (123_456..123_969).map(|i| 2 * i).collect::<Vec<_>>());
+        assert_eq!(reads.replace(0), 513);
+        let y = x
+            .project(|i| i.rev().step_by(2).take(4))
+            .unwrap()
+            .map(f64::from);
+        assert!(sys::DATAPTR_OR_NULL(x.as_sexp()).is_null());
+        drop(x);
+        sys::R_gc();
+        assert_eq!(y.try_fold(0.0, |sum, v| Ok(sum + v)).unwrap(), 7_999_968.0);
+        assert_eq!(reads.get(), 4);
+        drop(y);
+        for _ in 0..5 {
+            sys::R_gc();
+        }
+        assert_eq!(Rc::strong_count(&reads), 1);
+    });
+}
+
+#[test]
+fn indexed_region_override_uses_absolute_ranges_and_borrows_the_owner() {
+    use std::{cell::RefCell, ops::Range, rc::Rc};
+    struct Page {
+        values: Vec<i32>,
+        regions: Rc<RefCell<Vec<Range<usize>>>>,
+    }
+    impl IndexedSource for Page {
+        type Item = i32;
+        fn len(&self) -> usize {
+            self.values.len()
+        }
+        fn get(&self, i: usize) -> i32 {
+            self.values[i]
+        }
+        fn region(&self, range: Range<usize>) -> impl Iterator<Item = i32> + '_ {
+            self.regions.borrow_mut().push(range.clone());
+            self.values[range].iter().copied()
+        }
+    }
+    r_test_utils::with_r_thread(|| unsafe {
+        let regions = Rc::new(RefCell::new(Vec::new()));
+        let x = RVector::indexed(Page {
+            values: (0..1_000).collect(),
+            regions: regions.clone(),
+        })
+        .unwrap();
+        assert_eq!(x.get(11).unwrap(), 11);
+        assert!(x.try_copy(7..7).unwrap().is_empty());
+        assert!(regions.borrow().is_empty());
+        let copy = x.try_copy_to_r(101..701).unwrap();
+        assert_eq!(copy.try_to_vec().unwrap(), (101..701).collect::<Vec<_>>());
+        assert_eq!(regions.borrow_mut().pop(), Some(101..701));
+        assert!(regions.borrow().is_empty());
+        let dup = RVector::<i32>::try_from_sexp(sys::Rf_duplicate(x.as_sexp())).unwrap();
+        let dependent = dup.map(|v| v + 1);
+        *i32::dataptr_mut(dup.as_sexp()).add(11) = 77;
+        sys::R_gc();
+        assert_eq!(dependent.get(11).unwrap(), 78);
+        assert_eq!(x.get(11).unwrap(), 11);
+        assert!(sys::DATAPTR_OR_NULL(x.as_sexp()).is_null());
+    });
+}
+
+#[test]
+fn indexed_sources_check_lengths_and_keep_present_minimum_distinct_from_na() {
+    struct Maybe(usize);
+    impl IndexedSource for Maybe {
+        type Item = Option<i32>;
+        fn len(&self) -> usize {
+            self.0
+        }
+        fn get(&self, i: usize) -> Self::Item {
+            [Some(i32::MIN), None, Some(12)][i]
+        }
+    }
+    r_test_utils::with_r_thread(|| {
+        assert!(Maybe(0).is_empty());
+        assert!(
+            RVector::indexed(Maybe(0))
+                .unwrap()
+                .try_to_vec()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(RVector::indexed(Maybe(usize::MAX)).is_err());
+        let v = RVector::indexed(Maybe(3)).unwrap();
+        assert_eq!(v.as_sexp().type_of(), miniextendr_api::SEXPTYPE::REALSXP);
+        assert_eq!(v.try_to_vec().unwrap(), [Some(i32::MIN), None, Some(12)]);
+        assert_eq!(
+            v.map(|item| item.is_some()).try_to_vec().unwrap(),
+            [true, false, true]
+        );
+    });
+}
+
+#[test]
+fn indexed_region_rejects_wrong_counts_and_allows_later_reads() {
+    struct Wrong(usize);
+    impl IndexedSource for Wrong {
+        type Item = u8;
+        fn len(&self) -> usize {
+            10
+        }
+        fn get(&self, _: usize) -> u8 {
+            42
+        }
+        fn region(&self, _: std::ops::Range<usize>) -> impl Iterator<Item = u8> + '_ {
+            std::iter::repeat_n(42, self.0)
+        }
+    }
+    r_test_utils::with_r_thread(|| {
+        for (n, expected) in [(2, "ended before element 6"), (4, "returned extra values")] {
+            let x = RVector::indexed(Wrong(n)).unwrap();
+            let error = x.try_copy(3..6).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(x.get(6).unwrap(), 42);
+        }
     });
 }
 

@@ -189,6 +189,41 @@ fn every_other_reversed(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
 }
 ```
 
+When Rust can compute any position independently, give `RVector::indexed`
+an owned `IndexedSource`. Supply the length and a zero-based lookup. No
+per-source R registration, index vector or prefix cache is needed.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{IndexedSource, RVector, SexpError, miniextendr};
+
+struct Alternating(usize);
+
+impl IndexedSource for Alternating {
+    type Item = bool;
+    fn len(&self) -> usize { self.0 }
+    fn get(&self, i: usize) -> bool { i % 2 == 0 }
+}
+
+#[miniextendr]
+pub fn alternating(n: usize) -> Result<RVector<bool>, SexpError> {
+    RVector::indexed(Alternating(n))
+}
+```
+
+`alternating(1000000L)[[1000000L]]` asks for just the last value. R can
+request it again, in any order, so the answers must be repeatable. For a
+stateful iterator use `RVector::lazy` instead. For already contiguous native
+storage prefer `Altrep(values)`.
+
+The default `region` calls `get` for each requested position. Override it
+for chunked data: `fn region(&self, range: std::ops::Range<usize>) -> impl
+Iterator<Item = Self::Item> + '_` can return an iterator borrowing the source.
+Yield exactly the requested values, in order, or the read fails. Single-slot
+reads use `get`. The item types and missing-value rules are the same as for
+`map`. Store Rust data, not R objects, in the provider. R sees the computed
+values on serialization, not the Rust provider.
+
 When the result depends on an existing vector and R may only need a
 few positions, `map` returns another `RVector`, backed by ALTREP. Constructing
 it reads no elements. A scalar lookup transforms one element; a region read
