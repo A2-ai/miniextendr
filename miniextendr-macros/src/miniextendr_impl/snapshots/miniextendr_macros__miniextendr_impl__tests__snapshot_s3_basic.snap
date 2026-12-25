@@ -17,7 +17,7 @@ new_counter <- function(value) {
 }
 
 # Counter::get (<unspecified>:1:1)
-.__MX_GENERIC_DOC__(kind="S3", generic="get", class="Counter", export=true)
+.__MX_GENERIC_DOC__(kind="S3", generic="get", class="Counter", export=true, dispatch="x")
 #' @title S3 generic for `get`
 #' @description S3 generic for `get`
 #' @name get.Counter
@@ -57,7 +57,7 @@ get.Counter <- function(x, ...) {
 }
 
 # Counter::increment (<unspecified>:1:1)
-.__MX_GENERIC_DOC__(kind="S3", generic="increment", class="Counter", export=true)
+.__MX_GENERIC_DOC__(kind="S3", generic="increment", class="Counter", export=true, dispatch="x")
 #' @title S3 generic for `increment`
 #' @description S3 generic for `increment`
 #' @name increment.Counter

@@ -1783,9 +1783,15 @@ pub(crate) fn split_r_formals(formals: &str) -> Vec<&str> {
 }
 
 /// Extract the R parameter name from a single formal (e.g. `mode = c("a","b")`
-/// → `mode`). Pair with [`split_r_formals`], never a raw `split(',')`.
+/// → `mode`), without the backticks of a non-syntactic one. Pair with
+/// [`split_r_formals`], never a raw `split(',')`.
 pub(crate) fn formal_name(formal: &str) -> &str {
-    formal.split('=').next().unwrap_or(formal).trim()
+    formal
+        .split('=')
+        .next()
+        .unwrap_or(formal)
+        .trim()
+        .trim_matches('`')
 }
 
 /// Like [`strip_method_tags`] but for R6 impl blocks.

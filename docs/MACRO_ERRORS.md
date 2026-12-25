@@ -445,6 +445,16 @@ Rename one with `#[miniextendr(r_name = "...")]`, or give it another
 `s4(generic = "...")`. Two impl blocks of a type with a method on one generic
 are reported when the package installs.
 
+### R error: "formal arguments (object = "Gene") omitted in the method definition cannot be in the signature"
+
+R refuses an S4 method while the package is installed when its arguments don't
+start with those of the generic in `s4(generic = "...")`. The macro knows the
+first argument of R's own generics (`show(object)`, `summary(object, ...)`); for
+another package's generic, name it with `receiver = "..."`. With "methods can add
+arguments to the generic ‘length’ only if '...' is an argument to the generic",
+the generic has no `...`: add `no_dots`. See
+[Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4).
+
 ### "the name `GaugeView` is defined multiple times"
 
 `#[miniextendr]` on `trait Gauge` also defines the View other packages call the
@@ -502,10 +512,12 @@ it rejects the names R cannot use:
   name that starts with a digit: the wrappers file would not parse;
 - two parameters with the same R name (`x` and `_x`): R rejects a repeated
   argument name;
-- a name the class system's wrapper binds itself: the receiver of an S3 or S4
-  instance method (`x`, or the `receiver = "..."` of a method on an existing
-  generic) or of an S7 one (its first dispatch argument, `x` by default), and
-  R6's `self` and `private` inside the class (`initialize` and every method).
+- a name the class system's wrapper binds itself: the receiver of an S3, S4 or
+  S7 instance method, and R6's `self` and `private` inside the class
+  (`initialize` and every method). The receiver is the first argument of the
+  generic the method attaches to: `x`, `object` for `summary()`, a declared
+  `receiver = "..."` or `s7(dispatch = "...")`
+  ([Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4)).
 
 Rename the Rust parameter, or give it another R name with `r_name = "..."`
 (see below). Env methods, Env and R6 trait methods and S7 fast-path shortcuts

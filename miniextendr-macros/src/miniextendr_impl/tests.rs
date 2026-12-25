@@ -8821,7 +8821,14 @@ fn s7_conversion_docs_do_not_claim_the_external_generic() {
 
 #[test]
 fn s3_operator_names_are_quoted_in_methods_and_generic_guards() {
-    for generic in ["[", "[[", "$", "==", "+", "%custom%"] {
+    for (generic, receiver) in [
+        ("[", "x"),
+        ("[[", "x"),
+        ("$", "x"),
+        ("==", "e1"),
+        ("+", "e1"),
+        ("%custom%", "x"),
+    ] {
         for override_generic in [true, false] {
             let attr = if override_generic {
                 quote::quote!(#[miniextendr(s3(generic = #generic))])
@@ -8839,7 +8846,7 @@ fn s3_operator_names_are_quoted_in_methods_and_generic_guards() {
             );
             let wrapper = generate_s3_r_wrapper(&parsed);
             assert!(
-                wrapper.contains(&format!("`{generic}.Foo` <- function(x, ...)")),
+                wrapper.contains(&format!("`{generic}.Foo` <- function({receiver}, ...)")),
                 "{wrapper}"
             );
             assert!(
@@ -8849,7 +8856,7 @@ fn s3_operator_names_are_quoted_in_methods_and_generic_guards() {
             if !override_generic {
                 assert!(
                     wrapper.contains(&format!(
-                        "`{generic}` <- function(x, ...) UseMethod(\"{generic}\")"
+                        "`{generic}` <- function({receiver}, ...) UseMethod(\"{generic}\")"
                     )),
                     "{wrapper}"
                 );
@@ -11262,6 +11269,115 @@ fn existing_generics_keep_their_receiver_formals() {
     assert!(r.contains("  object\n})"), "{r}");
 }
 
+/// A method on one of R's own generics takes the generic's first formal as its
+/// receiver, whether the method's name or a `generic` attaches it (#1677).
+#[test]
+fn methods_on_r_generics_take_their_receiver() {
+    let s3 = parse_impl(
+        ClassSystem::S3,
+        syn::parse_quote! {
+            impl Fit {
+                pub fn summary(&self, digits: i32) -> f64 { unimplemented!() }
+                pub fn close(&mut self) {}
+                pub fn solve(&self, b: f64) -> f64 { unimplemented!() }
+                pub fn transform(&mut self, x: f64) {}
+                #[miniextendr(s3(generic = "stats::predict"))]
+                pub fn forecast(&self, x: f64) -> f64 { unimplemented!() }
+                #[miniextendr(s3(generic = "update", receiver = "x"))]
+                pub fn refit(&self) -> f64 { unimplemented!() }
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    check_method_formals(&s3).unwrap();
+    let r = generate_s3_r_wrapper(&s3);
+    for text in [
+        "summary.Fit <- function(object, digits, ...) {",
+        "  summary <- function(object, ...) UseMethod(\"summary\")\n",
+        "    function(object, ...) .mx_masked(object, ...)\n",
+        "#' @param object An object.\n",
+        "close.Fit <- function(con, ...) {",
+        "solve.Fit <- function(a, b, ...) {",
+        ".call = environment(), a, b)",
+        "transform.Fit <- function(`_data`, x, ...) {",
+        ".call = environment(), `_data`, x)",
+        "  `_data`\n}",
+        "#' @param _data An object.\n",
+        "predict.Fit <- function(object, x, ...) {",
+        "update.Fit <- function(x, ...) {",
+        "area.Fit <- function(x, ...) {",
+        "  area <- function(x, ...) UseMethod(\"area\")\n",
+    ] {
+        assert!(r.contains(text), "no `{text}` in:\n{r}");
+    }
+
+    let s4 = parse_impl(
+        ClassSystem::S4,
+        syn::parse_quote! {
+            impl Fit {
+                #[miniextendr(s4(generic = "show", no_dots))]
+                pub fn display(&self) {}
+                #[miniextendr(s4(generic = "update", own))]
+                pub fn update(&self) -> f64 { unimplemented!() }
+                pub fn summary(&self) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    check_method_formals(&s4).unwrap();
+    let r = generate_s4_r_wrapper(&s4);
+    for text in [
+        "methods::setMethod(\"show\", \"Fit\", function(object) {",
+        ".call = sys.call(), object@ptr)",
+        // The package's own generics keep `x`.
+        "methods::setMethod(\"update\", \"Fit\", function(x, ...) {",
+        "methods::setMethod(\"s4_summary\", \"Fit\", function(x, ...) {",
+    ] {
+        assert!(r.contains(text), "no `{text}` in:\n{r}");
+    }
+
+    let s7 = parse_impl(
+        ClassSystem::S7,
+        syn::parse_quote! {
+            impl Fit {
+                pub fn summary(&self, digits: i32) -> f64 { unimplemented!() }
+                #[miniextendr(s7(generic = "stats::predict"))]
+                pub fn forecast(&self) -> f64 { unimplemented!() }
+                pub fn transform(&self) -> f64 { unimplemented!() }
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    check_method_formals(&s7).unwrap();
+    check_s7_dispatch(&s7).unwrap();
+    let r = generate_s7_r_wrapper(&s7);
+    for text in [
+        "S7::new_generic(\"summary\", \"object\", function(object, ...) S7::S7_dispatch())",
+        "function(object, digits, ...)",
+        "S7::new_external_generic(\"stats\", \"predict\", \"object\")",
+        "S7::new_generic(\"transform\", \"x\", function(x, ...) S7::S7_dispatch())",
+        "S7::new_generic(\"area\", \"x\", function(x, ...) S7::S7_dispatch())",
+    ] {
+        assert!(r.contains(text), "no `{text}` in:\n{r}");
+    }
+
+    for system in [ClassSystem::S3, ClassSystem::S7] {
+        let parsed = parse_impl(
+            system,
+            syn::parse_quote! {
+                impl Fit { pub fn summary(&self, object: i32) -> f64 { unimplemented!() } }
+            },
+        );
+        let error = check_method_formals(&parsed).unwrap_err().to_string();
+        assert!(
+            error.starts_with(
+                "parameter `object` becomes the R argument `object`, which is the receiver of \
+                 the generated S"
+            ),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn existing_generic_receiver_cannot_hide_a_user_argument() {
     let parsed = parse_impl(
@@ -12324,7 +12440,8 @@ fn s3_method_formals_are_declared_names() {
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("summary.FmlS3 <- function(x, na.rm = FALSE, conf.level, trim.mode = "),
+        wrapper
+            .contains("summary.FmlS3 <- function(object, na.rm = FALSE, conf.level, trim.mode = "),
         "{wrapper}"
     );
     assert_formal_checks(&wrapper);

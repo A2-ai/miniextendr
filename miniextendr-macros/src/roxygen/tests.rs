@@ -1616,6 +1616,7 @@ fn formal_name_strips_default() {
     assert_eq!(formal_name("x"), "x");
     assert_eq!(formal_name(r#"mode = c("fast", "slow")"#), "mode");
     assert_eq!(formal_name("..."), "...");
+    assert_eq!(formal_name("`_data`"), "_data");
 }
 
 #[test]

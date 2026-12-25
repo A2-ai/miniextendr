@@ -733,6 +733,127 @@ pub(crate) fn parse_generic(value: &syn::LitStr) -> syn::Result<String> {
 
 // endregion
 
+/// The S3 and S4 generics of the packages every R session has whose first
+/// formal is not `x`: package, first formal, generics. Taken from R 4.4 to
+/// 4.7; generics that start with `...` are left out, and so are the ones only
+/// R itself extends.
+const GENERIC_RECEIVERS: &[(&str, &str, &[&str])] = &[
+    ("base", "_data", &["transform"]),
+    ("base", "a", &["aperm", "solve"]),
+    ("base", "c", &["conditionCall", "conditionMessage"]),
+    (
+        "base",
+        "con",
+        &["close", "flush", "open", "seek", "truncate"],
+    ),
+    ("base", "data", &["by", "with", "within"]),
+    ("base", "e1", &["Ops", "+", "-", "*", "/", "^", "%%", "%/%"]),
+    ("base", "e1", &["==", "!=", "<", "<=", ">", ">=", "&", "|"]),
+    ("base", "object", &["isSymmetric", "labels", "summary"]),
+    ("base", "target", &["all.equal"]),
+    ("base", "z", &["Arg", "Conj", "Im", "Mod", "Re", "kappa"]),
+    ("graphics", "height", &["barplot"]),
+    ("methods", "X", &["kronecker"]),
+    ("methods", "e1", &["Arith", "Compare", "Logic"]),
+    ("methods", "object", &["show"]),
+    ("methods", "z", &["Complex"]),
+    ("stats", "Fn", &["knots"]),
+    ("stats", "expr", &["deriv", "deriv3"]),
+    ("stats", "fit", &["extractAIC"]),
+    ("stats", "fitted", &["profile"]),
+    ("stats", "formula", &["model.frame"]),
+    ("stats", "m", &["as.dist"]),
+    (
+        "stats",
+        "model",
+        &[
+            "cooks.distance",
+            "dfbeta",
+            "dfbetas",
+            "hatvalues",
+            "influence",
+            "rstandard",
+            "rstudent",
+        ],
+    ),
+    (
+        "stats",
+        "object",
+        &[
+            "AIC",
+            "BIC",
+            "SSD",
+            "add1",
+            "alias",
+            "anova",
+            "as.dendrogram",
+            "case.names",
+            "coef",
+            "coefficients",
+            "confint",
+            "deviance",
+            "df.residual",
+            "drop1",
+            "dummy.coef",
+            "effects",
+            "estVar",
+            "family",
+            "fitted",
+            "fitted.values",
+            "getInitial",
+            "logLik",
+            "mauchly.test",
+            "model.matrix",
+            "na.action",
+            "na.contiguous",
+            "na.exclude",
+            "na.fail",
+            "na.omit",
+            "nobs",
+            "predict",
+            "preplot",
+            "proj",
+            "resid",
+            "residuals",
+            "se.contrast",
+            "sigma",
+            "simulate",
+            "tsSmooth",
+            "tsdiag",
+            "update",
+            "variable.names",
+            "vcov",
+            "weights",
+        ],
+    ),
+    ("stats", "y", &["friedman.test", "qqnorm", "quade.test"]),
+    ("utils", "name", &["edit"]),
+    (
+        "utils",
+        "object",
+        &["prompt", "str", "toBibtex", "toLatex", "upgrade"],
+    ),
+];
+
+/// The first formal of the generic a method attaches to (`"summary"` or
+/// `"stats::predict"`), as an R name: R's own for the generics of
+/// [`GENERIC_RECEIVERS`], else `x`.
+///
+/// A method takes its generic's formals (`R CMD check`: "S3 generic/method
+/// consistency"). With another receiver `summary(object = obj)` fails on an S3
+/// or S7 method with `argument "x" is missing`, and S4 refuses the method when
+/// the package is installed (#1677). An author whose own or imported generic
+/// has the name of one listed here writes `receiver = "x"`.
+pub(crate) fn generic_receiver(generic: &str) -> &'static str {
+    let (package, name) = split_generic(generic);
+    GENERIC_RECEIVERS
+        .iter()
+        .find(|(owner, _, generics)| {
+            package.is_none_or(|package| package == *owner) && generics.contains(&name)
+        })
+        .map_or("x", |(_, receiver, _)| receiver)
+}
+
 /// Parse a dispatch receiver that is safe to emit as a bare R symbol.
 pub(crate) fn parse_r_receiver(value: &syn::LitStr) -> syn::Result<String> {
     let name = value.value();

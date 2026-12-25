@@ -328,6 +328,30 @@ fn package_qualified_generics() {
     }
 }
 
+#[test]
+fn generic_receivers_follow_the_package() {
+    for (generic, receiver) in [
+        ("summary", "object"),
+        ("base::summary", "object"),
+        ("dplyr::summary", "x"),
+        ("stats::predict", "object"),
+        ("all.equal", "target"),
+        ("+", "e1"),
+        ("!", "x"),
+        ("transform", "_data"),
+        ("print", "x"),
+        ("area", "x"),
+    ] {
+        assert_eq!(generic_receiver(generic), receiver, "{generic}");
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (_, _, generics) in GENERIC_RECEIVERS {
+        for generic in *generics {
+            assert!(seen.insert(generic), "`{generic}` is listed twice");
+        }
+    }
+}
+
 /// `registry::placeholder_name` in `miniextendr-api` reads these back.
 #[test]
 fn placeholder_names_survive_the_closing_underscores() {

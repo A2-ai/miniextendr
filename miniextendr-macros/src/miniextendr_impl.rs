@@ -2828,6 +2828,26 @@ impl ParsedMethod {
         }
     }
 
+    /// The R name of an instance method's receiver, as an S3, S4 or S7 method:
+    /// the declared `receiver = "..."`, else the first formal of the generic
+    /// the method attaches to
+    /// ([`generic_receiver`](crate::naming::generic_receiver)). An S4 method
+    /// attaches to another package's generic only with an explicit `generic`
+    /// and without `own`. Not always a syntactic name (`transform()`'s
+    /// `_data`): write it into R code through
+    /// [`r_def_name`](crate::naming::r_def_name).
+    pub(crate) fn receiver(&self, class_system: ClassSystem) -> std::borrow::Cow<'_, str> {
+        let attrs = &self.method_attrs;
+        if let Some(receiver) = &attrs.receiver {
+            return receiver.into();
+        }
+        match (&attrs.generic, class_system) {
+            (generic, ClassSystem::S4) if attrs.owns_s4_generic || generic.is_none() => "x".into(),
+            (Some(generic), _) => crate::naming::generic_receiver(generic).into(),
+            (None, _) => crate::naming::generic_receiver(&self.r_method_name()).into(),
+        }
+    }
+
     /// C wrapper identifier for this method.
     ///
     /// Format: `C_{crate}_{Type}__{method}` — crate-prefixed for webR
@@ -5015,9 +5035,11 @@ fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 /// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)), reserving
 /// the names each class system's wrapper binds itself:
 ///
-/// - the receiver of an instance method: `x` for S3 and S4,
-///   the first dispatch argument (`x` unless `s7(dispatch)` or an operator
-///   says otherwise) for S7; shortcuts use the collision-free `.mx_self`;
+/// - the receiver of an instance method: [`ParsedMethod::receiver`] for S3 and
+///   S4 (`x`, unless declared or R's own generic names it otherwise), the
+///   first dispatch argument for S7
+///   ([`s7_dispatch_args`](s7_class::s7_dispatch_args)); shortcuts use the
+///   collision-free `.mx_self`;
 /// - `self` and `private`, which R6 binds inside `initialize` and every method
 ///   of the class: the wrapper reads the pointer from `private$.ptr` and
 ///   returns `self` from a chaining method.
@@ -5049,7 +5071,6 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                 "`receiver` and `no_dots` apply only to instance methods",
             ));
         }
-        let generic_receiver = m.method_attrs.receiver.as_deref().unwrap_or("x");
         let s7 = &m.method_attrs.s7;
         let formals = m.formals();
         if parsed.class_system == ClassSystem::S7
@@ -5081,8 +5102,12 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                         .to_string(),
                 ),
             ],
-            ClassSystem::S3 if instance => vec![receiver(generic_receiver, "S3 method")],
-            ClassSystem::S4 if instance => vec![receiver(generic_receiver, "S4 method")],
+            ClassSystem::S3 if instance => {
+                vec![receiver(&m.receiver(ClassSystem::S3), "S3 method")]
+            }
+            ClassSystem::S4 if instance => {
+                vec![receiver(&m.receiver(ClassSystem::S4), "S4 method")]
+            }
             ClassSystem::S7 if instance && !(s7.getter || s7.setter || s7.validate) => {
                 let generic = m
                     .method_attrs

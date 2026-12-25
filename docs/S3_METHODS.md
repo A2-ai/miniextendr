@@ -113,7 +113,7 @@ A parameter's formal is its Rust name, so a dotted argument of the generic
 
 ```rust
 #[miniextendr(
-    s3(generic = "summary", receiver = "object"),
+    s3(generic = "summary"),
     r_name(conf_int = "conf.int", conf_level = "conf.level"),
     defaults(conf_int = "FALSE", conf_level = "0.95")
 )]

@@ -2798,7 +2798,8 @@ fn splice_match_arg_entry(content: &str, entry: &MatchArgChoicesEntry) -> String
 /// .__MX_GENERIC_DOC__(kind="S7", generic="get_value", class="MyClass",
 ///                     export=true, dispatch="x", no_dots=false)
 /// ```
-/// S4 markers omit `dispatch` and `no_dots` (always `"x"` / `false`).
+/// S3 and S4 markers omit `no_dots` (`false`), and an S4 one `dispatch` when
+/// it is `"x"`.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_generic_doc_marker(marker: &str) -> Option<(String, String, String, bool, String, bool)> {
     // Strip prefix and trailing ')'
@@ -2906,7 +2907,8 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
     // by generic name.  Preserve insertion order (first class encountered wins for kind/export).
     let mut by_generic: HashMap<String, (String, Vec<String>, bool, String, bool)> = HashMap::new();
 
-    let mut s3_classes = HashMap::<String, BTreeSet<String>>::new();
+    // The classes of each S3 generic, and the generic's first formal.
+    let mut s3_classes = HashMap::<String, (BTreeSet<String>, String)>::new();
     for line in content.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with(MARKER_PREFIX) {
@@ -2916,7 +2918,11 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
             parse_generic_doc_marker(trimmed)
         {
             if kind == "S3" {
-                s3_classes.entry(generic).or_default().insert(class);
+                s3_classes
+                    .entry(generic)
+                    .or_insert_with(|| (BTreeSet::new(), dispatch))
+                    .0
+                    .insert(class);
                 continue;
             }
             let entry = by_generic
@@ -2985,13 +2991,13 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
         }
         // A shared S4 or S7 generic already owns its page and its namespace
         // directive. Let its original marker emit both at the same location.
-        for (generic, classes) in s3_classes {
+        for (generic, (classes, dispatch)) in s3_classes {
             by_generic.entry(generic).or_insert_with(|| {
                 (
                     "S3".to_string(),
                     classes.into_iter().collect(),
                     false,
-                    "x".to_string(),
+                    dispatch,
                     false,
                 )
             });
@@ -4837,10 +4843,14 @@ fn parse_guarded_generic<'a>(line: &'a str, mut following: std::str::Lines<'a>) 
         !line.is_empty() && !line.starts_with('#')
     })?;
     let (name, rhs) = parse_top_level_assignment(body.strip_prefix("  ")?)?;
-    // The wrapper's shadowed-formal pass can qualify UseMethod with base::.
-    let s3 = rhs.strip_prefix("function(x, ...) ").is_some_and(|body| {
-        body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
-    });
+    // The first formal is the method's receiver. The wrapper's
+    // shadowed-formal pass can qualify UseMethod with base::.
+    let s3 = rhs
+        .strip_prefix("function(")
+        .and_then(|rest| rest.split_once(", ...) "))
+        .is_some_and(|(_, body)| {
+            body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
+        });
     (s3 || rhs.starts_with("S7::new_generic(")).then_some(name)
 }
 
