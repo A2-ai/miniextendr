@@ -136,10 +136,8 @@ fn every_native_family_reads_the_same_from_every_source() {
     });
 }
 
-struct IndexedChildren<F>(usize, F);
-impl<T: miniextendr_api::rvector::LazyElement, F: Fn(usize) -> T> IndexedSource
-    for IndexedChildren<F>
-{
+struct IndexedItems<F>(usize, F);
+impl<T, F: Fn(usize) -> T> IndexedSource for IndexedItems<F> {
     type Item = T;
     fn len(&self) -> usize {
         self.0
@@ -150,12 +148,124 @@ impl<T: miniextendr_api::rvector::LazyElement, F: Fn(usize) -> T> IndexedSource
 }
 
 #[test]
+fn try_indexed_reads_sparse_positions_and_batches_absolute_errors() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let count = Rc::new(Cell::new(0));
+        let calls = count.clone();
+        let x = RVector::try_indexed(IndexedItems(1_000_000, move |i: usize| {
+            calls.set(calls.get() + 1);
+            match i {
+                279 | 280 => Err("boundary"),
+                515 => Err("later"),
+                _ => Ok(i32::try_from(i).unwrap()),
+            }
+        }))
+        .unwrap();
+        assert_eq!(count.get(), 0);
+        assert_eq!(x.get(999_999).unwrap(), 999_999);
+        assert_eq!(count.replace(0), 1);
+        for _ in 0..2 {
+            let msg = x.get(279).unwrap_err().to_string();
+            assert!(
+                msg.contains("element 280") && msg.contains("boundary"),
+                "{msg}"
+            );
+        }
+        assert_eq!(count.replace(0), 2);
+        for msg in [
+            x.try_copy(24..540).unwrap_err().to_string(),
+            x.try_copy_to_r(24..540).err().unwrap().to_string(),
+        ] {
+            assert!(
+                msg.contains("280, 281") && msg.contains("later") && msg.contains("516"),
+                "{msg}"
+            );
+        }
+        assert_eq!(count.get(), 2 * 516);
+        assert_eq!(x.try_copy(281..284).unwrap(), [281, 282, 283]);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn try_indexed_honors_borrowed_regions_and_nullable_encoding() {
+    struct Values([Result<Option<i32>, &'static str>; 5]);
+    impl IndexedSource for Values {
+        type Item = Result<Option<i32>, &'static str>;
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn get(&self, i: usize) -> Self::Item {
+            self.0[i]
+        }
+        fn region(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = Self::Item> + '_ {
+            self.0[range].iter().copied()
+        }
+    }
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_indexed(Values([
+            Err("first"),
+            Ok(None),
+            Ok(Some(i32::MIN)),
+            Ok(Some(3)),
+            Err("last"),
+        ]))
+        .unwrap();
+        let msg = x.try_fold(0, |n, _| Ok(n + 1)).unwrap_err().to_string();
+        assert!(msg.contains("first") && msg.contains("last"), "{msg}");
+        assert_eq!(x.try_copy(1..4).unwrap(), [None, Some(i32::MIN), Some(3)]);
+        assert_eq!(x.get(2).unwrap(), Some(i32::MIN));
+    });
+}
+
+#[test]
+fn try_indexed_retries_failed_children_but_retains_successes() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let reads = log.clone();
+        let x = RVector::try_indexed(IndexedItems(100, move |i: usize| {
+            reads.borrow_mut().push(i);
+            match i {
+                2 => Err("bad label"),
+                3 => Ok(None),
+                _ => Ok(Some(i.to_string())),
+            }
+        }))
+        .unwrap();
+        let y = RVector::<Option<String>>::try_from_sexp(sys::Rf_duplicate(x.as_sexp())).unwrap();
+        for v in [&x, &y] {
+            assert!(v.get(2).unwrap_err().to_string().contains("bad label"));
+            assert_eq!(v.get(3).unwrap(), None);
+            assert_eq!(v.get(99).unwrap().as_deref(), Some("99"));
+        }
+        assert_eq!(*log.borrow(), [2, 3, 99, 2]);
+        let rows = RVector::try_indexed(IndexedItems(4, |i| {
+            if i == 1 {
+                Err("bad row")
+            } else {
+                Ok(RObject::try_from_sexp(42.into_sexp()).unwrap())
+            }
+        }))
+        .unwrap();
+        let child = rows.get(3).unwrap();
+        assert!(
+            rows.get(1)
+                .is_err_and(|e| e.to_string().contains("element 2"))
+        );
+        sys::R_gc();
+        assert_eq!(rows.get(3).unwrap().as_sexp(), child.as_sexp());
+    });
+}
+
+#[test]
 fn indexed_text_reads_sparse_positions_and_retries_encoding_errors() {
     use std::{cell::RefCell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {
         let reads = Rc::new(RefCell::new(Vec::new()));
         let seen = reads.clone();
-        let x = RVector::indexed(IndexedChildren(1_000_000, move |i| {
+        let x = RVector::indexed(IndexedItems(1_000_000, move |i| {
             seen.borrow_mut().push(i);
             match i {
                 7 => Some("invalid\0label".to_owned()),
@@ -201,7 +311,7 @@ fn indexed_text_reads_sparse_positions_and_retries_encoding_errors() {
 fn indexed_rstrings_preserve_charsxp_and_duplicate_edits_are_private() {
     use miniextendr_api::RString;
     r_test_utils::with_r_thread(|| unsafe {
-        let x = RVector::indexed(IndexedChildren(20, |i| {
+        let x = RVector::indexed(IndexedItems(20, |i| {
             RString::new(format!("tag{i}")).unwrap()
         }))
         .unwrap();
@@ -212,7 +322,7 @@ fn indexed_rstrings_preserve_charsxp_and_duplicate_edits_are_private() {
         sys::R_gc();
         assert_eq!(&*copy.get(19).unwrap(), "edit");
         assert_eq!(x.as_sexp().string_elt(19), tag.as_charsxp());
-        let labels = RVector::indexed(IndexedChildren(3, |i| {
+        let labels = RVector::indexed(IndexedItems(3, |i| {
             (i != 1).then(|| RString::new("α").unwrap())
         }))
         .unwrap();
@@ -221,7 +331,7 @@ fn indexed_rstrings_preserve_charsxp_and_duplicate_edits_are_private() {
             labels.get(0).unwrap().unwrap().as_charsxp(),
             labels.as_sexp().string_elt(0)
         );
-        let empty = RVector::indexed(IndexedChildren(0, |_| String::new())).unwrap();
+        let empty = RVector::indexed(IndexedItems(0, |_| String::new())).unwrap();
         assert!(empty.try_to_vec().unwrap().is_empty());
     });
 }
@@ -232,7 +342,7 @@ fn indexed_list_children_survive_cache_growth_gc_and_replacement() {
     r_test_utils::with_r_thread(|| unsafe {
         let calls = Rc::new(Cell::new(0));
         let count = calls.clone();
-        let x = RVector::indexed(IndexedChildren(67, move |i: usize| {
+        let x = RVector::indexed(IndexedItems(67, move |i: usize| {
             count.set(count.get() + 1);
             RObject::try_from_sexp(if i == 41 {
                 SEXP::nil()
@@ -282,7 +392,7 @@ fn indexed_list_children_survive_cache_growth_gc_and_replacement() {
 fn indexed_children_roundtrip_sparse_and_dense_positions() {
     r_test_utils::with_r_thread(|| unsafe {
         for n in [1, 8, 9, 65] {
-            let x = RVector::indexed(IndexedChildren(n, |i| format!("α{i}"))).unwrap();
+            let x = RVector::indexed(IndexedItems(n, |i| format!("α{i}"))).unwrap();
             for i in [0, n - 1, n / 2] {
                 assert_eq!(x.get(i).unwrap(), format!("α{i}"));
             }

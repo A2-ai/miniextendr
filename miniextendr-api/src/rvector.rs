@@ -203,7 +203,7 @@ impl<T> RVector<T> {
     }
 }
 
-/// An owned, replayable Rust source for [`RVector::indexed`].
+/// An owned, replayable Rust source for [`RVector::indexed`] or [`RVector::try_indexed`].
 ///
 /// Implement `len` and `get`. Override `region` when you can decode a whole
 /// run more cheaply. All reads must agree, in any order, for the lifetime of
@@ -225,8 +225,9 @@ impl<T> RVector<T> {
 /// # Ok::<(), SexpError>(())
 /// ```
 pub trait IndexedSource {
-    /// An atomic map output, `String`, `RString`, optional text, or `RObject`.
-    type Item: LazyElement;
+    /// A [`LazyElement`] for `indexed`, or `Result<T, E>` with a [`LazyElement`]
+    /// success value and a displayable error for `try_indexed`.
+    type Item;
 
     /// Fixed length, checked once at construction.
     fn len(&self) -> usize;
@@ -241,7 +242,9 @@ pub trait IndexedSource {
 
     /// Yield exactly the requested values in order. The range is in bounds.
     /// A short or long iterator fails the read. The default calls [`Self::get`]
-    /// once per position. Single-element reads use `get` directly.
+    /// once per position. Single-element reads, strings and list children
+    /// use `get` directly. Yield an `Err` for each failing position, rather
+    /// than ending a fallible region early.
     fn region(&self, range: Range<usize>) -> impl Iterator<Item = Self::Item> + '_ {
         range.map(|i| self.get(i))
     }
