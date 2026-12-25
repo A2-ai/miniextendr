@@ -7766,3 +7766,22 @@ pub fn gc_stress_rarray_generate() -> miniextendr_api::RArray3D<i32> {
     unsafe { miniextendr_api::sys::R_gc() };
     values.array().unwrap()
 }
+
+/// R traces both nullable sources and the widened intermediate through GC.
+#[miniextendr(noexport)]
+pub fn gc_stress_nullable_map() {
+    use miniextendr_api::RVector;
+    let x = RVector::from_fn(3, |i| [1, 2, 3][i]).unwrap();
+    let widened = x.map(|v| (v != 2).then_some(i32::MIN));
+    let mask = x.map(|v| (v != 3).then_some(true));
+    let result = mask
+        .zip_map(&widened, |m, n| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            m.and(n)
+        })
+        .unwrap();
+    drop((x, widened, mask));
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(result.get(0).unwrap(), Some(i32::MIN));
+    assert_eq!(result.try_to_vec().unwrap(), [Some(i32::MIN), None, None]);
+}

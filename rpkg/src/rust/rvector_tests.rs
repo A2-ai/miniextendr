@@ -1,7 +1,7 @@
 //! Rooted, type-directed access to R vectors (#2391).
 use crate::factor_tests::Color;
 use crate::match_arg_tests::Mode;
-use miniextendr_api::{MatchArg, RObject, RVector, SexpError, miniextendr};
+use miniextendr_api::{MatchArg, RMatrix, RObject, RVector, SexpError, miniextendr};
 
 type Doubles = RVector<f64>;
 
@@ -36,6 +36,29 @@ pub fn rvector_map(x: RVector<f64>, scale: f64) -> RVector<f64> {
 #[miniextendr(noexport)]
 pub fn rvector_zip_sub(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, SexpError> {
     x.zip_map(&y, |a, b| a - b)
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_nullable_sqrt(x: RVector<Option<f64>>) -> RVector<Option<f64>> {
+    x.map(|v| v.map(f64::sqrt))
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_nullable_sum(
+    x: RVector<Option<f64>>,
+    y: RVector<Option<f64>>,
+) -> Result<RVector<Option<f64>>, SexpError> {
+    x.zip_map(&y, |a, b| a.zip(b).map(|(a, b)| a + b))
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_nullable_id(x: Option<RVector<Option<i32>>>) -> Option<RVector<Option<i32>>> {
+    x.map(|v| v.map(std::convert::identity))
+}
+
+#[miniextendr(noexport)]
+pub fn rmatrix_nullable_sqrt(x: Option<RMatrix<Option<f64>>>) -> Option<RMatrix<Option<f64>>> {
+    x.map(|m| m.map(|v| v.map(f64::sqrt)))
 }
 
 #[miniextendr(noexport)]

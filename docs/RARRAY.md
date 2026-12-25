@@ -120,8 +120,10 @@ pub fn squared_residuals(x: RMatrix<f64>, y: RMatrix<f64>) -> Result<RMatrix<f64
 
 To scale a matrix by one Rust scalar, use `x.map(move |v| v * scale)`.
 For flat pairing with length-one broadcasting and no shape, use
-`x.values().zip_map(y.values(), f)`. The [native vector rules](TYPE_CONVERSIONS.md)
-for missing sentinels and deterministic closures apply in both cases.
+`x.values().zip_map(y.values(), f)`. The [vector rules](TYPE_CONVERSIONS.md)
+for nullable elements and deterministic closures apply in both cases.
+`Option<RMatrix<Option<f64>>>` distinguishes `NULL` (no matrix) from a
+matrix containing `NA` cells. The outer `Option` works on return too.
 
 ## Reading data
 

@@ -218,6 +218,83 @@ fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
 }
 
 #[test]
+fn nullable_maps_do_not_scan_to_choose_storage_or_decode_unrequested_slots() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let count = Rc::new(Cell::new(0));
+        let input = RVector::<Option<i32>>::try_from_sexp(r("1:1000000").get()).unwrap();
+        let widened = input.map({
+            let calls = count.clone();
+            move |v| {
+                calls.set(calls.get() + 1);
+                match v {
+                    Some(500) => None,
+                    Some(501) => Some(i32::MIN),
+                    other => other,
+                }
+            }
+        });
+        let ones = RVector::<Option<f64>>::try_from_sexp(r("1").get()).unwrap();
+        let out = widened
+            .zip_map(&ones, |a, b| a.zip(b).map(|(i, n)| f64::from(i) + n))
+            .unwrap();
+        assert_eq!(count.get(), 0);
+        assert_eq!(out.get(999_999).unwrap(), Some(1_000_001.0));
+        assert_eq!(count.get(), 1);
+        let values = out.try_copy(123..723).unwrap();
+        assert_eq!(values.len(), 600);
+        assert_eq!(values[499 - 123], None);
+        assert_eq!(values[500 - 123], Some(f64::from(i32::MIN) + 1.0));
+        assert_eq!(count.get(), 601);
+        for x in [input.as_sexp(), widened.as_sexp(), out.as_sexp()] {
+            assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        }
+    });
+}
+
+#[test]
+fn nullable_logical_and_complex_maps_use_the_same_decoders_for_slots_and_regions() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<Option<bool>>::try_from_sexp(r("c(TRUE,NA,FALSE)").get()).unwrap();
+        let logical = x.map(|v| v.map(RLogical::from));
+        reads(
+            logical.as_sexp(),
+            &[Some(RLogical::TRUE), None, Some(RLogical::FALSE)],
+        );
+        let flags = logical.map(|v| v.map(|l| l == RLogical::TRUE));
+        reads(flags.as_sexp(), &[Some(true), None, Some(false)]);
+        let z = RVector::<Option<Rcomplex>>::try_from_sexp(r("c(1+2i, NA_complex_, 3+4i)").get())
+            .unwrap();
+        let masked = z
+            .zip_map(&flags, |v, flag| v.filter(|_| flag == Some(true)))
+            .unwrap();
+        reads(
+            masked.as_sexp(),
+            &[Some(Rcomplex { r: 1.0, i: 2.0 }), None, None],
+        );
+    });
+}
+
+#[test]
+fn nullable_real_maps_distinguish_missing_from_nan_in_both_operands() {
+    r_test_utils::with_r_thread(|| {
+        let a =
+            RMatrix::<Option<f64>>::try_from_sexp(r("matrix(c(NA, NaN, 4, 9), 2)").get()).unwrap();
+        let b =
+            RMatrix::<Option<i32>>::try_from_sexp(r("matrix(c(1L, 2L, NA, 4L), 2)").get()).unwrap();
+        let out = a
+            .zip_map(&b, |v, n| v.zip(n).map(|(v, n)| v + f64::from(n)))
+            .unwrap();
+        assert_eq!(out.get([0, 0]).unwrap(), None);
+        assert!(out.get([1, 0]).unwrap().unwrap().is_nan());
+        let values = out.values().try_to_vec().unwrap();
+        assert_eq!(values[0], None);
+        assert!(values[1].unwrap().is_nan());
+        assert_eq!(&values[2..], &[None, Some(13.0)]);
+    });
+}
+
+#[test]
 fn scalar_broadcast_reads_once_per_region_in_either_position() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| {
