@@ -5379,3 +5379,62 @@ fn wrapped_output_composes_across_types_and_keeps_failures_lazy() {
         assert!(unsafe { sys::DATAPTR_OR_NULL(sum.as_sexp()) }.is_null());
     });
 }
+
+#[test]
+fn rust_reads_return_slot_errors_without_reporting_provider_panics() {
+    use miniextendr_api::panic_telemetry::{
+        PanicSource, clear_panic_telemetry_hook, set_panic_telemetry_hook,
+    };
+    r_test_utils::with_r_thread(|| {
+        let ids = RVector::try_indexed_fn(520, |i| match i {
+            2 | 256 | 519 => Err("bad id"),
+            _ => Ok(NativeId(7)),
+        })
+        .unwrap();
+        let plain = RVector::<i32>::try_from(&ids).unwrap();
+        let nullable = RVector::<Option<i32>>::try_from(&ids).unwrap();
+        let narrow = RVector::<i8>::try_from(&ids).unwrap();
+        let selected = ids.select(&[519, 3, 2, 2]).unwrap();
+        let reports = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = reports.clone();
+        set_panic_telemetry_hook(move |event| {
+            seen.borrow_mut()
+                .push((event.source, event.message.to_owned()))
+        });
+        let single = [
+            ids.get(2).unwrap_err(),
+            plain.get(2).unwrap_err(),
+            nullable.get(2).unwrap_err(),
+            narrow.iter().nth(2).unwrap().unwrap_err(),
+            ids.try_for_each_region(|_| panic!("failed region must not reach the visitor"))
+                .unwrap_err(),
+        ];
+        let copied = ids.try_to_vec().unwrap_err();
+        let detached = ids.try_copy_to_r(..).err().unwrap();
+        let reordered = selected.try_to_vec().unwrap_err();
+        let before = reports.borrow().len();
+        let broken = RVector::indexed_fn(2, |i| {
+            assert_ne!(i, 1, "provider panic");
+            17i32
+        })
+        .unwrap();
+        let panic = broken.try_to_vec().unwrap_err();
+        clear_panic_telemetry_hook();
+        for error in single {
+            assert_eq!(error.to_string(), "bad id (element 3)");
+        }
+        for error in [copied, detached] {
+            assert_eq!(error.to_string(), "bad id (elements 3, 257, 520)");
+        }
+        assert_eq!(reordered.to_string(), "bad id (elements 520, 3, 3)");
+        assert_eq!(before, 0, "{:?}", reports.borrow());
+        assert!(panic.to_string().contains("provider panic"));
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].0, PanicSource::Altrep);
+        assert!(reports[0].1.contains("provider panic"));
+        assert_eq!(broken.get(0).unwrap(), 17);
+        assert_eq!(ids.get(0).unwrap(), NativeId(7));
+        assert!(unsafe { sys::DATAPTR_OR_NULL(ids.as_sexp()) }.is_null());
+    });
+}

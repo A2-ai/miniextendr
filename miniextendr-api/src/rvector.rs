@@ -1219,7 +1219,16 @@ macro_rules! native {
             }
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<Self>(x) }
-            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> { Ok(Self::elt(x,i)) }
+            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> {
+                let mut value = Self::R_NA;
+                // SAFETY: read's contract roots the checked vector. This is a
+                // single private physical slot; foreign providers retain Elt.
+                if let Some(result) = unsafe { map::Source(x).read_native(i.unsigned_abs(), &mut value, 1) } {
+                    result?;
+                    return Ok(value);
+                }
+                Ok(Self::elt(x,i))
+            }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
                 unsafe { v.copy_native_range(range, stride) }
             }
@@ -1248,7 +1257,7 @@ macro_rules! optional_native {
             $(fn can_lend(values: &[Self]) -> bool { values.iter().flatten().all($check) })?
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
-            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> { Ok($decode(<$t>::elt(x,i))) }
+            unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> { Ok($decode(unsafe { <$t>::read(x, i, false)? })) }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
                 decode_blocks(v.object.as_sexp(), range, stride, |x: $t| Ok($decode(x)))
             }
@@ -1306,10 +1315,10 @@ unsafe impl RVectorElement for Option<i32> {
     }
     unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self, SexpError> {
         if x.type_of() == SEXPTYPE::INTSXP {
-            let n = x.integer_elt(i);
+            let n = unsafe { i32::read(x, i, false)? };
             return Ok((!n.is_na()).then_some(n));
         }
-        optional_i32_from_real(x.real_elt(i))
+        optional_i32_from_real(unsafe { f64::read(x, i, false)? })
     }
     unsafe fn copy(
         v: &RVector<Self>,
@@ -1473,7 +1482,7 @@ macro_rules! coerced {
             }
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$source>(x) }
             unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self, SexpError> {
-                crate::from_r::$decode(<$source>::elt(x, i))
+                crate::from_r::$decode(unsafe { <$source>::read(x, i, false)? })
             }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {
                 decode_blocks(v.as_sexp(), range, stride, crate::from_r::$decode)
@@ -1541,27 +1550,6 @@ pub(crate) fn decode_blocks<S: RNativeType, T>(
     errors.into_result(values, "element")
 }
 
-/// [`copy_native`] while Rust callers hold live values: an ALTREP read runs
-/// where an R exit unwinds them.
-///
-/// # Safety
-/// As for [`copy_native`].
-unsafe fn copy_range<T: RNativeType>(
-    x: SEXP,
-    start: usize,
-    dst: *mut T,
-    count: usize,
-) -> Result<(), SexpError> {
-    let start = R_xlen_t::try_from(start).expect("index below XLENGTH");
-    let count = R_xlen_t::try_from(count).expect("bounded by XLENGTH");
-    let copy = || unsafe { copy_native(x, start, dst, count) };
-    if x.is_altrep() {
-        unsafe { call_r_callback(copy)? }
-    } else {
-        copy()
-    }
-}
-
 /// The vector inside base R's wrapper class, or `x` itself for anything else.
 /// `structure()` and attribute replacement wrap a long shared vector instead
 /// of copying it.
@@ -1607,58 +1595,73 @@ pub(crate) unsafe fn unwrapped(x: SEXP) -> SEXP {
 /// On R's main thread, with `src` rooted and checked to hold `T` slots, and
 /// `start + count` within its length at admission. `dst` is valid for `count`
 /// writes, need not be initialized, and is no part of `src`. After an error
-/// its contents are unspecified. An ALTREP `src` can leave by an R jump: call
-/// this inside [`call_r_callback`]. Nothing here needs dropping.
-pub(crate) unsafe fn copy_native<T: RNativeType>(
+/// its contents are unspecified. Catch a provider's R exit here, before
+/// it could skip Rust values owned by the caller.
+unsafe fn copy_range<T: RNativeType>(
     src: SEXP,
-    start: R_xlen_t,
+    start: usize,
     dst: *mut T,
-    count: R_xlen_t,
+    count: usize,
 ) -> Result<(), SexpError> {
     if count == 0 {
         return Ok(());
     }
-    let x = unsafe { unwrapped(src) };
-    // A provider callback can make a wrapper drop the vector it holds.
-    unsafe { sys::Rf_protect(x) };
-    let result = 'copy: {
-        if count > x.xlength() - start {
-            break 'copy Err(SexpError::InvalidValue(
-                "vector shortened after admission".into(),
-            ));
-        }
-        let buffer = unsafe { T::dataptr_or_null(x) };
-        if !buffer.is_null() {
-            unsafe {
-                std::ptr::copy_nonoverlapping(buffer.offset(start), dst, count.unsigned_abs());
+    let start = R_xlen_t::try_from(start).expect("index below XLENGTH");
+    let count = R_xlen_t::try_from(count).expect("bounded by XLENGTH");
+    let copy = || {
+        let x = unsafe { unwrapped(src) };
+        // A provider callback can make a wrapper drop the vector it holds.
+        unsafe { sys::Rf_protect(x) };
+        let result = 'copy: {
+            if count > x.xlength() - start {
+                break 'copy Err(SexpError::InvalidValue(
+                    "vector shortened after admission".into(),
+                ));
             }
-            break 'copy Ok(());
-        }
-        let mut block = R_xlen_t::try_from(BLOCK).expect("a small constant");
-        // A map bounds its own input scratch. Give it the whole requested
-        // destination so it can batch errors across those internal blocks.
-        // SAFETY: x is protected above; no reader escapes the class check.
-        if count > block && unsafe { with_map(x, |_, _| ()) }.is_some() {
-            block = count;
-        }
-        let (mut done, mut initialized) = (0, 0);
-        while done < count {
-            let wanted = (count - done).min(block);
-            // A Rust provider views its destination as `&mut [T]`.
-            while initialized < done + wanted {
-                unsafe { dst.offset(initialized).write(T::R_NA) };
-                initialized += 1;
+            let buffer = unsafe { T::dataptr_or_null(x) };
+            if !buffer.is_null() {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(buffer.offset(start), dst, count.unsigned_abs());
+                }
+                break 'copy Ok(());
             }
-            let got = unsafe { T::get_region(x, start + done, wanted, dst.offset(done)) };
-            if !(1..=wanted).contains(&got) {
-                break 'copy Err(SexpError::InvalidValue(format!(
-                    "ALTREP region reader returned {got} values for a request of {wanted}"
-                )));
+            // A map bounds its own scratch and reports errors for the whole
+            // destination. T has the exact layout of its admitted physical slot
+            // (also for transparent newtypes). Never cast the producer itself.
+            if let Some(result) = unsafe {
+                map::Source(x).read_native(
+                    start.unsigned_abs(),
+                    dst.cast::<T::Storage>(),
+                    count.unsigned_abs(),
+                )
+            } {
+                break 'copy result;
             }
-            done += got;
-        }
-        Ok(())
+            let block = R_xlen_t::try_from(BLOCK).expect("a small constant");
+            let (mut done, mut initialized) = (0, 0);
+            while done < count {
+                let wanted = (count - done).min(block);
+                // A Rust provider views its destination as `&mut [T]`.
+                while initialized < done + wanted {
+                    unsafe { dst.offset(initialized).write(T::R_NA) };
+                    initialized += 1;
+                }
+                let got = unsafe { T::get_region(x, start + done, wanted, dst.offset(done)) };
+                if !(1..=wanted).contains(&got) {
+                    break 'copy Err(SexpError::InvalidValue(format!(
+                        "ALTREP region reader returned {got} values for a request of {wanted}"
+                    )));
+                }
+                done += got;
+            }
+            Ok(())
+        };
+        unsafe { sys::Rf_unprotect(1) };
+        result
     };
-    unsafe { sys::Rf_unprotect(1) };
-    result
+    if src.is_altrep() {
+        unsafe { call_r_callback(copy)? }
+    } else {
+        copy()
+    }
 }
