@@ -274,3 +274,59 @@ test_that("blas_least_squares matches lm.fit() and refuses dependent columns", {
   expect_error(blas_least_squares(8L, 3L, 2L, x, y), "rank 2 for 3 columns")
   expect_identical(blas_qr(8L, 3L, x, FALSE)$rank, 2L)
 })
+
+test_that("blas_svd matches La.svd() and reconstructs its input", {
+  skip_if_missing_feature("blas-lapack")
+  x <- matrix(rnorm(24), 6, 4)
+  for (a in list(x, t(x), S)) {
+    m <- nrow(a)
+    n <- ncol(a)
+    k <- min(m, n)
+    thin <- blas_svd(m, n, a)
+    expect_equal(thin$d, La.svd(a)$d, tolerance = 1e-13)
+    u <- matrix(thin$u, m, k)
+    vt <- matrix(thin$vt, k, n)
+    expect_equal(u, La.svd(a)$u, tolerance = 1e-13)
+    expect_equal(vt, La.svd(a)$vt, tolerance = 1e-13)
+    expect_equal(u %*% (thin$d * vt), a, tolerance = 1e-13)
+    full <- blas_svd(m, n, a, "full")
+    expect_equal(crossprod(matrix(full$u, m, m)), diag(m), tolerance = 1e-13)
+    expect_equal(crossprod(matrix(full$vt, n, n)), diag(n), tolerance = 1e-13)
+    none <- blas_svd(m, n, a, "none")
+    expect_equal(none$d, thin$d, tolerance = 1e-13)
+    expect_null(none$u)
+    expect_null(none$vt)
+  }
+  expect_identical(blas_svd(2L, 0L, double(), "full")$u, c(1, 0, 0, 1))
+  expect_error(blas_svd(1L, 1L, NA_real_), "only finite numbers")
+})
+
+test_that("blas_symmetric_eigen matches eigen(symmetric = TRUE)", {
+  skip_if_missing_feature("blas-lapack")
+  a <- crossprod(matrix(rnorm(24), 6, 4))
+  ours <- blas_symmetric_eigen(4L, a, TRUE)
+  theirs <- eigen(a, symmetric = TRUE)
+  expect_equal(ours$values, rev(theirs$values), tolerance = 1e-13)
+  vectors <- matrix(ours$vectors, 4)
+  # eigen() calls DSYEVR, so a vector may have the other sign.
+  expect_equal(abs(vectors), abs(theirs$vectors[, 4:1]), tolerance = 1e-12)
+  expect_equal(vectors %*% (ours$values * t(vectors)), a, tolerance = 1e-13)
+  expect_null(blas_symmetric_eigen(4L, a, FALSE)$vectors)
+  expect_error(blas_symmetric_eigen(4L, S, TRUE), "must be symmetric")
+})
+
+test_that("blas_general_eigen matches eigen(symmetric = FALSE)", {
+  skip_if_missing_feature("blas-lapack")
+  ours <- blas_general_eigen(4L, S, TRUE)
+  expect_type(ours$values, "complex")
+  values <- ours$values
+  vectors <- matrix(ours$vectors, 4)
+  expect_equal(S %*% vectors, vectors %*% diag(values), tolerance = 1e-12)
+  theirs <- eigen(S, symmetric = FALSE)$values
+  key <- function(z) z[order(round(Mod(z), 8), round(Im(z), 8))]
+  expect_equal(key(values), key(as.complex(theirs)), tolerance = 1e-12)
+  # A rotation by a quarter turn: i and -i.
+  rotation <- blas_general_eigen(2L, matrix(c(0, 1, -1, 0), 2), FALSE)
+  expect_equal(rotation$values, c(1i, -1i), tolerance = 1e-15)
+  expect_null(rotation$vectors)
+})

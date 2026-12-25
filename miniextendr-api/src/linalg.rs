@@ -1,9 +1,21 @@
-//! Matrix products, linear solves and symmetric eigendecomposition through
-//! R's own BLAS and LAPACK (`blas-lapack` feature).
+//! Dense linear algebra through R's own BLAS and LAPACK (`blas-lapack`
+//! feature).
 //!
-//! [`matrix_product`], [`solve`] and [`symmetric_eigen`] wrap [`sys::dgemm_`],
-//! [`sys::dgesv_`] and [`sys::dsyev_`]. They accept column-major `f64`
-//! buffers and return owned results.
+//! | Task | Function | Routines | In base R |
+//! |---|---|---|---|
+//! | `A B` | [`matrix_product`] | [`dgemm`](sys::dgemm_) | `%*%` |
+//! | `A' A`, `A A'` | [`crossprod`], [`tcrossprod`] | [`dsyrk`](sys::dsyrk_) | `crossprod()`, `tcrossprod()` |
+//! | Solve `A X = B` | [`solve`] | [`dgesv`](sys::dgesv_), [`dgecon`](sys::dgecon_) | `solve()` |
+//! | Reciprocal condition number | [`reciprocal_condition`] | [`dlange`](sys::dlange_), [`dgetrf`](sys::dgetrf_), [`dgecon`](sys::dgecon_) | `rcond()` |
+//! | Triangular solve | [`triangular_solve`] | [`dtrtrs`](sys::dtrtrs_) | `backsolve()`, `forwardsolve()` |
+//! | Cholesky factor, solve and inverse from it | [`cholesky`], [`cholesky_solve`], [`cholesky_inverse`] | [`dpotrf`](sys::dpotrf_), [`dpotrs`](sys::dpotrs_), [`dpotri`](sys::dpotri_) | `chol()`, `chol2inv()` |
+//! | QR with column pivoting, rank, least squares | [`pivoted_qr`] | [`dgeqp3`](sys::dgeqp3_), [`dorgqr`](sys::dorgqr_), [`dormqr`](sys::dormqr_) | `qr(LAPACK = TRUE)`, `qr.Q()`, `qr.coef()` |
+//! | Singular values and vectors | [`svd`] | [`dgesdd`](sys::dgesdd_) | `svd()`, `La.svd()` |
+//! | Eigenvalues and eigenvectors, symmetric | [`symmetric_eigen`] | [`dsyev`](sys::dsyev_) | `eigen(symmetric = TRUE)` |
+//! | Eigenvalues and eigenvectors, general | [`general_eigen`] | [`dgeev`](sys::dgeev_) | `eigen(symmetric = FALSE)` |
+//!
+//! They accept column-major `f64` buffers and return owned results. Complex
+//! matrices are not covered.
 //!
 //! - The inputs are borrowed and never modified. The LAPACK routines work on copies.
 //! - Every dimension is checked against R's 32-bit BLAS/LAPACK INTEGER and
@@ -11,6 +23,13 @@
 //!   arithmetic, before any Fortran call. R's `xerbla`, which raises an R
 //!   error (a longjmp) on an invalid argument, is therefore never reached.
 //! - Zero-size cases are answered in Rust without calling Fortran.
+//! - The factorisations refuse NaN and infinite values
+//!   ([`LinalgError::NonFiniteMatrix`]): the routines behind them may return
+//!   garbage, fail or not end. Products and the solves from a factor or a
+//!   triangle let them through, and so does [`solve`] without its `tol`
+//!   check.
+//! - Nothing falls back to a pseudoinverse or a regularised problem: a
+//!   singular or rank-deficient matrix is an error that says so.
 //!
 //! Like the raw routines, they must run on R's main thread in a process where
 //! R is initialised: inside an R package, or after `miniextendr-engine` has
@@ -38,10 +57,14 @@ use std::os::raw::c_int;
 use crate::{TryCoerce, sys};
 
 mod cholesky;
+mod eigen;
 mod qr;
+mod svd;
 
 pub use cholesky::{cholesky, cholesky_inverse, cholesky_solve};
+pub use eigen::{GeneralEigen, SymmetricEigen, general_eigen, symmetric_eigen};
 pub use qr::{PivotedQr, pivoted_qr};
+pub use svd::{SingularVectors, Svd, svd};
 
 /// Which triangle of a square matrix, diagonal included, holds the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,10 +166,12 @@ pub enum LinalgError {
         /// The routine.
         routine: &'static str,
     },
-    /// DSYEV did not converge (`INFO > 0`).
+    /// An iterative routine gave up before it converged.
     NonConvergence {
-        /// Number of off-diagonal entries that did not converge to zero.
-        remaining: usize,
+        /// The routine.
+        routine: &'static str,
+        /// Its positive INFO, whose meaning depends on the routine.
+        info: usize,
     },
     /// A routine answered finite input with NaN, infinite or unsorted
     /// numbers, most likely because a value overflowed on the way.
@@ -205,10 +230,9 @@ impl fmt::Display for LinalgError {
                 f,
                 "the workspace {routine} needs does not fit R's 32-bit BLAS/LAPACK integer"
             ),
-            Self::NonConvergence { remaining } => write!(
-                f,
-                "DSYEV failed to converge ({remaining} off-diagonal entries remaining)"
-            ),
+            Self::NonConvergence { routine, info } => {
+                write!(f, "{routine} failed to converge (INFO = {info})")
+            }
             Self::InvalidOutput { routine } => {
                 write!(
                     f,
@@ -697,92 +721,6 @@ pub fn triangular_solve(
     }
     check_info("DTRTRS", info, |index| LinalgError::Singular { index })?;
     Ok(x)
-}
-
-/// Owned result of [`symmetric_eigen`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct SymmetricEigen {
-    /// All eigenvalues in ascending order, including multiplicities.
-    pub values: Vec<f64>,
-    /// When requested, orthonormal eigenvectors in column-major order.
-    /// Column `i` corresponds to `values[i]`. Signs and the choice of basis
-    /// for a repeated eigenvalue may vary between LAPACK implementations.
-    pub vectors: Option<Vec<f64>>,
-}
-
-/// Compute all eigenvalues of an `n` by `n` real symmetric matrix using
-/// R's LAPACK (DSYEV). Set `vectors` to also compute eigenvectors.
-///
-/// `a` is column-major and both triangles must agree exactly. DSYEV reads
-/// the upper triangle of a private copy. The eigenvalues are ascending,
-/// the reverse of R's `eigen(symmetric = TRUE)` order. For `n = 0` each
-/// requested buffer is empty and no LAPACK routine is called.
-///
-/// # Errors
-///
-/// Returns [`LinalgError`] for invalid dimensions or length, non-finite
-/// or asymmetric input, an invalid workspace size, failed convergence or
-/// invalid output. No partial results are returned.
-///
-/// # Panics
-///
-/// Off R's main thread when calling [`sys::dsyev_`].
-pub fn symmetric_eigen(n: usize, a: &[f64], vectors: bool) -> Result<SymmetricEigen, LinalgError> {
-    let order = blas_int("n", n)?;
-    check_len("a", n, n, a)?;
-    if n == 0 {
-        return Ok(SymmetricEigen {
-            values: Vec::new(),
-            vectors: vectors.then(Vec::new),
-        });
-    }
-    if !a.iter().all(|x| x.is_finite()) {
-        return Err(LinalgError::NonFiniteMatrix);
-    }
-    if Triangle::Upper.pairs(n).any(|(u, l)| a[u] != a[l]) {
-        return Err(LinalgError::NotSymmetric);
-    }
-
-    let jobz = if vectors { c"V" } else { c"N" };
-    let mut matrix = a.to_vec();
-    let mut values = vec![f64::NAN; n];
-    with_workspace(
-        "DSYEV",
-        n.saturating_mul(3) - 1,
-        |remaining| LinalgError::NonConvergence { remaining },
-        |work, lwork| {
-            let mut info = 0;
-            // SAFETY: n is positive, lda = n and all buffers are disjoint.
-            // work holds lwork doubles, or one for the query. Both flags
-            // are valid and have one hidden length.
-            unsafe {
-                sys::dsyev_(
-                    jobz.as_ptr(),
-                    Triangle::Upper.flag().as_ptr(),
-                    &order,
-                    matrix.as_mut_ptr(),
-                    &order,
-                    values.as_mut_ptr(),
-                    work.as_mut_ptr(),
-                    lwork,
-                    &mut info,
-                    1,
-                    1,
-                );
-            }
-            info
-        },
-    )?;
-    if !values.is_sorted()
-        || !values.iter().all(|v| v.is_finite())
-        || (vectors && !matrix.iter().all(|v| v.is_finite()))
-    {
-        return Err(LinalgError::InvalidOutput { routine: "DSYEV" });
-    }
-    Ok(SymmetricEigen {
-        values,
-        vectors: vectors.then_some(matrix),
-    })
 }
 
 #[cfg(test)]

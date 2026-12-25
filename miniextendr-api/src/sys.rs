@@ -2469,6 +2469,158 @@ unsafe extern "C-unwind" {
         info: *mut ::std::os::raw::c_int,
     );
 
+    /// Singular value decomposition `A = U diag(s) V'` of a general `m x n`
+    /// matrix by divide and conquer: `F77_NAME(dgesdd)` from
+    /// `R_ext/Lapack.h` (the routine behind `base::svd()`).
+    ///
+    /// `a` is `lda x n` with `lda >= max(1, m)` and is destroyed. `s`
+    /// receives the `min(m, n)` singular values in descending order. `jobz`
+    /// selects the vectors in `u` (`U`, with `ldu >= m`) and `vt` (`V'`,
+    /// `ldvt x n`):
+    ///
+    /// - `N`: none.
+    /// - `S`: the first `min(m, n)` columns of `U` and rows of `V'`, with
+    ///   `ldvt >= min(m, n)`.
+    /// - `A`: all `m` columns and `n` rows, with `ldvt >= n`.
+    /// - `O`: as `S`, but the longer of the two is written over `a`: `U` for
+    ///   `m >= n`, else `V'`.
+    ///
+    /// A matrix that is not asked for is not referenced, but its leading
+    /// dimension must be at least 1.
+    ///
+    /// With `k = min(m, n)`, `work` holds
+    /// `lwork >= 3 * k + max(max(m, n), 7 * k)` doubles for `N` and
+    /// `4 * k * k + 7 * k + max(m, n)` cover `S` and `A`; with `lwork = -1`
+    /// only the best size is computed and stored in `work[0]`. `iwork` holds
+    /// `8 * k` integers. A positive `info` means that it did not converge.
+    /// Some LAPACK versions return `info = -4` for a NaN in `a`.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgesdd_(
+        jobz: *const ::std::os::raw::c_char,
+        m: *const ::std::os::raw::c_int,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        s: *mut f64,
+        u: *mut f64,
+        ldu: *const ::std::os::raw::c_int,
+        vt: *mut f64,
+        ldvt: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        iwork: *mut ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobz_len: FC_LEN_T,
+    );
+
+    /// Eigenvalues, and optionally eigenvectors, of a general real matrix:
+    /// `F77_NAME(dgeev)` from `R_ext/Lapack.h` (the routine behind
+    /// `base::eigen(symmetric = FALSE)`).
+    ///
+    /// `jobvl` and `jobvr` ask for the left and the right eigenvectors (`V`)
+    /// or not (`N`). `a` is `lda x n` with `lda >= max(1, n)` and is
+    /// destroyed. `wr` and `wi` receive the real and imaginary parts of the
+    /// `n` eigenvalues; a pair of conjugates is adjacent, positive imaginary
+    /// part first. `vl` (`ldvl x n`) and `vr` (`ldvr x n`) receive the
+    /// vectors: a real one fills its column, and a pair at `j` and `j + 1`
+    /// is column `j` plus and minus `i` times column `j + 1`. A matrix that
+    /// is not asked for is not referenced, but its leading dimension must be
+    /// at least 1.
+    ///
+    /// `work` holds `lwork >= 3 * n` doubles, `4 * n` with vectors; with
+    /// `lwork = -1` only the best size is computed and stored in `work[0]`.
+    /// A positive `info = i` means that the QR algorithm failed, and only
+    /// the eigenvalues after the `i`-th are right.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for both
+    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dgeev_(
+        jobvl: *const ::std::os::raw::c_char,
+        jobvr: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        wr: *mut f64,
+        wi: *mut f64,
+        vl: *mut f64,
+        ldvl: *const ::std::os::raw::c_int,
+        vr: *mut f64,
+        ldvr: *const ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobvl_len: FC_LEN_T,
+        jobvr_len: FC_LEN_T,
+    );
+
+    /// All or some eigenvalues, and optionally eigenvectors, of a real
+    /// symmetric matrix: `F77_NAME(dsyevr)` from `R_ext/Lapack.h` (the
+    /// routine behind `base::eigen(symmetric = TRUE)`).
+    ///
+    /// `jobz` asks for eigenvectors (`V`) or not (`N`). `range` selects all
+    /// eigenvalues (`A`), those in `(vl, vu]` (`V`) or the `il`-th to the
+    /// `iu`-th smallest (`I`); what the flag does not use is not referenced.
+    /// `uplo` names the triangle of `a` (`lda x n`, `lda >= max(1, n)`) that
+    /// is read and destroyed. `abstol` is the absolute error tolerance; 0
+    /// uses the default.
+    ///
+    /// `m` receives the number of eigenvalues found, and the first `m`
+    /// elements of `w`, which holds `n`, receive them in ascending order.
+    /// The first `m` columns of `z` (`ldz >= n`, `n` columns are always
+    /// enough) receive the eigenvectors; without them `z` is not referenced,
+    /// but `ldz` must be at least 1. `isuppz` holds `2 * max(1, m)` integers.
+    ///
+    /// `work` holds `lwork >= max(1, 26 * n)` doubles and `iwork`
+    /// `liwork >= max(1, 10 * n)` integers; with either length `-1` only the
+    /// best sizes are computed and stored in `work[0]` and `iwork[0]`. A
+    /// positive `info` is an internal error.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for each
+    /// of the three hidden lengths. R's `xerbla` raises an R error (a
+    /// longjmp) on an invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dsyevr_(
+        jobz: *const ::std::os::raw::c_char,
+        range: *const ::std::os::raw::c_char,
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        vl: *const f64,
+        vu: *const f64,
+        il: *const ::std::os::raw::c_int,
+        iu: *const ::std::os::raw::c_int,
+        abstol: *const f64,
+        m: *mut ::std::os::raw::c_int,
+        w: *mut f64,
+        z: *mut f64,
+        ldz: *const ::std::os::raw::c_int,
+        isuppz: *mut ::std::os::raw::c_int,
+        work: *mut f64,
+        lwork: *const ::std::os::raw::c_int,
+        iwork: *mut ::std::os::raw::c_int,
+        liwork: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        jobz_len: FC_LEN_T,
+        range_len: FC_LEN_T,
+        uplo_len: FC_LEN_T,
+    );
+
     /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.
     ///
     /// `jobz` selects eigenvalues alone (`N`) or also eigenvectors (`V`).

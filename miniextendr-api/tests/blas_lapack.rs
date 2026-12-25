@@ -22,15 +22,15 @@ mod r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::linalg::{
-    LinalgError, Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod,
-    matrix_product, pivoted_qr, reciprocal_condition, solve, symmetric_eigen, tcrossprod,
-    triangular_solve,
+    LinalgError, Norm, SingularVectors, Triangle, cholesky, cholesky_inverse, cholesky_solve,
+    crossprod, general_eigen, matrix_product, pivoted_qr, reciprocal_condition, solve, svd,
+    symmetric_eigen, tcrossprod, triangular_solve,
 };
-use miniextendr_api::r_str;
 use miniextendr_api::sys::{
-    dgecon_, dgemm_, dgeqp3_, dgesv_, dgetrf_, dlange_, dorgqr_, dormqr_, dpotrf_, dsyev_, dsyrk_,
-    dtrsm_, dtrtrs_,
+    dgecon_, dgeev_, dgemm_, dgeqp3_, dgesdd_, dgesv_, dgetrf_, dlange_, dorgqr_, dormqr_, dpotrf_,
+    dsyev_, dsyevr_, dsyrk_, dtrsm_, dtrtrs_,
 };
+use miniextendr_api::{Rcomplex, r_str};
 use std::os::raw::{c_char, c_int};
 
 const TRIANGLES: [Triangle; 2] = [Triangle::Upper, Triangle::Lower];
@@ -76,7 +76,16 @@ fn blas_lapack_suite() {
         pivoted_qr_edge_cases();
         dsyev_reads_the_selected_triangle();
         symmetric_eigen_matches_r();
+        dsyevr_ranges();
         symmetric_eigen_edge_cases();
+        dgeev_left_vectors();
+        general_eigen_matches_r();
+        general_eigen_satisfies_its_equation();
+        general_eigen_edge_cases();
+        dgesdd_all_jobs();
+        svd_matches_r();
+        svd_reconstructs_every_shape();
+        svd_edge_cases();
     });
 }
 
@@ -1553,6 +1562,59 @@ fn symmetric_eigen_matches_r() {
     }
 }
 
+fn dsyevr_ranges() {
+    // Eigenvalues 1, 2 and 4, eigenvectors the axes.
+    let a = [4.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0];
+    for (range, uplo, want) in [
+        (c"A", c"L", &[1.0, 2.0, 4.0][..]),
+        (c"V", c"U", &[2.0, 4.0][..]), // in (1.5, 5]
+        (c"I", c"L", &[2.0][..]),      // the second
+    ] {
+        let (mut m, mut w, mut z) = (0, [0.0; 3], [0.0; 9]);
+        let (mut work, mut iwork, mut support) = ([0.0; 200], [0; 40], [0; 6]);
+        let mut info = -99;
+        // SAFETY: n = lda = ldz = 3; w, z and support have their full sizes,
+        // work holds 200 >= 26 * 3 doubles, iwork 40 >= 10 * 3 integers.
+        unsafe {
+            dsyevr_(
+                c"V".as_ptr(),
+                range.as_ptr(),
+                uplo.as_ptr(),
+                &3,
+                a.clone().as_mut_ptr(),
+                &3,
+                &1.5,
+                &5.0,
+                &2,
+                &2,
+                &0.0,
+                &mut m,
+                w.as_mut_ptr(),
+                z.as_mut_ptr(),
+                &3,
+                support.as_mut_ptr(),
+                work.as_mut_ptr(),
+                &200,
+                iwork.as_mut_ptr(),
+                &40,
+                &mut info,
+                1,
+                1,
+                1,
+            );
+        }
+        let found = usize::try_from(m).unwrap();
+        assert_eq!((info, found), (0, want.len()), "{range:?}");
+        assert_close(&w[..found], want, 1e-14);
+        for (j, value) in want.iter().enumerate() {
+            let vector = &z[j * 3..(j + 1) * 3];
+            let axis = [1.0, 2.0, 4.0].iter().position(|v| v == value).unwrap();
+            let axis = [1, 2, 0][axis];
+            assert!((vector[axis].abs() - 1.0).abs() < 1e-14, "{z:?}");
+        }
+    }
+}
+
 fn symmetric_eigen_edge_cases() {
     for vectors in [false, true] {
         let empty = symmetric_eigen(0, &[], vectors).unwrap();
@@ -1580,6 +1642,355 @@ fn symmetric_eigen_edge_cases() {
         symmetric_eigen(usize::MAX, &[], false),
         Err(LinalgError::DimensionTooLarge { .. })
     ));
+}
+
+// endregion
+
+// region: general eigenproblems
+
+/// The real and the imaginary parts of complex numbers.
+fn parts(x: &[Rcomplex]) -> (Vec<f64>, Vec<f64>) {
+    x.iter().map(|x| (x.r, x.i)).unzip()
+}
+
+/// The largest distance of `A v` from `lambda v` over all elements.
+fn eigen_residual(n: usize, a: &[f64], values: &[Rcomplex], vectors: &[Rcomplex]) -> f64 {
+    let (re, im) = parts(vectors);
+    let a_re = matrix_product(n, n, n, a, &re).unwrap();
+    let a_im = matrix_product(n, n, n, a, &im).unwrap();
+    let mut worst = 0.0_f64;
+    for (j, value) in values.iter().enumerate() {
+        for i in j * n..(j + 1) * n {
+            let (r, im) = (vectors[i].r, vectors[i].i);
+            worst = worst
+                .max((a_re[i] - (value.r * r - value.i * im)).abs())
+                .max((a_im[i] - (value.r * im + value.i * r)).abs());
+        }
+    }
+    worst
+}
+
+fn dgeev_left_vectors() {
+    // [2 1; 0 3]: eigenvalues 2 and 3. A left eigenvector u has
+    // u' A = lambda u'.
+    let a = [2.0, 0.0, 1.0, 3.0];
+    let (mut wr, mut wi) = ([0.0; 2], [-1.0; 2]);
+    let (mut vl, mut vr) = ([0.0; 4], [0.0; 4]);
+    let (mut work, mut info) = ([0.0; 64], -99);
+    // SAFETY: n and every leading dimension are 2, work holds 64 >= 4 * 2.
+    unsafe {
+        dgeev_(
+            c"V".as_ptr(),
+            c"V".as_ptr(),
+            &2,
+            a.clone().as_mut_ptr(),
+            &2,
+            wr.as_mut_ptr(),
+            wi.as_mut_ptr(),
+            vl.as_mut_ptr(),
+            &2,
+            vr.as_mut_ptr(),
+            &2,
+            work.as_mut_ptr(),
+            &64,
+            &mut info,
+            1,
+            1,
+        );
+    }
+    assert_eq!((info, wi), (0, [0.0; 2]));
+    for j in 0..2 {
+        let (u, v) = (&vl[j * 2..(j + 1) * 2], &vr[j * 2..(j + 1) * 2]);
+        let scaled = |x: &[f64]| [wr[j] * x[0], wr[j] * x[1]];
+        assert_close(&matrix_product(1, 2, 2, u, &a).unwrap(), &scaled(u), 1e-14);
+        assert_close(&matrix_product(2, 1, 2, &a, v).unwrap(), &scaled(v), 1e-14);
+    }
+}
+
+fn general_eigen_matches_r() {
+    // One matrix with real eigenvalues, one with a complex pair, both with
+    // distinct moduli, so R's order is the only one.
+    for (expr, complex) in [
+        ("matrix(c(4, 1, 0, 2, 3, 1, 1, 0, 9), 3)", false),
+        ("matrix(c(0, 1, 0, -1, 0, 0, 1, 1, 5), 3)", true),
+    ] {
+        r_str!(&format!(".mx_e <- eigen({expr}, symmetric = FALSE)")).unwrap();
+        let a = r_reals(expr);
+        let before = a.clone();
+        let result = general_eigen(3, &a, true).unwrap();
+        assert_eq!(a, before, "input unchanged");
+        assert_eq!(result.values.iter().any(|v| v.i != 0.0), complex);
+        // R sorts by decreasing modulus and keeps the order of a pair.
+        let modulus = |v: &Rcomplex| v.r.hypot(v.i);
+        let mut order = [0, 1, 2];
+        order.sort_by(|&i, &j| {
+            let (i, j) = (modulus(&result.values[i]), modulus(&result.values[j]));
+            if (i - j).abs() < 1e-12 {
+                std::cmp::Ordering::Equal
+            } else {
+                j.total_cmp(&i)
+            }
+        });
+        let (mut values, mut vectors) = (Vec::new(), Vec::new());
+        for j in order {
+            values.push(result.values[j]);
+            vectors.extend_from_slice(&result.vectors.as_ref().unwrap()[j * 3..(j + 1) * 3]);
+        }
+        for (got, name) in [(&values, "values"), (&vectors, "vectors")] {
+            let (re, im) = parts(got);
+            assert_close(
+                &re,
+                &r_reals(&format!("as.vector(Re(.mx_e${name}))")),
+                1e-13,
+            );
+            assert_close(
+                &im,
+                &r_reals(&format!("as.vector(Im(.mx_e${name}))")),
+                1e-13,
+            );
+        }
+        let only_values = general_eigen(3, &a, false).unwrap();
+        assert_eq!(only_values.vectors, None);
+        let (re, _) = parts(&only_values.values);
+        let sum: f64 = re.iter().sum();
+        assert!(
+            (sum - (a[0] + a[4] + a[8])).abs() < 1e-12,
+            "the trace: {sum}"
+        );
+    }
+}
+
+fn general_eigen_satisfies_its_equation() {
+    let random = r_reals("as.vector(tcrossprod(.mx_X, .mx_X[6:1, ]))"); // 6 x 6
+    let rotation = vec![0.0, 1.0, -1.0, 0.0];
+    let defective = vec![1.0, 0.0, 1.0, 1.0];
+    let companion = r_reals("rbind(c(0, 0, 0, -1), cbind(diag(3), 0))"); // x^4 + 1
+    let empty_row = vec![0.0, 0.0, 1.0, 2.0];
+    for (n, a) in [
+        (6, random),
+        (2, rotation),
+        (2, defective),
+        (4, companion),
+        (2, empty_row),
+    ] {
+        let result = general_eigen(n, &a, true).unwrap();
+        let (values, vectors) = (result.values, result.vectors.unwrap());
+        assert_eq!((values.len(), vectors.len()), (n, n * n));
+        let residual = eigen_residual(n, &a, &values, &vectors);
+        assert!(residual < 1e-13 * 100.0, "{residual} for {a:?}");
+        for vector in vectors.chunks_exact(n) {
+            let norm: f64 = vector.iter().map(|v| v.r * v.r + v.i * v.i).sum();
+            assert!((norm - 1.0).abs() < 1e-13, "{norm}");
+        }
+        // Conjugates are adjacent, the positive imaginary part first.
+        let mut j = 0;
+        while j < n {
+            if values[j].i == 0.0 {
+                j += 1;
+                continue;
+            }
+            assert!(values[j].i > 0.0);
+            for (first, second) in std::iter::once((&values[j], &values[j + 1])).chain(
+                vectors[j * n..(j + 1) * n]
+                    .iter()
+                    .zip(&vectors[(j + 1) * n..(j + 2) * n]),
+            ) {
+                assert_eq!((first.r, first.i), (second.r, -second.i));
+            }
+            j += 2;
+        }
+    }
+}
+
+fn general_eigen_edge_cases() {
+    for vectors in [false, true] {
+        let empty = general_eigen(0, &[], vectors).unwrap();
+        assert!(empty.values.is_empty());
+        assert_eq!(empty.vectors, vectors.then(Vec::new));
+        for bad in [f64::INFINITY, f64::NAN] {
+            assert_eq!(
+                general_eigen(2, &[1.0, bad, 0.0, 1.0], vectors),
+                Err(LinalgError::NonFiniteMatrix)
+            );
+        }
+        // The larger eigenvalue is twice the largest double.
+        assert_eq!(
+            general_eigen(2, &[f64::MAX; 4], vectors),
+            Err(LinalgError::InvalidOutput { routine: "DGEEV" })
+        );
+    }
+    let scalar = general_eigen(1, &[-3.0], true).unwrap();
+    assert_eq!(scalar.values, [Rcomplex { r: -3.0, i: 0.0 }]);
+    assert_eq!(scalar.vectors, Some(vec![Rcomplex { r: 1.0, i: 0.0 }]));
+    assert!(matches!(
+        general_eigen(2, &[0.0; 3], false),
+        Err(LinalgError::LengthMismatch { what: "a", .. })
+    ));
+    assert!(matches!(
+        general_eigen(usize::MAX, &[], false),
+        Err(LinalgError::DimensionTooLarge { what: "n", .. })
+    ));
+}
+
+// endregion
+
+// region: singular value decomposition
+
+/// `U diag(d) V'` from the first `min(m, n)` vectors.
+fn from_svd(m: usize, n: usize, d: &[f64], u: &[f64], vt: &[f64], ldvt: usize) -> Vec<f64> {
+    let k = d.len();
+    let scaled: Vec<f64> = (0..m * k).map(|at| u[at] * d[at / m]).collect();
+    let rows: Vec<f64> = (0..k * n).map(|at| vt[at % k + at / k * ldvt]).collect();
+    matrix_product(m, n, k, &scaled, &rows).unwrap()
+}
+
+fn dgesdd_all_jobs() {
+    let tall = r_reals(".mx_A"); // 5 x 3
+    let wide = transpose(&tall, 5, 3);
+    for (a, m, n) in [(&tall, 5, 3), (&wide, 3, 5)] {
+        for jobz in [c"N", c"S", c"A", c"O"] {
+            let (mut over, mut d) = (a.clone(), [0.0; 3]);
+            let (mut u, mut vt) = ([0.0; 25], [0.0; 25]);
+            let (mut work, mut iwork) = ([0.0; 512], [0; 24]);
+            let ldvt = if jobz == c"S" { 3 } else { n };
+            let mut info = -99;
+            // SAFETY: over is m x n with lda = m; u and vt have room for the
+            // complete matrices with ldu = m and ldvt = n (3 rows for 'S');
+            // work holds 512 doubles, more than 5 * 9 + 7 * 3 + 5, and iwork
+            // 8 * 3 integers.
+            unsafe {
+                dgesdd_(
+                    jobz.as_ptr(),
+                    &to_c_int(m),
+                    &to_c_int(n),
+                    over.as_mut_ptr(),
+                    &to_c_int(m),
+                    d.as_mut_ptr(),
+                    u.as_mut_ptr(),
+                    &to_c_int(m),
+                    vt.as_mut_ptr(),
+                    &to_c_int(ldvt),
+                    work.as_mut_ptr(),
+                    &512,
+                    iwork.as_mut_ptr(),
+                    &mut info,
+                    1,
+                );
+            }
+            assert_eq!(info, 0, "{jobz:?}");
+            assert_close(&d, &r_reals("svd(.mx_A)$d"), 1e-13);
+            let back = match (jobz == c"N", jobz == c"O", m >= n) {
+                (true, ..) => continue,
+                // The longer side's vectors are written over the input.
+                (_, true, true) => from_svd(m, n, &d, &over, &vt, ldvt),
+                (_, true, false) => from_svd(m, n, &d, &u, &over, m),
+                _ => from_svd(m, n, &d, &u, &vt, ldvt),
+            };
+            assert_close(&back, a, 1e-13);
+        }
+    }
+}
+
+fn svd_matches_r() {
+    for (name, m, n) in [(".mx_X", 6, 4), (".mx_Y", 4, 7), (".mx_S", 4, 4)] {
+        let a = r_reals(name);
+        // La.svd() returns V' like DGESDD; the same call, so the same signs.
+        r_str!(&format!(".mx_svd <- La.svd({name})")).unwrap();
+        let thin = svd(m, n, &a, SingularVectors::Thin).unwrap();
+        assert_eq!(a, r_reals(name), "input unchanged");
+        assert_close(&thin.values, &r_reals(".mx_svd$d"), 1e-13);
+        assert_close(&thin.u.unwrap(), &r_reals(".mx_svd$u"), 1e-13);
+        assert_close(&thin.vt.unwrap(), &r_reals(".mx_svd$vt"), 1e-13);
+
+        r_str!(&format!(".mx_svd <- La.svd({name}, nu = {m}, nv = {n})")).unwrap();
+        let full = svd(m, n, &a, SingularVectors::Full).unwrap();
+        assert_close(&full.u.unwrap(), &r_reals(".mx_svd$u"), 1e-13);
+        assert_close(&full.vt.unwrap(), &r_reals(".mx_svd$vt"), 1e-13);
+
+        let none = svd(m, n, &a, SingularVectors::None).unwrap();
+        assert_close(&none.values, &full.values, 1e-13);
+        assert_eq!((none.u, none.vt), (None, None));
+    }
+}
+
+fn svd_reconstructs_every_shape() {
+    let ramp = |len: i32| (0..len).map(|i| f64::from((i * 7) % 11) - 4.0).collect();
+    let rank_one = [1.0, 2.0, 3.0, 2.0, 4.0, 6.0, -1.0, -2.0, -3.0].to_vec();
+    let tiny: Vec<f64> = rank_one.iter().map(|x| x * 1e-300).collect();
+    let cases: [(usize, usize, Vec<f64>, f64); 10] = [
+        (5, 3, ramp(15), 1.0),
+        (3, 5, ramp(15), 1.0),
+        (9, 2, ramp(18), 1.0), // tall enough for DGESDD's QR path
+        (2, 9, ramp(18), 1.0),
+        (1, 4, ramp(4), 1.0),
+        (4, 1, ramp(4), 1.0),
+        (3, 3, rank_one, 1.0),
+        (3, 2, vec![0.0; 6], 1.0),
+        (3, 3, tiny, 1e-300),
+        (2, 2, vec![1e300, 2e300, -3e300, 1e300], 1e300),
+    ];
+    for (m, n, a, scale) in cases {
+        let k = m.min(n);
+        let want: Vec<f64> = a.iter().map(|x| x / scale).collect();
+        for vectors in [SingularVectors::Thin, SingularVectors::Full] {
+            let result = svd(m, n, &a, vectors).unwrap();
+            let (u, vt) = (result.u.unwrap(), result.vt.unwrap());
+            let (columns, rows) = match vectors {
+                SingularVectors::Full => (m, n),
+                _ => (k, k),
+            };
+            assert_eq!((u.len(), vt.len()), (m * columns, rows * n));
+            assert_orthonormal(m, columns, &u);
+            assert_orthonormal(n, rows, &transpose(&vt, rows, n));
+            let d: Vec<f64> = result.values.iter().map(|x| x / scale).collect();
+            assert!(d.iter().all(|x| *x >= 0.0) && d.is_sorted_by(|a, b| a >= b));
+            assert_close(&from_svd(m, n, &d, &u, &vt, rows), &want, 1e-13);
+        }
+    }
+    let result = svd(3, 3, &r_reals("tcrossprod(1:3 + 0)"), SingularVectors::None).unwrap();
+    assert_close(&result.values, &[14.0, 0.0, 0.0], 1e-13);
+}
+
+fn svd_edge_cases() {
+    use SingularVectors::{Full, Thin};
+    let none = SingularVectors::None;
+    for (m, n) in [(0, 0), (0, 2), (2, 0)] {
+        let empty = svd(m, n, &[], none).unwrap();
+        assert_eq!((empty.values, empty.u, empty.vt), (vec![], None, None));
+        let empty = svd(m, n, &[], Thin).unwrap();
+        assert_eq!((empty.u, empty.vt), (Some(vec![]), Some(vec![])));
+        let empty = svd(m, n, &[], Full).unwrap();
+        let identity = |n| {
+            if n == 0 {
+                vec![]
+            } else {
+                vec![1.0, 0.0, 0.0, 1.0]
+            }
+        };
+        assert_eq!((empty.u, empty.vt), (Some(identity(m)), Some(identity(n))));
+    }
+    for vectors in [none, Thin, Full] {
+        assert_eq!(svd(1, 1, &[-3.0], vectors).unwrap().values, [3.0]);
+        for bad in [f64::INFINITY, f64::NAN] {
+            assert_eq!(
+                svd(1, 2, &[1.0, bad], vectors),
+                Err(LinalgError::NonFiniteMatrix)
+            );
+        }
+        // The singular value is twice the largest double.
+        assert_eq!(
+            svd(2, 2, &[f64::MAX; 4], vectors),
+            Err(LinalgError::InvalidOutput { routine: "DGESDD" })
+        );
+        assert!(matches!(
+            svd(2, 2, &[0.0; 3], vectors),
+            Err(LinalgError::LengthMismatch { what: "a", .. })
+        ));
+        assert!(matches!(
+            svd(usize::MAX, 0, &[], vectors),
+            Err(LinalgError::DimensionTooLarge { what: "m", .. })
+        ));
+    }
 }
 
 // endregion

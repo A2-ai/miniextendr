@@ -11,11 +11,12 @@
 //! error the `#[miniextendr]` body catches.
 
 use miniextendr_api::linalg::{
-    Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod, matrix_product,
-    pivoted_qr, reciprocal_condition, solve, tcrossprod, triangular_solve,
+    Norm, SingularVectors, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod,
+    general_eigen, matrix_product, pivoted_qr, reciprocal_condition, solve, svd, symmetric_eigen,
+    tcrossprod, triangular_solve,
 };
 use miniextendr_api::sys::{dgemm_, dgesv_};
-use miniextendr_api::{IntoList, PreferList, miniextendr};
+use miniextendr_api::{IntoList, PreferList, Rcomplex, miniextendr};
 use std::os::raw::{c_char, c_int};
 
 /// Dimensions arrive as R integers; negative ones are refused here.
@@ -230,6 +231,92 @@ pub fn blas_least_squares(
     pivoted_qr(dim("m", m)?, dim("n", n)?, a)
         .and_then(|qr| qr.least_squares(nrhs, b, tol))
         .map_err(|e| e.to_string())
+}
+
+/// The parts of a singular value decomposition, as an R list like
+/// `La.svd()`'s.
+#[derive(IntoList, PreferList)]
+pub struct BlasSvd {
+    pub d: Vec<f64>,
+    pub u: Option<Vec<f64>>,
+    pub vt: Option<Vec<f64>>,
+}
+
+/// The singular value decomposition through `linalg::svd` (DGESDD).
+/// @param m Integer: rows of `A`.
+/// @param n Integer: columns of `A`.
+/// @param a Double vector: `A`, column-major.
+/// @param vectors Character scalar: `"none"`, `"thin"` for the first
+///   `min(m, n)` singular vectors, or `"full"` for all of them.
+/// @return List of `d`, `u` and `vt`, the last two `NULL` for `"none"`.
+#[miniextendr]
+pub fn blas_svd(
+    m: i32,
+    n: i32,
+    a: &[f64],
+    #[miniextendr(choices("thin", "full", "none"))] vectors: &str,
+) -> Result<BlasSvd, String> {
+    let vectors = match vectors {
+        "none" => SingularVectors::None,
+        "full" => SingularVectors::Full,
+        _ => SingularVectors::Thin,
+    };
+    let svd = svd(dim("m", m)?, dim("n", n)?, a, vectors).map_err(|e| e.to_string())?;
+    Ok(BlasSvd {
+        d: svd.values,
+        u: svd.u,
+        vt: svd.vt,
+    })
+}
+
+/// The eigenvalues and eigenvectors of a symmetric matrix, as an R list.
+#[derive(IntoList, PreferList)]
+pub struct BlasSymmetricEigen {
+    pub values: Vec<f64>,
+    pub vectors: Option<Vec<f64>>,
+}
+
+/// The eigendecomposition of a symmetric matrix through
+/// `linalg::symmetric_eigen` (DSYEV).
+/// @param n Integer: order of the matrix.
+/// @param a Double vector: the symmetric matrix, column-major.
+/// @param vectors Logical scalar: also compute the eigenvectors.
+/// @return List of `values`, ascending where `eigen()` is descending, and
+///   `vectors` (or `NULL`).
+#[miniextendr]
+pub fn blas_symmetric_eigen(
+    n: i32,
+    a: &[f64],
+    vectors: bool,
+) -> Result<BlasSymmetricEigen, String> {
+    let eigen = symmetric_eigen(dim("n", n)?, a, vectors).map_err(|e| e.to_string())?;
+    Ok(BlasSymmetricEigen {
+        values: eigen.values,
+        vectors: eigen.vectors,
+    })
+}
+
+/// The eigenvalues and eigenvectors of a general matrix, as an R list.
+#[derive(IntoList, PreferList)]
+pub struct BlasEigen {
+    pub values: Vec<Rcomplex>,
+    pub vectors: Option<Vec<Rcomplex>>,
+}
+
+/// The eigendecomposition of a general matrix through
+/// `linalg::general_eigen` (DGEEV).
+/// @param n Integer: order of the matrix.
+/// @param a Double vector: the matrix, column-major.
+/// @param vectors Logical scalar: also compute the right eigenvectors.
+/// @return List of complex `values`, in no particular order, and complex
+///   `vectors` (or `NULL`).
+#[miniextendr]
+pub fn blas_general_eigen(n: i32, a: &[f64], vectors: bool) -> Result<BlasEigen, String> {
+    let eigen = general_eigen(dim("n", n)?, a, vectors).map_err(|e| e.to_string())?;
+    Ok(BlasEigen {
+        values: eigen.values,
+        vectors: eigen.vectors,
+    })
 }
 
 /// Raw `dgemm_`: `alpha * op(A) * op(B) + beta * C`, with every argument
