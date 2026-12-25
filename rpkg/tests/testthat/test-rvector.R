@@ -16,6 +16,19 @@ test_that("lazy signatures preserve shape, storage and typed zero-length vectors
   expect_identical(y, x)
 })
 
+test_that("native generation returns an independent vector without forcing the source", {
+  x <- miniextendr:::rarray_region_matrix(FALSE)
+  y <- miniextendr:::rvector_squares(x)
+  expect_false(miniextendr:::rarray_matrix_has_buffer(x))
+  expect_identical(y, as.double(0:9)^2)
+  expect_identical(miniextendr:::rvector_squares(numeric()), numeric())
+  expect_identical(miniextendr:::rvector_squares(c(NA_real_, NaN)), c(NA_real_, NaN))
+  z <- y
+  y[1] <- -1
+  expect_identical(z[1], 0)
+  expect_identical(miniextendr:::rvector_read(x, 0L), 0)
+})
+
 test_that("owned vectors and selected regions retry short reads and preserve provider conditions", {
   x <- miniextendr:::rarray_region_matrix(FALSE)
   expect_identical(miniextendr:::rvector_copy(x, 4L, 10L), as.double(4:9))
@@ -28,7 +41,8 @@ test_that("owned vectors and selected regions retry short reads and preserve pro
   expect_error(miniextendr:::rvector_owned(x), "returned 0 values")
   for (read in list(function(x) miniextendr:::rvector_read(x, 7L),
                     function(x) miniextendr:::rvector_copy(x, 5L, 10L),
-                    miniextendr:::rvector_owned)) {
+                    miniextendr:::rvector_owned,
+                    miniextendr:::rvector_squares)) {
     x <- miniextendr:::rarray_region_matrix(FALSE, TRUE)
     err <- tryCatch(read(x), error = identity)
     expect_s3_class(err, "matrix_provider_error")

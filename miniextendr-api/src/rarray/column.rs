@@ -3,7 +3,7 @@
 
 use super::RMatrix;
 use crate::from_r::ElementErrors;
-use crate::{R_xlen_t, RNativeType, RVector, RVectorElement, SexpError, sys};
+use crate::{RNativeType, RVector, RVectorElement, SexpError};
 
 /// One row or column of an [`RMatrix`], with zero-based indexing. Selecting
 /// it reads no elements; iteration requests one element at a time.
@@ -121,28 +121,23 @@ impl<T: RNativeType + RVectorElement> MatrixSelection<'_, T> {
     /// Copy directly into a rooted ordinary R vector. The result has no
     /// dimensions, names or link to its parent. No intermediate `Vec`.
     pub fn try_copy_to_r(&self) -> Result<RVector<T>, SexpError> {
-        let count = R_xlen_t::try_from(self.len).expect("bounded by XLENGTH");
-        let source = self.values.as_sexp();
-        let start = self.start;
-        let stride = self.stride;
-        // Catch allocation separately. The rooted, unpublished destination
-        // survives a provider callback, including reentry or an R error.
+        // SAFETY: the checked range or iterator initializes every slot on
+        // success. Keep contiguous selections on the bulk region path.
         unsafe {
-            let x = crate::unwind_protect::call_r_callback(|| {
-                sys::Rf_allocVector(T::SEXP_TYPE, count)
-            })?;
-            let out = RVector::from_storage(x, self.len);
-            if self.len > 0 {
-                let dst = T::dataptr_mut(x);
-                if stride == 1 {
-                    crate::rvector::copy_range(source, start, dst, self.len)?;
-                } else {
-                    for (i, value) in self.iter().enumerate() {
-                        dst.add(i).write(value?);
-                    }
+            RVector::init_native(self.len, |dst: *mut T| {
+                if self.stride == 1 {
+                    return crate::rvector::copy_range(
+                        self.values.as_sexp(),
+                        self.start,
+                        dst,
+                        self.len,
+                    );
                 }
-            }
-            Ok(out)
+                for (i, value) in self.iter().enumerate() {
+                    dst.add(i).write(value?);
+                }
+                Ok(())
+            })
         }
     }
 }

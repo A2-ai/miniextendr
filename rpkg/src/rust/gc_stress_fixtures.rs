@@ -7537,6 +7537,16 @@ pub fn gc_stress_owner_projection() -> SEXP {
 #[miniextendr(noexport)]
 pub fn gc_stress_rvector() {
     use miniextendr_api::{Altrep, RObject, RVector, TryFromSexp};
+    // Nested construction allocates while the outer result is only partly
+    // initialized. Neither vector is backed by a Rust staging buffer.
+    let generated = RVector::try_from_fn(8, |i| {
+        let inner = RVector::from_fn(1, |_| i32::try_from(i).unwrap())?;
+        unsafe { miniextendr_api::sys::R_gc() };
+        inner.get(0)
+    })
+    .unwrap();
+    assert_eq!(generated.try_to_vec().unwrap(), [0, 1, 2, 3, 4, 5, 6, 7]);
+
     let raw = miniextendr_api::list!(vec![31_i32, 32]).into_sexp();
     let parent = RVector::<RObject>::try_from_sexp(raw).unwrap();
     let child = parent.get(0).unwrap().vector::<i32>().unwrap();

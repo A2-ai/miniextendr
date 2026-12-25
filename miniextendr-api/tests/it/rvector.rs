@@ -68,6 +68,18 @@ fn every_native_family_reads_the_same_from_every_source() {
         macro_rules! check {
             ($t:ty, $element:expr) => {{
                 let values: Vec<$t> = (0..600).map($element).collect();
+                let mut calls = 0;
+                let direct = RVector::<$t>::from_fn(values.len(), |i| {
+                    assert_eq!(i, calls);
+                    calls += 1;
+                    values[i]
+                })
+                .unwrap();
+                assert_eq!(calls, values.len());
+                assert!(!direct.is_altrep());
+                native_reads::<$t>(direct.as_sexp(), &values);
+                let empty = RVector::<$t>::from_fn(0, |_| unreachable!()).unwrap();
+                native_reads::<$t>(empty.as_sexp(), &[]);
                 let ordinary = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
                 assert!(!ordinary.get().is_altrep());
                 let lazy = unsafe { OwnedProtect::new(Altrep(values.clone()).into_sexp()) };
@@ -102,6 +114,43 @@ fn every_native_family_reads_the_same_from_every_source() {
         let doubles: Vec<f64> = (1..=600).map(f64::from).collect();
         native_reads::<f64>(r("as.double(1:600)").get(), &doubles);
         assert!(r("as.double(1:600)").get().is_altrep());
+    });
+}
+
+#[test]
+fn generation_preserves_missing_bits_identity_and_all_error_indices() {
+    r_test_utils::with_r_thread(|| {
+        let expected = [f64::R_NA, f64::NAN, -0.0, f64::INFINITY];
+        let values = RVector::from_fn(expected.len(), |i| expected[i]).unwrap();
+        let raw = values.as_sexp();
+        assert_eq!(values.clone().into_sexp(), raw);
+        unsafe { sys::R_gc() };
+        for (i, value) in expected.iter().enumerate() {
+            assert_eq!(values.get(i).unwrap().to_bits(), value.to_bits());
+        }
+        let source = RVector::<Option<f64>>::try_from_sexp(raw).unwrap();
+        assert_eq!(source.get(0).unwrap(), None);
+        assert!(source.get(1).unwrap().unwrap().is_nan());
+
+        let mut calls = 0;
+        let result = RVector::try_from_fn(30, |i| {
+            calls += 1;
+            if i % 2 == 0 {
+                Err(SexpError::from("even index"))
+            } else {
+                Ok(1_i32)
+            }
+        });
+        assert_eq!(calls, 30);
+        let Err(SexpError::Elements { index, .. }) = result else {
+            panic!("expected a batched error, not a partial vector")
+        };
+        assert_eq!(index, (1..=30).step_by(2).collect::<Vec<_>>());
+        let empty = RVector::<u8>::try_from_fn(0, |_| unreachable!()).unwrap();
+        assert!(empty.is_empty());
+        assert!(RVector::<u8>::from_fn(usize::MAX, |_| unreachable!()).is_err());
+        let too_many = usize::try_from(isize::MAX).unwrap() / size_of::<Rcomplex>() + 1;
+        assert!(RVector::<Rcomplex>::from_fn(too_many, |_| unreachable!()).is_err());
     });
 }
 
@@ -541,6 +590,9 @@ fn newtype_rows_and_columns_share_the_native_reader() {
     #[derive(Debug, Clone, Copy, PartialEq, RNativeType)]
     struct Id(i32);
     r_test_utils::with_r_thread(|| unsafe {
+        let ids = RVector::from_fn(3, |i| Id(i32::try_from(i).unwrap())).unwrap();
+        assert_eq!(ids.try_to_vec().unwrap(), [Id(0), Id(1), Id(2)]);
+        assert_eq!(i32::elt(ids.as_sexp(), 2), 2);
         let m: RMatrix<Id> = Altrep(1..13).with_dim([3, 4]).unwrap();
         assert_eq!(m.get([1, 2]).unwrap(), Id(8));
         assert_eq!(
