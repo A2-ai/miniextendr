@@ -7532,6 +7532,30 @@ pub fn gc_stress_owner_projection() -> SEXP {
     scores.get()
 }
 
+/// Keep two mapped layers alive only through the outer ALTREP. Re-enter R
+/// while the inner reader borrows the source owner, then materialize a copy.
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_map() {
+    use miniextendr_api::{RNativeType, RVector};
+    let input = RVector::from_fn(4, |i| i32::try_from(i).unwrap()).unwrap();
+    let doubles = input.map(|v| {
+        unsafe { miniextendr_api::sys::R_gc() };
+        f64::from(v) * 2.0
+    });
+    let result = doubles.map(|v| v + 1.0);
+    drop(input);
+    drop(doubles);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(result.get(3).unwrap(), 7.0);
+    assert_eq!(result.try_copy(1..3).unwrap(), [3.0, 5.0]);
+    unsafe {
+        let values = f64::dataptr_mut(result.as_sexp());
+        *values = 11.0;
+        miniextendr_api::sys::R_gc();
+    }
+    assert_eq!(result.try_to_vec().unwrap(), [11.0, 3.0, 5.0, 7.0]);
+}
+
 /// The selected list child must survive independent of the parent and of
 /// the first clone of the vector handle, including during ALTREP reads.
 #[miniextendr(noexport)]

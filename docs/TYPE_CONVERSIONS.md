@@ -157,6 +157,38 @@ pub fn integer_lengths(items: RVector<RObject>) -> Result<Vec<i32>, SexpError> {
 }
 ```
 
+When the result depends on an existing native vector and R may only need a
+few positions, `map` returns another `RVector`, backed by ALTREP. Constructing
+it reads no elements. A scalar lookup transforms one element; a region read
+uses input blocks of at most 256 slots. A provider can still materialize its
+own data. Each map keeps its source reachable through R, so retaining a map
+also retains its input chain. Use `try_copy_to_r(..)` for an independent copy.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, miniextendr};
+
+#[miniextendr]
+pub fn scale_values(x: RVector<f64>, scale: f64) -> RVector<f64> {
+    x.map(move |value| value * scale)
+}
+```
+
+The result has the same length but no names, dimensions or class. A map can
+change the element type: outputs are `i32`, `f64`, `RLogical`, `Rcomplex` or
+`u8`. The closure receives **native slots**, including missing sentinels. For
+example, `x.map(f64::from)` on an integer vector turns `NA_integer_` into the
+number −2147483648; branch on `i32::MIN` and return `f64::R_NA` (with
+`RNativeType` in scope) to preserve missingness instead.
+
+Use a deterministic `Fn + 'static`: R may skip, repeat or reorder reads. Move
+owned Rust data into the closure, not borrowed data, bare R pointers or rooted
+R handles. R can trace the source but not roots captured by a Rust closure.
+Ordinary R assignment uses copy-on-write. An R pointer request materializes
+the mapped values; subsequent reads see that buffer, including edits. Saving
+writes the values, not the closure. For exactly-once computation or batched
+conversion errors, generate an ordinary vector instead.
+
 When the output size is known and its values do not yet exist, fill an
 ordinary R vector directly. `RVector::from_fn` calls the generator once per
 zero-based index, in order. It returns a `Result` because the length and

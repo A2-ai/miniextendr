@@ -78,7 +78,11 @@ fn every_native_family_reads_the_same_from_every_source() {
                 assert_eq!(calls, values.len());
                 assert!(!direct.is_altrep());
                 native_reads::<$t>(direct.as_sexp(), &values);
+                let mapped = direct.map(std::convert::identity);
+                assert!(mapped.is_altrep());
+                native_reads::<$t>(mapped.as_sexp(), &values);
                 let empty = RVector::<$t>::from_fn(0, |_| unreachable!()).unwrap();
+                native_reads::<$t>(empty.map(std::convert::identity).as_sexp(), &[]);
                 native_reads::<$t>(empty.as_sexp(), &[]);
                 let ordinary = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
                 assert!(!ordinary.get().is_altrep());
@@ -114,6 +118,62 @@ fn every_native_family_reads_the_same_from_every_source() {
         let doubles: Vec<f64> = (1..=600).map(f64::from).collect();
         native_reads::<f64>(r("as.double(1:600)").get(), &doubles);
         assert!(r("as.double(1:600)").get().is_altrep());
+    });
+}
+
+#[test]
+fn chained_maps_read_only_requested_elements_and_trace_their_sources() {
+    r_test_utils::with_r_thread(|| unsafe {
+        use std::{cell::Cell, rc::Rc};
+        let count = Rc::new(Cell::new(0));
+        let input = r("1:1000000");
+        let first = RVector::<i32>::try_from_sexp(input.get()).unwrap().map({
+            let calls = count.clone();
+            move |value| {
+                calls.set(calls.get() + 1);
+                f64::from(value) * 2.0
+            }
+        });
+        let second = first.map(|x| x + 1.0);
+        assert_eq!(count.get(), 0);
+        assert_eq!(second.get(999_999).unwrap(), 2_000_001.0);
+        assert_eq!(count.get(), 1);
+        let block = second.try_copy(123..723).unwrap();
+        assert_eq!(block.len(), 600);
+        assert_eq!((block[0], block[599]), (249.0, 1447.0));
+        assert_eq!(count.get(), 601);
+        for x in [input.get(), first.as_sexp(), second.as_sexp()] {
+            assert!(sys::DATAPTR_OR_NULL(x).is_null());
+        }
+        drop(first);
+        drop(input);
+        sys::R_gc();
+        assert_eq!(second.get(0).unwrap(), 3.0);
+        assert_eq!(count.get(), 602);
+        drop(second);
+        // Finalization can release the preceding layer only on the next GC.
+        for _ in 0..4 {
+            sys::R_gc();
+        }
+        assert_eq!(Rc::strong_count(&count), 1);
+    });
+}
+
+#[test]
+fn mapped_writable_buffer_is_private_and_authoritative() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let source = RVector::<i32>::try_from_sexp(r("1:3").get()).unwrap();
+        let first = source.map(|x| x + 1);
+        let duplicate = RVector::<i32>::try_from_sexp(sys::Rf_duplicate(first.as_sexp())).unwrap();
+        assert!(duplicate.is_altrep());
+        assert!(sys::DATAPTR_OR_NULL(first.as_sexp()).is_null());
+        let writer = i32::dataptr_mut(duplicate.as_sexp());
+        *writer.add(1) = 77;
+        sys::R_gc();
+        assert_eq!(duplicate.get(1).unwrap(), 77);
+        assert_eq!(duplicate.map(|x| x - 1).try_to_vec().unwrap(), [1, 76, 3]);
+        assert_eq!(first.try_to_vec().unwrap(), [2, 3, 4]);
+        assert_eq!(source.try_to_vec().unwrap(), [1, 2, 3]);
     });
 }
 
