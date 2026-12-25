@@ -1,6 +1,6 @@
-//! miniextendr-api's integration tests, linked into two test binaries: the
-//! files named `dataframe_*`, `serde_*` and `trait_*` are modules of
-//! `tests/codegen/main.rs`, every other file a module of this one. The tests of
+//! miniextendr-api's integration tests share three test binaries. `GROUPS`
+//! below assigns modules by file-name prefix to `codegen`, `conversions`,
+//! or this binary (`it`) for the remaining files. The tests of
 //! one binary share one embedded R (`r_test_utils`) and one registry of
 //! generated entries, as the functions of one R package do. A file that needs
 //! a process of its own stays directly in `tests/` and is listed in `SEPARATE`
@@ -84,16 +84,9 @@ pub mod factor_containers;
 pub mod factor_levels;
 pub mod fixed_arrays;
 pub mod fresh_storage;
-pub mod from_r;
-pub mod from_r_references;
-pub mod from_r_strsxp_vecsxp_walks;
 pub mod gc_protect;
 pub mod indexmap;
-pub mod into_r;
-pub mod into_r_result;
 pub mod is_na;
-pub mod iterator_adapters;
-pub mod iterator_reader;
 pub mod jiff;
 pub mod language_alloc;
 pub mod lbfgsb;
@@ -141,7 +134,6 @@ pub mod sexp_attributes;
 pub mod sexp_default;
 pub mod sidecar_pending_roots;
 pub mod snapshot;
-pub mod std_collections;
 pub mod str_parse;
 pub mod strict_containers;
 pub mod string_encodings;
@@ -160,6 +152,10 @@ pub mod wrapper_markers;
 /// `it` takes every file no other binary claims.
 const GROUPS: &[(&str, &[&str])] = &[
     ("codegen", &["dataframe_", "serde_", "trait_"]),
+    (
+        "conversions",
+        &["from_r", "into_r", "iterator_", "std_collections"],
+    ),
     ("it", &[]),
 ];
 

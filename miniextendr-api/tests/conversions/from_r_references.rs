@@ -10,7 +10,7 @@
 //! on the type-mismatch and length-mismatch branches.
 //!
 //! Scope split (per #759): the `&[T]` slice blanket lives in the `from_r.rs`
-//! root and is already covered by `tests/it/from_r.rs`. Here we target the
+//! root and is already covered by `tests/conversions/from_r.rs`. Here we target the
 //! single-element borrowed scalar variants. The literal `&str` / `String`
 //! single-element impls live in `from_r/strings.rs` (not `references.rs`); we
 //! cover their under-tested error + unchecked branches alongside, since the
