@@ -22,6 +22,7 @@ pub mod dataframe_remote;
 pub mod dataframe_static_names;
 pub mod serde_as_serialize;
 pub mod serde_columnar;
+pub mod serde_duplicate_names;
 pub mod serde_error_shape_declared;
 pub mod serde_exact;
 pub mod serde_nested_vec;

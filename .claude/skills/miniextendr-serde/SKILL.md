@@ -154,6 +154,16 @@ tagged or untagged enums need `5L` from R, or the `whole_number` option of
 doubles for `i32`, `i64`, `u32` and `u64` only. See `docs/SERDE_R.md`, "Whole
 numbers".
 
+### Repeated names
+
+`deserialize_map`, and `deserialize_any` on a named list, refuse a list whose
+names repeat (`RSerdeError::DuplicateNames`, each name listed once), because the
+map would keep only the last element. `NA` names read as `V` plus the position
+and `""` stays a key, as in the JSON adapter. `deserialize_struct` doesn't check:
+the derive refuses a repeated field, and a repeated name it ignores loses
+nothing. `Exact<T>` doesn't check either, since the same reader restores saved
+`ExternalPtr` values.
+
 ### Native serde vs serde_json
 
 | Aspect | Native serde (`serde` feature) | serde_json (`serde_json` feature) |

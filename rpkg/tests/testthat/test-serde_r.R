@@ -820,3 +820,31 @@ test_that("a number an integer field can't hold is named", {
 })
 
 # endregion
+
+# region: Repeated names in a map
+
+test_that("a list with repeated names is refused as a map", {
+  expect_identical(serde_r_read_map(list(b = 1, a = 2.5)), c("a=2.5", "b=1"))
+  expect_error(
+    serde_r_read_map(list(x = 1, x = 2)),
+    "duplicate name 'x'",
+    fixed = TRUE
+  )
+  expect_error(
+    serde_r_read_map(list(b = 1, a = 2, b = 3, a = 4, b = 5)),
+    "duplicate names 'b', 'a'",
+    fixed = TRUE
+  )
+  # NA is `V` plus the position, and "" is a key of its own.
+  expect_identical(
+    serde_r_read_map(setNames(list(1, 2), c("", NA))),
+    c("=1", "V2=2")
+  )
+  # A struct ignores a repeated name that isn't one of its fields.
+  expect_identical(
+    serde_r_read_run(list(seed = 1, tries = 1, sizes = 1, note = 1, note = 2)),
+    "seed 1, tries 1, sizes [1], skip None"
+  )
+})
+
+# endregion

@@ -58,6 +58,9 @@
 //! `#[serde(flatten)]` struct, an internally tagged or untagged enum), a double
 //! is a float, and an integer field in there needs `5L` from R.
 //!
+//! A list read as a map must not repeat a name, since the map could keep only
+//! one of the elements. The error lists every repeated name.
+//!
 //! # Smart Vec Dispatch
 //!
 //! When serializing `Vec<T>`, the serializer uses smart dispatch:

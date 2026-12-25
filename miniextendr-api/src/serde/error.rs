@@ -6,6 +6,7 @@
 use std::fmt;
 
 use crate::condition::RConditionData;
+use crate::from_r::BATCHED_ERROR_CAP;
 
 /// The class of the R error an [`RSerdeError`] raises, before the
 /// `rust_error` classes: a failed [`AsSerialize`](super::AsSerialize) return,
@@ -43,6 +44,11 @@ pub enum RSerdeError {
         /// The expected variant names.
         expected: Vec<&'static str>,
     },
+
+    /// Names that occur more than once in a list read as a map, which could
+    /// keep only one of their elements. Each name is here once; the message
+    /// shows the first ten.
+    DuplicateNames(Vec<String>),
 
     /// Length mismatch (e.g., tuple deserialization).
     LengthMismatch {
@@ -129,6 +135,15 @@ impl fmt::Display for RSerdeError {
                     variant,
                     expected.join(", ")
                 )
+            }
+            RSerdeError::DuplicateNames(names) => {
+                let listed = &names[..names.len().min(BATCHED_ERROR_CAP)];
+                let s = if names.len() == 1 { "" } else { "s" };
+                write!(f, "duplicate name{s} '{}'", listed.join("', '"))?;
+                if names.len() > listed.len() {
+                    write!(f, "; and {} more", names.len() - listed.len())?;
+                }
+                Ok(())
             }
             RSerdeError::LengthMismatch { expected, actual } => {
                 write!(f, "length mismatch: expected {}, got {}", expected, actual)

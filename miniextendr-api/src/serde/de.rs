@@ -8,6 +8,9 @@ use crate::coerce::TryCoerce;
 use crate::from_r::try_charsxp_to_str;
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// Decode an integral R double with the same bounds as the runtime coercions.
 pub(super) fn integer_from_real<T>(value: f64) -> Result<T, RSerdeError>
@@ -181,7 +184,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
             | SEXPTYPE::RAWSXP => visitor.visit_seq(VectorSeqAccess::new(self.sexp)),
             // Named list -> map
             SEXPTYPE::VECSXP if self.has_names() => {
-                visitor.visit_map(NamedListMapAccess::new(self.sexp)?)
+                visitor.visit_map(NamedListMapAccess::new(self.sexp)?.unique()?)
             }
             // Unnamed list -> seq
             SEXPTYPE::VECSXP => visitor.visit_seq(ListSeqAccess::new(self.sexp)),
@@ -397,7 +400,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
                 actual: self.type_name(),
             });
         }
-        visitor.visit_map(NamedListMapAccess::new(self.sexp)?)
+        visitor.visit_map(NamedListMapAccess::new(self.sexp)?.unique()?)
     }
 
     fn deserialize_struct<V: Visitor<'de>>(
@@ -893,6 +896,10 @@ impl<'de> SeqAccess<'de> for ListSeqAccess {
 // region: MapAccess implementation
 
 /// Access named list as a map/struct.
+///
+/// Repeated names reach a struct as they are: a derived visitor refuses a
+/// repeated field, and one it ignores loses nothing. A map would keep the last
+/// of them, so its readers go through [`unique`](Self::unique).
 struct NamedListMapAccess {
     names: SEXP,
     cursor: VecsxpCursor,
@@ -922,6 +929,42 @@ impl NamedListMapAccess {
         }
         Ok(NamedListMapAccess { names, cursor })
     }
+
+    /// The key of the element at `index`: its name, or `V` plus its position
+    /// for an `NA` name, as the `serde_json` feature names it.
+    fn key(&self, index: usize) -> Result<Cow<'static, str>, RSerdeError> {
+        let name = self.names.string_elt(index as isize);
+        if name == SEXP::na_string() {
+            return Ok(Cow::Owned(format!("V{}", index + 1)));
+        }
+        unsafe { try_charsxp_to_str(name) }
+            .map(Cow::Borrowed)
+            .map_err(RSerdeError::not_text)
+    }
+
+    /// Refuse a list with repeated keys, naming each of them once.
+    fn unique(self) -> Result<Self, RSerdeError> {
+        // Whether each key seen so far is in `repeated` already.
+        let mut seen = HashMap::with_capacity(self.cursor.len);
+        let mut repeated = Vec::new();
+        for index in 0..self.cursor.len {
+            match seen.entry(self.key(index)?) {
+                Entry::Vacant(slot) => {
+                    slot.insert(false);
+                }
+                Entry::Occupied(mut slot) => {
+                    if !slot.insert(true) {
+                        repeated.push(slot.key().to_string());
+                    }
+                }
+            }
+        }
+        if repeated.is_empty() {
+            Ok(self)
+        } else {
+            Err(RSerdeError::DuplicateNames(repeated))
+        }
+    }
 }
 
 impl<'de> MapAccess<'de> for NamedListMapAccess {
@@ -935,11 +978,9 @@ impl<'de> MapAccess<'de> for NamedListMapAccess {
             return Ok(None);
         };
 
-        let name_charsxp = self.names.string_elt(index as isize);
-        let name = unsafe { try_charsxp_to_str(name_charsxp) }.map_err(RSerdeError::not_text)?;
-
+        let key = self.key(index)?;
         // Create a string deserializer for the key
-        seed.deserialize(StrDeserializer { s: name }).map(Some)
+        seed.deserialize(StrDeserializer { s: &key }).map(Some)
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(
@@ -1085,11 +1126,11 @@ impl<'de> de::VariantAccess<'de> for DataVariantDeserializer {
 
     fn struct_variant<V: Visitor<'de>>(
         self,
-        _fields: &'static [&'static str],
+        fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         let de = RDeserializer::from_sexp(self.value);
-        de.deserialize_map(visitor)
+        de.deserialize_struct("", fields, visitor)
     }
 }
 // endregion

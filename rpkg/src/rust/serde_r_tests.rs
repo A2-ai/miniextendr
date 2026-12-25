@@ -771,3 +771,19 @@ pub fn serde_r_read_run(run: miniextendr_api::serde::AsDeserialize<SerdeRRun>) -
 }
 
 // endregion
+
+// region: Repeated names in a map
+
+/// Read a named list of numbers as a `HashMap`, returned as sorted
+/// `name=value` strings.
+/// @param values Named list of numbers.
+#[miniextendr]
+pub fn serde_r_read_map(
+    values: miniextendr_api::serde::AsDeserialize<HashMap<String, f64>>,
+) -> Vec<String> {
+    let mut entries: Vec<String> = values.0.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    entries.sort();
+    entries
+}
+
+// endregion

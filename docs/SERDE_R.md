@@ -94,6 +94,21 @@ there, and an integer field refuses it. There are two ways out:
 The [data-frame readers](#columnar-data-frame-assembly) take a whole double for
 `i32`, `i64`, `u32` and `u64` columns, not for narrower ones.
 
+### Repeated names
+
+A map holds one value per key, so reading a list with repeated names as a
+`HashMap`, a `BTreeMap` or a `serde_json::Value` is an error that lists each of
+them once: `duplicate names 'b', 'a'`. An empty name is the key `""`, and an
+`NA` name the key `V` plus its position (`V2`), as for the
+`serde_json` feature's `JsonValue`.
+
+A struct refuses a repeated field (``duplicate field `x` ``) and ignores other
+names, repeated or not. With `#[serde(flatten)]` it reads the list as a map, so
+no name may repeat.
+
+The data-frame readers and `Exact<T>` don't check. Of two columns with the same
+name, a data-frame reader uses the first.
+
 ## Returning serde values
 
 `#[miniextendr(serialize)]` converts a function or method return through the same
@@ -198,7 +213,7 @@ use `serialize`.
 | `logical` vector | `Vec<bool>` | |
 | `character` vector | `Vec<String>` | |
 | `raw` vector | `Vec<u8>` / `&[u8]` | |
-| named `list` | struct / `HashMap` | Field matching |
+| named `list` | struct / `HashMap` | Field matching; a map refuses [repeated names](#repeated-names) |
 | unnamed `list` | `Vec<T>` / tuple | Positional |
 | `NULL` | `()` / `Option::None` | |
 | `NA` (any of the four above) or `NULL` | `Option<T>::None` | See [NA and NULL handling](#na-and-null-handling) below |
@@ -824,6 +839,7 @@ Error types include:
 - `TypeMismatch` - Wrong R type for target Rust type
 - `MissingField` - Required struct field not in list
 - `InvalidVariant` - Unknown enum variant name
+- `DuplicateNames` - A list read as a map repeats these names
 - `LengthMismatch` - Wrong length for tuple/array
 - `UnexpectedNa` - NA where not allowed
 - `NotInteger` - A number with a fraction, or outside the range of the integer type
