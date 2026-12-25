@@ -78,7 +78,9 @@ macro_rules! collect_tuple {
                 },
             )+
         );
-        errors.into_result(partial, "element").map(|partial| ($(partial.$idx.unwrap(),)+))
+        errors.into_result(partial, "element").map(|partial| {
+            ($(partial.$idx.expect("a field without an error has a value"),)+)
+        })
     }};
 }
 

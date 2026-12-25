@@ -324,13 +324,14 @@ pub(super) fn generate_impl_vtable(
     let layout_name = crate::naming::vtable_layout_ident(trait_name, &type_name);
     let fields = &abi.fields;
     let type_ident = match concrete_type {
-        syn::Type::Path(path) => path.path.segments.last().unwrap().ident.clone(),
-        _ => format_ident!("Unknown"),
-    };
+        syn::Type::Path(path) => path.path.segments.last().map(|s| s.ident.clone()),
+        _ => None,
+    }
+    .unwrap_or_else(|| format_ident!("Unknown"));
     let mut concrete_methods = Vec::new();
     let mut initializers = Vec::new();
     for field in &fields.named {
-        let name = field.ident.as_ref().unwrap();
+        let name = field.ident.as_ref().expect("a vtable slot has a name");
         let callback = if abi.generic {
             let Some(method) = methods.iter().find(|method| method.ident == *name) else {
                 let message = format!("this impl must define the required trait method `{name}`");

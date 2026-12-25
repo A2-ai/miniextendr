@@ -1058,7 +1058,9 @@ fn sanitize_roxygen_links(s: &str, links: Neutralize) -> String {
                 continue;
             }
         }
-        let ch = s[i..].chars().next().unwrap();
+        let Some(ch) = s[i..].chars().next() else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }

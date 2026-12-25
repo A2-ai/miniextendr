@@ -841,7 +841,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
         let segs = &type_path.path.segments;
         // No leading colon (rules out `::std::…` absolute paths) and no self-type.
         if type_path.qself.is_none() && type_path.path.leading_colon.is_none() {
-            let seg = segs.last().unwrap();
+            let seg = segs.last().expect("a path has a segment");
             if matches!(seg.arguments, syn::PathArguments::None) {
                 let name = seg.ident.to_string();
                 // Known scalar type names — keep as Scalar so they do not trigger the
@@ -1353,10 +1353,9 @@ fn resolve_struct_field(
         return Ok(None);
     }
 
-    let rust_name = if is_tuple {
-        format_ident!("_{}", index)
-    } else {
-        field.ident.as_ref().unwrap().clone()
+    let rust_name = match &field.ident {
+        Some(ident) => ident.clone(),
+        None => format_ident!("_{}", index),
     };
 
     let col_name_str = field_attrs
@@ -1826,7 +1825,8 @@ pub(super) fn companion_lifetime_marker(
             .collect(),
     );
     for (_, ty) in fields.iter() {
-        missing.visit_type_mut(&mut syn::parse2::<syn::Type>(ty.clone()).unwrap());
+        let mut ty = syn::parse2(ty.clone()).expect("a companion field has a type");
+        missing.visit_type_mut(&mut ty);
     }
     if missing.0.is_empty() {
         return (TokenStream::new(), TokenStream::new());
@@ -2575,7 +2575,7 @@ fn derive_struct_dataframe(
             .filter_map(|f| {
                 let fa = parse_field_attrs(f).ok()?;
                 if fa.skip {
-                    Some((f.ident.as_ref().unwrap().clone(), f.ty.clone()))
+                    Some((f.ident.clone()?, f.ty.clone()))
                 } else {
                     None
                 }

@@ -534,8 +534,7 @@ fn check_pair(a: &[R_xlen_t], b: &[R_xlen_t], selected: Selected<'_>) -> bool {
         return false;
     }
     let Some(inputs) = selected else { return true };
-    let first = usize::try_from(a[0]).unwrap();
-    let second = usize::try_from(b[0]).unwrap();
+    let (first, second) = (a[0].unsigned_abs(), b[0].unsigned_abs());
     first == second || second - first > inputs[second].excludes_previous
 }
 
@@ -586,8 +585,8 @@ unsafe fn visit_argument(
     let Some(inputs) = selected else {
         return unsafe { visit_leaves(sexp, borrow, lists_only, path, visit) };
     };
-    for (index, input) in inputs.iter().enumerate() {
-        path.push(R_xlen_t::try_from(index).unwrap());
+    for (index, input) in (0..).zip(inputs) {
+        path.push(index);
         let found =
             unsafe { visit_leaves(input.root.get(), input.borrow, lists_only, path, visit) };
         path.pop();
@@ -691,7 +690,7 @@ unsafe fn visit_nested(
             let BorrowShape::Tuple(fields) = borrow.shape else {
                 unreachable!()
             };
-            let Some(field) = fields[usize::try_from(index).unwrap()] else {
+            let Some(field) = fields[index.unsigned_abs()] else {
                 continue;
             };
             field

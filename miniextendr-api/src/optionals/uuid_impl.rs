@@ -99,8 +99,7 @@ pub trait RUuidOps {
 
 impl RUuidOps for Uuid {
     fn version(&self) -> i32 {
-        // The UUID version is a 4-bit field (0..=15), so it always fits in i32.
-        i32::try_from(self.get_version_num()).expect("UUID version fits in i32")
+        i32::try_from(self.get_version_num()).expect("a UUID version is 4 bits")
     }
 
     fn variant(&self) -> String {
@@ -156,11 +155,9 @@ pub mod uuid_helpers {
 
     /// Parse a UUID from bytes.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Uuid, String> {
-        if bytes.len() != 16 {
-            return Err(format!("expected 16 bytes, got {}", bytes.len()));
-        }
-        let arr: [u8; 16] = bytes.try_into().expect("length checked == 16");
-        Ok(Uuid::from_bytes(arr))
+        <[u8; 16]>::try_from(bytes)
+            .map(Uuid::from_bytes)
+            .map_err(|bytes| format!("expected 16 bytes, got {}", bytes.len()))
     }
 
     /// Parse a UUID from a string (any format).

@@ -298,7 +298,7 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
             let mut field_inits: Vec<proc_macro2::TokenStream> = Vec::new();
 
             for f in fields.named.iter() {
-                let ident = f.ident.as_ref().unwrap().clone();
+                let ident = f.ident.clone().expect("a named field has a name");
                 let ty = &f.ty;
 
                 if FieldSkip::of(f)?.read {
@@ -339,7 +339,7 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
             let field_extractions = read_fields.iter().map(|(ident, ty, name_str)| {
                 let slot = sorted_names
                     .binary_search(&name_str.as_str())
-                    .expect("field name is in the sorted list");
+                    .expect("the sorted list has every field name");
                 quote! {
                     let #ident: #ty = {
                         let __elem = __mx_positions[#slot]
