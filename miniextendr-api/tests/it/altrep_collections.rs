@@ -363,9 +363,12 @@ fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
         );
         clear_panic_telemetry_hook();
         assert_eq!(reports.get(), 0);
+        // A flat cache with an error is incomplete until the failed child is replaced.
+        assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
         // Unlike R's `[[<-`, the direct setter never reads the old child.
         let replacement = OwnedProtect::new(0_i32.into_sexp());
         x.get().set_vector_elt(0, replacement.get());
+        assert!(!sys::DATAPTR_OR_NULL(x.get()).is_null());
         sys::R_gc();
         check_in_r(
             x.get(),
@@ -705,5 +708,41 @@ fn sparse_map_children_keep_identity_when_r_requests_a_pointer() {
         assert_eq!(sys::DATAPTR_RO(x.get()).cast::<SEXP>(), ptr);
         assert_eq!(conversions.get(), 1535);
         assert_names_unread(x.get());
+    });
+}
+
+#[test]
+fn a_non_forcing_list_pointer_requires_every_child_in_one_flat_buffer() {
+    r_test_utils::with_r_thread(|| unsafe {
+        for size in [1, 512, 513, 1025] {
+            let (map, conversions) = counted(size);
+            let x = OwnedProtect::new(Altrep(map).into_sexp());
+            let n = isize::try_from(size).unwrap();
+            assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+            assert!(x.get().altrep_data2_raw().is_nil());
+            for i in 1..n {
+                assert_eq!(x.get().vector_elt(i).len(), 2);
+                x.get().set_vector_elt(i, SEXP::nil());
+                assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+            }
+            // Resolve the final outstanding child with a setter, not a read.
+            x.get().set_vector_elt(0, SEXP::nil());
+            assert_eq!(conversions.get(), usize::try_from(n - 1).unwrap());
+            let before = sys::DATAPTR_OR_NULL(x.get());
+            assert_eq!(before.is_null(), n > 512);
+            sys::R_gc();
+            assert_eq!(x.get().xlength(), n);
+            assert!(x.get().vector_elt(n - 1).is_nil());
+            let flat = sys::DATAPTR_RO(x.get());
+            if !before.is_null() {
+                assert_eq!(flat, before);
+            }
+            assert_eq!(flat, sys::DATAPTR_OR_NULL(x.get()));
+            let child = OwnedProtect::new(42_i32.into_sexp());
+            x.get().set_vector_elt(0, child.get());
+            assert_eq!(*flat.cast::<SEXP>(), child.get());
+            assert_eq!(sys::DATAPTR_RO(x.get()), flat);
+            assert_eq!(conversions.get(), usize::try_from(n - 1).unwrap());
+        }
     });
 }

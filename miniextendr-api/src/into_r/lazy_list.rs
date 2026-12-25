@@ -5,7 +5,7 @@
 //! children it has: that list, not Rust, keeps them alive, so a child lives as
 //! long as the vector and no child needs a root of its own.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 
 #[cfg(feature = "indexmap")]
@@ -19,7 +19,12 @@ use crate::{Altrep, IntoR, IntoRAltrep, OwnedProtect, R_xlen_t, SEXP, SexpExt, s
 
 /// The values of a named list, by position. They wait here after the call, so
 /// their type has to promise [`IntoR::OUTLIVES_CALL`].
-struct LazyList<V>(RefCell<Vec<Child<V>>>);
+struct LazyList<V> {
+    len: R_xlen_t,
+    remaining: Cell<usize>,
+    // Once every child lives in R, the pages or flat list suffice.
+    children: RefCell<Vec<Child<V>>>,
+}
 
 enum Child<V> {
     /// Not converted: R has not read it.
@@ -49,7 +54,7 @@ macro_rules! impl_map_into_r_altrep {
                          `const OUTLIVES_CALL: bool = true;` to its `IntoR` impl"
                     )
                 };
-                r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(RCondition {
+                let len = r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(RCondition {
                     kind: ConditionKind::ResultErr,
                     ..RCondition::from_data(&e)
                 }));
@@ -59,7 +64,11 @@ macro_rules! impl_map_into_r_altrep {
                     .unzip();
                 // SAFETY: conversion runs on R's thread. Root the list across
                 // the allocation of the names vector.
-                let list = Altrep(LazyList(RefCell::new(children))).into_sexp();
+                let list = Altrep(LazyList {
+                    len,
+                    remaining: Cell::new(children.len()),
+                    children: RefCell::new(children),
+                }).into_sexp();
                 let list = unsafe { OwnedProtect::new(list) };
                 let names = unsafe { OwnedProtect::new(Altrep(names).into_sexp()) };
                 list.get().set_names(names.get());
@@ -75,6 +84,23 @@ impl_map_into_r_altrep!(IndexMap, S);
 
 impl<V: IntoR + 'static> LazyList<V> {
     const PAGE: R_xlen_t = 512;
+
+    /// Mark a conversion or edit exactly once. Give the displaced value to
+    /// the caller to drop outside the borrow: its destructor may read `x`.
+    fn mark_in_r(&self, index: usize) -> Option<Child<V>> {
+        let mut children = self.children.borrow_mut();
+        let slot = children.get_mut(index)?;
+        if matches!(slot, Child::InR) {
+            return None;
+        }
+        let old = std::mem::replace(slot, Child::InR);
+        let remaining = self.remaining.get() - 1;
+        self.remaining.set(remaining);
+        if remaining == 0 {
+            *children = Vec::new();
+        }
+        Some(old)
+    }
 
     /// The R list and offset holding child `i`. A shorter data2 is a page
     /// directory. A full-length data2 is already flat (including small lists).
@@ -119,15 +145,13 @@ impl<V: IntoR + 'static> LazyList<V> {
         unsafe {
             // Release the borrow before the conversion can re-enter the list.
             let (state, len) = Self::with_altrep_data(x, |list| {
-                let mut slots = list.0.borrow_mut();
-                let slot = &mut slots[index];
-                let state = match slot {
-                    Child::Waiting(_) => std::mem::replace(slot, Child::Taken),
-                    Child::InR => Child::InR,
-                    Child::Taken => Child::Taken,
-                    Child::Failed(error) => Child::Failed(error.clone()),
+                let state = match list.children.borrow_mut().get_mut(index) {
+                    Some(slot @ Child::Waiting(_)) => std::mem::replace(slot, Child::Taken),
+                    Some(Child::InR) | None => Child::InR,
+                    Some(Child::Taken) => Child::Taken,
+                    Some(Child::Failed(error)) => Child::Failed(error.clone()),
                 };
-                (state, R_xlen_t::try_from(slots.len()).unwrap())
+                (state, list.len)
             });
             let value = match state {
                 Child::Waiting(value) => value,
@@ -142,19 +166,6 @@ impl<V: IntoR + 'static> LazyList<V> {
                     i + 1
                 ))),
             };
-            // A reentrant setter owns the slot, even if conversion failed or
-            // the replacement is R's NULL. Only finish a still-pending read.
-            let finish = |result| {
-                Self::with_altrep_data(x, |list| {
-                    let slot = &mut list.0.borrow_mut()[index];
-                    if matches!(slot, Child::Taken) {
-                        *slot = result;
-                        true
-                    } else {
-                        false
-                    }
-                })
-            };
             let child = OwnedProtect::new(value.try_into_sexp().unwrap_or_else(|error| {
                 let mut failed = ElementFailures::default();
                 let names = x.get_names();
@@ -163,11 +174,16 @@ impl<V: IntoR + 'static> LazyList<V> {
                     .flatten();
                 failed.push_entry(index, key, &error);
                 let error = into_r_err_parts(&failed.into_error());
-                finish(Child::Failed(Box::new(error.clone())));
+                // A reentrant setter may already own the slot, even the last one.
+                Self::with_altrep_data(x, |list| {
+                    if let Some(slot @ Child::Taken) = list.children.borrow_mut().get_mut(index) {
+                        *slot = Child::Failed(Box::new(error.clone()));
+                    }
+                });
                 return_altrep_error(error)
             }));
             let (children, offset) = Self::slot(x, i, len);
-            if finish(Child::InR) {
+            if Self::with_altrep_data(x, |list| list.mark_in_r(index)).is_some() {
                 children.set_vector_elt(offset, child.get());
             }
             children.vector_elt(offset)
@@ -184,12 +200,29 @@ impl<V: 'static> crate::TypedExternal for LazyList<V> {
 impl<V: IntoR + 'static> crate::altrep_traits::Altrep for LazyList<V> {
     fn length(x: SEXP) -> R_xlen_t {
         // SAFETY: R calls this for a live vector of this class.
-        let len = unsafe { Self::with_altrep_data(x, |list| list.0.borrow().len()) };
-        R_xlen_t::try_from(len).expect("checked when the list was made")
+        unsafe { Self::with_altrep_data(x, |list| list.len) }
     }
 }
 
 impl<V: IntoR + 'static> crate::altrep_traits::AltVec for LazyList<V> {
+    const HAS_DATAPTR_OR_NULL: bool = true;
+    fn dataptr_or_null(x: SEXP) -> *const std::ffi::c_void {
+        // SAFETY: R asks about a live list of this class. Never convert, flatten
+        // pages or expose an incomplete buffer after a failed pointer request.
+        unsafe {
+            let cache = x.altrep_data2_raw();
+            if !cache.is_nil()
+                && Self::with_altrep_data(x, |list| {
+                    list.remaining.get() == 0 && cache.xlength() == list.len
+                })
+            {
+                sys::DATAPTR_OR_NULL(cache)
+            } else {
+                std::ptr::null()
+            }
+        }
+    }
+
     const HAS_DATAPTR: bool = true;
     /// R asks for a list's pointer to read only, and refuses to write.
     fn dataptr(x: SEXP, _writable: bool) -> *mut std::ffi::c_void {
@@ -197,7 +230,8 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltVec for LazyList<V> {
         unsafe {
             let x = OwnedProtect::new(x);
             let x = x.get();
-            let len = <Self as crate::altrep_traits::Altrep>::length(x);
+            let (len, remaining) =
+                Self::with_altrep_data(x, |list| (list.len, list.remaining.get()));
             let cache = x.altrep_data2_raw();
             if cache.is_nil() || cache.xlength() != len {
                 let flat = OwnedProtect::new(SEXP::alloc_list(len));
@@ -216,8 +250,10 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltVec for LazyList<V> {
                 // a failed conversion must use the same list we're filling.
                 x.set_altrep_data2(flat.get());
             }
-            for i in 0..len {
-                Self::read(x, i);
+            if remaining != 0 {
+                for i in 0..len {
+                    Self::read(x, i);
+                }
             }
             sys::DATAPTR_RO(x.altrep_data2_raw()).cast_mut()
         }
@@ -244,8 +280,7 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltList for LazyList<V> {
             let (children, offset) = Self::slot(x.get(), i, len);
             children.set_vector_elt(offset, value.get());
             drop(Self::with_altrep_data(x.get(), |list| {
-                // Drop the displaced value outside the borrow: it may read this list.
-                std::mem::replace(&mut list.0.borrow_mut()[index], Child::InR)
+                list.mark_in_r(index)
             }));
         }
     }
