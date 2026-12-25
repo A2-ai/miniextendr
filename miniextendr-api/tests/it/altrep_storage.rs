@@ -481,3 +481,48 @@ fn wide_range_state_is_exact_little_endian_and_fixed_length() {
         }
     });
 }
+
+#[test]
+fn range_duplicates_keep_endpoints_until_writable_access() {
+    use miniextendr_api::{SexpExt, sys};
+    r_test_utils::with_r_thread(|| unsafe {
+        let sources: [fn() -> miniextendr_api::SEXP; 3] = [
+            || (1i32..101).into_sexp_altrep(),
+            || (1i64..101).into_sexp_altrep(),
+            || (1.0..101.0).into_sexp_altrep(),
+        ];
+        for create in sources {
+            for deep in [false, true] {
+                let x = OwnedProtect::new(create());
+                let duplicate = |v: miniextendr_api::SEXP| {
+                    OwnedProtect::new(if deep {
+                        v.duplicate()
+                    } else {
+                        v.shallow_duplicate()
+                    })
+                };
+                let cold = duplicate(x.get());
+                assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+                assert!(sys::DATAPTR_OR_NULL(cold.get()).is_null());
+                let read = sys::DATAPTR_RO(x.get());
+                let warm = duplicate(x.get());
+                assert!(sys::DATAPTR_OR_NULL(warm.get()).is_null());
+                assert_eq!(sys::DATAPTR_OR_NULL(x.get()), read);
+                assert!(cold.get().is_identical(warm.get()));
+                if x.get().type_of() == miniextendr_api::SEXPTYPE::REALSXP {
+                    x.get().set_real_elt(0, 42.0);
+                    let edited = duplicate(x.get());
+                    x.get().set_real_elt(0, 99.0);
+                    assert_eq!(edited.get().real_elt(0), 42.0);
+                    assert_eq!(warm.get().real_elt(0), 1.0);
+                } else {
+                    x.get().set_integer_elt(0, 42);
+                    let edited = duplicate(x.get());
+                    x.get().set_integer_elt(0, 99);
+                    assert_eq!(edited.get().integer_elt(0), 42);
+                    assert_eq!(warm.get().integer_elt(0), 1);
+                }
+            }
+        }
+    });
+}
