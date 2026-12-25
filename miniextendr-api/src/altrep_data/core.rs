@@ -230,6 +230,11 @@ impl From<i32> for Sortedness {
 /// `dataptr(&mut self, false)`; writable requests call
 /// `dataptr(&mut self, true)` directly.
 pub trait AltrepDataptr<T> {
+    /// Direct owners that lend Rust slices must remember when R gets a
+    /// writable pointer. Custom providers retain control of both slots.
+    #[doc(hidden)]
+    const TRACK_WRITABLE: bool = false;
+
     /// Get a pointer to the underlying data, possibly triggering materialization.
     ///
     /// When `writable` is true, R will write through the returned pointer.

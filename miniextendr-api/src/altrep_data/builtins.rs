@@ -74,6 +74,8 @@ macro_rules! impl_dataptr_vec {
     // The storage type must have the same layout and valid bit patterns.
     ($elem:ty => $storage:ty) => {
         impl AltrepDataptr<$storage> for Vec<$elem> {
+            const TRACK_WRITABLE: bool = true;
+
             fn dataptr(&mut self, _writable: bool) -> Option<*mut $storage> {
                 Some(self.as_mut_ptr().cast())
             }
@@ -93,6 +95,8 @@ macro_rules! impl_dataptr_boxed {
     // The storage type must have the same layout and valid bit patterns.
     ($elem:ty => $storage:ty) => {
         impl AltrepDataptr<$storage> for Box<[$elem]> {
+            const TRACK_WRITABLE: bool = true;
+
             fn dataptr(&mut self, _writable: bool) -> Option<*mut $storage> {
                 Some(self.as_mut_ptr().cast())
             }
@@ -1161,6 +1165,8 @@ macro_rules! impl_shared_slice_data {
 macro_rules! impl_shared_slice_dataptr {
     ($owner:ident, $elem:ty, $storage:ty) => {
         impl AltrepDataptr<$storage> for $owner<[$elem]> {
+            const TRACK_WRITABLE: bool = true;
+
             fn dataptr(&mut self, _writable: bool) -> Option<*mut $storage> {
                 // Even a read-only pointer request detaches shared storage.
                 // This keeps that pointer valid if a later write requests COW.
