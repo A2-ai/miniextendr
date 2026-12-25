@@ -1359,9 +1359,9 @@ struct Record {
 }
 ```
 
-Accepted payloads: `bool`, `f32`, `f64`, `i8`..`i64`, `u16`..`u64`, `isize`,
+Accepted payloads: `bool`, `f32`, `f64`, `i8`..`i128`, `u16`..`u128`, `isize`,
 `usize`, `String` (the reader covers the same set as bare scalars: `u64`,
-`isize`, `usize` are write-only), and the datetime types spelled by crate path
+`isize`, `usize` are write-only; `i128` and `u128` are character columns), and the datetime types spelled by crate path
 (see [Datetime columns](#datetime-columns)). Struct fields also accept
 [optional nested rows](#optional-nested-rows). For other wrappers see
 [Rejected wrapper types](#rejected-wrapper-types). In enum row types the

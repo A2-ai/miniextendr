@@ -18,10 +18,13 @@ use std::fmt::{Debug, Display};
 #[cfg(feature = "arrow")]
 mod arrow;
 mod durations;
+#[cfg(feature = "num-rational")]
+mod fractions;
 #[cfg(feature = "ndarray")]
 mod ndarray;
 mod optionals;
 mod std_types;
+mod wide_integers;
 
 /// The rows of one table that failed, one message each.
 #[derive(Default)]

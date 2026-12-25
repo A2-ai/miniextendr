@@ -870,7 +870,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
 /// `pub(super)` so `enum_expansion.rs` (in the `dataframe_derive` module dir)
 /// can reuse the same allow-list without duplication.
 pub(super) const READER_SCALAR_NAMES: &[&str] = &[
-    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "String",
+    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u128", "String",
 ];
 
 /// Scalar types accepted inside `Option<…>` as a struct-path field (#1437):
@@ -879,8 +879,8 @@ pub(super) const READER_SCALAR_NAMES: &[&str] = &[
 /// [`is_reader_scalar_ty`], so `Option<u64>` / `Option<usize>` fields are
 /// write-only, like their bare counterparts.
 pub(super) const OPTION_SCALAR_NAMES: &[&str] = &[
-    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "u16", "u32", "u64", "isize", "usize",
-    "String",
+    "bool", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "u16", "u32", "u64", "u128", "isize",
+    "usize", "String",
 ];
 
 /// Datetime types that `DataFrameRow` stores as one column (`T`) or one NA-able

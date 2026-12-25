@@ -25,6 +25,9 @@
 //! For storage-directed conversions (e.g. force `Vec<i64>` into `INTSXP`
 //! when values fit), reach for [`crate::into_r_as::IntoRAs`] instead.
 //!
+//! `i128` and `u128` are always exact: they return as decimal text, see
+//! [`exact_numbers`](crate::exact_numbers).
+//!
 //! The inbound counterpart is [`crate::from_r::TryFromSexp`] (strict by
 //! construction — returns `Result`); the inbound looser path is
 //! [`crate::coerce::Coerce`] / [`crate::coerce::TryCoerce`]. There is
