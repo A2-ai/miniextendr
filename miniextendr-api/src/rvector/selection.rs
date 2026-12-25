@@ -166,10 +166,40 @@ struct Page {
 }
 
 pub(crate) struct Bitmap {
+    first: usize,
     pages: Box<[Page]>,
 }
 
 impl Bitmap {
+    // Compare storage, including the rank table and bitmap descriptor. Both
+    // representations also pay for the Rc counters. Count in slots so a
+    // very long logical input never has to fit an allocation of indices.
+    fn cutoff(pages: usize) -> usize {
+        (size_of::<Self>() + pages * size_of::<Page>()) / size_of::<usize>()
+    }
+
+    fn new(first: usize, pages: usize) -> Self {
+        Self {
+            first,
+            pages: vec![Page::default(); pages].into_boxed_slice(),
+        }
+    }
+
+    fn insert(&mut self, row: usize) {
+        let i = row - self.first;
+        self.pages[i / 512].words[i / 64 % 8] |= 1 << (i % 64);
+    }
+
+    fn finish(mut self) -> Rows {
+        let mut count = 0;
+        for page in &mut self.pages {
+            count +=
+                usize::try_from(page.words.iter().map(|w| w.count_ones()).sum::<u32>()).unwrap();
+            page.end = count;
+        }
+        Rows::Bitmap(Rc::new(self))
+    }
+
     fn positions(&self, rank: usize) -> impl Iterator<Item = usize> + '_ {
         let page = self.pages.partition_point(|p| p.end <= rank);
         let mut skip = rank
@@ -191,7 +221,7 @@ impl Bitmap {
                         continue;
                     }
                 }
-                base = page * 512 + i * 64;
+                base = self.first + page * 512 + i * 64;
                 bits = word;
                 while skip != 0 {
                     bits &= bits - 1;
@@ -251,6 +281,7 @@ impl Rows {
         let mut previous = first;
         let mut step = 0;
         let mut regular = true;
+        let mut increasing = true;
         for (i, &row) in indices.iter().enumerate() {
             if row >= len {
                 errors.push(
@@ -258,6 +289,7 @@ impl Rows {
                     format!("row index out of bounds: {row} for length {len}").into(),
                 );
             }
+            increasing &= i == 0 || previous < row;
             if i == 1 {
                 step = row.abs_diff(first);
                 // Repeated rows need the frame's duplicate-name check.
@@ -268,11 +300,22 @@ impl Rows {
             previous = row;
         }
         errors.into_result((), "element")?;
-        Ok(if regular {
-            Self::regular(first, previous, indices.len())
-        } else {
-            Self::Indexed(Rc::from(indices))
-        })
+        if regular {
+            return Ok(Self::regular(first, previous, indices.len()));
+        }
+        // A bitmap preserves neither repetitions nor permutations. For a
+        // sorted slice only its span matters, not the length of the source.
+        if increasing {
+            let pages = (previous - first + 1).div_ceil(512);
+            if indices.len() > Bitmap::cutoff(pages) {
+                let mut bitmap = Bitmap::new(first, pages);
+                for &row in indices {
+                    bitmap.insert(row);
+                }
+                return Ok(bitmap.finish());
+            }
+        }
+        Ok(Self::Indexed(Rc::from(indices)))
     }
 
     pub(crate) fn matching<T: MapInput>(
@@ -282,9 +325,9 @@ impl Rows {
         let mut prefix = 0..0;
         let mut step = 1;
         let mut indices = Vec::new();
-        let mut pages: Box<[Page]> = Box::default();
+        let mut bitmap: Option<Bitmap> = None;
         let page_count = v.len().div_ceil(512);
-        let cutoff = page_count * size_of::<Page>() / size_of::<usize>();
+        let cutoff = Bitmap::cutoff(page_count);
         let mut errors = ElementErrors::default();
         let mut block = [T::Raw::R_NA; BLOCK];
         for start in (0..v.len()).step_by(BLOCK) {
@@ -305,54 +348,49 @@ impl Rows {
                 }
                 // Keep a regular prefix as two endpoints and a step. Only
                 // expand it once the predicate breaks the progression.
-                if pages.is_empty() {
-                    if indices.is_empty() {
-                        if prefix.is_empty() {
-                            prefix = row..row + 1;
-                            continue;
-                        }
-                        let gap = row - (prefix.end - 1);
-                        if prefix.len() == 1 {
-                            step = gap;
-                        }
-                        if step == gap {
-                            prefix.end = row + 1;
-                            continue;
-                        }
-                    }
-                    let positions = prefix.clone().step_by(step);
-                    if positions.len() + indices.len() < cutoff {
-                        indices.push(row);
+                if let Some(bits) = &mut bitmap {
+                    bits.insert(row);
+                    continue;
+                }
+                if indices.is_empty() {
+                    if prefix.is_empty() {
+                        prefix = row..row + 1;
                         continue;
                     }
-                    // The final bitmap, including its rank index, is now
-                    // smaller. No predicate replay or source-sized index list.
-                    pages = vec![Page::default(); page_count].into_boxed_slice();
-                    for prev in positions.chain(std::mem::take(&mut indices)) {
-                        pages[prev / 512].words[prev / 64 % 8] |= 1 << (prev % 64);
+                    let gap = row - (prefix.end - 1);
+                    if prefix.len() == 1 {
+                        step = gap;
+                    }
+                    if step == gap {
+                        prefix.end = row + 1;
+                        continue;
                     }
                 }
-                pages[row / 512].words[row / 64 % 8] |= 1 << (row % 64);
+                let positions = prefix.clone().step_by(step);
+                if positions.len() + indices.len() < cutoff {
+                    indices.push(row);
+                    continue;
+                }
+                // The final bitmap, including its rank index, is now
+                // smaller. No predicate replay or source-sized index list.
+                let mut bits = Bitmap::new(0, page_count);
+                for prev in positions.chain(std::mem::take(&mut indices)) {
+                    bits.insert(prev);
+                }
+                bits.insert(row);
+                bitmap = Some(bits);
             }
         }
         errors.into_result((), "element")?;
-        if pages.is_empty() {
-            if indices.is_empty() {
-                return Ok(if step == 1 {
-                    Self::Run(prefix)
-                } else {
-                    Self::regular(prefix.start, prefix.end - 1, prefix.step_by(step).len())
-                });
-            }
-            return Ok(Self::Indexed(prefix.step_by(step).chain(indices).collect()));
-        }
-        let mut count = 0;
-        for page in &mut pages {
-            count +=
-                usize::try_from(page.words.iter().map(|w| w.count_ones()).sum::<u32>()).unwrap();
-            page.end = count;
-        }
-        Ok(Self::Bitmap(Rc::new(Bitmap { pages })))
+        Ok(if let Some(bits) = bitmap {
+            bits.finish()
+        } else if !indices.is_empty() {
+            Self::Indexed(prefix.step_by(step).chain(indices).collect())
+        } else if step == 1 {
+            Self::Run(prefix)
+        } else {
+            Self::regular(prefix.start, prefix.end - 1, prefix.step_by(step).len())
+        })
     }
 
     pub(crate) fn len(&self) -> usize {
