@@ -2513,6 +2513,11 @@ reports the same error; requesting a later good position still works. A region
 read reports the failures in that region. Use `RVector::from_results` for
 eager validation instead. Unlike a returned `Err`, a panic stops the producer.
 
+For both sequential and indexed providers, Rust reads return the error directly.
+In R, `tryCatch(x[[i]], rust_error = function(e) e$kind)` distinguishes a
+returned error (`"result_err"`) from a provider panic (`"panic"`). Only the
+panic triggers panic telemetry.
+
 `RArray::lazy` and `RArray::try_lazy` use the checked dimension product as
 the prefix length. The first index varies fastest. Owned and borrowed array
 iteration use the same flat cursor as `RVector`, without copying elements.

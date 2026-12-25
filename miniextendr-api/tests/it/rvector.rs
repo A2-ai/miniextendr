@@ -5438,3 +5438,73 @@ fn rust_reads_return_slot_errors_without_reporting_provider_panics() {
         assert!(unsafe { sys::DATAPTR_OR_NULL(ids.as_sexp()) }.is_null());
     });
 }
+
+#[test]
+fn returned_altrep_errors_are_not_panics_in_r_or_rust() {
+    use miniextendr_api::panic_telemetry::{clear_panic_telemetry_hook, set_panic_telemetry_hook};
+    r_test_utils::with_r_thread(|| unsafe {
+        let env = r("new.env()");
+        let numbers =
+            RVector::try_indexed_fn(5, |i| if i == 3 { Err("bad id") } else { Ok(7i32) }).unwrap();
+        let labels = RVector::try_indexed_fn(5, |i| {
+            if i == 3 {
+                Err("bad id")
+            } else {
+                Ok("seven".to_owned())
+            }
+        })
+        .unwrap();
+        let rows = RVector::try_lazy((0..5).map(|i| {
+            if i == 3 {
+                Err("bad id")
+            } else {
+                Ok(RObject::try_from_sexp(r("new.env()").get()).unwrap())
+            }
+        }))
+        .unwrap();
+        let broken = RVector::indexed_fn(2, |i| {
+            assert_ne!(i, 1, "provider panic");
+            8i32
+        })
+        .unwrap();
+        let numbers = numbers.select(&[3, 1, 3]).unwrap();
+        let labels = labels.select(&[3, 1, 3]).unwrap();
+        let rows = rows.select(&[3, 1, 3]).unwrap();
+        for (name, value) in [
+            (c"n", numbers.as_sexp()),
+            (c"s", labels.as_sexp()),
+            (c"x", rows.as_sexp()),
+            (c"broken", broken.as_sexp()),
+        ] {
+            sys::Rf_defineVar(sys::Rf_install(name.as_ptr()), value, env.get());
+        }
+        let reports = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = reports.clone();
+        set_panic_telemetry_hook(move |event| seen.borrow_mut().push(event.message.to_owned()));
+        let text = labels.get(0).err().unwrap();
+        let child = rows.get(2).err().unwrap();
+        drop((numbers, labels, rows, broken));
+        let result = r_eval_str(
+            r#"
+            caught <- function(value) tryCatch(value, rust_error = identity)
+            row <- x[[2]]
+            for (i in c(1L, 3L)) {
+                gc()
+                for (e in list(caught(n[[i]]), caught(sum(n)), caught(s[[i]]), caught(x[[i]])))
+                    stopifnot(identical(e$kind, 'result_err'), grepl('bad id', conditionMessage(e)))
+                stopifnot(identical(x[[2]], row), identical(s[[2]], 'seven'), identical(n[[2]], 7L))
+            }
+            identical(caught(broken[[2]])$kind, 'panic') && identical(broken[[1]], 8L)
+        "#,
+            env.get(),
+        );
+        clear_panic_telemetry_hook();
+        let ok = OwnedProtect::new(result.unwrap());
+        assert!(bool::try_from_sexp(ok.get()).unwrap());
+        assert_eq!(text.to_string(), "element 4: bad id");
+        assert_eq!(child.to_string(), "element 4: bad id");
+        let reports = reports.borrow();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert!(reports[0].contains("provider panic"));
+    });
+}

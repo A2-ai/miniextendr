@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, HashMap};
 use indexmap::IndexMap;
 
 use crate::altrep_data::AltrepExtract;
-use crate::condition::{ConditionKind, RCondition};
-use crate::into_r_error::{ElementFailures, IntoRError, r_length};
+use crate::condition::{ConditionKind, ErrParts, RCondition, into_r_err_parts, plain_err_parts};
+use crate::into_r_error::{ElementFailures, r_length};
+use crate::unwind_protect::return_altrep_error;
 use crate::{Altrep, IntoR, IntoRAltrep, OwnedProtect, R_xlen_t, SEXP, SexpExt, sys};
 
 /// The values of a named list, by position. They wait here after the call, so
@@ -30,7 +31,7 @@ enum Child<V> {
     /// is gone either way.
     Taken,
     /// The conversion failed. Every read raises the same condition.
-    Failed(Box<RCondition>),
+    Failed(Box<ErrParts>),
 }
 
 // Keep each key beside its value until it reaches its final position. A hash
@@ -48,7 +49,10 @@ macro_rules! impl_map_into_r_altrep {
                          `const OUTLIVES_CALL: bool = true;` to its `IntoR` impl"
                     )
                 };
-                r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(condition(&e)));
+                r_length(self.len()).unwrap_or_else(|e| std::panic::panic_any(RCondition {
+                    kind: ConditionKind::ResultErr,
+                    ..RCondition::from_data(&e)
+                }));
                 let (names, children): (Vec<_>, Vec<_>) = self
                     .into_iter()
                     .map(|(key, value)| (key, Child::Waiting(value)))
@@ -68,14 +72,6 @@ impl_map_into_r_altrep!(HashMap, S);
 impl_map_into_r_altrep!(BTreeMap);
 #[cfg(feature = "indexmap")]
 impl_map_into_r_altrep!(IndexMap, S);
-
-/// The condition a returned value raises when it fails to convert.
-fn condition(error: &IntoRError) -> RCondition {
-    RCondition {
-        kind: ConditionKind::ResultErr,
-        ..RCondition::from_data(error)
-    }
-}
 
 impl<V: IntoR + 'static> LazyList<V> {
     /// Child `i` for a read, which takes a waiting value out.
@@ -122,16 +118,12 @@ impl<V: IntoR + 'static> LazyList<V> {
             let value = match Self::with_altrep_data(x, |list| list.take(index)) {
                 Child::Waiting(value) => value,
                 Child::InR => return Self::in_r(x).vector_elt(i),
-                Child::Failed(error) => std::panic::panic_any(*error),
-                Child::Taken => std::panic::panic_any(RCondition {
-                    kind: ConditionKind::ResultErr,
-                    message: format!(
-                        "element {} of this list is not available: its conversion is still \
+                Child::Failed(error) => return_altrep_error(*error),
+                Child::Taken => return_altrep_error(plain_err_parts(format!(
+                    "element {} of this list is not available: its conversion is still \
                          running, or an error interrupted it",
-                        i + 1
-                    ),
-                    ..Default::default()
-                }),
+                    i + 1
+                ))),
             };
             let children = Self::in_r(x);
             let child = OwnedProtect::new(value.try_into_sexp().unwrap_or_else(|error| {
@@ -141,10 +133,10 @@ impl<V: IntoR + 'static> LazyList<V> {
                     .then(|| names.string_elt_str(i).map(str::to_owned))
                     .flatten();
                 failed.push_entry(index, key, &error);
-                let error = condition(&failed.into_error());
+                let error = into_r_err_parts(&failed.into_error());
                 let failed = Child::Failed(Box::new(error.clone()));
                 Self::with_altrep_data(x, |list| list.set(index, failed));
-                std::panic::panic_any(error)
+                return_altrep_error(error)
             }));
             // The conversion may have set this child itself: that edit stays.
             if !matches!(

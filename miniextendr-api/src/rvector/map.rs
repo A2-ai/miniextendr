@@ -714,7 +714,7 @@ macro_rules! mapped {
         impl $data for $reader<'_> {
             fn elt(&self, i: usize) -> $elt {
                 let mut value = [<$out as RNativeType>::R_NA];
-                self.owner.fill.read($class::source(&self.owner).0, i, &mut value).unwrap_or_else(|e| panic!("{e}"));
+                self.owner.fill.read($class::source(&self.owner).0, i, &mut value).unwrap_or_else(|e| crate::unwind_protect::return_altrep_error(crate::condition::plain_err_parts(e.to_string())));
                 <$elt>::from(value[0])
             }
             fn get_region(&self, start: usize, len: usize, buf: &mut [$slot]) -> usize {
@@ -724,7 +724,7 @@ macro_rules! mapped {
                     // repr(transparent) RLogical wrapper (all bits valid).
                     // All other families use identical types on both sides.
                     let slots = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<$out>(), n) };
-                    self.owner.fill.read($class::source(&self.owner).0, start, slots).unwrap_or_else(|e| panic!("{e}"));
+                    self.owner.fill.read($class::source(&self.owner).0, start, slots).unwrap_or_else(|e| crate::unwind_protect::return_altrep_error(crate::condition::plain_err_parts(e.to_string())));
                 }
                 n
             }

@@ -2266,7 +2266,7 @@ impl std::error::Error for ArgError {}
 /// to [`crate::error_value::result_err_condition_value`] or
 /// [`crate::error_value::conversion_condition_value`].
 #[doc(hidden)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ErrParts {
     /// R's own condition object, raised as it is instead of a condition
     /// built from the other parts: the error R raised that an
@@ -2515,7 +2515,7 @@ pub trait ConversionErrBuiltin {
 
 /// A plain message without classes or data, including the R-facing reason
 /// for a built-in [`ConversionErrBuiltin`] error.
-fn plain_err_parts(message: String) -> ErrParts {
+pub(crate) fn plain_err_parts(message: String) -> ErrParts {
     ErrParts {
         r_condition: None,
         parent: None,
