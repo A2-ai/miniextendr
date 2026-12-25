@@ -126,6 +126,13 @@ impl SEXPTYPE {
 ///
 /// This enables blanket implementations for `TryFromSexp` and safe conversions.
 pub trait RNativeType: Sized + Copy + 'static {
+    /// Physical element supplied by a native ALTREP producer. Transparent
+    /// newtypes forward this through their fields to the underlying scalar.
+    type Storage: RNativeType<Storage = Self::Storage>;
+
+    /// Interpret a copied storage value without borrowing the R buffer.
+    fn from_storage(value: Self::Storage) -> Self;
+
     /// The SEXPTYPE for vectors containing this element type.
     const SEXP_TYPE: SEXPTYPE;
 
@@ -291,6 +298,12 @@ impl From<bool> for RLogical {
 }
 
 impl RNativeType for i32 {
+    type Storage = Self;
+    #[inline]
+    fn from_storage(value: Self) -> Self {
+        value
+    }
+
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::INTSXP;
     const R_NA: Self = i32::MIN; // NA_INTEGER
 
@@ -321,6 +334,12 @@ impl RNativeType for i32 {
 }
 
 impl RNativeType for f64 {
+    type Storage = Self;
+    #[inline]
+    fn from_storage(value: Self) -> Self {
+        value
+    }
+
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::REALSXP;
     const R_NA: Self = NA_REAL; // R's canonical NA double bit pattern, not f64::NAN
 
@@ -351,6 +370,12 @@ impl RNativeType for f64 {
 }
 
 impl RNativeType for u8 {
+    type Storage = Self;
+    #[inline]
+    fn from_storage(value: Self) -> Self {
+        value
+    }
+
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::RAWSXP;
     // R's raw vectors have no NA; absent scatter positions become 0x00.
     const R_NA: Self = 0;
@@ -382,6 +407,12 @@ impl RNativeType for u8 {
 }
 
 impl RNativeType for RLogical {
+    type Storage = Self;
+    #[inline]
+    fn from_storage(value: Self) -> Self {
+        value
+    }
+
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::LGLSXP;
     const R_NA: Self = RLogical::NA; // NA_LOGICAL
 
@@ -414,6 +445,12 @@ impl RNativeType for RLogical {
 }
 
 impl RNativeType for Rcomplex {
+    type Storage = Self;
+    #[inline]
+    fn from_storage(value: Self) -> Self {
+        value
+    }
+
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::CPLXSXP;
     const R_NA: Self = Rcomplex {
         r: NA_REAL,

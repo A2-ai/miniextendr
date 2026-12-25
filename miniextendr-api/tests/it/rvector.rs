@@ -5215,3 +5215,89 @@ fn indexed_children_reuse_regular_and_scattered_slots_after_retries() {
         assert!(sys::DATAPTR_OR_NULL(dup.as_sexp()).is_null());
     });
 }
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, RNativeType)]
+struct NativeId(i32);
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, RNativeType)]
+struct Labeled<T: RNativeType> {
+    value: T,
+}
+
+#[test]
+fn nested_native_views_collect_failures_across_blocks_without_editing_bad_slots() {
+    r_test_utils::with_r_thread(|| {
+        let source = RVector::try_indexed_fn(520, |i| match i {
+            2 | 256 | 519 => Err("bad id"),
+            1 => Ok(i32::MIN),
+            _ => Ok(i32::try_from(i).unwrap()),
+        })
+        .unwrap();
+        let mut ids = RVector::<Labeled<NativeId>>::try_from(&source).unwrap();
+        let expected = "bad id (elements 3, 257, 520)";
+        let mut edited = Vec::new();
+        let error = ids
+            .update(|id| {
+                edited.push(id.value.0);
+                id
+            })
+            .unwrap_err();
+        assert_eq!(error.to_string(), expected);
+        assert_eq!(ids.as_sexp(), source.as_sexp());
+        assert_eq!(edited.len(), 517);
+        assert_eq!(&edited[..3], &[0, i32::MIN, 3]);
+        let mut calls = 0;
+        let err = ids
+            .filter(|_| {
+                calls += 1;
+                true
+            })
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), expected);
+        assert_eq!(calls, 517);
+        let err = ids
+            .try_fold((), |(), _| panic!("failed block reached reducer"))
+            .unwrap_err();
+        assert_eq!(err.to_string(), expected);
+        let mapped = ids.map(|id| id.value.0);
+        assert_eq!(mapped.try_to_vec().unwrap_err().to_string(), expected);
+        assert_eq!(mapped.get(1).unwrap(), i32::MIN);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(source.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn nested_native_rows_report_only_selected_positions_and_respect_published_buffers() {
+    r_test_utils::with_r_thread(|| {
+        let matrix = RMatrix::try_indexed_fn([3, 520], |[r, j]| match (r, j) {
+            (1, 3 | 256 | 519) => Err("bad id"),
+            (1, _) => Ok(9i32),
+            _ => panic!("gap read"),
+        })
+        .unwrap();
+        let ids = RMatrix::<Labeled<NativeId>>::try_from(&matrix).unwrap();
+        let row = ids.row(1).unwrap();
+        let expected = "bad id (elements 11, 770, 1559)";
+        assert_eq!(row.try_to_vec().unwrap_err().to_string(), expected);
+        assert_eq!(row.try_copy_to_r().err().unwrap().to_string(), expected);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(matrix.as_sexp()) }.is_null());
+
+        let matrix =
+            RMatrix::indexed_fn([2, 4], |[r, j]| i32::try_from(2 * j + r).unwrap()).unwrap();
+        let ids = RMatrix::<Labeled<NativeId>>::try_from(&matrix).unwrap();
+        let row = ids.row(1).unwrap();
+        assert_eq!(row.try_to_vec().unwrap()[2].value.0, 5);
+        unsafe { sys::SET_INTEGER_ELT(matrix.as_sexp(), 5, 42) };
+        assert_eq!(row.try_copy_to_r().unwrap().get(2).unwrap().value.0, 42);
+        let mut ids = ids.values().clone();
+        ids.update(|x| Labeled {
+            value: NativeId(x.value.0 + 1),
+        })
+        .unwrap();
+        assert_eq!(ids.get(5).unwrap().value.0, 43);
+        assert_eq!(matrix.get([1, 2]).unwrap(), 42);
+    });
+}

@@ -285,10 +285,10 @@ pub trait Input: Copy {
 }
 
 impl<T: RNativeType> Input for T {
-    type Raw = T;
+    type Raw = T::Storage;
     #[inline]
-    fn decode(slot: T) -> Result<Self, SexpError> {
-        Ok(slot)
+    fn decode(slot: Self::Raw) -> Result<Self, SexpError> {
+        Ok(T::from_storage(slot))
     }
 }
 
@@ -356,10 +356,10 @@ pub(crate) unsafe fn read_strided<S: RNativeType>(
     // publishes a buffer, resume via checked accessors at the next cell.
     unsafe {
         Source::try_producer(x, &mut |source| {
-            source.with_fill::<S>(|input, fill| {
+            source.with_fill::<S::Storage>(|input, fill| {
                 while source.0.altrep_data2_raw().is_nil() {
                     let Some(i) = positions.next() else { break };
-                    let mut value = [S::R_NA];
+                    let mut value = [S::Storage::R_NA];
                     let mut valid = true;
                     fill.read_into(
                         input,
@@ -370,7 +370,7 @@ pub(crate) unsafe fn read_strided<S: RNativeType>(
                             errors.push(i, e);
                         }),
                     );
-                    if valid && let Err(e) = write(value[0]) {
+                    if valid && let Err(e) = write(S::from_storage(value[0])) {
                         errors.push(i, e);
                     }
                 }

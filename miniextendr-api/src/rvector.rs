@@ -1514,7 +1514,7 @@ pub(crate) fn decode_blocks<S: RNativeType, T>(
     }
     let mut values = Vec::with_capacity(range.len());
     let mut errors = ElementErrors::default();
-    let mut block = [S::R_NA; BLOCK];
+    let mut block = [S::Storage::R_NA; BLOCK];
     for start in range.clone().step_by(BLOCK) {
         let slots = &mut block[..BLOCK.min(range.end - start)];
         // SAFETY: the caller checked type and range and roots x throughout.
