@@ -60,7 +60,8 @@ pub(crate) struct DifftimeInput {
     values: SEXP,
     /// Roots `values` when it is a copy made to turn integers into doubles.
     _copy: Option<OwnedProtect>,
-    seconds_per_unit: f64,
+    /// The number of seconds in the unit.
+    pub(crate) seconds_per_unit: f64,
 }
 
 impl DifftimeInput {

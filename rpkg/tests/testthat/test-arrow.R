@@ -196,7 +196,7 @@ integer64_bits <- structure(
   class = "integer64"
 )
 
-test_that("ArrayRef reads the class of a factor, date, time and integer64", {
+test_that("ArrayRef reads the class of a factor, date, time, difftime and integer64", {
   f <- factor(c("b", NA, "a"), levels = c("b", "a", "c"))
   expect_identical(arrow_arrayref_type_name(f), "Dictionary(Int32, Utf8)")
   expect_identical(arrow_arrayref_roundtrip(f), f)
@@ -206,15 +206,36 @@ test_that("ArrayRef reads the class of a factor, date, time and integer64", {
   time <- .POSIXct(c(1.75, NA), tz = "UTC")
   expect_identical(arrow_arrayref_type_name(time), "Timestamp(\u00b5s, \"UTC\")")
   expect_identical(arrow_arrayref_roundtrip(time), time)
+  span <- as.difftime(c(5, NA), units = "mins")
+  expect_identical(arrow_arrayref_type_name(span), "Duration(\u00b5s)")
+  expect_identical(arrow_arrayref_roundtrip(span), as.difftime(c(300, NA), units = "secs"))
   expect_identical(arrow_arrayref_type_name(integer64_bits), "Int64")
   # Base R has no 64-bit integer, so an Int64 returns as a double.
   expect_identical(arrow_arrayref_roundtrip(integer64_bits), c(5, NA, -1, 2^53))
 })
 
 test_that("ArrayRef ignores a class without an Arrow type of its own", {
-  span <- as.difftime(c(5, NA), units = "mins")
-  expect_identical(arrow_arrayref_type_name(span), "Float64")
-  expect_identical(arrow_arrayref_roundtrip(span), span)
+  x <- noquote(c(5, NA))
+  expect_identical(arrow_arrayref_type_name(x), "Float64")
+  expect_identical(arrow_arrayref_roundtrip(x), x)
+})
+
+test_that("A difftime column keeps its length of time in any units", {
+  days <- as.POSIXct("2024-01-03", tz = "UTC") - as.POSIXct("2024-01-01", tz = "UTC")
+  expect_identical(units(days), "days")
+  df <- data.frame(id = 1:2, days = rep(days, 2), mins = as.difftime(c(90, NA), units = "mins"))
+  back <- arrow_recordbatch_roundtrip(df)
+  expect_identical(units(back$days), "secs")
+  expect_identical(as.numeric(back$days, units = "days"), c(2, 2))
+  expect_identical(units(back$mins), "secs")
+  expect_identical(as.numeric(back$mins, units = "mins"), c(90, NA))
+
+  df$mins[2] <- Inf
+  attr(df$days, "units") <- "years"
+  expect_error(
+    arrow_recordbatch_roundtrip(df),
+    "column 'days': difftime has units \"years\".*column 'mins': infinite duration"
+  )
 })
 
 test_that("ArrayRef length correct", {

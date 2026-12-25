@@ -17,7 +17,7 @@ use miniextendr_api::arrow_impl::{
     ArrayRef, BooleanArray, DataType, Date32Array, DictionaryArray, Field, Float64Array,
     Int32Array, RecordBatch, RecordBatches, Schema, StringArray, StringDictionaryArray,
     TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
-    TimestampSecondArray, UInt8Array, posixct_to_timestamp,
+    TimestampSecondArray, UInt8Array, difftime_to_duration, posixct_to_timestamp,
 };
 use miniextendr_api::condition::RConditionData;
 use miniextendr_api::{IntoR, SexpExt, TryFromSexp};
@@ -154,6 +154,72 @@ fn posixct_columns() {
         for (src, expected) in cases {
             let input = super::eval(src);
             let got = posixct_to_timestamp(input.get()).map_err(|e| e.to_string());
+            if got != expected {
+                c.failures
+                    .push(format!("`{src}` read as {got:?}, not {expected:?}"));
+            }
+        }
+    });
+}
+
+/// A difftime is read by `difftime_to_duration`, in its own units.
+#[test]
+fn difftime_columns() {
+    check(|c| {
+        let micros = |values: Vec<Option<i64>>| Ok(DurationMicrosecondArray::from(values));
+        let cases = [
+            (
+                "as.difftime(c(5, NA, -0.5, NaN), units = 'mins')",
+                micros(vec![Some(300_000_000), None, Some(-30_000_000), None]),
+            ),
+            (
+                "as.difftime(c(0, 1.5, 6e-7, 4e-7), units = 'secs')",
+                micros(vec![Some(0), Some(1_500_000), Some(1), Some(0)]),
+            ),
+            (
+                "as.difftime(1, units = 'hours')",
+                micros(vec![Some(3_600_000_000)]),
+            ),
+            (
+                "as.difftime(c(1, 0.1), units = 'days')",
+                micros(vec![Some(86_400_000_000), Some(8_640_000_000)]),
+            ),
+            (
+                "as.difftime(1L, units = 'weeks')",
+                micros(vec![Some(604_800_000_000)]),
+            ),
+            (
+                "as.difftime(c(2L, NA), units = 'mins')",
+                micros(vec![Some(120_000_000), None]),
+            ),
+            ("as.difftime(double(), units = 'days')", micros(vec![])),
+            (
+                "as.difftime(c(-Inf, 0, 1e13, Inf, NA), units = 'days')",
+                Err(
+                    "invalid value: infinite duration (elements 1, 4); duration outside the range \
+                     of an Arrow microsecond duration (element 3)"
+                        .to_string(),
+                ),
+            ),
+            (
+                "structure(1, class = 'difftime', units = 'years')",
+                Err(
+                    "invalid value: difftime has units \"years\", expected \"secs\", \"mins\", \
+                     \"hours\", \"days\" or \"weeks\""
+                        .to_string(),
+                ),
+            ),
+            (
+                "0",
+                Err(
+                    "invalid value: expected R difftime object (numeric with class 'difftime')"
+                        .to_string(),
+                ),
+            ),
+        ];
+        for (src, expected) in cases {
+            let input = super::eval(src);
+            let got = difftime_to_duration(input.get()).map_err(|e| e.to_string());
             if got != expected {
                 c.failures
                     .push(format!("`{src}` read as {got:?}, not {expected:?}"));
@@ -724,7 +790,7 @@ const INTEGER64: &str = "structure(readBin(as.raw(c(5, rep(0, 7), rep(0, 7), 128
 fn classed_arrays() {
     check(|c| {
         let int64 = || Int64Array::from(vec![Some(5), None, Some(-1), Some((1 << 53) + 1)]);
-        let cases: [(&str, ArrayRef); 7] = [
+        let cases: [(&str, ArrayRef); 8] = [
             (
                 "factor(c('b', NA, 'a'), levels = c('b', 'a', 'c'))",
                 Arc::new(StringDictionaryArray::new(
@@ -752,9 +818,16 @@ fn classed_arrays() {
                 "structure(double(), class = 'integer64')",
                 Arc::new(Int64Array::from(Vec::<i64>::new())),
             ),
-            // A class without an array of its own is ignored.
             (
                 "as.difftime(c(5, NA), units = 'mins')",
+                Arc::new(DurationMicrosecondArray::from(vec![
+                    Some(300_000_000),
+                    None,
+                ])),
+            ),
+            // A class without an array of its own is ignored.
+            (
+                "structure(c(5, NA), class = 'noquote')",
                 Arc::new(Float64Array::from(vec![Some(5.0), None])),
             ),
         ];
@@ -773,13 +846,24 @@ fn classed_arrays() {
             "structure(c(0, Inf), class = 'Date')",
             "invalid value: infinite date (element 2)",
         );
+        // A duration returns in seconds, whatever its units were.
+        c.returns(
+            Arc::new(DurationMicrosecondArray::from(vec![300_000_000])) as ArrayRef,
+            "as.difftime(300, units = 'secs')",
+        );
+        c.refuses::<RecordBatch>(
+            "list(a = as.difftime(Inf, units = 'mins'), \
+                  b = structure(1, class = 'difftime', units = 'years'))",
+            "invalid value: column 'a': infinite duration (element 1); column 'b': difftime has \
+             units \"years\", expected \"secs\", \"mins\", \"hours\", \"days\" or \"weeks\"",
+        );
 
         // Any other vector still returns as the object it came from.
         for src in [
             "c(1.5, NA)",
             "c(1L, NA)",
             "as.raw(1:2)",
-            "as.difftime(5, units = 'mins')",
+            "structure(5, class = 'noquote')",
         ] {
             let input = super::eval(src);
             let array = <ArrayRef as TryFromSexp>::try_from_sexp(input.get()).unwrap();

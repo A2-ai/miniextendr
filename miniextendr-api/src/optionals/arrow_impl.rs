@@ -20,15 +20,16 @@
 //! | `factor` | `StringDictionaryArray` | Levels become the dictionary |
 //! | `Date` | `Date32Array` | A fractional day takes the floor, as R prints it |
 //! | `POSIXct` | `TimestampMicrosecondArray` | Read by `posixct_to_timestamp()`, rounded to the microsecond |
+//! | `difftime` | `DurationMicrosecondArray` | Read by `difftime_to_duration()` in its `units`, rounded to the microsecond |
 //! | `integer64` (bit64) | `ArrayRef` holding an `Int64Array` | The int64 values, not the doubles that hold their bits |
 //! | `data.frame` | `RecordBatch` | Column-wise conversion |
 //!
 //! An `ArrayRef` and the columns of a `RecordBatch` pick the array from the
 //! vector's class first. A class not listed here is ignored.
 //!
-//! An integer-backed `Date` or `POSIXct` reads like a double one. An infinite
-//! date or time, or one outside Arrow's range, is an error that lists the
-//! positions.
+//! An integer-backed `Date`, `POSIXct` or `difftime` reads like a double one. An
+//! infinite date, time or duration, or one outside Arrow's range, is an error
+//! that lists the positions.
 //!
 //! # Arrow → R
 //!
@@ -76,9 +77,9 @@ use std::slice;
 use std::sync::Arc;
 
 pub use arrow_array::{
-    self, Array, ArrayRef, BooleanArray, Date32Array, DictionaryArray, Float64Array, Int32Array,
-    RecordBatch, StringArray, TimestampMicrosecondArray, TimestampMillisecondArray,
-    TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
+    self, Array, ArrayRef, BooleanArray, Date32Array, DictionaryArray, DurationMicrosecondArray,
+    Float64Array, Int32Array, RecordBatch, StringArray, TimestampMicrosecondArray,
+    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
     types::{Date32Type, Float64Type, Int32Type, TimestampSecondType, UInt8Type},
 };
 pub use arrow_buffer;
@@ -86,12 +87,14 @@ pub use arrow_schema::{self, DataType, Field, Schema};
 
 use arrow_array::types::{self, ArrowPrimitiveType};
 use arrow_array::{
-    Int64Array, RecordBatchReader, StructArray, cast::AsArray, downcast_dictionary_array,
+    Int64Array, RecordBatchReader, StructArray, builder::PrimitiveBuilder, cast::AsArray,
+    downcast_dictionary_array,
 };
 use arrow_buffer::{ArrowNativeType, NullBuffer};
 use arrow_schema::{ArrowError, SchemaRef, TimeUnit};
 
 use crate::condition::RError;
+use crate::difftime::DifftimeInput;
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::sys;
@@ -756,6 +759,12 @@ fn is_posixct(sexp: SEXP) -> bool {
         && sexp.inherits_class(c"POSIXct")
 }
 
+/// Check if an R SEXP is a difftime (REALSXP or INTSXP with class "difftime").
+fn is_difftime(sexp: SEXP) -> bool {
+    matches!(sexp.type_of(), SEXPTYPE::REALSXP | SEXPTYPE::INTSXP)
+        && sexp.inherits_class(c"difftime")
+}
+
 /// Check if an R SEXP is a bit64 `integer64`: int64 bits in a REALSXP.
 fn is_integer64(sexp: SEXP) -> bool {
     sexp.type_of() == SEXPTYPE::REALSXP && sexp.inherits_class(c"integer64")
@@ -914,46 +923,80 @@ pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampMicrosecondArray, Sex
     let mut arr: TimestampMicrosecondArray = if sexp.type_of() == SEXPTYPE::INTSXP {
         Int32Array::try_from_sexp(sexp)?.unary(|secs| i64::from(secs) * 1_000_000)
     } else {
-        let slice: &[f64] = unsafe { sexp.as_slice() };
-        let mut builder =
-            arrow_array::builder::TimestampMicrosecondBuilder::with_capacity(slice.len());
-        let mut errors = crate::from_r::BatchedErrors::default();
-        for (i, &v) in slice.iter().enumerate() {
-            // `ISNAN`, not `R_IsNA`: a NaN time is missing in R too.
-            if v.is_nan() {
-                builder.append_null();
-                continue;
-            }
-            // Whole seconds and fraction apart: `v * 1e6` is itself rounded,
-            // which gives some of today's times a neighbouring microsecond.
-            // The cast saturates, so an infinite or too large time overflows
-            // the multiplication.
-            let whole = v.trunc();
-            #[allow(clippy::cast_possible_truncation)]
-            let micros = (whole as i64)
-                .checked_mul(1_000_000)
-                .and_then(|us| us.checked_add(((v - whole) * 1e6).round() as i64));
-            match micros {
-                Some(us) => builder.append_value(us),
-                None => errors.push(i, || {
-                    if v.is_infinite() {
-                        "infinite time".into()
-                    } else {
-                        "time outside the range of an Arrow microsecond timestamp".into()
-                    }
-                }),
-            }
-        }
-        if !errors.is_empty() {
-            return Err(errors.into_element_error());
-        }
-        builder.finish()
+        seconds_to_micros(unsafe { sexp.as_slice() }, 1.0, "time", "timestamp")?
     };
 
     if let Some(tz) = tz {
         arr = arr.with_timezone(tz);
     }
     Ok(arr)
+}
+
+/// Convert an R `difftime` to an Arrow `Duration(Microsecond)` array.
+///
+/// The numbers count the unit of the `units` attribute, in a double or an
+/// integer. Each duration is rounded to the nearest microsecond. `NA` and `NaN`
+/// are null; an infinite duration and one whose microseconds don't fit an i64
+/// (about 292,000 years) are refused, with their positions, and so is a unit
+/// that `difftime` doesn't have.
+pub fn difftime_to_duration(sexp: SEXP) -> Result<DurationMicrosecondArray, SexpError> {
+    if !is_difftime(sexp) {
+        return Err(SexpError::InvalidValue(
+            "expected R difftime object (numeric with class 'difftime')".into(),
+        ));
+    }
+    let input = DifftimeInput::new(sexp)?;
+    seconds_to_micros(
+        unsafe { input.values().as_slice() },
+        input.seconds_per_unit,
+        "duration",
+        "duration",
+    )
+}
+
+/// The whole microseconds in each of `values`, which count units of
+/// `seconds_per_unit` seconds. An error calls a value a `what` and the Arrow
+/// type a microsecond `array`.
+fn seconds_to_micros<T: ArrowPrimitiveType<Native = i64>>(
+    values: &[f64],
+    seconds_per_unit: f64,
+    what: &str,
+    array: &str,
+) -> Result<arrow_array::PrimitiveArray<T>, SexpError> {
+    let mut builder = PrimitiveBuilder::<T>::with_capacity(values.len());
+    let mut errors = crate::from_r::BatchedErrors::default();
+    for (i, &v) in values.iter().enumerate() {
+        // `ISNAN`, not `R_IsNA`: a NaN time is missing in R too.
+        if v.is_nan() {
+            builder.append_null();
+            continue;
+        }
+        // Whole seconds and fraction apart: `seconds * 1e6` is itself rounded,
+        // which gives some of today's times a neighbouring microsecond.
+        // The cast saturates, so an infinite or too large time overflows
+        // the multiplication.
+        let seconds = v * seconds_per_unit;
+        let whole = seconds.trunc();
+        #[allow(clippy::cast_possible_truncation)]
+        let micros = (whole as i64)
+            .checked_mul(1_000_000)
+            .and_then(|us| us.checked_add(((seconds - whole) * 1e6).round() as i64));
+        match micros {
+            Some(us) => builder.append_value(us),
+            None => errors.push(i, || {
+                if v.is_infinite() {
+                    format!("infinite {what}")
+                } else {
+                    format!("{what} outside the range of an Arrow microsecond {array}")
+                }
+            }),
+        }
+    }
+    if errors.is_empty() {
+        Ok(builder.finish())
+    } else {
+        Err(errors.into_element_error())
+    }
 }
 
 // endregion
@@ -1183,7 +1226,7 @@ impl TryFromSexp for RecordBatch {
 // region: TryFromSexp — ArrayRef dynamic dispatch
 
 /// Picks the array from the vector's class, then from its R type: the values
-/// of a factor, a `Date`, a `POSIXct` and a bit64 `integer64` mean something
+/// of a factor, a `Date`, a `POSIXct`, a `difftime` and a bit64 `integer64` mean something
 /// their storage type alone doesn't say. Any other class is ignored. The
 /// columns of a [`RecordBatch`] convert the same way.
 impl TryFromSexp for ArrayRef {
@@ -1202,6 +1245,9 @@ impl TryFromSexp for ArrayRef {
             }
             if is_posixct(sexp) {
                 return Ok(Arc::new(posixct_to_timestamp(sexp)?));
+            }
+            if is_difftime(sexp) {
+                return Ok(Arc::new(difftime_to_duration(sexp)?));
             }
             if is_integer64(sexp) {
                 // Each double holds the bits of an int64, the smallest one for NA.
