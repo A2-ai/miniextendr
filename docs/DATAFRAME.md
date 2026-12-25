@@ -45,13 +45,14 @@ finish; its zero-column frame is identical to `data.frame()`.
 
 ### Lazy fields from one row allocation
 
-Return `Lazy<Vec<Row>>` to use the schema from `#[derive(DataFrameRow)]`.
+Return a plain `Vec<Row>` with `prefer = "lazy"` to use the schema from
+`#[derive(DataFrameRow)]`.
 The result is an ordinary R `data.frame`, not a list subclass. Its columns
 share one row allocation. No row or field is cloned by the projection.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{DataFrameRow, Lazy, miniextendr};
+use miniextendr_api::{DataFrameRow, miniextendr};
 
 #[derive(DataFrameRow)]
 pub struct Reading {
@@ -61,15 +62,17 @@ pub struct Reading {
     value: f64,
 }
 
-#[miniextendr]
-pub fn readings(n: i32) -> Lazy<Vec<Reading>> {
-    Lazy::new((0..n).map(|id| Reading {
+#[miniextendr(prefer = "lazy")]
+pub fn readings(n: i32) -> Vec<Reading> {
+    (0..n).map(|id| Reading {
         id, label: None, value: f64::from(id),
-    }).collect())
+    }).collect()
 }
 ```
 
-`Lazy::new` takes ownership without reading the rows. On return, non-generic
+Rust callers get the original vector. To build a rooted projected frame in Rust,
+import `miniextendr_api::IntoLazy` and use `rows.into_lazy()?` on the R thread.
+On return to R, non-generic
 structs and tuples with `i32`, `f64`, `bool`, `String`, their optional forms,
 raw `u8`, `as_factor` fields or supported fixed arrays can project columns.
 Renames, skipped fields, fixed-array names and tag order follow the eager
@@ -77,7 +80,7 @@ writer. The constant tag is an ordinary column. An `Option<i32>` projection
 still scans for the integer NA sentinel, as described below.
 
 If a field requires a transformation such as `nan_as_na`, a list column,
-flattening or dynamic expansion, `Lazy::new(rows)` fails to compile rather
+flattening or dynamic expansion, `prefer = "lazy"` fails to compile rather
 than quietly converting every column eagerly. Generic rows and enum rows
 also require an explicit choice. Use `rows.into_dataframe()?` for the eager
 writer, or mix `push_field` and `push` in a `NamedListBuilder` to project

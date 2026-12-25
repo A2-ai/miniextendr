@@ -90,11 +90,11 @@ one-based linear position. Other cells remain readable.
 
 ### Transfer existing values
 
-Attach dimensions when handing off an owned Rust value. `Altrep` and `Lazy` use the same methods. The return type selects the element reader, so use an annotation when a local binding has no other type context.
+Use `Altrep` to attach dimensions when handing off an owned Rust value. The return type selects the element reader, so use an annotation when a local binding has no other type context.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{miniextendr, Altrep, Lazy, RArray3D, RMatrix, SexpError};
+use miniextendr_api::{miniextendr, Altrep, RArray3D, RMatrix, SexpError};
 
 #[miniextendr]
 pub fn grid() -> Result<RMatrix<i32>, SexpError> {
@@ -103,7 +103,7 @@ pub fn grid() -> Result<RMatrix<i32>, SexpError> {
 
 #[miniextendr]
 pub fn cube() -> Result<RArray3D<Option<f64>>, SexpError> {
-    Lazy::new(vec![Some(1.0), None, Some(3.0), Some(4.0)])
+    Altrep(vec![Some(1.0), None, Some(3.0), Some(4.0)])
         .with_dim([2, 1, 2])
 }
 ```

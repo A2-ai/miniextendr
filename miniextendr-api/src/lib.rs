@@ -448,7 +448,7 @@ mod tuple_macros;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;
-pub use into_r::{Altrep, IntoR, IntoRAltrep};
+pub use into_r::{Altrep, IntoLazy, IntoR, IntoRAltrep};
 /// Container conversions for newtypes (`#[derive(TryFromSexp)]` /
 /// `#[derive(IntoR)]`) and string-parsed types
 /// (`try_from_sexp_via_str_parse!`). See the module docs, #844 and #1766.
@@ -840,7 +840,6 @@ pub use convert::{
 };
 #[cfg(feature = "vctrs")]
 pub use convert::{AsVctrs, AsVctrsExt};
-pub use into_r::Lazy;
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
     TryFromList,

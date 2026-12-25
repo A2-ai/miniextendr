@@ -191,7 +191,7 @@ struct Reading {
 
 #[test]
 fn derive_projects_rows_and_preserves_the_eager_schema() {
-    use miniextendr_api::{IntoDataFrame, Lazy};
+    use miniextendr_api::{IntoDataFrame, IntoLazy};
     let records = || {
         vec![
             Reading {
@@ -216,8 +216,8 @@ fn derive_projects_rows_and_preserves_the_eager_schema() {
         for empty in [true, false] {
             let rows = || if empty { Vec::new() } else { records() };
             let expected = rows().into_dataframe().unwrap();
-            let actual = OwnedProtect::new(Lazy::new(rows()).try_into_sexp().unwrap());
-            let x = actual.get();
+            let actual = rows().into_lazy().unwrap();
+            let x = actual.as_sexp();
             assert!(!x.is_altrep());
             assert_eq!(x.len(), 7);
             for i in 1..x.xlength() {
@@ -245,16 +245,17 @@ fn derive_projects_rows_and_preserves_the_eager_schema() {
 
 #[test]
 fn lazy_writer_preserves_transforms_and_tuple_positions() {
-    use miniextendr_api::{DataFrameRow, IsNA, Lazy};
+    use miniextendr_api::{DataFrameRow, IntoLazy, IsNA};
     #[derive(DataFrameRow)]
     struct Pair(#[dataframe(rename = "first")] i32, Option<f64>);
-    r_test_utils::with_r_thread(|| unsafe {
-        let x = OwnedProtect::new(Lazy::new(vec![Pair(3, None)]).into_sexp_unchecked());
-        assert!(x.get().vector_elt(0).is_altrep());
-        assert_eq!(x.get().vector_elt(0).integer_elt(0), 3);
-        assert_eq!(x.get().get_names().string_elt_str(0), Some("first"));
-        assert!(x.get().vector_elt(1).is_altrep());
-        assert!(x.get().vector_elt(1).real_elt(0).is_na());
+    r_test_utils::with_r_thread(|| {
+        let x = vec![Pair(3, None)].into_lazy().unwrap();
+        let x = x.as_sexp();
+        assert!(x.vector_elt(0).is_altrep());
+        assert_eq!(x.vector_elt(0).integer_elt(0), 3);
+        assert_eq!(x.get_names().string_elt_str(0), Some("first"));
+        assert!(x.vector_elt(1).is_altrep());
+        assert!(x.vector_elt(1).real_elt(0).is_na());
     });
 }
 

@@ -171,15 +171,6 @@ impl<C: crate::IntoRAltrep, T: RVectorElement> TryFrom<crate::Altrep<C>> for RVe
     }
 }
 
-/// The same conversion for vector owners deferred with [`crate::Lazy`].
-impl<C: crate::IntoRAltrep, T: RVectorElement> TryFrom<crate::Lazy<C>> for RVector<T> {
-    type Error = SexpError;
-
-    fn try_from(owner: crate::Lazy<C>) -> Result<Self, Self::Error> {
-        Self::try_from(crate::Altrep(owner.into_inner()))
-    }
-}
-
 // Keep the owner-specific ALTREP implementation (including optional integer
 // widening) and infer the reader from the collection, not its storage tag.
 macro_rules! vector_owner {

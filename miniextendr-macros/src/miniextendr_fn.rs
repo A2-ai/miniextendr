@@ -3327,7 +3327,7 @@ const FN_NESTED_OPTIONS_HELP: &str = "`s3(...)`, `lifecycle(...)`, `r_on_exit(..
 ///   in the R wrapper (#2198); `<param>` names the parameter, by its Rust
 ///   name, whose value goes to `set.seed()`
 /// - `unwrap_in_r`: return `Result<T, E>` to R without unwrapping
-/// - `prefer = "auto" | "list" | "externalptr" | "vector"`: prefer a specific `IntoR` path
+/// - `prefer = "auto" | "list" | "externalptr" | "vector" | "native" | "lazy"`: prefer a specific `IntoR` path
 /// - `no_preconditions` / `preconditions` (bare or `= true/false`): drop or
 ///   keep the R-side type checks. Without them `TryFromSexp` still raises on
 ///   bad input, with the same argument-error condition (#1591); the message
@@ -3409,8 +3409,7 @@ pub(crate) struct MiniextendrFnAttrs {
     /// `wrapper` attribution into
     /// `crate::r_wrapper_builder::CallAttribution::Argument`.
     pub(crate) call_arg: bool,
-    /// Preferred return conversion: forces `AsList`/`AsExternalPtr`/`AsRNative` wrapping
-    /// of the return value before `IntoR::into_sexp` is called.
+    /// Conversion requested for the successful return value.
     pub(crate) return_pref: ReturnPref,
     /// Span of the `prefer = ...` attribute, for error reporting when the return type
     /// falls into a codegen category (`Option<T>`, `Result<T, E>`, `()`, `Self`, raw
@@ -4415,8 +4414,8 @@ pub(crate) fn check_replacement_value_param(
     ))
 }
 
-#[derive(Clone, Copy, Default)]
-/// Preferred return-conversion path for `IntoR`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Explicit conversion, independent of the surrounding Option or Result.
 pub(crate) enum ReturnPref {
     /// Use the default `IntoR` implementation for the type.
     #[default]
@@ -4427,6 +4426,24 @@ pub(crate) enum ReturnPref {
     ExternalPtr,
     /// Force native vector/scalar conversion via the `AsRNative` wrapper.
     Native,
+    /// Use the owner's ALTREP storage or project the row fields.
+    Lazy,
+}
+
+impl ReturnPref {
+    pub(crate) fn parse(value: &syn::LitStr) -> syn::Result<Self> {
+        match value.value().as_str() {
+            "list" => Ok(Self::List),
+            "externalptr" => Ok(Self::ExternalPtr),
+            "vector" | "native" => Ok(Self::Native),
+            "auto" => Ok(Self::Auto),
+            "lazy" => Ok(Self::Lazy),
+            _ => Err(syn::Error::new(
+                value.span(),
+                "prefer must be one of: auto, list, externalptr, vector/native, lazy",
+            )),
+        }
+    }
 }
 
 /// Parses the comma-separated option list inside `#[miniextendr(...)]`.
@@ -4610,20 +4627,20 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                     }
 
                     if nv.path.is_ident("prefer") {
-                        let v = parse_lit_str(&nv, "prefer")?;
-                        return_pref_span = Some(nv.span());
-                        return_pref = match v.as_str() {
-                            "list" => ReturnPref::List,
-                            "externalptr" => ReturnPref::ExternalPtr,
-                            "vector" | "native" => ReturnPref::Native,
-                            "auto" => ReturnPref::Auto,
-                            _ => {
-                                return Err(syn::Error::new_spanned(
-                                    &nv.value,
-                                    "prefer must be one of: auto, list, externalptr, vector/native",
-                                ));
-                            }
+                        if return_pref_span.replace(nv.span()).is_some() {
+                            return Err(syn::Error::new_spanned(&nv, "duplicate `prefer`"));
+                        }
+                        let syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(value),
+                            ..
+                        }) = &nv.value
+                        else {
+                            return Err(syn::Error::new_spanned(
+                                &nv.value,
+                                "prefer expects a string literal",
+                            ));
                         };
+                        return_pref = ReturnPref::parse(value)?;
                     } else if nv.path.is_ident("dots") {
                         // `dots = typed_list!(...)`, or the role of `...`
                         // (#2157). The span is kept for the signature checks.

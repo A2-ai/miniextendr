@@ -480,7 +480,7 @@ stay integer, and an empty row is `integer(0)`.
 | `NamedVector<map>` | Named atomic vector, in the map's iteration order |
 | `VecDeque<T>` / `LinkedList<T>` / `HashSet<T>` / `BTreeSet<T>` (any `T` with `Vec<T>: IntoR`) | The vector `Vec<T>` produces, in iteration order (it varies between runs for `HashSet`) |
 | `BinaryHeap<T>` (any `T` with `Vec<T>: IntoR`) | The vector `Vec<T>` produces, in the heap's backing order (not sorted) |
-| `Altrep<C>` / `Lazy<C>` of any of these | The same R value, read on demand: see [Standard collections](ALTREP.md#standard-collections) |
+| `Altrep<C>` or `prefer = "lazy"` on any of these | The same R value, read on demand: see [Standard collections](ALTREP.md#standard-collections) |
 | `Vec<Vec<T>>` (any `T` with `Vec<T>: IntoR`) | List of vectors (VECSXP); each row is exactly what `Vec<T>` produces |
 | `Vec<Box<[T]>>` / `Vec<[T; N]>` (any `T` with `Vec<T>: IntoR`) | List of vectors (VECSXP), as `Vec<Vec<T>>` |
 | `Vec<&[T]>` (any `T` with `&[T]: IntoR`) | List of vectors (VECSXP), borrowed slices copied into fresh vectors |

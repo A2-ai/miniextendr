@@ -273,7 +273,7 @@ fn collection_owners_keep_their_allocation_and_ring_layout() {
 
 #[test]
 fn collection_owners_retain_order_names_and_reader_checks() {
-    use miniextendr_api::{Lazy, NamedVector};
+    use miniextendr_api::NamedVector;
     use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, LinkedList};
     r_test_utils::with_r_thread(|| {
         let set = HashSet::from([9, 7, 1]);
@@ -298,7 +298,7 @@ fn collection_owners_retain_order_names_and_reader_checks() {
             x.get(0).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
             3
         );
-        let x: RVector<i32> = Lazy::new(vec![3, 4]).try_into().unwrap();
+        let x: RVector<i32> = vec![3, 4].try_into().unwrap();
         assert_eq!(x.try_to_vec().unwrap(), [3, 4]);
         assert!(RVector::<String>::try_from(Altrep(vec![1, 2])).is_err());
     });
@@ -3212,9 +3212,9 @@ fn vector_names_and_rank_one_labels_share_the_original_strings() {
 
 #[test]
 fn named_outputs_are_arrays_without_copying_storage() {
-    use miniextendr_api::{Lazy, RArray3D};
+    use miniextendr_api::RArray3D;
     r_test_utils::with_r_thread(|| unsafe {
-        let m: RMatrix<i32> = Lazy::new(1..7)
+        let m: RMatrix<i32> = Altrep(1..7)
             .with_dimnames([2, 3], [None, Some(&["a", "b", "c"])])
             .unwrap();
         sys::R_gc();
@@ -3240,7 +3240,7 @@ fn named_outputs_are_arrays_without_copying_storage() {
         assert!(sys::INTEGER_OR_NULL(m.as_sexp()).is_null());
         let shape = RMatrix::<i32>::try_from_sexp(m.as_sexp()).unwrap();
         assert_eq!(shape.values().as_sexp(), m.as_sexp());
-        let cube: RArray3D<i32> = Lazy::new(0..24).with_dim([2, 3, 4]).unwrap();
+        let cube: RArray3D<i32> = Altrep(0..24).with_dim([2, 3, 4]).unwrap();
         assert_eq!(cube.get([1, 2, 2]).unwrap(), 17);
         assert!(cube.get([1, 3, 2]).is_err());
         let empty: RMatrix<i32> = Altrep(Vec::<i32>::new()).with_dim([0, 5]).unwrap();

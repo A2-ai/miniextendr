@@ -2,9 +2,43 @@
 use crate::r_test_utils;
 use miniextendr_api::expression::{RCall, r_eval_str};
 use miniextendr_api::{
-    Altrep, IntoR, IntoRAltrep, IsNA, Lazy, MatchArg, OwnedProtect, RFactor, RLogical, RNativeType,
+    Altrep, IntoR, IntoRAltrep, IsNA, MatchArg, OwnedProtect, RFactor, RLogical, RNativeType,
     Rcomplex, SEXPTYPE, SexpExt, TryFromSexp, altrep_data1_as, sys,
 };
+
+#[derive(miniextendr_api::ExternalPtr)]
+struct SampleBuffer(Option<Vec<i32>>);
+
+#[miniextendr_api::miniextendr(env)]
+impl SampleBuffer {
+    #[miniextendr(prefer = "lazy")]
+    pub fn take(&mut self) -> Option<Vec<i32>> {
+        self.0.take()
+    }
+}
+
+#[test]
+fn lazy_method_moves_the_original_allocation_and_then_returns_null() {
+    use miniextendr_api::{RVector, SEXP};
+
+    let mut sample = SampleBuffer(Some(vec![2, 3, 5]));
+    let values: Vec<i32> = sample.take().unwrap();
+    let address = values.as_ptr().addr();
+    // SAFETY: R runs both calls on the main thread. The receiver is protected
+    // across them and the vector is rooted before any other R operation.
+    r_test_utils::with_r_thread(move || unsafe {
+        let owner = OwnedProtect::new(SampleBuffer(Some(values)).into_sexp());
+        let x = C_altrep_SampleBuffer__take(SEXP::nil(), owner.get());
+        let x = RVector::<i32>::try_from_sexp(x).unwrap();
+        assert!(x.is_altrep());
+        assert!(C_altrep_SampleBuffer__take(SEXP::nil(), owner.get()).is_nil());
+        x.try_with_slice(|data| {
+            assert_eq!(data.as_ptr().addr(), address);
+            assert_eq!(data, [2, 3, 5]);
+        })
+        .unwrap();
+    });
+}
 
 // Deliberately neither Copy nor Clone.
 #[derive(Debug, PartialEq, RFactor)]
@@ -42,7 +76,7 @@ fn optional_integers_follow_the_eager_rule_even_when_classes_alternate() {
                 vec![Some(42)],
             ] {
                 let expected = OwnedProtect::new(values.clone().into_sexp());
-                let lazy = Lazy::new(values);
+                let lazy = Altrep(values);
                 let actual = OwnedProtect::new(if unchecked {
                     lazy.into_sexp_unchecked()
                 } else {

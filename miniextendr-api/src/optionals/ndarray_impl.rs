@@ -2985,7 +2985,7 @@ impl<T: RNativeType> IntoR for RndMat<T> {
 mod tests;
 // endregion
 
-// region: ALTREP support for ndarray Array1 (Lazy<Array1<T>>)
+// region: ALTREP support for ndarray Array1 (Altrep<Array1<T>>)
 
 use crate::altrep_data::{AltIntegerData, AltRealData, AltrepDataptr, AltrepLen};
 

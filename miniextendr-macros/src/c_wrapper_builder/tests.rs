@@ -484,7 +484,7 @@ fn explicit_class_wrap_converts_an_optional_payload() {
         let (output, wrap) = wrapped(output);
         assert!(matches!(
             detect_return_handling(&output, Some(&wrap)),
-            ReturnHandling::OptionClassPayload
+            ReturnHandling::OptionPayload
         ));
     }
     for (output, expected) in [
@@ -504,18 +504,18 @@ fn explicit_class_wrap_converts_an_optional_payload() {
             .unwrap();
     assert!(matches!(
         detect_return_handling(&output, wrap.as_ref()),
-        ReturnHandling::OptionClassPayload
+        ReturnHandling::OptionPayload
     ));
 }
 
-/// `OptionClassPayload` gives NULL for `None`, never the absence error.
+/// `OptionPayload` gives NULL for `None`, never the absence error.
 #[test]
 fn optional_class_payload_none_is_null() {
     let context = CWrapperContext::builder(syn::parse_quote!(find), syn::parse_quote!(C_test))
         .r_wrapper_const(syn::parse_quote!(R_WRAPPER_test))
         .output(syn::parse_quote!(-> Option<Board>))
         .call_expr(quote::quote!(find()))
-        .return_handling(ReturnHandling::OptionClassPayload)
+        .return_handling(ReturnHandling::OptionPayload)
         .build();
     let call = quote::quote!(find());
     let tokens = context.generate_return_handling(&call).to_string();
@@ -534,32 +534,74 @@ fn optional_class_payload_none_is_null() {
 #[test]
 fn every_return_conversion_raises_its_error() {
     let handlings = [
-        ("-> Board", ReturnHandling::ExternalPtr),
-        ("-> i32", ReturnHandling::IntoR),
-        ("-> Option<i32>", ReturnHandling::OptionIntoR),
-        ("-> Option<Board>", ReturnHandling::OptionClassPayload),
-        ("-> Option<Board>", ReturnHandling::OptionExternalPtr),
-        ("-> Result<i32, E>", ReturnHandling::ResultIntoR),
-        ("-> Result<i32, ()>", ReturnHandling::ResultNullOnErr),
-        ("-> Result<Board, E>", ReturnHandling::ResultExternalPtr),
-        ("-> Board", ReturnHandling::AsListOf),
-        ("-> Board", ReturnHandling::AsExternalPtrOf),
-        ("-> u8", ReturnHandling::AsNativeOf),
+        ("-> Board", ReturnHandling::ExternalPtr, ReturnPref::Auto),
+        ("-> i32", ReturnHandling::IntoR, ReturnPref::Auto),
+        (
+            "-> Option<i32>",
+            ReturnHandling::OptionIntoR,
+            ReturnPref::Auto,
+        ),
+        (
+            "-> Option<Board>",
+            ReturnHandling::OptionPayload,
+            ReturnPref::Auto,
+        ),
+        (
+            "-> Option<Board>",
+            ReturnHandling::OptionExternalPtr,
+            ReturnPref::Auto,
+        ),
+        (
+            "-> Result<i32, E>",
+            ReturnHandling::ResultIntoR,
+            ReturnPref::Auto,
+        ),
+        (
+            "-> Result<i32, ()>",
+            ReturnHandling::ResultNullOnErr,
+            ReturnPref::Auto,
+        ),
+        (
+            "-> Result<Board, E>",
+            ReturnHandling::ResultExternalPtr,
+            ReturnPref::Auto,
+        ),
+        ("-> Board", ReturnHandling::IntoR, ReturnPref::List),
+        ("-> Board", ReturnHandling::IntoR, ReturnPref::ExternalPtr),
+        ("-> u8", ReturnHandling::IntoR, ReturnPref::Native),
+        ("-> Vec<i32>", ReturnHandling::IntoR, ReturnPref::Lazy),
+        (
+            "-> Option<Vec<i32>>",
+            ReturnHandling::OptionPayload,
+            ReturnPref::Lazy,
+        ),
+        (
+            "-> Result<Vec<i32>, E>",
+            ReturnHandling::ResultIntoR,
+            ReturnPref::Lazy,
+        ),
+        (
+            "-> Result<Vec<i32>, ()>",
+            ReturnHandling::ResultNullOnErr,
+            ReturnPref::Lazy,
+        ),
     ];
-    for (output, handling) in handlings {
+    for (output, handling, pref) in handlings {
         let context = CWrapperContext::builder(syn::parse_quote!(f), syn::parse_quote!(C_test))
             .r_wrapper_const(syn::parse_quote!(R_WRAPPER_test))
             .output(syn::parse_str(output).unwrap())
             .call_expr(quote::quote!(f()))
             .return_handling(handling.clone())
+            .return_pref(pref)
             .build();
         let tokens = context
             .generate_return_handling(&quote::quote!(f()))
             .to_string();
-        assert!(
-            tokens.contains(":: miniextendr_api :: into_r :: IntoR :: try_into_sexp ("),
-            "{handling:?}: {tokens}"
-        );
+        let writer = match pref {
+            ReturnPref::Lazy => ":: miniextendr_api :: IntoLazy :: into_lazy (",
+            _ => ":: miniextendr_api :: into_r :: IntoR :: try_into_sexp (",
+        };
+        assert_eq!(tokens.matches(writer).count(), 1, "{pref:?}: {tokens}");
         assert!(!tokens.contains(":: into_sexp ("), "{handling:?}: {tokens}");
         assert!(
             tokens.contains(

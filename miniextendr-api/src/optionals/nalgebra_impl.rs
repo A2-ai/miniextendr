@@ -1380,7 +1380,7 @@ impl<T: RNativeType + Scalar + Copy> IntoR for RDMatrix<T> {
 mod tests;
 // endregion
 
-// region: ALTREP support for nalgebra DVector (Lazy<DVector<T>>)
+// region: ALTREP support for nalgebra DVector (Altrep<DVector<T>>)
 
 use crate::altrep_data::{AltIntegerData, AltRealData, AltrepDataptr, AltrepLen};
 

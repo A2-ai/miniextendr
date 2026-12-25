@@ -1,4 +1,4 @@
-use miniextendr_api::{DataFrameRow, Lazy};
+use miniextendr_api::{DataFrameRow, miniextendr};
 
 #[derive(DataFrameRow)]
 struct Reading {
@@ -7,7 +7,9 @@ struct Reading {
     value: f64,
 }
 
-fn main() {
-    let rows = Vec::<Reading>::new();
-    let _ = Lazy::new(rows);
+#[miniextendr(prefer = "lazy")]
+fn readings() -> Vec<Reading> {
+    Vec::new()
 }
+
+fn main() {}

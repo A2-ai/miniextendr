@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, LinkedList};
 
 use miniextendr_api::condition::RError;
-use miniextendr_api::{Altrep, AltrepReal, IntoR, Lazy, NamedVector, RFactor, SEXP, miniextendr};
+use miniextendr_api::{Altrep, AltrepReal, IntoR, NamedVector, RFactor, SEXP, miniextendr};
 
 /// The one element type of these fixtures that is a factor in R.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, RFactor)]
@@ -15,9 +15,9 @@ pub enum Suit {
 
 // region: Collections moved into R
 
-#[miniextendr(noexport)]
-pub fn altrep_heap(values: Vec<i32>) -> Lazy<BinaryHeap<i32>> {
-    Lazy::new(BinaryHeap::from(values))
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_heap(values: Vec<i32>) -> BinaryHeap<i32> {
+    BinaryHeap::from(values)
 }
 
 /// The same heap, copied to R in its backing order.
@@ -26,19 +26,19 @@ pub fn eager_heap(values: Vec<i32>) -> BinaryHeap<i32> {
     BinaryHeap::from(values)
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_linked_list(values: Vec<Option<String>>) -> Lazy<LinkedList<Option<String>>> {
-    Lazy::new(values.into_iter().collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_linked_list(values: Vec<Option<String>>) -> LinkedList<Option<String>> {
+    values.into_iter().collect()
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_tree_set(values: Vec<Suit>) -> Lazy<BTreeSet<Suit>> {
-    Lazy::new(values.into_iter().collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_tree_set(values: Vec<Suit>) -> BTreeSet<Suit> {
+    values.into_iter().collect()
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_hash_set(values: Vec<String>) -> Lazy<HashSet<String>> {
-    Lazy::new(values.into_iter().collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_hash_set(values: Vec<String>) -> HashSet<String> {
+    values.into_iter().collect()
 }
 
 /// `names` and, for each, the integers up to its position.
@@ -49,9 +49,9 @@ fn groups(names: Vec<String>) -> impl Iterator<Item = (String, Vec<i32>)> {
         .map(|(name, i)| (name, (1..=i).collect()))
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_tree_list(names: Vec<String>) -> Lazy<BTreeMap<String, Vec<i32>>> {
-    Lazy::new(groups(names).collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_tree_list(names: Vec<String>) -> BTreeMap<String, Vec<i32>> {
+    groups(names).collect()
 }
 
 #[miniextendr(noexport)]
@@ -59,28 +59,26 @@ pub fn eager_tree_list(names: Vec<String>) -> BTreeMap<String, Vec<i32>> {
     groups(names).collect()
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_hash_list(names: Vec<String>) -> Lazy<HashMap<String, Vec<i32>>> {
-    Lazy::new(groups(names).collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_hash_list(names: Vec<String>) -> HashMap<String, Vec<i32>> {
+    groups(names).collect()
 }
 
 /// `n` children; every tenth is `NULL`.
-#[miniextendr(noexport)]
-pub fn altrep_large_list(n: i32) -> Lazy<BTreeMap<String, Option<Vec<i32>>>> {
-    Lazy::new(
-        (1..=n)
-            .map(|i| (format!("n{i:06}"), (i % 10 != 0).then(|| vec![i, -i])))
-            .collect(),
-    )
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_large_list(n: i32) -> BTreeMap<String, Option<Vec<i32>>> {
+    (1..=n)
+        .map(|i| (format!("n{i:06}"), (i % 10 != 0).then(|| vec![i, -i])))
+        .collect()
 }
 
 fn counts(n: i32) -> NamedVector<BTreeMap<String, i32>> {
     NamedVector((1..=n).map(|i| (format!("name-{i:09}"), i)).collect())
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_named_counts(n: i32) -> Lazy<NamedVector<BTreeMap<String, i32>>> {
-    Lazy::new(counts(n))
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_named_counts(n: i32) -> NamedVector<BTreeMap<String, i32>> {
+    counts(n)
 }
 
 #[miniextendr(noexport)]
@@ -103,10 +101,10 @@ impl IntoR for Checked {
     }
 }
 
-#[miniextendr(noexport)]
-pub fn altrep_checked_list(values: Vec<i32>) -> Lazy<BTreeMap<String, Checked>> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn altrep_checked_list(values: Vec<i32>) -> BTreeMap<String, Checked> {
     let named = |(i, value)| (format!("v{i}"), Checked(value));
-    Lazy::new((1..).zip(values).map(named).collect())
+    (1..).zip(values).map(named).collect()
 }
 
 // endregion
