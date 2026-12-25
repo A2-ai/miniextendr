@@ -232,57 +232,7 @@ impl crate::altrep_traits::AltReal for &'static [f64] {
 
 crate::impl_inferbase_real!(&'static [f64]);
 
-// Logical static slices
-impl crate::altrep_traits::Altrep for &'static [bool] {
-    fn length(x: crate::SEXP) -> crate::R_xlen_t {
-        (unsafe { Self::with_altrep_data(x, crate::altrep_data::AltrepLen::altrep_len) })
-            as crate::R_xlen_t
-    }
-}
-
-impl crate::altrep_traits::AltVec for &'static [bool] {}
-
-impl crate::altrep_traits::AltLogical for &'static [bool] {
-    const HAS_ELT: bool = true;
-
-    fn elt(x: crate::SEXP, i: crate::R_xlen_t) -> i32 {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltLogicalData::elt(data, i.max(0) as usize)
-            })
-        }
-        .to_r_int()
-    }
-
-    const HAS_NO_NA: bool = true;
-
-    fn no_na(x: crate::SEXP) -> i32 {
-        unsafe { Self::with_altrep_data(x, crate::altrep_data::AltLogicalData::no_na) }
-            .map(|b| if b { 1 } else { 0 })
-            .unwrap_or(0)
-    }
-
-    const HAS_SUM: bool = true;
-
-    // ALTREP protocol: return C NULL (not R_NilValue) to signal "can't compute"
-    fn sum(x: crate::SEXP, narm: bool) -> crate::SEXP {
-        unsafe {
-            Self::with_altrep_data(x, |data| {
-                crate::altrep_data::AltLogicalData::sum(data, narm)
-            })
-        }
-        .map(|s| {
-            if s >= i32::MIN as i64 && s <= i32::MAX as i64 {
-                crate::SEXP::scalar_integer(s as i32)
-            } else {
-                crate::SEXP::scalar_real(s as f64)
-            }
-        })
-        .unwrap_or(crate::SEXP::null())
-    }
-}
-
-crate::impl_inferbase_logical!(&'static [bool]);
+super::builtins::snapshot!(logical, &'static [bool], "Static_bool");
 
 // Raw static slices
 impl crate::altrep_traits::Altrep for &'static [u8] {
@@ -346,6 +296,6 @@ impl crate::altrep_traits::AltRaw for &'static [u8] {
 crate::impl_inferbase_raw!(&'static [u8]);
 
 // Character pointers address the R cache, never the static slice itself.
-super::builtins::string_snapshot!({} &'static [String]);
-super::builtins::string_snapshot!({} &'static [&'static str]);
+super::builtins::snapshot!(string, {} &'static [String]);
+super::builtins::snapshot!(string, {} &'static [&'static str]);
 // endregion
