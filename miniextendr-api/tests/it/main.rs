@@ -119,6 +119,7 @@ pub mod owner_projection;
 pub mod pairlist_quosure;
 pub mod prelude_methods;
 pub mod preserved;
+pub mod progress_bar;
 pub mod protect_pool;
 pub mod protected_strvec;
 pub mod r_eval;

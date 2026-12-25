@@ -469,6 +469,13 @@ test_that("rust_run_progress emits a style-3 progress bar", {
   expect_true(any(grepl("100%", out, fixed = TRUE)))
 })
 
+test_that("a progress bar over an empty input raises R's own error (#2455)", {
+  own <- tryCatch(utils::txtProgressBar(0, 0), error = conditionMessage)
+  err <- expect_error(rust_run_progress(0L), class = "rust_error")
+  expect_identical(conditionMessage(err), own)
+  expect_identical(conditionMessage(err$parent), own)
+})
+
 test_that("rust_run_progress_to_stderr captures via sink(message)", {
   buf <- character(0)
   con <- textConnection("buf", "w", local = TRUE)

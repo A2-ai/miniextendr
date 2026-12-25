@@ -1724,7 +1724,8 @@ impl RNullConnection {
     ///
     /// # Panics
     ///
-    /// Panics if R cannot open the null device (highly unlikely).
+    /// Raises R's error when R can't open the null device, such as with every
+    /// connection in use, with R's condition as `e$parent`.
     ///
     /// # Safety (caller)
     ///
@@ -1739,7 +1740,7 @@ impl RNullConnection {
             let null_path = OwnedProtect::new(
                 RCall::new("nullfile")
                     .eval_base()
-                    .unwrap_or_else(|_| panic!("nullfile() failed")),
+                    .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise()),
             );
 
             // file(null_path, open = "w")
@@ -1747,7 +1748,7 @@ impl RNullConnection {
                 .arg(null_path.get())
                 .named_arg("open", crate::sys::Rf_mkString(c"w".as_ptr()))
                 .eval_base()
-                .unwrap_or_else(|_| panic!("file(nullfile(), open=\"w\") failed"));
+                .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise());
 
             RNullConnection {
                 root: Some(Preserved::new(sexp)),
@@ -1760,7 +1761,10 @@ impl RNullConnection {
     /// The underlying R connection SEXP.
     #[inline]
     pub fn sexp(&self) -> SEXP {
-        self.root.as_ref().expect("live connection").as_sexp()
+        self.root
+            .as_ref()
+            .expect("only consuming the handle takes the root")
+            .as_sexp()
     }
 
     /// Borrow the caller's validated, writable connection.
@@ -1774,7 +1778,9 @@ impl RNullConnection {
 
     /// Hand the connection back to R without closing it.
     pub(crate) fn into_root(mut self) -> Preserved {
-        self.root.take().expect("live connection")
+        self.root
+            .take()
+            .expect("only consuming the handle takes the root")
     }
 
     /// Stop writing through this handle.
