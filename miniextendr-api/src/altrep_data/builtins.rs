@@ -634,35 +634,21 @@ impl TryFrom<std::ops::RangeInclusive<i32>> for crate::RVector<i32> {
     }
 }
 
-// A Rust byte is raw, not integer. Both byte ranges know their remaining
-// length and can jump to a position. Keep the adapter private: implementing
-// IndexedSource directly would collide with ExactSizeIterator::len.
-struct Bytes<I>(I);
-
-impl<I: ExactSizeIterator<Item = u8> + Clone> crate::IndexedSource for Bytes<I> {
-    type Item = u8;
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn get(&self, index: usize) -> u8 {
-        self.0
-            .clone()
-            .nth(index)
-            .expect("index is within the byte range")
-    }
-}
-
+// A Rust byte is raw, not integer. Only the remaining endpoints matter.
 impl TryFrom<Range<u8>> for crate::RVector<u8> {
     type Error = crate::SexpError;
     fn try_from(values: Range<u8>) -> Result<Self, Self::Error> {
-        Self::indexed(Bytes(values))
+        Self::indexed_fn(values.len(), move |i| {
+            values.start + u8::try_from(i).unwrap()
+        })
     }
 }
 
 impl TryFrom<std::ops::RangeInclusive<u8>> for crate::RVector<u8> {
     type Error = crate::SexpError;
     fn try_from(values: std::ops::RangeInclusive<u8>) -> Result<Self, Self::Error> {
-        Self::indexed(Bytes(values))
+        let first = *values.start();
+        Self::indexed_fn(values.len(), move |i| first + u8::try_from(i).unwrap())
     }
 }
 

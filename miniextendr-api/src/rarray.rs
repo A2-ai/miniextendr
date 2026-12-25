@@ -371,7 +371,95 @@ impl<T, const N: usize> RArray<T, N> {
     }
 }
 
+// The first coordinate changes fastest. Decode a region's starting offset
+// once; the remaining cells need only carry across axes, as in eager generation.
+struct Cells<F, const N: usize> {
+    dims: [usize; N],
+    len: usize,
+    generate: F,
+}
+
+impl<F, const N: usize> Cells<F, N> {
+    fn coordinates(&self, mut offset: usize) -> [usize; N] {
+        self.dims.map(|size| {
+            let coord = offset % size;
+            offset /= size;
+            coord
+        })
+    }
+}
+
+fn advance<const N: usize>(index: &mut [usize; N], dims: [usize; N]) {
+    for (i, size) in index.iter_mut().zip(dims) {
+        *i += 1;
+        if *i < size {
+            break;
+        }
+        *i = 0;
+    }
+}
+
+impl<T, F: Fn([usize; N]) -> T, const N: usize> crate::IndexedSource for Cells<F, N> {
+    type Item = T;
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn get(&self, index: usize) -> T {
+        (self.generate)(self.coordinates(index))
+    }
+    fn region(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = T> + '_ {
+        let mut index = if range.is_empty() {
+            [0; N]
+        } else {
+            self.coordinates(range.start)
+        };
+        range.map(move |_| {
+            let value = (self.generate)(index);
+            advance(&mut index, self.dims);
+            value
+        })
+    }
+}
+
 impl<T: crate::rvector::LazyElement, const N: usize> RArray<T, N> {
+    /// Generate just the requested cells from zero-based coordinates, in
+    /// any order. The generator must be repeatable and own its Rust inputs
+    /// as in [`RVector::indexed_fn`]. Only the shape is checked up front.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RMatrix, SexpError};
+    /// let diagonal = RMatrix::indexed_fn([1000, 1000], |[i, j]| i == j)?;
+    /// assert!(diagonal.get([999, 999])?);
+    /// # Ok::<(), SexpError>(())
+    /// ```
+    pub fn indexed_fn(
+        dims: [usize; N],
+        generate: impl Fn([usize; N]) -> T + 'static,
+    ) -> Result<Self, SexpError> {
+        Self::build(dims, |len| {
+            RVector::indexed(Cells {
+                dims,
+                len,
+                generate,
+            })
+        })
+    }
+
+    /// Fallible [`Self::indexed_fn`]. Errors are retryable and refer to
+    /// one-based column-major positions, as in [`RVector::try_indexed_fn`].
+    pub fn try_indexed_fn<E: std::fmt::Display + 'static>(
+        dims: [usize; N],
+        generate: impl Fn([usize; N]) -> Result<T, E> + 'static,
+    ) -> Result<Self, SexpError> {
+        Self::build(dims, |len| {
+            RVector::try_indexed(Cells {
+                dims,
+                len,
+                generate,
+            })
+        })
+    }
+
     /// Publish the prefix of `iter` specified by `dims`, in column-major order.
     /// Dimensions are checked before the first read, even for infinite sources.
     pub fn lazy(
@@ -785,13 +873,7 @@ impl<T: RVectorElement, const N: usize> RArray<T, N> {
             RVector::try_from_fn(len, |_| {
                 let result = generate(index);
                 // Carry into the next axis even when this cell failed.
-                for (i, size) in index.iter_mut().zip(dims) {
-                    *i += 1;
-                    if *i < size {
-                        break;
-                    }
-                    *i = 0;
-                }
+                advance(&mut index, dims);
                 result
             })
         })

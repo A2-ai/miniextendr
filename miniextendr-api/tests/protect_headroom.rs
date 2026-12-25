@@ -327,18 +327,8 @@ fn chained_native_maps_use_constant_protect_headroom() {
 
 #[test]
 fn indexed_children_use_constant_protect_headroom() {
-    struct Labels;
-    impl miniextendr_api::IndexedSource for Labels {
-        type Item = String;
-        fn len(&self) -> usize {
-            N
-        }
-        fn get(&self, i: usize) -> String {
-            format!("label{i}")
-        }
-    }
     with_r(|| {
-        let x = miniextendr_api::RVector::indexed(Labels).unwrap();
+        let x = miniextendr_api::RVector::indexed_fn(N, |i| format!("label{i}")).unwrap();
         assert_eq!(x.get(N - 1).unwrap(), "label4999");
         under_headroom(|| unsafe {
             assert!(!miniextendr_api::sys::DATAPTR_RO(x.as_sexp()).is_null())
@@ -349,19 +339,9 @@ fn indexed_children_use_constant_protect_headroom() {
 
 #[test]
 fn indexed_source_uses_constant_protect_headroom() {
-    struct Positions;
-    impl miniextendr_api::IndexedSource for Positions {
-        type Item = i32;
-        fn len(&self) -> usize {
-            N
-        }
-        fn get(&self, i: usize) -> i32 {
-            i32::try_from(i).unwrap()
-        }
-    }
     with_r(|| {
         let copy = under_headroom(|| {
-            miniextendr_api::RVector::indexed(Positions)
+            miniextendr_api::RVector::indexed_fn(N, |i| i32::try_from(i).unwrap())
                 .unwrap()
                 .try_copy_to_r(..)
                 .unwrap()

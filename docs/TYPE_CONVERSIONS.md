@@ -258,25 +258,17 @@ fn newest_positions(n: usize) -> Result<RVector<usize>, SexpError> {
 }
 ```
 
-When Rust can compute any position independently, give `RVector::indexed`
-an owned `IndexedSource`. Supply the length and a zero-based lookup. No
-per-source R registration, index vector or prefix cache is needed.
+When Rust can compute each position independently, use `RVector::indexed_fn`.
+The closure takes a zero-based index. Capture owned Rust data, not R roots:
+R cannot trace a Rust closure. No index vector or prefix cache is needed.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{IndexedSource, RVector, SexpError, miniextendr};
-
-struct Alternating(usize);
-
-impl IndexedSource for Alternating {
-    type Item = bool;
-    fn len(&self) -> usize { self.0 }
-    fn get(&self, i: usize) -> bool { i % 2 == 0 }
-}
+use miniextendr_api::{RVector, SexpError, miniextendr};
 
 #[miniextendr]
 pub fn alternating(n: usize) -> Result<RVector<bool>, SexpError> {
-    RVector::indexed(Alternating(n))
+    RVector::indexed_fn(n, |i| i % 2 == 0)
 }
 ```
 
@@ -285,14 +277,16 @@ request it again, in any order, so the answers must be repeatable. For a
 stateful iterator use `RVector::lazy` instead. For already contiguous native
 storage prefer `Altrep(values)`.
 
+To specialize bulk reads, give `RVector::indexed` an owned `IndexedSource`
+with `len` and `get` methods. No per-source registration is needed.
 For native, logical and nullable map outputs, the default `region` calls
 `get` for each requested position. Override it for chunked data:
 `fn region(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = Self::Item> + '_`
 can return an iterator borrowing the source. Yield exactly the requested
 values, in order, or the read fails. Single-slot reads use `get`.
 
-If a lookup can fail, set `type Item = Result<T, E>` on the same
-`IndexedSource` and call `RVector::try_indexed(source)`. The constructor
+If a lookup can fail, use `RVector::try_indexed_fn` or set
+`type Item = Result<T, E>` on an `IndexedSource` and call `RVector::try_indexed(source)`. The constructor
 checks the length, not every item. Reading position 100 need not evaluate
 a failing position 2. A failed read is retryable; `try_lazy` instead
 remembers the error in a one-pass prefix. In a custom atomic `region`,
@@ -301,17 +295,10 @@ in the request are reported together with one-based positions in the source.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{IndexedSource, RVector, SexpError};
-
-struct Parsed(Vec<String>);
-impl IndexedSource for Parsed {
-    type Item = Result<i32, std::num::ParseIntError>;
-    fn len(&self) -> usize { self.0.len() }
-    fn get(&self, i: usize) -> Self::Item { self.0[i].parse() }
-}
+use miniextendr_api::{RVector, SexpError};
 
 fn parsed(cells: Vec<String>) -> Result<RVector<i32>, SexpError> {
-    RVector::try_indexed(Parsed(cells))
+    RVector::try_indexed_fn(cells.len(), move |i| cells[i].parse::<i32>())
 }
 ```
 

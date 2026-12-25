@@ -28,7 +28,46 @@ pub trait Provider: RVectorElement {
     ) -> RVector<Self>;
 }
 
+struct ByIndex<F>(usize, F);
+
+impl<T, F: Fn(usize) -> T> IndexedSource for ByIndex<F> {
+    type Item = T;
+    fn len(&self) -> usize {
+        self.0
+    }
+    fn get(&self, index: usize) -> T {
+        (self.1)(index)
+    }
+}
+
 impl<T: LazyElement> RVector<T> {
+    /// Compute a zero-based position on demand, without generating a prefix.
+    /// R may request positions repeatedly and out of order. Capture owned Rust
+    /// data, not R roots; use [`Self::map`] for an existing R vector. See
+    /// [`Self::indexed`] for caching and the custom bulk-read interface.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// let x = RVector::indexed_fn(1_000_000, |i| i % 2 == 0)?;
+    /// assert!(!x.get(999_999)?);
+    /// # Ok::<(), SexpError>(())
+    /// ```
+    pub fn indexed_fn(
+        len: usize,
+        generate: impl Fn(usize) -> T + 'static,
+    ) -> Result<Self, SexpError> {
+        Self::indexed(ByIndex(len, generate))
+    }
+
+    /// Like [`Self::indexed_fn`], with retryable failures at requested
+    /// positions. Atomic regions report errors together as in [`Self::try_indexed`].
+    pub fn try_indexed_fn<E: Display + 'static>(
+        len: usize,
+        generate: impl Fn(usize) -> Result<T, E> + 'static,
+    ) -> Result<Self, SexpError> {
+        Self::try_indexed(ByIndex(len, generate))
+    }
+
     /// Give an owned Rust source to R without allocating a vector of indices
     /// or advancing a prefix. Native and nullable map outputs can replay reads.
     /// Character and list sources retain successful reads in an R-traced cache
