@@ -1301,12 +1301,12 @@ unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
             "expected a character vector or a factor".into(),
         ))
     }
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
         if let Some((_, decode)) = T::__MX_FACTOR {
             return crate::factor::decode_code(x.integer_elt(i), decode);
         }
         let ch = if x.type_of() == SEXPTYPE::STRSXP {
-            x.string_elt(i)
+            unsafe { crate::rvector::child(x, i, batch)? }
         } else {
             let code = x.integer_elt(i);
             if code == i32::MIN {
@@ -1318,7 +1318,7 @@ unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
                     "code {code} is not a level of the factor"
                 )));
             }
-            levels.string_elt(isize::try_from(code - 1).unwrap())
+            unsafe { crate::rvector::child(levels, isize::try_from(code - 1).unwrap(), batch)? }
         };
         if ch.is_na_string() {
             return Ok(None);
@@ -1352,8 +1352,8 @@ unsafe impl<T: MatchArg> crate::RVectorElement for T {
     fn check(x: SEXP) -> Result<(), SexpError> {
         Option::<T>::check(x)
     }
-    unsafe fn read(x: SEXP, i: isize) -> Result<Self, SexpError> {
-        match unsafe { Option::<T>::read(x, i)? } {
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+        match unsafe { Option::<T>::read(x, i, batch)? } {
             Some(v) => Ok(v),
             None if T::__MX_FACTOR.is_some() => Err(crate::from_r::SexpNaError {
                 sexp_type: SEXPTYPE::INTSXP,

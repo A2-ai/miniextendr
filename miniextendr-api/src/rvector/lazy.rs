@@ -343,7 +343,7 @@ fn children<T: RVectorElement, E: Display + 'static>(
                         if indexed {
                             // Failed conversions occupy no slot and may be retried.
                             reading.set(false);
-                            panic!("element {}: {message}", i + 1);
+                            return Err(message);
                         }
                         failures.borrow_mut().insert(index, message);
                     }
@@ -364,13 +364,13 @@ fn children<T: RVectorElement, E: Display + 'static>(
             produced.get() + 1
         );
         if let Some(message) = failures.borrow().get(&i) {
-            panic!("element {}: {message}", i + 1);
+            return Err(message.clone());
         }
         let slot = isize::try_from(slot).unwrap();
         if kind == SEXPTYPE::STRSXP {
-            cache.string_elt(slot)
+            Ok(cache.string_elt(slot))
         } else {
-            cache.vector_elt(slot)
+            Ok(cache.vector_elt(slot))
         }
     };
     // SAFETY: the private implementations below select matching storage.

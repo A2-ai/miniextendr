@@ -2775,7 +2775,7 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
             fn check(x: ::miniextendr_api::SEXP) -> ::core::result::Result<(), ::miniextendr_api::SexpError> {
                 <#inner_ty as ::miniextendr_api::RVectorElement>::check(x)
             }
-            unsafe fn read(x: ::miniextendr_api::SEXP, i: isize) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
+            unsafe fn read(x: ::miniextendr_api::SEXP, i: isize, _: bool) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
                 ::core::result::Result::Ok(<Self as ::miniextendr_api::RNativeType>::elt(x, i))
             }
             unsafe fn copy(v: &::miniextendr_api::RVector<Self>, range: ::core::ops::Range<usize>, stride: usize) -> ::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::SexpError> {

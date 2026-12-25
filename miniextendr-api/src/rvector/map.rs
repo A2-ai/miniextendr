@@ -492,7 +492,7 @@ impl Source {
         let read = || {
             assert!(i < x.len(), "vector shortened after admission");
             // SAFETY: the source is checked at admission and rooted by the reader.
-            unsafe { T::read(x, isize::try_from(i).expect("index below XLENGTH")) }
+            unsafe { T::read(x, isize::try_from(i).expect("index below XLENGTH"), false) }
         };
         if x.is_altrep() {
             // SAFETY: the reader roots x; the callback holds no Rust resources.
