@@ -74,24 +74,6 @@ impl_map_into_r_altrep!(BTreeMap);
 impl_map_into_r_altrep!(IndexMap, S);
 
 impl<V: IntoR + 'static> LazyList<V> {
-    /// Child `i` for a read, which takes a waiting value out.
-    fn take(&self, i: usize) -> Child<V> {
-        let child = &mut self.0.borrow_mut()[i];
-        match child {
-            Child::Waiting(_) => std::mem::replace(child, Child::Taken),
-            Child::InR => Child::InR,
-            Child::Taken => Child::Taken,
-            Child::Failed(error) => Child::Failed(error.clone()),
-        }
-    }
-
-    /// Set child `i` and return what it was. As in [`take`](Self::take), no
-    /// borrow is left when the value converts or drops: its code may read
-    /// this list.
-    fn set(&self, i: usize, child: Child<V>) -> Child<V> {
-        std::mem::replace(&mut self.0.borrow_mut()[i], child)
-    }
-
     /// The R list with the children read so far, made on the first read.
     ///
     /// # Safety
@@ -115,7 +97,16 @@ impl<V: IntoR + 'static> LazyList<V> {
     unsafe fn read(x: SEXP, i: R_xlen_t) -> SEXP {
         let index = usize::try_from(i).expect("R list position");
         unsafe {
-            let value = match Self::with_altrep_data(x, |list| list.take(index)) {
+            // Release the borrow before the conversion can re-enter the list.
+            let value = match Self::with_altrep_data(x, |list| {
+                let slot = &mut list.0.borrow_mut()[index];
+                match slot {
+                    Child::Waiting(_) => std::mem::replace(slot, Child::Taken),
+                    Child::InR => Child::InR,
+                    Child::Taken => Child::Taken,
+                    Child::Failed(error) => Child::Failed(error.clone()),
+                }
+            }) {
                 Child::Waiting(value) => value,
                 Child::InR => return Self::in_r(x).vector_elt(i),
                 Child::Failed(error) => return_altrep_error(*error),
@@ -126,6 +117,19 @@ impl<V: IntoR + 'static> LazyList<V> {
                 ))),
             };
             let children = Self::in_r(x);
+            // A reentrant setter owns the slot, even if conversion failed or
+            // the replacement is R's NULL. Only finish a still-pending read.
+            let finish = |result| {
+                Self::with_altrep_data(x, |list| {
+                    let slot = &mut list.0.borrow_mut()[index];
+                    if matches!(slot, Child::Taken) {
+                        *slot = result;
+                        true
+                    } else {
+                        false
+                    }
+                })
+            };
             let child = OwnedProtect::new(value.try_into_sexp().unwrap_or_else(|error| {
                 let mut failed = ElementFailures::default();
                 let names = x.get_names();
@@ -134,15 +138,10 @@ impl<V: IntoR + 'static> LazyList<V> {
                     .flatten();
                 failed.push_entry(index, key, &error);
                 let error = into_r_err_parts(&failed.into_error());
-                let failed = Child::Failed(Box::new(error.clone()));
-                Self::with_altrep_data(x, |list| list.set(index, failed));
+                finish(Child::Failed(Box::new(error.clone())));
                 return_altrep_error(error)
             }));
-            // The conversion may have set this child itself: that edit stays.
-            if !matches!(
-                Self::with_altrep_data(x, |list| list.set(index, Child::InR)),
-                Child::InR
-            ) {
+            if finish(Child::InR) {
                 children.set_vector_elt(i, child.get());
             }
             children.vector_elt(i)
@@ -197,7 +196,8 @@ impl<V: IntoR + 'static> crate::altrep_traits::AltList for LazyList<V> {
             let value = OwnedProtect::new(value);
             Self::in_r(x.get()).set_vector_elt(i, value.get());
             drop(Self::with_altrep_data(x.get(), |list| {
-                list.set(index, Child::InR)
+                // Drop the displaced value outside the borrow: it may read this list.
+                std::mem::replace(&mut list.0.borrow_mut()[index], Child::InR)
             }));
         }
     }

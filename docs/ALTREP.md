@@ -1444,8 +1444,10 @@ A lazy named list works like this:
 - **Edits.** The ALTREP setter replaces one slot without converting its old
   value. R can read that value before calling the setter (for example during
   `[[<-`), or copy the entire list when aliases exist. Those reads can still
-  raise a conversion error.
-- **Errors.** If a value fails to convert, reading that child raises the
+  raise a conversion error. If a conversion sets its own slot and then
+  returns an error, the current read reports that error. Later reads see
+  the replacement, even when it is `NULL`.
+- **Errors.** Until a slot is replaced, a failed conversion raises the
   error the ordinary list would have raised, on every read. The other
   children still work. For an unshared list, try `x[i] <- list(value)` to
   replace a failed child without reading it. `x[[i]] <- value` can read the
