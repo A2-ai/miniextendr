@@ -348,7 +348,7 @@ impl<T: RNativeType> RVector<T> {
     /// # Safety
     /// `T` must have the layout of the indicated native R slots.
     /// `fill` must initialize all `len` slots on success and must not retain
-    /// the pointer. It is not called for an empty vector.
+    /// the pointer. For an empty vector `fill` receives an aligned dangling pointer.
     pub(crate) unsafe fn init_native(
         len: usize,
         fill: impl FnOnce(*mut T) -> Result<(), SexpError>,
@@ -363,9 +363,7 @@ impl<T: RNativeType> RVector<T> {
             call_r_callback(|| sys::Rf_allocVector(T::SEXP_TYPE, count))
         })?;
         let out = unsafe { Self::from_storage(x, len) };
-        if len != 0 {
-            fill(unsafe { T::dataptr_mut(x) })?;
-        }
+        fill(unsafe { T::dataptr_mut(x) })?;
         Ok(out)
     }
 }

@@ -336,3 +336,18 @@ fn system_mixed_workload() {
     }
 }
 // endregion
+
+/// One rooted workspace; the same doubling schedule as rallocator_vec_growth.
+#[rustversion::since(1.100)]
+#[divan::bench(args = VEC_GROWTH)]
+fn workspace_vec_growth(case: (usize, usize)) {
+    let (start, target) = case;
+    RAllocator::scope(target, |a| {
+        let mut v = Vec::<u64, _>::with_capacity_in(start / 8, a);
+        while v.capacity() < target / 8 {
+            v.reserve_exact(v.capacity() * 2);
+        }
+        divan::black_box(v.as_ptr());
+    })
+    .unwrap();
+}

@@ -1,124 +1,94 @@
-# R-Backed Global Allocator
+# R-backed collections and native output
 
-This document covers `RAllocator`, a Rust `GlobalAlloc` implementation backed
-by R's memory manager.
+On Rust 1.100 and later, `RAllocator::scope` lends an R allocation to
+standard Rust collections. `RVector::from_push` fills an ordinary R vector
+using `Vec` methods. Neither replaces your program's global allocator.
 
-## Overview
+## Choose storage by what you have
 
-`RAllocator` routes every Rust heap allocation through R's `Rf_allocVector(RAWSXP, n)`,
-so Rust memory participates in R's garbage collection. Each allocation is
-GC-protected via `R_PreserveObject` and released on dealloc via
-`R_ReleaseObject`.
+- Already have a Rust `Vec`? Use `Altrep(values)` to keep the allocation or
+  ordinary `IntoR` to copy. See [return policies](TYPE_CONVERSIONS.md).
+- Know the output length and can compute a value by index? Use
+  `RVector::from_fn`. This also works before Rust 1.100.
+- Know the output length but have a push-based algorithm? Use
+  `RVector::from_push`. It writes into the final R slots.
+- Need temporary `Vec` or `Box` storage charged to R during a computation?
+  Use `RAllocator::scope` if you can estimate the number of bytes, including
+  alignment padding. Without an estimate use standard Rust collections.
 
-**Source:** `miniextendr-api/src/allocator.rs`
+## Push into final storage
 
-## When to Use
-
-| Scenario | Use RAllocator? |
-|----------|-----------------|
-| Standalone binary embedding R | Yes |
-| Arena-style allocation in `.Call` | Yes |
-| `#[global_allocator]` in an R package lib crate | **No** - would be called at compile time when R isn't available |
-| Performance-critical hot loops | Probably not - system allocator is faster |
-
-## Memory Layout
-
-Each allocation creates one R `RAWSXP` vector. Inside its data region:
-
-```text
-RAWSXP data bytes:
-┌──────────────────┬──────────────┬──────────────────────┐
-│  alignment pad   │   Header     │   user bytes ...     │
-│  (0..align-1)    │  (8 bytes)   │                      │
-└──────────────────┴──────────────┴──────────────────────┘
-                                  ▲
-                                  └── pointer returned to caller
-```
-
-The `Header` stores a single `sexp: SEXP` pointing back to the RAWSXP that
-backs this allocation. On dealloc, the allocator reads the header to recover
-the SEXP and calls `R_ReleaseObject` to drop R's protection.
-
-## How It Works
-
-### Allocation
-
-1. Compute total size: alignment padding + `Header` (8 bytes) + requested size
-2. `Rf_allocVector(RAWSXP, total)` - allocate an R raw vector
-3. `R_PreserveObject(sexp)` - protect from GC
-4. Write the `Header` (SEXP back-pointer) immediately before the user pointer
-5. Return the aligned user pointer
-
-### Deallocation
-
-1. Read the `Header` just before the pointer → recover backing `sexp`
-2. `R_ReleaseObject(sexp)` - R's GC can now reclaim the RAWSXP
-
-### Reallocation
-
-1. Recover the original RAWSXP via the header
-2. Check if the existing RAWSXP has spare capacity (possible due to alignment
-   over-allocation)
-3. If it fits → return the same pointer (no copy)
-4. Otherwise → allocate new RAWSXP, copy data, release old
-
-### Zero-Sized Types
-
-ZST allocations (`layout.size() == 0`) return null. There's no RAWSXP to
-track, and the dangling pointer convention would crash in dealloc when trying
-to read the header.
-
-## Thread Safety
-
-Allocator R API calls stay on the main thread or are rejected:
-
-| Calling Thread | Behavior |
-|----------------|----------|
-| R main thread | Executes directly (default path) |
-| Other threads (Rayon, spawned) | **Panics** |
-
-The panic on arbitrary threads is intentional. R's C API is not thread-safe,
-and silently corrupting R's heap would be worse than a loud failure.
-
-## Caveats
-
-### longjmp Risk
-
-`Rf_allocVector` can `longjmp` on allocation failure instead of returning NULL.
-If this happens:
-
-- **Inside `with_r_unwind_protect`** (default path): `R_UnwindProtect` catches
-  the longjmp, Rust destructors run normally
-- **Outside protected context**: Rust destructors are **skipped**, causing resource
-  leaks (files, locks, etc.)
-
-Best practice: use `RAllocator` inside `with_r_unwind_protect` (every
-`#[miniextendr]` body), where unwind protection is active.
-
-### Protection Strategy
-
-The allocator uses the **preserve list** (not the PROTECT stack) because:
-
-- Allocations may survive across multiple `.Call` invocations
-- Deallocations happen in arbitrary order (not LIFO)
-- The preserve list supports O(1) insert and any-order release
-
-See [GC Protection](GC_PROTECT.md) for the full picture of protection strategies.
-
-## Example
-
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::RAllocator;
+use miniextendr_api::{RVector, SexpError};
 
-// In a standalone binary that embeds R:
-#[global_allocator]
-static ALLOC: RAllocator = RAllocator;
-
-fn main() {
-    // All Vec, String, Box, etc. allocations now go through R
-    let v = vec![1, 2, 3]; // backed by RAWSXP
+fn differences(input: &[f64]) -> Result<RVector<f64>, SexpError> {
+    RVector::from_push(input.len().saturating_sub(1), |out| {
+        for pair in input.windows(2) {
+            out.push(pair[1] - pair[0]);
+        }
+    })
 }
 ```
 
-**Do NOT do this in an R package library crate**. The allocator would be
-invoked during `cargo build` before R is available.
+The writer starts with length zero and capacity equal to the requested
+length. It runs once, even for zero length. Pushing exactly that many values
+requires no extra payload allocation or final copy. The result is rooted
+before the writer starts and published only after the length check. It uses
+ordinary R storage, not ALTREP. The element must be a native R slot type,
+such as `f64`, `i32`, `RLogical`, `Rcomplex` or `u8`.
+
+A short or long result returns `SexpError::Length`. If the writer outgrows
+its initial capacity, `Vec` can temporarily use system memory. A writer that
+then truncates to the requested length copies the initialized values back.
+
+## Scoped scratch space
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RAllocator, SexpError};
+
+fn example() -> Result<i32, SexpError> {
+    RAllocator::scope(1024, |a| {
+        let mut v = Vec::new_in(a);
+        v.extend(1..=64);
+        let offset = Box::new_in(3, a);
+        v.iter().sum::<i32>() + *offset
+    })
+}
+```
+
+One private raw R vector backs the workspace. Space is allocated in order.
+The last block can grow in place; growing an earlier block needs room for
+the replacement while the original still exists. Freeing the last block
+rewinds the cursor to its start. Gaps and alignment padding may remain
+until the scope ends. Zero-sized allocations consume no space.
+
+**The size is a starting size, not a limit.** An R vector cannot grow, so a
+request that does not fit uses system memory instead. A `Vec` that outgrows
+the workspace is copied there once and keeps growing there; other blocks do
+not move. R does not count that memory, and it is freed as usual on drop.
+R can collect the backing vector after the scope, not after each drop.
+Rust runs the element destructors as usual. The workspace is not an R root
+for pointers stored in its bytes: use rooted handles for R objects.
+
+The scope runs on R's main thread. The allocator and its collections cannot
+escape the closure or move to a worker. You can return independent values,
+including a rooted `RVector` made with `from_push`. R sees the size of the
+backing vector, not each allocation made within it or allocations inside
+elements (for example a `String`'s own buffer).
+
+## Why not the global allocator?
+
+The older `RAllocator: GlobalAlloc` interface is available on earlier
+compilers for explicit low-level calls. It uses a separate preserved raw
+vector per block, with alignment padding and a header containing its SEXP.
+Do not install it as `#[global_allocator]`: allocations can happen before
+R starts, after shutdown, or on other threads. A thread-check panic or R
+allocation error must not unwind through an allocator method. An outer
+`R_UnwindProtect` cannot make intermediate Rust frames safe.
+
+The scoped allocator instead allocates and roots its R storage **before**
+handing out an allocator. Allocation, growth and deallocation never call R.
+No R-internal allocator hooks, additional finalizers or external byte counters
+are required. See [GC protection](GC_PROTECT.md).

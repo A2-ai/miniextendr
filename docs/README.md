@@ -57,8 +57,8 @@ framework.
 - **[GC Protection](GC_PROTECT.md)** -- RAII-based protect/unprotect
 - **[Cached SEXPs](CACHED_SEXPS.md)** -- Safe session-lifetime caches for
   symbols, strings, class vectors, and names
-- **[R Allocator](ALLOCATOR.md)** -- R-backed `GlobalAlloc` using `RAWSXP` plus
-  preserve lists
+- **[R Allocator](ALLOCATOR.md)** -- Scoped R storage for Rust collections and
+  push-based native output
 - **[FFI Guard & Panic Telemetry](FFI_GUARD.md)** -- Panic boundaries and
   telemetry hooks
 - **[Encoding](ENCODING.md)** -- strings in any locale and encoding probing

@@ -253,3 +253,161 @@ unsafe fn test_default_stack_threads_sequential() {
         }
     }
 }
+
+#[rustversion::since(1.100)]
+#[test]
+fn workspace_growth_overflow_and_reuse() {
+    use miniextendr_api::sys;
+    use std::alloc::Allocator;
+    use std::cell::Cell;
+
+    #[repr(align(512))]
+    struct Aligned(u64);
+    struct CountDrop<'a>(&'a Cell<usize>);
+    impl Drop for CountDrop<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let count = Cell::new(0);
+        RAllocator::scope(8192, |a| {
+            let empty = Layout::from_size_align(0, 4096).unwrap();
+            let z = a.allocate(empty).unwrap();
+            assert_eq!(z.len(), 0);
+            assert_eq!(z.cast::<u8>().addr().get() % 4096, 0);
+            unsafe { a.deallocate(z.cast(), empty) };
+            let boxed = Box::new_in(Aligned(42), a);
+            assert_eq!((&raw const *boxed).addr() % 512, 0);
+            let mut v = Vec::new_in(a);
+            v.push(0u32);
+            let first = v.as_ptr();
+            for i in 1..512 {
+                v.push(i);
+            }
+            assert_eq!(v.as_ptr(), first);
+            unsafe { sys::R_gc() };
+            assert_eq!(boxed.0, 42);
+            assert!(v.iter().copied().eq(0..512));
+            let blocker = Box::new_in(CountDrop(&count), a);
+            v.push(512);
+            assert_ne!(v.as_ptr(), first);
+            assert!(v.iter().copied().eq(0..513));
+            drop(blocker);
+            assert_eq!(count.get(), 1);
+            drop(v);
+            let mut drops = Vec::new_in(a);
+            for _ in 0..64 {
+                drops.push(CountDrop(&count));
+            }
+            unsafe { sys::R_gc() };
+        })
+        .unwrap();
+        assert_eq!(count.get(), 65);
+        RAllocator::scope(0, |a| {
+            let mut v = Vec::<u32, _>::new_in(a);
+            v.extend(0..100);
+            assert!(v.iter().copied().eq(0..100));
+            let _zst = Box::new_in((), a);
+        })
+        .unwrap();
+        // A Vec that outgrows the buffer moves to system memory. The other
+        // blocks stay in place, and the freed space is lent again.
+        count.set(0);
+        RAllocator::scope(64, |a| {
+            let kept = Box::new_in(7u64, a);
+            let mut v = Vec::with_capacity_in(6, a);
+            v.extend(0..6u64);
+            let first = v.as_ptr();
+            v.extend(6..1000);
+            assert_ne!(v.as_ptr(), first);
+            unsafe { sys::R_gc() };
+            assert!(v.iter().copied().eq(0..1000));
+            assert_eq!(*kept, 7);
+            let again = Box::new_in(9u64, a);
+            assert_eq!(&raw const *again, first);
+            let mut drops = Vec::new_in(a);
+            for _ in 0..64 {
+                drops.push(CountDrop(&count));
+            }
+            v.truncate(2);
+            v.shrink_to_fit();
+            assert_eq!(*v, [0, 1]);
+        })
+        .unwrap();
+        assert_eq!(count.get(), 64);
+        assert!(RAllocator::scope(usize::MAX, |_| unreachable!()).is_err());
+    });
+}
+
+#[rustversion::since(1.100)]
+#[test]
+fn push_into_the_published_r_allocation() {
+    use miniextendr_api::{RNativeType, RVector, SexpError, SexpExt, sys};
+    r_test_utils::with_r_thread(|| {
+        let mut addr = 0;
+        let values = RVector::<f64>::from_push(1024, |out| {
+            assert_eq!(out.len(), 0);
+            assert_eq!(out.capacity(), 1024);
+            addr = out.as_ptr().addr();
+            out.extend((0..1024).map(f64::from));
+            unsafe { sys::R_gc() };
+        })
+        .unwrap();
+        unsafe { sys::R_gc() };
+        assert!(!values.as_sexp().is_altrep());
+        assert_eq!(unsafe { f64::dataptr_mut(values.as_sexp()) }.addr(), addr);
+        assert_eq!(values.get(1023).unwrap(), 1023.0);
+        for (len, actual) in [(0, 1), (3, 2), (4, 5)] {
+            let err = RVector::<i32>::from_push(len, |out| out.resize(actual, 1));
+            assert!(
+                matches!(err, Err(SexpError::Length(e)) if e.actual==actual && e.expected==len)
+            );
+        }
+        let mut called = false;
+        let empty = RVector::<u8>::from_push(0, |out| {
+            called = true;
+            assert!(out.is_empty());
+        })
+        .unwrap();
+        assert!(called && empty.is_empty());
+        let spilled = RVector::<i32>::from_push(2, |out| {
+            out.extend([3, 5, 7]);
+            out.pop();
+        })
+        .unwrap();
+        assert_eq!(spilled.try_to_vec().unwrap(), [3, 5]);
+    });
+}
+
+#[rustversion::since(1.100)]
+#[test]
+fn shrinking_keeps_the_block() {
+    use miniextendr_api::{RAllocator, RVector};
+    use std::alloc::{Allocator, Layout};
+
+    r_test_utils::with_r_thread(|| {
+        RAllocator::scope(64, |a| {
+            let full = Layout::from_size_align(64, 1).unwrap();
+            let small = Layout::from_size_align(3, 1).unwrap();
+            let p = a.allocate(full).unwrap().cast::<u8>();
+            // SAFETY: a live block of this allocator and its own layout.
+            let q = unsafe { a.shrink(p, full, small) }.unwrap();
+            assert_eq!(q.cast::<u8>(), p);
+            // The tail is free again.
+            let tail = Layout::from_size_align(61, 1).unwrap();
+            let t = a.allocate(tail).unwrap().cast::<u8>();
+            assert_eq!(t.addr().get(), p.addr().get() + 3);
+        })
+        .unwrap();
+        // Shrinking the output keeps it in the R vector.
+        let values = RVector::from_push(4, |out| {
+            out.extend([1, 2]);
+            out.shrink_to_fit();
+            out.extend([3, 4]);
+        })
+        .unwrap();
+        assert!(values.iter().map(Result::unwrap).eq(1..=4));
+    });
+}
