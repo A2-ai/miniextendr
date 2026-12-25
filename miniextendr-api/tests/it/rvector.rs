@@ -2639,6 +2639,118 @@ fn uncached_children_outlive_their_list() {
 // region: Shape is independent of storage
 
 #[test]
+fn rooted_matrix_axes_read_only_selected_cells_and_detach_on_edit() {
+    r_test_utils::with_r_thread(|| {
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let calls = reads.clone();
+        let m = RMatrix::indexed_fn([7, 600], move |[r, c]| {
+            calls.set(calls.get() + 1);
+            i32::try_from(r + 7 * c).unwrap()
+        })
+        .unwrap();
+        let row: RVector<_> = m.row(3).unwrap().into();
+        let mut col = RVector::from(m.column(599).unwrap());
+        assert_eq!(reads.get(), 0);
+        assert!(row.is_altrep() && col.is_altrep());
+        drop(m);
+        unsafe { sys::R_gc() };
+        assert_eq!(row.get(599).unwrap(), 4196);
+        assert_eq!(reads.replace(0), 1);
+        let expected: Vec<_> = (23..536).map(|i| 3 + i * 7).collect();
+        assert_eq!(row.try_copy(23..536).unwrap(), expected);
+        assert_eq!(reads.replace(0), 513);
+        assert_eq!(col.try_to_vec().unwrap(), (4193..4200).collect::<Vec<_>>());
+        assert_eq!(reads.get(), 7);
+        for v in [&row, &col] {
+            assert!(unsafe { sys::DATAPTR_OR_NULL(v.as_sexp()) }.is_null());
+            assert!(v.as_sexp().get_dim().is_nil());
+            assert!(v.as_sexp().get_names().is_nil());
+        }
+        col.update(|x| x + 1).unwrap();
+        assert_eq!(col.get(3).unwrap(), 4197);
+        assert_eq!(row.get(599).unwrap(), 4196);
+    });
+}
+
+#[test]
+fn rooted_matrix_axes_take_the_varying_labels_even_when_both_strides_are_one() {
+    r_test_utils::with_r_thread(|| {
+        let m = RMatrix::<Option<String>>::try_from_sexp(
+            r("matrix(c('a', NA_character_), 1, dimnames=list('r', c('x','y')))").get(),
+        )
+        .unwrap();
+        let row = RVector::from(m.row(0).unwrap());
+        let col = RVector::from(m.column(1).unwrap());
+        drop(m);
+        unsafe { sys::R_gc() };
+        assert_eq!(row.as_sexp().get_names().string_elt(1), SEXP::charsxp("y"));
+        assert!(col.as_sexp().get_names().is_nil()); // two possible labels
+        let unnamed =
+            RMatrix::<i32>::try_from_sexp(r("matrix(1L,1,1,dimnames=list(NULL,NULL))").get())
+                .unwrap();
+        assert!(
+            RVector::from(unnamed.row(0).unwrap())
+                .as_sexp()
+                .get_names()
+                .is_nil()
+        );
+        for (labels, expected) in [("NULL,c('a','b')", "b"), ("'r',NULL", "r")] {
+            let code = format!("matrix(1:2,1,dimnames=list({labels}))");
+            let m = RMatrix::<i32>::try_from_sexp(r(&code).get()).unwrap();
+            let singleton = RVector::from(m.column(1).unwrap());
+            assert_eq!(
+                singleton.as_sexp().get_names().string_elt(0),
+                SEXP::charsxp(expected)
+            );
+        }
+        assert_eq!(row.try_to_vec().unwrap(), [Some("a".into()), None]);
+        assert_eq!(col.get(0).unwrap(), None);
+        let m =
+            RMatrix::<i32>::try_from_sexp(r("matrix(1:4,2,dimnames=list(c('a','b'),NULL))").get())
+                .unwrap();
+        assert!(
+            RVector::from(m.row(1).unwrap())
+                .as_sexp()
+                .get_names()
+                .is_nil()
+        );
+        assert_eq!(
+            RVector::from(m.column(0).unwrap())
+                .as_sexp()
+                .get_names()
+                .string_elt(1),
+            SEXP::charsxp("b")
+        );
+    });
+}
+
+#[test]
+fn rooted_matrix_axes_preserve_widening_empty_shapes_and_child_identity() {
+    r_test_utils::with_r_thread(|| {
+        for shape in [[0, 3], [3, 0]] {
+            let m = RMatrix::<i32>::indexed_fn(shape, |_| unreachable!()).unwrap();
+            let axis = if shape[0] == 0 { m.column(2) } else { m.row(2) }.unwrap();
+            assert!(RVector::from(axis).is_empty());
+        }
+        let m: RMatrix<Option<i32>> = Altrep(vec![None, Some(0), Some(i32::MIN), None])
+            .with_dim([2, 2])
+            .unwrap();
+        assert_eq!(
+            RVector::from(m.row(0).unwrap()).try_to_vec().unwrap(),
+            [None, Some(i32::MIN)]
+        );
+        let m = RMatrix::<RObject>::try_from_sexp(r("matrix(list(1L,NULL,3L,new.env()),2)").get())
+            .unwrap();
+        let row = RVector::from(m.row(1).unwrap());
+        let col = RVector::from(m.column(1).unwrap());
+        drop(m);
+        unsafe { sys::R_gc() };
+        assert!(row.get(0).unwrap().is_null());
+        assert_eq!(row.get(1).unwrap().as_sexp(), col.get(1).unwrap().as_sexp());
+    });
+}
+
+#[test]
 fn matrix_selection_skips_positions_before_reading_cells() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| {
