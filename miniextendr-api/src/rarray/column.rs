@@ -3,7 +3,7 @@
 
 use super::RMatrix;
 use crate::from_r::ElementErrors;
-use crate::rvector::{Iter, Rows};
+use crate::rvector::{Cursor, Iter, Rows};
 use crate::{OwnedProtect, RNativeType, RVector, RVectorElement, SexpError, SexpExt};
 use std::{borrow::Cow, iter::StepBy, ops::Range};
 
@@ -23,36 +23,62 @@ pub struct MatrixSelection<'a, T> {
 impl<T: RVectorElement> RMatrix<T> {
     /// A column in R's storage order. Does not request a data pointer.
     pub fn column(&self, col: usize) -> Result<MatrixSelection<'_, T>, SexpError> {
-        if col >= self.ncol() {
-            return Err(SexpError::InvalidValue(format!(
+        self.columns().nth(col).ok_or_else(|| {
+            SexpError::InvalidValue(format!(
                 "column index {col} out of bounds for a matrix with {} columns",
                 self.ncol()
-            )));
-        }
-        Ok(MatrixSelection {
-            values: &self.values,
-            start: col * self.nrow(),
-            stride: 1,
-            label_axis: 0,
-            len: self.nrow(),
+            ))
         })
+    }
+
+    /// All columns in matrix order. Each item borrows this matrix without reading
+    /// its cells. Skipping and counting operate on positions only.
+    pub fn columns(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = MatrixSelection<'_, T>>
+    + ExactSizeIterator
+    + std::iter::FusedIterator
+    + Clone {
+        Cursor {
+            source: move |col| MatrixSelection {
+                values: &self.values,
+                start: col * self.nrow(),
+                stride: 1,
+                label_axis: 0,
+                len: self.nrow(),
+            },
+            remaining: 0..self.ncol(),
+        }
     }
 
     /// A row across successive columns. A strided row is never a Rust slice.
     pub fn row(&self, row: usize) -> Result<MatrixSelection<'_, T>, SexpError> {
-        if row >= self.nrow() {
-            return Err(SexpError::InvalidValue(format!(
+        self.rows().nth(row).ok_or_else(|| {
+            SexpError::InvalidValue(format!(
                 "row index {row} out of bounds for a matrix with {} rows",
                 self.nrow()
-            )));
-        }
-        Ok(MatrixSelection {
-            values: &self.values,
-            start: row,
-            stride: self.nrow(),
-            label_axis: 1,
-            len: self.ncol(),
+            ))
         })
+    }
+
+    /// All rows in matrix order. Each item borrows this matrix without reading
+    /// its cells. Skipping and counting operate on positions only.
+    pub fn rows(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = MatrixSelection<'_, T>>
+    + ExactSizeIterator
+    + std::iter::FusedIterator
+    + Clone {
+        Cursor {
+            source: move |row| MatrixSelection {
+                values: &self.values,
+                start: row,
+                stride: self.nrow(),
+                label_axis: 1,
+                len: self.ncol(),
+            },
+            remaining: 0..self.nrow(),
+        }
     }
 }
 
@@ -87,7 +113,7 @@ impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
             self.values.len()
         };
         Iter {
-            vector: Cow::Borrowed(self.values),
+            source: Cow::Borrowed(self.values),
             remaining: (self.start..end).step_by(self.stride),
         }
     }

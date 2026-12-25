@@ -318,6 +318,22 @@ pub trait IndexedSource {
     /// Value at a zero-based index strictly below [`Self::len`].
     fn get(&self, index: usize) -> Self::Item;
 
+    /// Iterate over positions before looking up values. Skipping and counting
+    /// do not call `get` on skipped items. Unlike an ALTREP read, this borrows
+    /// the provider directly and needs no R runtime or `'static` lifetime.
+    fn iter(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = Self::Item>
+    + ExactSizeIterator
+    + std::iter::FusedIterator
+    + Clone
+    + '_ {
+        Cursor {
+            source: |i| self.get(i),
+            remaining: 0..self.len(),
+        }
+    }
+
     /// Yield exactly the requested values in order. The range is in bounds.
     /// A short or long iterator fails the read. The default calls [`Self::get`]
     /// once per position. Single-element reads, strings and list children
@@ -332,29 +348,45 @@ pub trait IndexedSource {
 /// copies the remaining range and shares the vector, not its elements.
 /// `nth`, `nth_back` and `last` request only the chosen index; `count` uses
 /// the length. A one-pass provider may still have to generate a prefix.
-pub struct Iter<'a, T, I = Range<usize>> {
-    pub(crate) vector: std::borrow::Cow<'a, RVector<T>>,
+pub type Iter<'a, T, I = Range<usize>> = Cursor<std::borrow::Cow<'a, RVector<T>>, I>;
+
+/// Positional iterator shared by indexed Rust sources and R vector readers.
+/// Only library-chosen lookups may skip evaluation; ordinary iterator adapters
+/// still observe their closures in standard Rust order.
+#[derive(Clone)]
+pub struct Cursor<S, I> {
+    pub(crate) source: S,
     pub(crate) remaining: I,
 }
 
-impl<T, I: Clone> Clone for Iter<'_, T, I> {
-    fn clone(&self) -> Self {
-        Self {
-            vector: self.vector.clone(),
-            remaining: self.remaining.clone(),
-        }
+trait Lookup {
+    type Item;
+    fn at(&self, index: usize) -> Self::Item;
+}
+
+impl<T, F: Fn(usize) -> T> Lookup for F {
+    type Item = T;
+    fn at(&self, index: usize) -> T {
+        self(index)
     }
 }
 
-impl<T: RVectorElement, I: IndexRange> Iterator for Iter<'_, T, I> {
+impl<T: RVectorElement> Lookup for std::borrow::Cow<'_, RVector<T>> {
     type Item = Result<T, SexpError>;
+    fn at(&self, index: usize) -> Self::Item {
+        self.get(index)
+    }
+}
+
+impl<T, S: Lookup<Item = T>, I: IndexRange> Iterator for Cursor<S, I> {
+    type Item = T;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.remaining.next().map(|i| self.vector.get(i))
+        self.remaining.next().map(|i| self.source.at(i))
     }
 
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.remaining.nth(n).map(|i| self.vector.get(i))
+        self.remaining.nth(n).map(|i| self.source.at(i))
     }
 
     fn last(mut self) -> Option<Self::Item> {
@@ -370,19 +402,19 @@ impl<T: RVectorElement, I: IndexRange> Iterator for Iter<'_, T, I> {
     }
 }
 
-impl<T: RVectorElement, I: IndexRange> DoubleEndedIterator for Iter<'_, T, I> {
+impl<T, S: Lookup<Item = T>, I: IndexRange> DoubleEndedIterator for Cursor<S, I> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.remaining.next_back().map(|i| self.vector.get(i))
+        self.remaining.next_back().map(|i| self.source.at(i))
     }
 
     fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-        self.remaining.nth_back(n).map(|i| self.vector.get(i))
+        self.remaining.nth_back(n).map(|i| self.source.at(i))
     }
 }
 
-impl<T: RVectorElement, I: IndexRange> ExactSizeIterator for Iter<'_, T, I> {}
-impl<T: RVectorElement, I: IndexRange + std::iter::FusedIterator> std::iter::FusedIterator
-    for Iter<'_, T, I>
+impl<T, S: Lookup<Item = T>, I: IndexRange> ExactSizeIterator for Cursor<S, I> {}
+impl<T, S: Lookup<Item = T>, I: IndexRange + std::iter::FusedIterator> std::iter::FusedIterator
+    for Cursor<S, I>
 {
 }
 
@@ -393,7 +425,7 @@ impl<T: RVectorElement> IntoIterator for RVector<T> {
     fn into_iter(self) -> Self::IntoIter {
         Iter {
             remaining: 0..self.len,
-            vector: std::borrow::Cow::Owned(self),
+            source: std::borrow::Cow::Owned(self),
         }
     }
 }
@@ -449,7 +481,7 @@ impl<T: RVectorElement> RVector<T> {
     /// ```
     pub fn iter(&self) -> Iter<'_, T> {
         Iter {
-            vector: std::borrow::Cow::Borrowed(self),
+            source: std::borrow::Cow::Borrowed(self),
             remaining: 0..self.len,
         }
     }

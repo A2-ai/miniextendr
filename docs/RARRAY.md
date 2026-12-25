@@ -182,6 +182,19 @@ fn labels(m: RMatrix<Option<String>>, i: usize) -> Result<RVector<Option<String>
 }
 ```
 
+`rows()` and `columns()` yield checked selections in order. Both are
+exact-size, double-ended iterators. Skipping and counting work on positions,
+not on cells. A 3 × 0 matrix has three empty rows and no columns.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, RVector};
+
+fn last_column(m: &RMatrix<f64>) -> Option<RVector<f64>> {
+    m.columns().next_back().map(RVector::from)
+}
+```
+
 A selection iterates over positions before reading cells. `nth`, `nth_back`
 and `last` request only the chosen cell; `count` reads none. `for cell in row`
 and `for cell in &row` both yield `Result<T, SexpError>`. The cursor borrows

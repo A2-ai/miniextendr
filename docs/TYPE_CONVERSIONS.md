@@ -285,6 +285,13 @@ For native, logical and nullable map outputs, the default `region` calls
 can return an iterator borrowing the source. Yield exactly the requested
 values, in order, or the read fails. Single-slot reads use `get`.
 
+Use `source.iter()` before moving the source into R. It borrows the provider
+and uses `get` only on visited positions, without calling `region`. `nth`,
+`nth_back` and `last` request just the chosen item, and `count` uses the
+remaining length. Ordinary Rust adapters may evaluate more items. The
+iterator itself needs neither a running R session nor an owned source;
+any requirements of the provider still apply.
+
 If a lookup can fail, use `RVector::try_indexed_fn` or set
 `type Item = Result<T, E>` on an `IndexedSource` and call `RVector::try_indexed(source)`. The constructor
 checks the length, not every item. Reading position 100 need not evaluate
@@ -320,6 +327,10 @@ impl IndexedSource for Labels {
     type Item = String;
     fn len(&self) -> usize { self.0 }
     fn get(&self, i: usize) -> String { format!("observation-{}", i + 1) }
+}
+
+fn last_label(source: &Labels) -> Option<String> {
+    source.iter().last()
 }
 
 fn labels(n: usize) -> Result<RVector<String>, SexpError> {

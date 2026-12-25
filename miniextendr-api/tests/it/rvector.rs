@@ -2639,6 +2639,65 @@ fn uncached_children_outlive_their_list() {
 // region: Shape is independent of storage
 
 #[test]
+fn indexed_source_iteration_borrows_and_skips_without_r() {
+    struct Counted<'a>(&'a std::cell::Cell<usize>);
+    impl IndexedSource for Counted<'_> {
+        type Item = usize;
+        fn len(&self) -> usize {
+            1_000_000
+        }
+        fn get(&self, i: usize) -> usize {
+            self.0.set(self.0.get() + 1);
+            i
+        }
+    }
+    let calls = std::cell::Cell::new(0);
+    let source = Counted(&calls);
+    let mut it = source.iter();
+    assert_eq!(it.clone().count(), source.len());
+    assert_eq!(it.clone().nth(usize::MAX), None);
+    assert_eq!(calls.get(), 0);
+    assert_eq!(it.clone().last(), Some(999_999));
+    assert_eq!(it.nth(999_990), Some(999_990));
+    assert_eq!(it.nth_back(5), Some(999_994));
+    assert_eq!(it.len(), 3);
+    assert_eq!(calls.get(), 3);
+    assert_eq!(it.rev().collect::<Vec<_>>(), [999_993, 999_992, 999_991]);
+    assert_eq!(calls.get(), 6);
+}
+
+#[test]
+fn rows_and_columns_skip_without_reading_and_keep_empty_axes() {
+    r_test_utils::with_r_thread(|| {
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let calls = reads.clone();
+        let m = RMatrix::indexed_fn([1_000_000, 3], move |[r, c]| {
+            calls.set(calls.get() + 1);
+            i32::try_from(r + c).unwrap()
+        })
+        .unwrap();
+        let mut rows = m.rows();
+        assert_eq!(rows.clone().count(), 1_000_000);
+        assert!(rows.clone().nth(usize::MAX).is_none());
+        let last = rows.nth(999_999).unwrap();
+        let mut columns = m.columns();
+        let right = columns.next_back().unwrap();
+        assert_eq!(columns.len(), 2);
+        assert_eq!(reads.get(), 0);
+        assert_eq!(last.get(2).unwrap(), 1_000_001);
+        assert_eq!(right.get(999_999).unwrap(), 1_000_001);
+        assert_eq!(reads.get(), 2);
+        assert!(rows.next().is_none() && rows.next_back().is_none());
+        for shape in [[0, 0], [3, 0], [0, 3]] {
+            let m = RMatrix::<i32>::indexed_fn(shape, |_| unreachable!()).unwrap();
+            assert_eq!(m.rows().len(), shape[0]);
+            assert_eq!(m.columns().len(), shape[1]);
+            assert!(m.rows().chain(m.columns()).all(|axis| axis.is_empty()));
+        }
+    });
+}
+
+#[test]
 fn rooted_matrix_axes_read_only_selected_cells_and_detach_on_edit() {
     r_test_utils::with_r_thread(|| {
         let reads = std::rc::Rc::new(std::cell::Cell::new(0));
