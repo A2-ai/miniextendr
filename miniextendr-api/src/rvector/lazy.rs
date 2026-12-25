@@ -1,21 +1,23 @@
 //! A one-pass source advances only when an R read extends the shared prefix.
-use super::{ElementErrors, MapOutput, RObject, RString, RVector, RVectorElement};
+use super::{ElementErrors, IndexedSource, MapOutput, RObject, RString, RVector, RVectorElement};
 use crate::{RNativeType, SEXP, SEXPTYPE, SexpError, SexpExt, sys};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     convert::Infallible,
     fmt::Display,
     rc::Rc,
 };
 
-/// Elements that can be generated once and read repeatedly by R. Atomic
+/// Elements supported by both indexed and one-pass providers. Atomic
 /// map outputs, `String`, `RString`, their optional forms, and `RObject`.
 pub trait LazyElement: RVectorElement + Provider {}
 impl<T: RVectorElement + Provider> LazyElement for T {}
 
 // Sealed: the provider must return fresh storage of the admitted family.
 pub trait Provider: RVectorElement {
+    fn indexed(source: impl IndexedSource<Item = Self> + 'static, len: usize) -> RVector<Self>;
+
     fn provide<E: Display + 'static>(
         iter: impl Iterator<Item = Result<Self, E>> + 'static,
         len: usize,
@@ -23,6 +25,18 @@ pub trait Provider: RVectorElement {
 }
 
 impl<T: LazyElement> RVector<T> {
+    /// Give an owned Rust source to R without allocating a vector of indices
+    /// or advancing a prefix. Native and nullable map outputs can replay reads.
+    /// Character and list sources retain successful reads in an R-traced cache
+    /// shared by duplicates, so list children keep their identity. A private
+    /// writable buffer takes precedence once materialized. Serialization saves
+    /// values, not the Rust provider. Use [`Self::lazy`] for a one-pass source.
+    pub fn indexed(source: impl IndexedSource<Item = T> + 'static) -> Result<Self, SexpError> {
+        let len = source.len();
+        crate::into_r_error::r_length(len)?;
+        Ok(T::indexed(source, len))
+    }
+
     /// Give an owned, exact-size iterator to R without advancing it.
     ///
     /// R reads a stable prefix shared by duplicates, even for a stateful,
@@ -86,6 +100,33 @@ impl<T: LazyElement> RVector<T> {
 }
 
 impl<T: MapOutput> Provider for T {
+    fn indexed(source: impl IndexedSource<Item = T> + 'static, len: usize) -> RVector<T> {
+        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot]| {
+            if let [slot] = dst {
+                *slot = T::encode(source.get(start));
+                return;
+            }
+            let end = start + dst.len();
+            let mut values = source.region(start..end);
+            for (offset, slot) in dst.iter_mut().enumerate() {
+                let value = values.next().unwrap_or_else(|| {
+                    panic!(
+                        "indexed region {start}..{end} ended before element {}",
+                        start + offset + 1
+                    )
+                });
+                *slot = T::encode(value);
+            }
+            assert!(
+                values.next().is_none(),
+                "indexed region {start}..{end} returned extra values"
+            );
+        };
+        // SAFETY: R's NULL is permanently rooted. The provider owns its data,
+        // and the mapped family bounds requests by the checked length.
+        unsafe { T::mapped(SEXP::nil(), len, fill) }
+    }
+
     fn provide<E: Display + 'static>(
         iter: impl Iterator<Item = Result<T, E>> + 'static,
         len: usize,
@@ -146,12 +187,16 @@ impl<T: MapOutput> Provider for T {
 // This also preserves RString encoding and list element identity. The holder
 // is a sidecar, not an independently preserved root that could create a cycle.
 fn children<T: RVectorElement, E: Display + 'static>(
-    iter: impl Iterator<Item = Result<T, E>> + 'static,
+    next: impl FnMut(usize) -> Option<Result<T, E>> + 'static,
+    indexed: bool,
     len: usize,
     kind: SEXPTYPE,
     encode: fn(&T) -> Result<SEXP, SexpError>,
 ) -> RVector<T> {
-    let iter = RefCell::new(Some(iter));
+    let producer = RefCell::new(Some(next));
+    // Store only positions here, never untraced R pointers. A sequential
+    // prefix maps to itself, so a full scan needs no index allocation.
+    let positions = RefCell::new(HashMap::new());
     let produced = Cell::new(0usize);
     let reading = Cell::new(false);
     let failures = RefCell::new(BTreeMap::new());
@@ -160,13 +205,19 @@ fn children<T: RVectorElement, E: Display + 'static>(
             !reading.replace(true),
             "recursive read or previously panicked ALTREP iterator"
         );
+        let mut positions = positions.borrow_mut();
+        let slot = if indexed && i >= produced.get() - positions.len() {
+            positions.get(&i).copied().unwrap_or(produced.get())
+        } else {
+            i
+        };
         let mut cache = holder.vector_elt(0);
-        if i >= produced.get() {
-            let mut cursor = iter.borrow_mut();
+        if slot >= produced.get() {
+            let mut cursor = producer.borrow_mut();
             if let Some(source) = cursor.as_mut() {
                 let size = if cache.is_nil() { 0 } else { cache.len() };
-                if i >= size {
-                    let capacity = (i + 1).max(size.saturating_mul(2)).max(8).min(len);
+                if slot >= size {
+                    let capacity = (slot + 1).max(size.saturating_mul(2)).max(8).min(len);
                     let n = isize::try_from(capacity).unwrap();
                     // SAFETY: the live owner traces holder and the old cache.
                     // Install the replacement immediately, before calling user code.
@@ -183,9 +234,11 @@ fn children<T: RVectorElement, E: Display + 'static>(
                     }
                     .unwrap_or_else(|e| panic!("{e}"));
                 }
-                while produced.get() <= i {
+                while produced.get() <= slot {
                     let index = produced.get();
-                    let Some(item) = source.next() else { break };
+                    let Some(item) = source(if indexed { i } else { index }) else {
+                        break;
+                    };
                     let result = item.map_err(|e| e.to_string()).and_then(|value| {
                         // Hold the value through the barrier, even if it is the
                         // only root of an otherwise unreachable list child.
@@ -207,25 +260,33 @@ fn children<T: RVectorElement, E: Display + 'static>(
                         .map_err(|e| e.to_string())
                     });
                     if let Err(message) = result {
+                        if indexed {
+                            // Failed conversions occupy no slot and may be retried.
+                            reading.set(false);
+                            panic!("element {}: {message}", i + 1);
+                        }
                         failures.borrow_mut().insert(index, message);
+                    }
+                    if indexed && (i != index || !positions.is_empty()) {
+                        positions.insert(i, index);
                     }
                     produced.set(index + 1);
                 }
-                if produced.get() <= i || produced.get() == len {
+                if produced.get() <= slot || produced.get() == len {
                     *cursor = None;
                 }
             }
         }
         reading.set(false);
         assert!(
-            i < produced.get(),
+            slot < produced.get(),
             "ALTREP iterator ended before element {} of its declared length {len}",
             produced.get() + 1
         );
         if let Some(message) = failures.borrow().get(&i) {
             panic!("element {}: {message}", i + 1);
         }
-        let slot = isize::try_from(i).unwrap();
+        let slot = isize::try_from(slot).unwrap();
         if kind == SEXPTYPE::STRSXP {
             cache.string_elt(slot)
         } else {
@@ -239,11 +300,24 @@ fn children<T: RVectorElement, E: Display + 'static>(
 macro_rules! pointer_provider {
     ($t:ty,$kind:ident,$encode:expr) => {
         impl Provider for $t {
-            fn provide<E: Display + 'static>(
-                iter: impl Iterator<Item = Result<Self, E>> + 'static,
+            fn indexed(
+                source: impl IndexedSource<Item = Self> + 'static,
                 len: usize,
             ) -> RVector<Self> {
-                children(iter, len, SEXPTYPE::$kind, $encode)
+                children(
+                    move |i| Some(Ok::<_, Infallible>(source.get(i))),
+                    true,
+                    len,
+                    SEXPTYPE::$kind,
+                    $encode,
+                )
+            }
+
+            fn provide<E: Display + 'static>(
+                mut iter: impl Iterator<Item = Result<Self, E>> + 'static,
+                len: usize,
+            ) -> RVector<Self> {
+                children(move |_| iter.next(), false, len, SEXPTYPE::$kind, $encode)
             }
         }
     };

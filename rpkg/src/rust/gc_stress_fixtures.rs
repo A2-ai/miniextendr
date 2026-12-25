@@ -8047,6 +8047,36 @@ pub fn gc_stress_rvector_lazy() {
 #[miniextendr(noexport)]
 pub fn gc_stress_rvector_lazy_children() {
     use miniextendr_api::{RObject, RVector, TryFromSexp};
+    struct Rows;
+    impl miniextendr_api::IndexedSource for Rows {
+        type Item = RObject;
+        fn len(&self) -> usize {
+            20
+        }
+        fn get(&self, i: usize) -> RObject {
+            unsafe { miniextendr_api::sys::R_gc() };
+            RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp()).unwrap()
+        }
+    }
+    let rows = RVector::indexed(Rows).unwrap();
+    let first = rows.get(19).unwrap().as_sexp();
+    for i in 0..10 {
+        assert_eq!(
+            rows.get(i)
+                .unwrap()
+                .vector::<i32>()
+                .unwrap()
+                .get(0)
+                .unwrap(),
+            i32::try_from(i).unwrap()
+        );
+    }
+    unsafe { miniextendr_api::sys::R_gc() };
+    let last = rows.get(19).unwrap();
+    assert_eq!(last.as_sexp(), first);
+    drop(rows);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(last.vector::<i32>().unwrap().get(0).unwrap(), 19);
     let strings = RVector::lazy((0..20).map(|i| format!("label{i}"))).unwrap();
     let objects = RVector::try_lazy((0..20).map(|i| {
         unsafe { miniextendr_api::sys::R_gc() };

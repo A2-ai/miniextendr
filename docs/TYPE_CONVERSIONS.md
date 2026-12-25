@@ -216,13 +216,36 @@ request it again, in any order, so the answers must be repeatable. For a
 stateful iterator use `RVector::lazy` instead. For already contiguous native
 storage prefer `Altrep(values)`.
 
-The default `region` calls `get` for each requested position. Override it
-for chunked data: `fn region(&self, range: std::ops::Range<usize>) -> impl
-Iterator<Item = Self::Item> + '_` can return an iterator borrowing the source.
-Yield exactly the requested values, in order, or the read fails. Single-slot
-reads use `get`. The item types and missing-value rules are the same as for
-`map`. Store Rust data, not R objects, in the provider. R sees the computed
-values on serialization, not the Rust provider.
+For native, logical and nullable map outputs, the default `region` calls
+`get` for each requested position. Override it for chunked data:
+`fn region(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = Self::Item> + '_`
+can return an iterator borrowing the source. Yield exactly the requested
+values, in order, or the read fails. Single-slot reads use `get`.
+
+For `String`, `RString`, either optional form and `RObject` (an R list),
+R asks for individual children, not regions. The first successful `get`
+at each index installs that child in R-traced storage. Reading the last
+child first does not generate its predecessors. Repeated reads and lazy
+duplicates share the same child, even for an R environment, `NULL` or `NA`.
+An edit materializes a private vector. A failed string conversion is not
+cached; a later read can retry it. Keep Rust data, not R roots, in the
+provider itself. Serialization saves the values, not the Rust provider.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{IndexedSource, RVector, SexpError};
+
+struct Labels(usize);
+impl IndexedSource for Labels {
+    type Item = String;
+    fn len(&self) -> usize { self.0 }
+    fn get(&self, i: usize) -> String { format!("observation-{}", i + 1) }
+}
+
+fn labels(n: usize) -> Result<RVector<String>, SexpError> {
+    RVector::indexed(Labels(n))
+}
+```
 
 When the result depends on an existing vector and R may only need a
 few positions, `map` returns another `RVector`, backed by ALTREP. Constructing
