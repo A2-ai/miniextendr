@@ -212,36 +212,33 @@ impl RTxtProgressBarBuilder {
         self
     }
 
-    /// Set the width of the bar in characters.
+    /// Set the number of characters the filled part of the bar takes.
     ///
-    /// When not set (the default) R uses `getOption("width")`.
+    /// When not set (the default) the bar fills the console line, as with
+    /// [`width_auto`](Self::width_auto).
     pub fn width(mut self, width: u32) -> Self {
         self.width = Some(width);
         self
     }
 
-    /// Set the width of the bar to the current R console width.
+    /// Let the bar fill the console line, which is the default.
     ///
-    /// Queries `getOption("width")` at [`.build()`](RTxtProgressBarBuilder::build)
-    /// time and passes the result as a fixed integer to `txtProgressBar()`.
-    /// This matches R's canonical "fill the terminal" semantics and works
-    /// correctly inside `R -e ...` scripts where terminal-size syscalls may
-    /// not be meaningful.
+    /// `txtProgressBar()` reads `getOption("width")` when the bar is
+    /// [built](Self::build) and leaves room for what the style prints next to
+    /// the bar: ten columns for the ends and the percentage of style 3.
     ///
     /// Calling `width_auto()` after `width()` (or vice-versa) uses the last
     /// setting.
     pub fn width_auto(mut self) -> Self {
-        let w = unsafe { crate::sys::Rf_GetOptionWidth() };
-        // Rf_GetOptionWidth() returns a positive int; saturate to u32.
-        self.width = Some(w.max(1) as u32);
+        self.width = None;
         self
     }
 
     /// Set the style of the progress bar: 1, 2, or 3 (default: 3).
     ///
-    /// - Style 1: percentage only.
-    /// - Style 2: percentage + basic bar.
-    /// - Style 3: pipe-delimited bar with percentage (`|====  | 40%`).
+    /// - Style 1: a line of fill characters that grows as the value does.
+    /// - Style 2: the same line, redrawn at every step, so it can also shrink.
+    /// - Style 3: a bar between `|` marks with the percentage (`|====  |  40%`).
     ///
     /// # Panics
     ///

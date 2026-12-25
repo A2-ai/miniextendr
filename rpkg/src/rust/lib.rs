@@ -343,6 +343,8 @@ mod pipe_builder_tests;
 mod plain_na_argument_tests;
 mod precondition_bench_fixtures;
 mod precondition_marker_tests;
+#[cfg(feature = "connections")]
+mod progress_bar_tests;
 mod property_condition_tests;
 mod protect_headroom_fixtures;
 mod protect_pool_tests;
