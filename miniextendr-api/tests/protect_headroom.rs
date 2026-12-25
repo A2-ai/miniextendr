@@ -316,7 +316,9 @@ fn collecting_strings_uses_constant_protect_headroom() {
 fn direct_native_generation_uses_constant_protect_headroom() {
     with_r(|| {
         let last = under_headroom(|| {
-            let v = miniextendr_api::RVector::from_fn(N, |i| i32::try_from(i).unwrap()).unwrap();
+            let v = (0..N)
+                .map(|i| i32::try_from(i).unwrap())
+                .collect::<miniextendr_api::RVector<_>>();
             v.get(N - 1).unwrap()
         });
         assert_eq!(last, 4_999);
@@ -1034,7 +1036,9 @@ fn array_dimnames_have_constant_protect_depth() {
 #[test]
 fn updating_character_values_uses_constant_protect_headroom() {
     with_r(|| {
-        let mut input = miniextendr_api::RVector::from_fn(N, |i| i.to_string()).unwrap();
+        let mut input = (0..N)
+            .map(|i| i.to_string())
+            .collect::<miniextendr_api::RVector<_>>();
         under_headroom(|| {
             input
                 .update(|mut s| {
@@ -1051,7 +1055,7 @@ fn updating_character_values_uses_constant_protect_headroom() {
 fn rooted_strings_grow_the_pool_not_the_protect_stack() {
     use miniextendr_api::{RString, RVector};
     with_r(|| {
-        let input = RVector::from_fn(N, |i| i.to_string()).unwrap();
+        let input = (0..N).map(|i| i.to_string()).collect::<RVector<_>>();
         let source = RVector::<RString>::try_from_sexp(input.as_sexp()).unwrap();
         drop(input);
         let out = under_headroom(move || {
@@ -1069,8 +1073,9 @@ fn rooted_strings_grow_the_pool_not_the_protect_stack() {
 fn scoped_scans_reuse_one_slot_and_release_it_on_early_return() {
     use miniextendr_api::{RObject, RVector};
     with_r(|| {
-        let text = RVector::from_fn(N, |i| Some(i.to_string())).unwrap();
-        let items = RVector::try_from_fn(N, |_| RObject::try_from_sexp(SEXP::nil())).unwrap();
+        let text = (0..N).map(|i| Some(i.to_string())).collect::<RVector<_>>();
+        let items =
+            RVector::from_results((0..N).map(|_| RObject::try_from_sexp(SEXP::nil()))).unwrap();
         under_headroom(|| {
             let before = protect_stack_depth();
             let mut n = 0;
@@ -1100,8 +1105,9 @@ fn scoped_scans_reuse_one_slot_and_release_it_on_early_return() {
 fn scoped_edits_use_bounded_headroom_for_both_pointer_vectors() {
     use miniextendr_api::{RObject, RVector};
     with_r(|| {
-        let mut text = RVector::from_fn(N, |i| format!(" {i}")).unwrap();
-        let mut items = RVector::try_from_fn(N, |_| RObject::try_from_sexp(SEXP::nil())).unwrap();
+        let mut text = (0..N).map(|i| format!(" {i}")).collect::<RVector<_>>();
+        let mut items =
+            RVector::from_results((0..N).map(|_| RObject::try_from_sexp(SEXP::nil()))).unwrap();
         under_headroom(|| {
             let before = protect_stack_depth();
             text.try_update_with(|s| Ok(s.trim().into())).unwrap();

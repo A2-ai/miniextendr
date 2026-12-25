@@ -9,7 +9,7 @@ using `Vec` methods. Neither replaces your program's global allocator.
 - Already have a Rust `Vec`? Use `Altrep(values)` to keep the allocation or
   ordinary `IntoR` to copy. See [return policies](TYPE_CONVERSIONS.md).
 - Know the output length and can compute a value by index? Use
-  `RVector::from_fn`. This also works before Rust 1.100.
+  `(0..len).map(f).collect::<RVector<_>>()`. This also works before Rust 1.100.
 - Know the output length but have a push-based algorithm? Use
   `RVector::from_push`. It writes into the final R slots.
 - Need temporary `Vec` or `Box` storage charged to R during a computation?

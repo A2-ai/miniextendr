@@ -62,7 +62,7 @@ pub fn diagonal_cube() -> Result<RArray3D<i32>, SexpError> {
 
 Both constructors check the shape before visiting any cells. An empty axis
 keeps the requested dimensions and calls the generator zero times. As with
-[`RVector::try_from_fn`](TYPE_CONVERSIONS.md), returned errors are collected
+[`RVector::from_results`](TYPE_CONVERSIONS.md), returned errors are collected
 by one-based linear position: `[1, 2]` is position 6 in a 2 × 3 matrix.
 An R exit interrupts generation. Neither failure returns a partial array.
 Only the shape and values are generated: the transpose above does not copy

@@ -13,7 +13,7 @@ fn main() {
 
 #[divan::bench(args = [1, 2, 10, 1000])]
 fn every_nth(bencher: divan::Bencher, step: i32) {
-    let input = RVector::from_fn(1_000_000, |i| i32::try_from(i).unwrap()).unwrap();
+    let input = (0..1_000_000).collect::<RVector<_>>();
     let keep = |v: &i32| v % step == 0;
     // Register the ALTREP class outside the measured operation.
     let expected = 1 + 999_999 / usize::try_from(step).unwrap();

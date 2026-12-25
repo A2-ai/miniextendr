@@ -823,7 +823,7 @@ impl<T: RVectorElement, const N: usize> RArray<T, N> {
     }
 
     /// Like [`Self::from_fn`], collecting all returned errors by one-based
-    /// linear position, as in [`RVector::try_from_fn`]. No partial result
+    /// linear position, as in [`RVector::from_results`]. No partial result
     /// is returned. R exits still interrupt generation.
     pub fn try_from_fn(
         dims: [usize; N],
@@ -831,12 +831,12 @@ impl<T: RVectorElement, const N: usize> RArray<T, N> {
     ) -> Result<Self, SexpError> {
         Self::build(dims, |len| {
             let mut index = [0; N];
-            RVector::try_from_fn(len, |_| {
+            RVector::from_results((0..len).map(|_| {
                 let result = generate(index);
                 // Carry into the next axis even when this cell failed.
                 advance(&mut index, dims);
                 result
-            })
+            }))
         })
     }
 }

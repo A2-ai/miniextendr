@@ -22,10 +22,10 @@ pub fn rvector_owned(x: RVector<f64>) -> Result<Vec<f64>, SexpError> {
 
 #[miniextendr(noexport)]
 pub fn rvector_squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
-    RVector::try_from_fn(x.len(), |i| {
+    RVector::from_results((0..x.len()).map(|i| {
         let value = x.get(i)?;
         Ok(value * value)
-    })
+    }))
 }
 
 #[miniextendr(noexport)]

@@ -548,35 +548,23 @@ the mapped values; subsequent reads see that buffer, including edits. Saving
 writes the values, not the closure. For exactly-once computation or batched
 conversion errors, generate an ordinary vector instead.
 
-When the output size is known and its values do not yet exist, fill an
-ordinary R vector directly. `RVector::from_fn` calls the generator once per
-zero-based index, in order. It returns a `Result` because the length and
-allocation can fail. `RVector::try_from_fn` also accepts a fallible generator:
-it collects returned errors across all positions and reports them together,
-numbered from one as in R. An R exit (for example, a condition raised by an
-ALTREP provider inside a package call) still interrupts generation and
-propagates to R. Neither path returns a partially filled vector.
+### Collecting an iterator
+
+To generate values by index, map a range and collect it directly into R:
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{RVector, SexpError, miniextendr};
+use miniextendr_api::{RVector, SexpError};
 
-#[miniextendr]
-pub fn squares(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
-    RVector::try_from_fn(x.len(), |i| {
-        let value = x.get(i)?;
-        Ok(value * value)
-    })
+fn squares() -> RVector<i32> {
+    (0..10).map(|i| i * i).collect()
+}
+
+fn scale(x: &RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::from_results(x.iter().map(|value| value.map(|v| v * 2.0)))
 }
 ```
 
-Both constructors root the destination before the first call and need no
-staging `Vec`. If Rust **already owns** the values, `Altrep(values)` can
-transfer their storage. If R already owns them, return the handle unchanged.
-
-### Collecting an iterator
-
-An ordinary Rust iterator can produce the same rooted, ordinary R vector.
 Unlike `RVector::map` and `RVector::filter`, collection is eager. The
 iterator runs once and can borrow local data. When `size_hint()` gives
 matching bounds (as for a mapped range), values go straight into R storage.
@@ -586,8 +574,7 @@ trace every child. Neither path reserves a filter's upper bound. If you want
 to transfer the Rust allocation instead, collect into a `Vec` and return
 `Altrep(values)`.
 
-`collect`, `from_results`, `from_fn` and `try_from_fn` use the element type
-for encoding. This includes array generators. A `bool` becomes a logical,
+Collection and array generators use the element type for encoding. A `bool` becomes a logical,
 `Option<String>` uses `NA_character_` for `None`, and `RObject` builds a list.
 `MatchArg` writes canonical labels and `RFactor` writes codes with **all**
 declared levels, including for an empty iterator. As for lazy maps,
@@ -621,6 +608,7 @@ use `RVector::try_from_iter(iter)` to propagate it instead. For an iterator
 of `Result<T, SexpError>`, `RVector::from_results(iter)` reports all failing
 positions in the collected order, starting at one. Rust's standard
 `collect::<Result<RVector<_>, _>>()` stops at the first returned error.
+An R exit interrupts either operation. Neither returns a partial vector.
 
 ### Editing without changing the input
 

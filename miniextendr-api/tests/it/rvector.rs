@@ -412,12 +412,13 @@ fn every_native_family_reads_the_same_from_every_source() {
                     native_reads::<$t>(collected.as_sexp(), &values);
                 }
                 let mut calls = 0;
-                let direct = RVector::<$t>::from_fn(values.len(), |i| {
-                    assert_eq!(i, calls);
-                    calls += 1;
-                    values[i]
-                })
-                .unwrap();
+                let direct = (0..values.len())
+                    .map(|i| {
+                        assert_eq!(i, calls);
+                        calls += 1;
+                        values[i]
+                    })
+                    .collect::<RVector<$t>>();
                 assert_eq!(calls, values.len());
                 assert!(!direct.is_altrep());
                 native_reads::<$t>(direct.as_sexp(), &values);
@@ -431,7 +432,7 @@ fn every_native_family_reads_the_same_from_every_source() {
                 );
                 let paired = mapped.zip_map(&direct, |_, right| right).unwrap();
                 native_reads::<$t>(paired.as_sexp(), &values);
-                let empty = RVector::<$t>::from_fn(0, |_| unreachable!()).unwrap();
+                let empty = std::iter::empty().collect::<RVector<$t>>();
                 native_reads::<$t>(empty.map(std::convert::identity).as_sexp(), &[]);
                 native_reads::<$t>(empty.as_sexp(), &[]);
                 let ordinary = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
@@ -1174,7 +1175,7 @@ fn try_zip_map_reads_a_broadcast_scalar_once_per_request_on_either_side() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| {
         let reads = Rc::new(Cell::new(0));
-        let scalar = RVector::from_fn(1, |_| 42).unwrap().map({
+        let scalar = std::iter::once(42).collect::<RVector<_>>().map({
             let reads = reads.clone();
             move |v| {
                 reads.set(reads.get() + 1);
@@ -1279,14 +1280,12 @@ fn indexed_chain_only_reads_the_requested_intersections() {
         let reads = Rc::new(Cell::new([0usize; 2]));
         let input = |side: usize| {
             let calls = reads.clone();
-            RVector::from_fn(700, |i| i32::try_from(i).unwrap())
-                .unwrap()
-                .map(move |v| {
-                    let mut n = calls.get();
-                    n[side] += 1;
-                    calls.set(n);
-                    if side == 0 { v } else { -v }
-                })
+            (0..700).collect::<RVector<_>>().map(move |v| {
+                let mut n = calls.get();
+                n[side] += 1;
+                calls.set(n);
+                if side == 0 { v } else { -v }
+            })
         };
         let left = input(0);
         let right = input(1);
@@ -1349,14 +1348,12 @@ fn indexed_chain_skips_one_pass_prefixes_and_respects_later_writes() {
         let left =
             RVector::<i32>::lazy_prefix(std::iter::from_fn(|| panic!("unused prefix")), 100_000)
                 .unwrap();
-        let right = RVector::from_fn(3, |i| i32::try_from(i).unwrap())
-            .unwrap()
-            .map(|n| n + 1);
+        let right = (0..3).collect::<RVector<_>>().map(|n| n + 1);
         let joined = left.chain(&right).unwrap();
         assert_eq!(joined.try_copy(100_000..).unwrap(), [1, 2, 3]);
         *i32::dataptr_mut(right.as_sexp()) = 42;
         assert_eq!(joined.get(100_000).unwrap(), 42);
-        let empty = RVector::<i32>::from_fn(0, |_| unreachable!()).unwrap();
+        let empty = std::iter::empty().collect::<RVector<i32>>();
         assert!(empty.chain(&empty).unwrap().is_empty());
         for result in [empty.chain(&right).unwrap(), right.chain(&empty).unwrap()] {
             assert_eq!(Vec::try_from(&result).unwrap(), [42, 2, 3]);
@@ -1378,7 +1375,7 @@ fn indexed_chain_rejects_an_oversized_result_before_reading() {
         };
         let x =
             RVector::lazy_prefix(std::iter::repeat(1i32), usize::try_from(max).unwrap()).unwrap();
-        let one = RVector::from_fn(1, |_| 1i32).unwrap();
+        let one = std::iter::once(1i32).collect::<RVector<_>>();
         assert!(x.chain(&one).is_err());
     });
 }
@@ -1489,7 +1486,7 @@ fn zip_maps_read_only_requested_pairs_and_retain_both_sources() {
                     v * 0.5
                 }
             });
-        let short = RVector::from_fn(2, |_| 1).unwrap();
+        let short = [1; 2].into_iter().collect::<RVector<_>>();
         assert!(left.zip_map(&short, |a, b| a + b).is_err());
         let mapped = left.zip_map(&right, |a, b| f64::from(a) - b).unwrap();
         assert_eq!(count.get(), (0, 0));
@@ -1739,7 +1736,7 @@ fn scalar_broadcast_reads_once_per_region_in_either_position() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| {
         let calls = Rc::new(Cell::new(0));
-        let scalar = RVector::from_fn(1, |_| 42).unwrap().map({
+        let scalar = std::iter::once(42).collect::<RVector<_>>().map({
             let calls = calls.clone();
             move |x| {
                 calls.set(calls.get() + 1);
@@ -1747,7 +1744,7 @@ fn scalar_broadcast_reads_once_per_region_in_either_position() {
             }
         });
         let x = RVector::<i32>::try_from_sexp(r("1:600").get()).unwrap();
-        let empty = RVector::from_fn(0, |_| 1).unwrap();
+        let empty = std::iter::empty().collect::<RVector<i32>>();
         assert!(scalar.zip_map(&empty, |a, b| a + b).unwrap().is_empty());
         assert!(
             Vec::try_from(empty.zip_map(&scalar, |a, b| a + b).unwrap())
@@ -1947,7 +1944,7 @@ fn collecting_results_reports_every_output_position_without_replaying() {
 fn generation_preserves_missing_bits_identity_and_all_error_indices() {
     r_test_utils::with_r_thread(|| {
         let expected = [f64::R_NA, f64::NAN, -0.0, f64::INFINITY];
-        let values = RVector::from_fn(expected.len(), |i| expected[i]).unwrap();
+        let values = expected.iter().copied().collect::<RVector<_>>();
         let raw = values.as_sexp();
         assert_eq!(values.clone().into_sexp(), raw);
         unsafe { sys::R_gc() };
@@ -1959,24 +1956,24 @@ fn generation_preserves_missing_bits_identity_and_all_error_indices() {
         assert!(source.get(1).unwrap().unwrap().is_nan());
 
         let mut calls = 0;
-        let result = RVector::try_from_fn(30, |i| {
+        let result = RVector::from_results((0usize..30).map(|i| {
             calls += 1;
             if i % 2 == 0 {
                 Err(SexpError::from("even index"))
             } else {
                 Ok(1_i32)
             }
-        });
+        }));
         assert_eq!(calls, 30);
         let Err(SexpError::Elements { index, .. }) = result else {
             panic!("expected a batched error, not a partial vector")
         };
         assert_eq!(index, (1..=30).step_by(2).collect::<Vec<_>>());
-        let empty = RVector::<u8>::try_from_fn(0, |_| unreachable!()).unwrap();
+        let empty = RVector::<u8>::from_results(std::iter::empty()).unwrap();
         assert!(empty.is_empty());
-        assert!(RVector::<u8>::from_fn(usize::MAX, |_| unreachable!()).is_err());
+        assert!(RVector::<u8>::try_from_iter((0..usize::MAX).map(|_| unreachable!())).is_err());
         let too_many = usize::try_from(isize::MAX).unwrap() / size_of::<Rcomplex>() + 1;
-        assert!(RVector::<Rcomplex>::from_fn(too_many, |_| unreachable!()).is_err());
+        assert!(RVector::<Rcomplex>::try_from_iter((0..too_many).map(|_| unreachable!())).is_err());
     });
 }
 
@@ -2440,7 +2437,7 @@ fn bounded_scan_can_reenter_r_or_stop_early() {
 #[test]
 fn fold_moves_the_accumulator_and_decodes_nullable_storage_in_order() {
     r_test_utils::with_r_thread(|| {
-        let empty = RVector::<i32>::from_fn(0, |_| unreachable!()).unwrap();
+        let empty = std::iter::empty().collect::<RVector<i32>>();
         assert_eq!(empty.try_fold(42, |_, _| unreachable!()).unwrap(), 42);
         let ints = RVector::<Option<i32>>::try_from_sexp(r("c(1:256, NA_integer_, 258:513)").get())
             .unwrap();
@@ -2599,15 +2596,13 @@ fn reduce_projected_maps_in_r_and_rust_without_requesting_a_pointer() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| unsafe {
         let reads = Rc::new(Cell::new(0));
-        let source = RVector::from_fn(1200, |i| i32::try_from(i).unwrap())
-            .unwrap()
-            .map({
-                let reads = reads.clone();
-                move |i| {
-                    reads.set(reads.get() + 1);
-                    f64::from(i)
-                }
-            });
+        let source = (0..1200).collect::<RVector<_>>().map({
+            let reads = reads.clone();
+            move |i| {
+                reads.set(reads.get() + 1);
+                f64::from(i)
+            }
+        });
         let selected = source.project(|i| i.rev().step_by(2)).unwrap();
         let x = selected.map(|v| v + 1.0);
         let expected = 600.0 * 601.0;
@@ -3050,7 +3045,7 @@ fn newtype_rows_and_columns_share_the_native_reader() {
     #[derive(Debug, Clone, Copy, PartialEq, RNativeType)]
     struct Id(i32);
     r_test_utils::with_r_thread(|| unsafe {
-        let ids = RVector::from_fn(3, |i| Id(i32::try_from(i).unwrap())).unwrap();
+        let ids = (0..3).map(Id).collect::<RVector<_>>();
         assert_eq!(Vec::try_from(&ids).unwrap(), [Id(0), Id(1), Id(2)]);
         assert_eq!(i32::elt(ids.as_sexp(), 2), 2);
         let shaped = RMatrix::try_from_fn([1, 3], |[_, j]| ids.get(j)).unwrap();
@@ -3194,8 +3189,10 @@ fn vector_names_and_rank_one_labels_share_the_original_strings() {
     r_test_utils::with_r_thread(|| {
         let x = RVector::<i32>::try_from(0..3).unwrap();
         assert!(x.names().unwrap().is_none());
-        let labels =
-            RVector::from_fn(3, |i| [Some(""), None, Some("β")][i].map(str::to_owned)).unwrap();
+        let labels = [Some(""), None, Some("β")]
+            .into_iter()
+            .map(|s| s.map(str::to_owned))
+            .collect::<RVector<_>>();
         x.as_sexp().set_names(labels.as_sexp());
         let a = RArray1D::<i32>::try_from_sexp(x.as_sexp()).unwrap();
         assert!(a.axis_names(1).is_err());
@@ -4030,7 +4027,7 @@ fn regular_positions_keep_their_order_when_the_step_breaks() {
 fn filter_seeks_across_words_empty_pages_and_a_partial_last_page() {
     r_test_utils::with_r_thread(|| {
         let n = 4099;
-        let v = RVector::from_fn(n, |i| i32::try_from(i).unwrap()).unwrap();
+        let v = (0..n).collect::<RVector<_>>();
         let predicates: [fn(i32) -> bool; 5] = [
             |i| i % 2 == 0,
             |i| (512..1024).contains(&i) || (i >= 3072 && i % 3 != 1),
@@ -4047,7 +4044,7 @@ fn filter_seeks_across_words_empty_pages_and_a_partial_last_page() {
                 })
                 .unwrap();
             assert_eq!(calls, n);
-            let expected: Vec<_> = (0..4099).filter(|&i| keep(i)).collect();
+            let expected: Vec<_> = (0..n).filter(|&i| keep(i)).collect();
             assert_eq!(result.len(), expected.len());
             assert_eq!(result.try_copy(..).unwrap(), expected);
             for i in [0, 1, 31, 32, 63, 64, 255, 256, 511, 512, expected.len() - 1] {
@@ -4230,7 +4227,7 @@ fn typed_collection_preserves_missingness_factor_levels_and_children() {
         assert_eq!(Vec::try_from(&choices).unwrap(), [Mode::First, Mode::Last]);
         let list: RVector<_> = (0..21)
             .filter(|_| true)
-            .map(|i| RObject::from(RVector::from_fn(1, |_| i).unwrap()))
+            .map(|i| RObject::from(std::iter::once(i).collect::<RVector<_>>()))
             .collect();
         let child = list.get(20).unwrap();
         drop(list);
@@ -4464,11 +4461,12 @@ fn updates_see_buffers_published_between_edits() {
 #[test]
 fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
     r_test_utils::with_r_thread(|| {
-        let source = RVector::<f64>::from_fn(514, |i| match i {
-            255 | 512 => 0.5,
-            _ => f64::from(i32::try_from(i).unwrap()),
-        })
-        .unwrap();
+        let source = (0..514)
+            .map(|i| match i {
+                255 | 512 => 0.5,
+                _ => f64::from(i),
+            })
+            .collect::<RVector<f64>>();
         let mut values = RVector::<Option<i32>>::try_from(&source).unwrap();
         let mut visits = 0;
         let result = values.try_update(|v| {
@@ -4485,9 +4483,9 @@ fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
         assert_eq!(visits, 512);
         assert_eq!(values.as_sexp(), source.as_sexp());
         assert_eq!(values.get(511).unwrap(), Some(511));
-        let mut ordinary =
-            RVector::<Option<f64>>::from_fn(514, |i| Some(f64::from(i32::try_from(i).unwrap())))
-                .unwrap();
+        let mut ordinary = (0..514)
+            .map(|i| Some(f64::from(i)))
+            .collect::<RVector<Option<f64>>>();
         ordinary
             .update(|v| {
                 if v == Some(255.0) {
