@@ -272,6 +272,26 @@ impl<T> RVector<T> {
     }
 }
 
+/// Read the same array through another compatible element reader. The
+/// dimensions and labels stay on the original object; no cells are read.
+impl<T, U: RVectorElement, const N: usize> TryFrom<&RArray<T, N>> for RArray<U, N> {
+    type Error = SexpError;
+
+    fn try_from(source: &RArray<T, N>) -> Result<Self, Self::Error> {
+        Ok(Self {
+            values: RVector::try_from(&source.values)?,
+            dims: source.dims,
+        })
+    }
+}
+
+/// Move the array's root without stripping its dimensions or axis labels.
+impl<T, const N: usize> From<RArray<T, N>> for crate::RObject {
+    fn from(array: RArray<T, N>) -> Self {
+        array.values.into()
+    }
+}
+
 impl<T: RVectorElement, const N: usize> TryFromSexp for RArray<T, N> {
     type Error = SexpError;
     const NATIVE_BORROW: Option<NativeBorrow> = RVector::<T>::NATIVE_BORROW;

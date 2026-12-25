@@ -135,6 +135,29 @@ impl<T> Clone for RVector<T> {
     }
 }
 
+/// Change how the same R storage is read, without converting any values.
+/// Checks the target's storage and class now; element errors stay lazy.
+/// Both handles share the existing root and length. Edits still detach.
+impl<T, U: RVectorElement> TryFrom<&RVector<T>> for RVector<U> {
+    type Error = SexpError;
+
+    fn try_from(source: &RVector<T>) -> Result<Self, Self::Error> {
+        U::check(source.as_sexp())?;
+        Ok(Self {
+            object: source.object.clone(),
+            len: source.len,
+            marker: PhantomData,
+        })
+    }
+}
+
+/// Erase the reader and move its root, for example into a list child.
+impl<T> From<RVector<T>> for RObject {
+    fn from(vector: RVector<T>) -> Self {
+        vector.object
+    }
+}
+
 /// Move an ALTREP owner into a rooted vector, checking the requested reader
 /// without touching the payload. Prefer `RVector::try_from(values)` for a
 /// standard collection whose element type already determines the reader.

@@ -60,7 +60,7 @@ impl RVector<usize> {
                     .map(|i| i32::try_from(i).unwrap())
             }
         }
-        RVector::indexed(Positions(rows))?.object.vector()
+        Self::try_from(&RVector::indexed(Positions(rows))?)
     }
 }
 
