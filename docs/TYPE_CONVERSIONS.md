@@ -221,6 +221,14 @@ pub fn differences(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, Sex
 As with `map`, the vector result has no attributes. Use [array maps](RARRAY.md)
 to preserve shape and axis labels.
 
+Consecutive maps can share a region read. For example, in
+`x.zip_map(&y, |a, b| a - b)?.map(|v| v * v)` on doubles, the subtraction
+fills the requested output slots and the square updates them in place. This
+saves a trip through R for each intermediate block, not the arithmetic itself.
+Nullable inputs are decoded as the closure runs, without staging a block of
+Rust `Option` values. Keeping an intermediate handle is safe: if it acquires
+an R buffer, subsequent reads use that buffer, including any edits.
+
 Use a deterministic `Fn + 'static`: R may skip, repeat or reorder reads. Move
 owned Rust data into the closure, not borrowed data, bare R pointers or rooted
 R handles. R can trace the source but not roots captured by a Rust closure.

@@ -369,6 +369,62 @@ fn array_maps_preserve_rank_and_reject_flat_length_matches_before_reads() {
 }
 
 #[test]
+fn chains_switch_to_a_middle_layers_buffer_even_after_composition() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let reads = Rc::new(Cell::new(0));
+        let x = RVector::<f64>::try_from_sexp(r("as.double(1:600)").get()).unwrap();
+        let mid = x.map({
+            let calls = reads.clone();
+            move |v| {
+                calls.set(calls.get() + 1);
+                v * 2.0
+            }
+        });
+        let plus = mid.map(|v| v + 1.0);
+        let diff = plus.zip_map(&mid, |a, b| a - b).unwrap().map(|v| v * v);
+        let alias = RVector::<f64>::try_from_sexp(sys::Rf_duplicate(mid.as_sexp())).unwrap();
+        let independent = alias.map(|v| v + 1.0);
+        assert_eq!(diff.try_copy(1..599).unwrap(), vec![1.0; 598]);
+        assert_eq!(reads.get(), 1196);
+        assert!(sys::DATAPTR_OR_NULL(mid.as_sexp()).is_null());
+        assert!(sys::DATAPTR_OR_NULL(plus.as_sexp()).is_null());
+        let ptr = f64::dataptr_mut(mid.as_sexp());
+        *ptr.add(300) = 80.0;
+        let count = reads.get();
+        assert_eq!(plus.get(300).unwrap(), 81.0);
+        assert_eq!(plus.try_copy(299..302).unwrap(), [601.0, 81.0, 605.0]);
+        let other = f64::dataptr_mut(plus.as_sexp());
+        *other.add(300) = 83.0;
+        sys::R_gc();
+        assert_eq!(diff.get(300).unwrap(), 9.0);
+        *ptr.add(300) = 78.0;
+        assert_eq!(diff.try_copy(299..302).unwrap(), [1.0, 25.0, 1.0]);
+        assert_eq!(reads.get(), count);
+        assert_eq!(independent.get(300).unwrap(), 603.0);
+    });
+}
+
+#[test]
+fn chains_decode_the_intermediate_r_representation_before_the_next_transform() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<f64>::try_from_sexp(r("c(1, NA, NaN, 4)").get()).unwrap();
+        let first = x.map(Some);
+        let out = first.map(|slot| slot.unwrap_or(-1.0));
+        let values = out.try_to_vec().unwrap();
+        assert_eq!(values[1], -1.0);
+        assert!(values[2].is_nan());
+        assert_eq!(out.get(1).unwrap(), -1.0);
+        let flags = x.map(|v| (!v.is_nan()).then_some(v > 1.0));
+        let invert = flags.map(|v| v.map(|flag| !flag));
+        reads(invert.as_sexp(), &[Some(true), None, None, Some(false)]);
+        let z = x.map(|n| Rcomplex { r: n, i: 0.0 }).map(|z| z.r);
+        assert!(z.get(2).unwrap().is_nan());
+        assert_eq!(z.try_copy(3..4).unwrap(), [4.0]);
+    });
+}
+
+#[test]
 fn mapped_writable_buffer_is_private_and_authoritative() {
     r_test_utils::with_r_thread(|| unsafe {
         let source = RVector::<i32>::try_from_sexp(r("1:3").get()).unwrap();

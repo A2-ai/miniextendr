@@ -704,7 +704,7 @@ unsafe fn visit_readable(
         if x.is_altrep() && !walked.insert(x.as_ptr()) {
             continue;
         }
-        if let Some(source) = unsafe { crate::rvector::map_source(x) } {
+        if let Some(source) = unsafe { crate::rvector::with_map(x, |source, _| source) } {
             pending.push(source);
         } else if x.type_of() == SEXPTYPE::VECSXP && !x.is_altrep() && walked.insert(x.as_ptr()) {
             pending.extend((0..x.xlength()).map(|i| x.vector_elt(i)));
