@@ -897,7 +897,7 @@ give the `<reason>` in R terms.
 | `HashMap`, `BTreeMap`, `NamedList`, `List` | `a list` |
 | `RFunction` | `a function` |
 | `Option<T>` (or `Nullable<T>`, which reads as `Option<T>`, #2294) | `NULL or <expected of T>` |
-| `i64`, `u64`, `isize`, `usize` under `strict` | `a single whole number` / `a single non-negative whole number` |
+| `i64`, `u64`, `isize`, `usize` under `strict` | `a single whole number` / `a single non-negative whole number` (`NULL or` in front for an `Option<T>`) |
 | `i128` / `u128` | `a single whole number or integer string` / `a single non-negative whole number or integer string`, or `integer, whole-number numeric or character` (with `non-negative` in front for `u128`) for their `Vec<T>` and `Vec<Option<T>>` conversions |
 | `Ratio<i32>`, `Ratio<i64>`, `BigRational` | `a single whole number or "p/q" string`, or `integer, whole-number numeric or "p/q" character` for their `Vec<T>` and `Vec<Option<T>>` conversions |
 | `Uuid`, `Url`, `Regex`, `BigInt`, `BigUint` | `a single string`, or `character` for their `Vec<T>` and `Vec<Option<T>>` conversions |

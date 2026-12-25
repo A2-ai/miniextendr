@@ -40,8 +40,8 @@ test_that("strict optional integers preserve the Option contract", {
     expect_identical(policy_optional(x), NA_integer_)
   }
   expect_identical(policy_optional(4), 4L)
-  expect_error(policy_optional(TRUE), "'x' must be a single whole number: got logical", fixed = TRUE)
-  expect_error(policy_optional(2.5), "precision loss")
+  expect_error(policy_optional(TRUE), "'x' must be NULL or a single whole number: got logical", fixed = TRUE)
+  expect_error(policy_optional(2.5), "'x' must be NULL or a single whole number: precision loss", fixed = TRUE)
   expect_error(policy_optional(NaN), "NaN cannot be converted")
   expect_identical(policy_optional_vec(c(NA_real_, 4)), c(NA_integer_, 4L))
   expect_error(
@@ -291,7 +291,10 @@ test_that("strict parameters refuse logical and raw storage before later argumen
       "ids", "must be non-negative integer or whole-number numeric: got %s",
       function(v, y) policy_storage_marker(1, v, 2, y)
     ),
-    list("maybe", number, function(v, y) policy_storage_marker(1, 1, v, y)),
+    list(
+      "maybe", "must be NULL or a single whole number: got %s",
+      function(v, y) policy_storage_marker(1, 1, v, y)
+    ),
     # The parameter attribute.
     list("x", count, function(v, y) policy_storage_attr(v, 1, y)),
     list("ids", paste0(whole, ": got %s"), function(v, y) policy_storage_attr(1, v, y)),

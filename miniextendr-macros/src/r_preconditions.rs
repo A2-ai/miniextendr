@@ -1319,19 +1319,26 @@ fn unchecked_expectation(ty: &syn::Type) -> Option<String> {
 /// `u64`, `isize`, `usize` and their `Vec` / `Vec<Option<_>>` forms), whose
 /// Rust conversion accepts only integer and whole-number double input
 /// (#1594): `a single whole number` / `a single non-negative whole number`
-/// for a scalar, the vector's usual `integer or whole-number numeric` (with
-/// `non-negative` for the unsigned ones) otherwise.
+/// for a scalar, with `NULL or` in front for an optional one, the vector's
+/// usual `integer or whole-number numeric` (with `non-negative` for the
+/// unsigned ones) otherwise.
 pub(crate) fn strict_conversion_expectation(ty: &syn::Type) -> Option<String> {
     let present = crate::miniextendr_fn::get_missing_inner_type(ty).unwrap_or(ty);
-    let scalar = match crate::type_inspect::optional_inner_type(present).unwrap_or(present) {
+    let optional = crate::type_inspect::optional_inner_type(present);
+    let scalar = match optional.unwrap_or(present) {
         syn::Type::Path(tp) => tp.path.segments.last().map(|s| s.ident.to_string()),
         _ => None,
     };
-    match scalar.as_deref() {
-        Some("i64" | "isize") => Some("a single whole number".into()),
-        Some("u64" | "usize") => Some("a single non-negative whole number".into()),
-        _ => conversion_expectation(ty, false),
-    }
+    let expected = match scalar.as_deref() {
+        Some("i64" | "isize") => "a single whole number",
+        Some("u64" | "usize") => "a single non-negative whole number",
+        _ => return conversion_expectation(ty, false),
+    };
+    Some(if optional.is_some() {
+        format!("NULL or {expected}")
+    } else {
+        expected.into()
+    })
 }
 
 /// Keep the R gate in sync with the conversion actually selected for this type.
