@@ -2262,7 +2262,7 @@ pub fn sparse_iter_raw(n: i32) -> SEXP {
 
 // endregion
 
-// region: vctrs module (optional vctrs C API support)
+// region: vctrs classes
 
 #[cfg(feature = "vctrs")]
 mod vctrs_class_example;

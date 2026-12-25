@@ -157,8 +157,8 @@ otherwise.
   Supply the full R argument list, using `.ptr` to refer to the new pointer.
   The same expressions run when wrapping a returned `Self`, so the child's
   constructor formals are unavailable.
-- **vctrs load order**: the generated `@importFrom vctrs ...` lines in
-  NAMESPACE force the vctrs DLL to load first. If vctrs dispatch fails,
+- **vctrs dispatch**: the generated methods register on generics that the
+  `@importFrom vctrs ...` lines bring into NAMESPACE. If vctrs dispatch fails,
   check those lines survived your last `document()` run.
 - **Method documentation**: `///` doc comments with `@param`/`@return` flow
   into `man/` per method.

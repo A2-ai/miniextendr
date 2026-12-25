@@ -316,11 +316,10 @@ Vctrs generates an S3-based class compatible with the vctrs type system:
 - S3 generics and methods for instance methods.
 
 The vctrs generator emits `@importFrom vctrs new_vctr new_rcrd new_list_of
-vec_ptype2 vec_cast vec_ptype_abbr` at the class level. This forces the vctrs
-DLL to load before the importing package, which is required because
-`R_GetCCallable("vctrs", ...)` throws an R error (longjmp, not NULL) if vctrs
-is not loaded. Always verify this `importFrom` line is present in `NAMESPACE`
-when debugging vctrs dispatch failures.
+vec_ptype2 vec_cast vec_ptype_abbr` at the class level. The import loads vctrs
+with the package, so `S3method(vec_ptype2, ...)` finds the generics to register
+on. Always verify this `importFrom` line is present in `NAMESPACE` when debugging
+vctrs dispatch failures. The Rust side calls no vctrs C API.
 
 For `#[derive(Vctrs)]` (struct-level derive, not impl block), the output appears
 at `RWrapperPriority::Vctrs` (last).
@@ -541,10 +540,9 @@ later, unpredictably.
 
 - **S3 `@export` on conditional generic**: `if (!exists("generic", mode = "function")) { generic <- function(x, ...) UseMethod("generic") }` is not introspectable by roxygen2. Adding `#' @export` directly above it causes roxygen to drift the export onto the next function. Use `#' @export generic_name` (explicit target) instead. The macro generator handles this correctly.
 
-- **Vctrs DLL not loaded**: `R_GetCCallable("vctrs", ...)` longjmps (throws R
-  error) if the vctrs DLL is not loaded. `@importFrom vctrs ...` in NAMESPACE
-  forces load order. Verify the `importFrom vctrs` line exists in `NAMESPACE`
-  when debugging vctrs dispatch failures.
+- **vctrs methods not registered**: `@importFrom vctrs ...` makes the generics
+  available to `NAMESPACE`'s `S3method()` lines. Verify the `importFrom vctrs`
+  line exists there when debugging vctrs dispatch failures.
 
 - **S4 helpers need `methods` namespace**: `slot()` and `slot<-()` live in the
   `methods` package, not `R_BaseEnv`. Access via `getNamespace("methods")`. The

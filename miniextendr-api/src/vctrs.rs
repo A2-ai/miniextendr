@@ -764,7 +764,6 @@ pub trait IntoVctrs: VctrsClass {
     /// # Errors
     ///
     /// Returns [`VctrsBuildError`] if:
-    /// - vctrs is not initialized
     /// - The data is not a valid vector
     /// - Other construction errors occur
     fn into_vctrs(self) -> Result<SEXP, VctrsBuildError>;

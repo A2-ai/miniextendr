@@ -661,32 +661,9 @@ For a type with all features enabled, the macro generates:
 
 ---
 
-## vctrs C API Access
+## Construction Helpers and Class Metadata
 
-miniextendr also exposes the vctrs C API for lower-level operations. This is useful when you need to work with arbitrary R objects and check whether they are vctrs-compatible.
-
-### Initialization
-
-Call `init_vctrs()` during package initialization (`R_init_<pkg>`):
-
-```rust
-use miniextendr_api::vctrs::init_vctrs;
-
-// In R_init_<pkg>:
-if let Err(e) = init_vctrs() {
-    // vctrs not available - OK if we don't need it
-}
-```
-
-### Available Functions
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `obj_is_vector(sexp)` | `SEXP -> Result<bool>` | Check if an object is a vctrs vector |
-| `short_vec_size(sexp)` | `SEXP -> Result<i32>` | Get the size of a vector |
-| `short_vec_recycle(sexp, size)` | `SEXP, i32 -> Result<SEXP>` | Recycle a vector to a given size |
-
-### Construction Helpers and Class Metadata
+The functions the generated code builds objects with are public. They use only R's own API, so there is nothing to initialize, and vctrs itself is needed only by the R methods.
 
 | Function | Description |
 |----------|-------------|
@@ -787,7 +764,7 @@ If `x + y` returns a plain `double` instead of your type, ensure:
 - [vctrs package documentation](https://vctrs.r-lib.org/)
 - [vctrs S3 vector guide](https://vctrs.r-lib.org/articles/s3-vector.html)
 - `rpkg/tests/testthat/test-vctrs-derive.R` - Derive macro test examples
-- `rpkg/tests/testthat/test-vctrs-api.R` - C API test examples
+- `rpkg/tests/testthat/test-vctrs-api.R` - Construction helper tests
 - `rpkg/src/rust/vctrs_derive_example.rs` - Rust derive examples
 - `rpkg/src/rust/vctrs_class_example.rs` - Manual approach examples
-- `miniextendr-api/src/vctrs.rs` - C API wrappers
+- `miniextendr-api/src/vctrs.rs` - Construction helpers and the class traits
