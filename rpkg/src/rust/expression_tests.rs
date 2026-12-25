@@ -12,9 +12,31 @@
 use miniextendr_api::expression::{
     RCall, REnv, REvalError, RSymbol, r_eval_str, r_eval_str_global,
 };
+use miniextendr_api::from_r::{SexpClassError, SexpError};
 use miniextendr_api::into_r::IntoR;
-use miniextendr_api::prelude::{OwnedProtect, SEXP, SexpExt};
+use miniextendr_api::prelude::{OwnedProtect, SEXP, SexpExt, TryFromSexp};
 use miniextendr_api::{List, ProtectScope, miniextendr, rust_error};
+
+/// An environment argument. `REnv::from_sexp` trusts its caller, and R reads
+/// whatever it is given as an environment, so anything else is refused here.
+pub struct EnvArg(REnv);
+
+impl TryFromSexp for EnvArg {
+    type Error = SexpError;
+    const R_EXPECTATION: Option<&'static str> = Some("an environment");
+
+    ::miniextendr_api::owned_sexp!();
+    fn try_from_sexp(env: SEXP) -> Result<Self, Self::Error> {
+        if !env.is_environment() {
+            return Err(SexpError::Class(SexpClassError {
+                expected: "an environment",
+                actual: env.type_of(),
+            }));
+        }
+        // SAFETY: checked above.
+        Ok(EnvArg(unsafe { REnv::from_sexp(env) }))
+    }
+}
 
 /// Parse and evaluate R source in the global environment; returns the value
 /// of the last top-level expression (NULL for empty input).
@@ -77,15 +99,14 @@ pub fn expr_env_lookup(name: &str) -> Result<bool, REvalError> {
 /// @param name Character scalar name to look up.
 /// @param inherits Whether to search the enclosing environments.
 #[miniextendr(noexport)]
-pub fn expr_env_get(env: SEXP, name: &str, inherits: bool) -> SEXP {
+pub fn expr_env_get(env: EnvArg, name: &str, inherits: bool) -> SEXP {
     // SAFETY: R's main thread, in this call's boundary; `env` is the rooted
     // `.Call()` argument.
     unsafe {
-        let env = REnv::from_sexp(env);
         found(if inherits {
-            env.get_inherits(name)
+            env.0.get_inherits(name)
         } else {
-            env.get(name)
+            env.0.get(name)
         })
     }
 }
@@ -120,10 +141,10 @@ unsafe fn found(value: Option<SEXP>) -> SEXP {
 /// @param name Character scalar name to bind.
 /// @param value Any R object.
 #[miniextendr(noexport)]
-pub fn expr_env_define(env: SEXP, name: &str, value: SEXP) {
+pub fn expr_env_define(env: EnvArg, name: &str, value: SEXP) {
     // SAFETY: R's main thread, in this call's boundary; both arguments are
     // rooted `.Call()` arguments.
-    unsafe { REnv::from_sexp(env).define(name, value) }
+    unsafe { env.0.define(name, value) }
 }
 
 /// `REnv::exists` on `env`, or `REnv::exists_inherits` when `inherits`.
@@ -131,14 +152,13 @@ pub fn expr_env_define(env: SEXP, name: &str, value: SEXP) {
 /// @param name Character scalar name to look for.
 /// @param inherits Whether to search the enclosing environments.
 #[miniextendr(noexport)]
-pub fn expr_env_exists(env: SEXP, name: &str, inherits: bool) -> bool {
+pub fn expr_env_exists(env: EnvArg, name: &str, inherits: bool) -> bool {
     // SAFETY: R's main thread; `env` is the rooted `.Call()` argument.
     unsafe {
-        let env = REnv::from_sexp(env);
         if inherits {
-            env.exists_inherits(name)
+            env.0.exists_inherits(name)
         } else {
-            env.exists(name)
+            env.0.exists(name)
         }
     }
 }
@@ -147,10 +167,10 @@ pub fn expr_env_exists(env: SEXP, name: &str, inherits: bool) -> bool {
 /// environment.
 /// @param env An environment.
 #[miniextendr(noexport)]
-pub fn expr_env_parent(env: SEXP) -> SEXP {
+pub fn expr_env_parent(env: EnvArg) -> SEXP {
     // SAFETY: R's main thread; `env` is the rooted `.Call()` argument, which
     // keeps its parent reachable.
-    unsafe { REnv::from_sexp(env).parent() }.map_or(SEXP::nil(), |parent| parent.as_sexp())
+    unsafe { env.0.parent() }.map_or(SEXP::nil(), |parent| parent.as_sexp())
 }
 
 /// The symbol `name` (`as.name(name)`), interned by `RSymbol::new`.
@@ -169,12 +189,14 @@ pub fn expr_symbol(name: &str) -> SEXP {
 /// @param env An environment.
 /// @param name Character scalar name to look up.
 #[miniextendr(noexport)]
-pub fn expr_symbol_value(env: SEXP, name: &str) -> Result<SEXP, REvalError> {
+pub fn expr_symbol_value(env: EnvArg, name: &str) -> Result<SEXP, REvalError> {
     // SAFETY: R's main thread, in this call's boundary; `env` is the rooted
     // `.Call()` argument, and a symbol needs no root.
     unsafe {
         let symbol = RSymbol::new(name);
-        RCall::new("identity").arg(symbol.as_sexp()).eval(env)
+        RCall::new("identity")
+            .arg(symbol.as_sexp())
+            .eval(env.0.as_sexp())
     }
 }
 
