@@ -610,24 +610,35 @@ fn a_lazy_vector_waits_in_a_lazy_list() {
     });
 }
 
-#[test]
-fn an_edit_made_while_a_child_converts_is_kept() {
-    /// Its conversion edits the slot it is read from.
-    struct Edits(Rc<Cell<Option<SEXP>>>);
-    impl IntoR for Edits {
-        type Error = std::convert::Infallible;
-        const OUTLIVES_CALL: bool = true;
-        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-            if let Some(list) = self.0.take() {
-                let edited = unsafe { OwnedProtect::new("edited".into_sexp()) };
-                list.set_vector_elt(0, edited.get());
-            }
+/// Writes its own slot while the conversion is in flight. Success and
+/// failure both have to leave that replacement in the R cache.
+struct Edits(Rc<Cell<Option<SEXP>>>, isize, bool);
+impl IntoR for Edits {
+    type Error = miniextendr_api::condition::RError;
+    const OUTLIVES_CALL: bool = true;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let Self(list, index, fail) = self;
+        let replacement = unsafe {
+            OwnedProtect::new(match (fail, index) {
+                (false, _) => "edited".into_sexp(),
+                (true, 0) => 123_i32.into_sexp(),
+                (true, _) => SEXP::nil(),
+            })
+        };
+        list.get().unwrap().set_vector_elt(index, replacement.get());
+        if fail {
+            Err(Self::Error::new("bad old value").class("pkg_error_old"))
+        } else {
             Ok("converted".into_sexp())
         }
     }
+}
+
+#[test]
+fn an_edit_made_while_a_child_converts_is_kept() {
     r_test_utils::with_r_thread(|| unsafe {
         let list = Rc::new(Cell::new(None));
-        let map = BTreeMap::from([("a".to_string(), Edits(list.clone()))]);
+        let map = BTreeMap::from([("a".to_string(), Edits(list.clone(), 0, false))]);
         let x = OwnedProtect::new(Altrep(map).into_sexp());
         list.set(Some(x.get()));
         let child = x.get().vector_elt(0);
@@ -638,30 +649,12 @@ fn an_edit_made_while_a_child_converts_is_kept() {
 
 #[test]
 fn a_conversion_error_cannot_replace_a_reentrant_edit() {
-    use miniextendr_api::condition::RError;
-    struct Edits(Rc<Cell<Option<SEXP>>>, usize);
-    impl IntoR for Edits {
-        type Error = RError;
-        const OUTLIVES_CALL: bool = true;
-        fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-            let list = self.0.get().unwrap();
-            let replacement = unsafe {
-                OwnedProtect::new(if self.1 == 0 {
-                    123_i32.into_sexp()
-                } else {
-                    SEXP::nil()
-                })
-            };
-            list.set_vector_elt(isize::try_from(self.1).unwrap(), replacement.get());
-            Err(RError::new("bad old value").class("pkg_error_old"))
-        }
-    }
     r_test_utils::with_r_thread(|| unsafe {
         let list = Rc::new(Cell::new(None));
         let x = OwnedProtect::new(
             Altrep(BTreeMap::from([
-                ("a".to_owned(), Edits(list.clone(), 0)),
-                ("b".to_owned(), Edits(list.clone(), 1)),
+                ("a".to_owned(), Edits(list.clone(), 0, true)),
+                ("b".to_owned(), Edits(list.clone(), 1, true)),
             ]))
             .into_sexp(),
         );

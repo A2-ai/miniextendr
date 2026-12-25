@@ -1442,8 +1442,10 @@ A lazy named list works like this:
 - **One conversion.** A value converts when R first reads that child, and R
   keeps the result. `NULL` children too. Large maps allocate R storage for
   children a page at a time. A request for the entire list pointer switches
-  to one flat list, preserving already converted children and edits. After
-  the last conversion or replacement, the list drops its Rust slot table.
+  to one flat list, preserving already converted children and edits. Each
+  512-slot Rust page is released as soon as every child on that page has
+  converted successfully or been replaced. A failed child keeps its page
+  until replaced; it does not pin the other pages.
   `DATAPTR_OR_NULL` returns a pointer only for a complete, flat list. It never
   converts children or flattens pages.
 - **Edits.** The ALTREP setter replaces one slot without converting its old
