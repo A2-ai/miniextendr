@@ -347,6 +347,7 @@ impl<T> std::ops::DerefMut for FactorVec<T> {
 
 impl<T: UnitEnumFactor> IntoR for FactorVec<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -502,6 +503,7 @@ pub trait UnitEnumFactor: Sized {
 
 impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -573,6 +575,7 @@ impl<T: RFactor> TryFromSexp for Vec<Option<FactorValue<T>>> {
 /// A length-one factor with all of `T`'s levels, even for an absent value.
 impl<T: RFactor> IntoR for Option<FactorValue<T>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let code = self.map_or(NA_INTEGER, |value| value.0.to_level_index());
@@ -583,6 +586,7 @@ impl<T: RFactor> IntoR for Option<FactorValue<T>> {
 /// A factor of `T`'s levels, `None` → `NA`.
 impl<T: RFactor> IntoR for Vec<Option<FactorValue<T>>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

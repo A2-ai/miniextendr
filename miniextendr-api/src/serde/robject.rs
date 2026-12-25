@@ -102,6 +102,7 @@ impl std::ops::Deref for RObject {
 
 impl IntoR for RObject {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()

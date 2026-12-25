@@ -553,6 +553,7 @@ impl_vec_option_try_from_sexp_list!(JsonValue);
 
 impl IntoR for JsonValue {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -566,6 +567,7 @@ impl IntoR for JsonValue {
 
 impl IntoR for Option<JsonValue> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -582,6 +584,7 @@ impl IntoR for Option<JsonValue> {
 
 impl IntoR for Vec<JsonValue> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -609,6 +612,7 @@ impl IntoR for Vec<JsonValue> {
 
 impl IntoR for Vec<Option<JsonValue>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

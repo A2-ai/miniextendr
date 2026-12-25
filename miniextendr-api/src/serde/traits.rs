@@ -290,6 +290,7 @@ impl<T: serde::Serialize> From<T> for AsSerialize<T> {
 /// [`SERDE_ERROR_CLASS`](super::SERDE_ERROR_CLASS) with serde's message.
 impl<T: serde::Serialize> IntoR for AsSerialize<T> {
     type Error = RSerdeError;
+    // No `OUTLIVES_CALL`: `T` can hold a `&'static str` borrowed from an argument.
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         to_r(&self.0)

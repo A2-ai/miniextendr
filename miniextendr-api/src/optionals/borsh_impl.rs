@@ -51,6 +51,7 @@ impl<T: borsh::BorshSerialize> TryFrom<Borsh<T>> for Vec<u8> {
 /// returns the serializer's error through the fallible conversion.
 impl<T: borsh::BorshSerialize> IntoR for Borsh<T> {
     type Error = RError;
+    // No `OUTLIVES_CALL`: `T` can hold a `&'static str` borrowed from an argument.
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let bytes = Vec::<u8>::try_from(self)?;

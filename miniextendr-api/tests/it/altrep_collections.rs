@@ -319,6 +319,113 @@ const _: () = {
     assert!(<Option<(i32, Vec<String>)> as IntoR>::OUTLIVES_CALL);
 };
 
+fn compare_child<V: IntoR + Clone + 'static>(value: V) {
+    compare(
+        BTreeMap::from([("a".to_string(), value.clone()), ("b".into(), value)]),
+        true,
+    );
+}
+
+#[test]
+fn owned_wrappers_convert_when_read() {
+    use miniextendr_api::{
+        AsCharacter, AsIntegerVec, AsNumeric, FactorOptionVec, FactorVec, NamedVec,
+    };
+    #[derive(Clone, Copy, RFactor)]
+    enum Mode {
+        Fast,
+        Slow,
+    }
+    r_test_utils::with_r_thread(|| {
+        compare_child(NamedVector(BTreeMap::from([(
+            "x".to_string(),
+            Some(1_i32),
+        )])));
+        compare_child(NamedVec::new(
+            vec![1.5, 2.5],
+            Some(vec!["x".into(), "y".into()]),
+        ));
+        compare_child(FactorVec(vec![Mode::Slow, Mode::Fast]));
+        compare_child(FactorOptionVec(vec![Some(Mode::Fast), None]));
+        compare_child(AsCharacter(Some("x".into())));
+        compare_child(AsIntegerVec(vec![Some(1), None]));
+        compare_child(AsNumeric(Some(0.5)));
+    });
+}
+
+#[cfg(feature = "ndarray")]
+#[test]
+fn owned_ndarrays_convert_when_read() {
+    use ndarray::{ArcArray1, ArrayView1, arr0, array};
+    const _: () = assert!(!<ArrayView1<'static, f64> as IntoR>::OUTLIVES_CALL);
+    const _: () = assert!(!<ArrayView1<'static, String> as IntoR>::OUTLIVES_CALL);
+    r_test_utils::with_r_thread(|| {
+        compare_child(arr0(1_i32));
+        compare_child(array![[1.0, 2.0], [3.0, 4.0]]);
+        compare_child(array![[1_i32, 2], [3, 4]].into_dyn());
+        compare_child(ArcArray1::from(vec![1.0, 2.0]));
+        compare_child(array![Some("x".to_string()), None]);
+    });
+}
+
+#[cfg(feature = "nalgebra")]
+#[test]
+fn owned_nalgebra_types_convert_when_read() {
+    use nalgebra::{DMatrix, DVector, SMatrix};
+    r_test_utils::with_r_thread(|| {
+        compare_child(DVector::from_vec(vec![1.0, 2.0]));
+        compare_child(DMatrix::from_vec(1, 2, vec![1_i32, 2]));
+        compare_child(Some(SMatrix::<f64, 2, 1>::new(1.0, 2.0)));
+    });
+}
+
+#[cfg(all(feature = "serde_json", feature = "toml"))]
+#[test]
+fn owned_documents_convert_when_read() {
+    use miniextendr_api::serde::AsJson;
+    const _: () = assert!(!<AsJson<&'static str> as IntoR>::OUTLIVES_CALL);
+    r_test_utils::with_r_thread(|| {
+        let json = serde_json::json!({"a": [1, null], "b": "x"});
+        compare_child(json.clone());
+        compare_child(vec![Some(json), None]);
+        compare_child(toml::Value::Array(vec![1_i64.into(), 2_i64.into()]));
+    });
+}
+
+#[cfg(all(
+    feature = "bitflags",
+    feature = "bitvec",
+    feature = "bytes",
+    feature = "either",
+    feature = "jiff",
+    feature = "raw_conversions",
+    feature = "tinyvec"
+))]
+#[test]
+fn owned_values_of_the_other_crates_convert_when_read() {
+    use either::Either;
+    use miniextendr_api::{RBitVec, RFlags, Raw, RawSliceTagged};
+    bitflags::bitflags! {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        struct Access: i32 { const READ = 1; const WRITE = 2; }
+    }
+    const _: () = assert!(!<bytes::Bytes as IntoR>::OUTLIVES_CALL);
+    const _: () = assert!(!<Either<i32, SEXP> as IntoR>::OUTLIVES_CALL);
+    r_test_utils::with_r_thread(|| {
+        compare_child(RFlags::new(Access::READ | Access::WRITE));
+        compare_child(RBitVec::from_iter([true, false]));
+        compare_child(bytes::BytesMut::from(&b"ab"[..]));
+        compare_child(Either::<i32, String>::Right("x".into()));
+        compare_child(Raw(258_u16));
+        compare_child(RawSliceTagged(vec![1_u32, 2]));
+        let zoned: jiff::Zoned = "2026-12-25T10:00:00+01:00[Europe/Copenhagen]"
+            .parse()
+            .unwrap();
+        compare_child(vec![Some(zoned), None]);
+        compare_child(tinyvec::ArrayVec::<[i32; 4]>::from_iter([1, 2]));
+    });
+}
+
 #[test]
 fn a_failed_conversion_raises_the_eager_condition_on_every_read() {
     use miniextendr_api::condition::RError;

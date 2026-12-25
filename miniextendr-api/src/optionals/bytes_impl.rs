@@ -337,6 +337,7 @@ use crate::into_r::IntoR;
 /// Convert `Bytes` to R raw vector (RAWSXP).
 impl IntoR for Bytes {
     type Error = std::convert::Infallible;
+    // No `OUTLIVES_CALL`: `Bytes::from_static` can borrow an argument.
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -373,6 +374,7 @@ impl TryFromSexp for Bytes {
 /// Convert `BytesMut` to R raw vector (RAWSXP).
 impl IntoR for BytesMut {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -479,6 +481,7 @@ impl IntoR for Option<Bytes> {
 /// Convert `Option<BytesMut>` to R: Some → raw vector, None → NULL.
 impl IntoR for Option<BytesMut> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

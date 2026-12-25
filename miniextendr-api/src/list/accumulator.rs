@@ -184,6 +184,7 @@ impl ListAccumulator {
 
 impl IntoR for ListAccumulator {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(mut self) -> Result<SEXP, Self::Error> {
         self.finish();

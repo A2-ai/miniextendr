@@ -218,6 +218,7 @@ fn refused_by_no_na(value: Option<f64>) -> bool {
 
 impl IntoR for AsNumeric {
     type Error = <Option<f64> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -238,6 +239,7 @@ impl IntoR for AsNumeric {
 
 impl IntoR for AsNumericVec {
     type Error = <Vec<Option<f64>> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -261,6 +263,7 @@ impl_option_into_r_null!(AsNumericVec);
 
 impl IntoR for AsDenseNumericVec {
     type Error = <Vec<f64> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()

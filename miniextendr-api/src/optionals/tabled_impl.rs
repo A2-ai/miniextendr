@@ -195,6 +195,7 @@ pub fn table_to_string_styled<T: Tabled>(rows: &[T], style: &str) -> String {
 
 impl IntoR for Table {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

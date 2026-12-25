@@ -228,6 +228,7 @@ impl TryFromSexp for Vec<Option<TomlValue>> {
 
 impl IntoR for TomlValue {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -250,6 +251,7 @@ impl IntoR for TomlValue {
 
 impl IntoR for Option<TomlValue> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -266,6 +268,7 @@ impl IntoR for Option<TomlValue> {
 
 impl IntoR for Vec<TomlValue> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -293,6 +296,7 @@ impl IntoR for Vec<TomlValue> {
 
 impl IntoR for Vec<Option<TomlValue>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

@@ -316,6 +316,7 @@ impl<T: RNativeType + Copy> TryFromSexp for ArrayD<T> {
 /// Convert `Array0<T>` to R scalar (length-1 vector).
 impl<T: RNativeType + Clone> IntoR for Array0<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // Extract the single element and convert to R scalar via slice
@@ -333,6 +334,7 @@ impl<T: RNativeType + Clone> IntoR for Array0<T> {
 /// Convert `Array1<T>` to R vector.
 impl<T: RNativeType> IntoR for Array1<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().try_into_sexp()
@@ -816,6 +818,7 @@ impl_string_arrays_try_from_sexp!(Option<String>);
 /// Data is always written in column-major order regardless of the array's internal layout.
 impl<T: RNativeType + Clone> IntoR for Array2<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -830,6 +833,7 @@ impl<T: RNativeType + Clone> IntoR for Array2<T> {
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for Array3<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -842,6 +846,7 @@ impl<T: RNativeType + Clone> IntoR for Array3<T> {
 /// Convert `Array4<T>` to R 4D array.
 impl<T: RNativeType + Clone> IntoR for Array4<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -854,6 +859,7 @@ impl<T: RNativeType + Clone> IntoR for Array4<T> {
 /// Convert `Array5<T>` to R 5D array.
 impl<T: RNativeType + Clone> IntoR for Array5<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -866,6 +872,7 @@ impl<T: RNativeType + Clone> IntoR for Array5<T> {
 /// Convert `Array6<T>` to R 6D array.
 impl<T: RNativeType + Clone> IntoR for Array6<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -880,6 +887,7 @@ impl<T: RNativeType + Clone> IntoR for Array6<T> {
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for ArrayD<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -973,7 +981,7 @@ fn str_array_to_sexp<'a>(
 /// order — for standard-layout and non-standard-layout arrays alike. This is
 /// the same layout contract as the numeric array conversions.
 macro_rules! impl_string_arrays_into_r {
-    ($array:ident $(, $lt:lifetime)?) => {
+    ($array:ident, owned = $owned:literal $(, $lt:lifetime)?) => {
         /// Convert a string array to an R character array.
         ///
         /// Elements are written in column-major (R) order regardless of the
@@ -983,6 +991,7 @@ macro_rules! impl_string_arrays_into_r {
         /// `Option<String>` elements for NA).
         impl IntoR for $array<$($lt,)? String> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = $owned;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 str_array_to_sexp(self.t().iter().map(|s| Some(s.as_str())), self.shape())
@@ -997,6 +1006,7 @@ macro_rules! impl_string_arrays_into_r {
         /// and the shape becomes R's `dim` attribute for two or more axes.
         impl IntoR for $array<$($lt,)? Option<String>> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = $owned;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 str_array_to_sexp(self.t().iter().map(|opt| opt.as_deref()), self.shape())
@@ -1005,20 +1015,20 @@ macro_rules! impl_string_arrays_into_r {
     };
 }
 
-impl_string_arrays_into_r!(Array0);
-impl_string_arrays_into_r!(Array1);
-impl_string_arrays_into_r!(Array2);
-impl_string_arrays_into_r!(Array3);
-impl_string_arrays_into_r!(Array4);
-impl_string_arrays_into_r!(Array5);
-impl_string_arrays_into_r!(Array6);
-impl_string_arrays_into_r!(ArrayD);
-impl_string_arrays_into_r!(ArrayView1, '_);
-impl_string_arrays_into_r!(ArrayView2, '_);
-impl_string_arrays_into_r!(ArrayView3, '_);
-impl_string_arrays_into_r!(ArrayViewD, '_);
-impl_string_arrays_into_r!(ArcArray1);
-impl_string_arrays_into_r!(ArcArray2);
+impl_string_arrays_into_r!(Array0, owned = true);
+impl_string_arrays_into_r!(Array1, owned = true);
+impl_string_arrays_into_r!(Array2, owned = true);
+impl_string_arrays_into_r!(Array3, owned = true);
+impl_string_arrays_into_r!(Array4, owned = true);
+impl_string_arrays_into_r!(Array5, owned = true);
+impl_string_arrays_into_r!(Array6, owned = true);
+impl_string_arrays_into_r!(ArrayD, owned = true);
+impl_string_arrays_into_r!(ArrayView1, owned = false, '_);
+impl_string_arrays_into_r!(ArrayView2, owned = false, '_);
+impl_string_arrays_into_r!(ArrayView3, owned = false, '_);
+impl_string_arrays_into_r!(ArrayViewD, owned = false, '_);
+impl_string_arrays_into_r!(ArcArray1, owned = true);
+impl_string_arrays_into_r!(ArcArray2, owned = true);
 // endregion
 
 // region: ArcArray conversions (shared ownership)
@@ -1026,6 +1036,7 @@ impl_string_arrays_into_r!(ArcArray2);
 /// Convert `ArcArray1<T>` to R vector.
 impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // Convert to owned array, then to SEXP
@@ -1043,6 +1054,7 @@ impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
 /// Convert `ArcArray2<T>` to R matrix.
 impl<T: RNativeType + Clone> IntoR for ArcArray2<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()

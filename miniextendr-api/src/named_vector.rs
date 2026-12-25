@@ -35,6 +35,9 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 /// Each implementation knows how to convert `Vec<Self>` to/from an R atomic
 /// vector (INTSXP, REALSXP, LGLSXP, RAWSXP, or STRSXP).
 pub trait AtomicElement: Sized {
+    /// [`IntoR::OUTLIVES_CALL`] of a [`NamedVector`] of these elements.
+    const OUTLIVES_CALL: bool = false;
+
     /// Convert a Rust vector to an R atomic SEXP.
     fn vec_to_sexp(values: Vec<Self>) -> SEXP;
 
@@ -45,6 +48,7 @@ pub trait AtomicElement: Sized {
 // --- Primitive numeric types (delegate to existing IntoR / TryFromSexp) ---
 
 impl AtomicElement for i32 {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -65,6 +69,7 @@ impl AtomicElement for i32 {
 }
 
 impl AtomicElement for f64 {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -85,6 +90,7 @@ impl AtomicElement for f64 {
 }
 
 impl AtomicElement for u8 {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -107,6 +113,7 @@ impl AtomicElement for u8 {
 // --- Bool (non-NA) ---
 
 impl AtomicElement for bool {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -119,6 +126,7 @@ impl AtomicElement for bool {
 // --- String (non-NA) ---
 
 impl AtomicElement for String {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -131,6 +139,7 @@ impl AtomicElement for String {
 // --- Option<T> types (NA-aware) ---
 
 impl AtomicElement for Option<i32> {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -141,6 +150,7 @@ impl AtomicElement for Option<i32> {
 }
 
 impl AtomicElement for Option<f64> {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -151,6 +161,7 @@ impl AtomicElement for Option<f64> {
 }
 
 impl AtomicElement for Option<bool> {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -161,6 +172,7 @@ impl AtomicElement for Option<bool> {
 }
 
 impl AtomicElement for Option<String> {
+    const OUTLIVES_CALL: bool = true;
     fn vec_to_sexp(values: Vec<Self>) -> SEXP {
         values.into_sexp()
     }
@@ -294,6 +306,7 @@ where
     V: AtomicElement,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = V::OUTLIVES_CALL;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -548,6 +561,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = <Vec<T> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let sexp = self.values.try_into_sexp()?;
