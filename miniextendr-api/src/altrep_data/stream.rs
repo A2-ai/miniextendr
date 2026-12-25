@@ -4,12 +4,11 @@
 //! loaded on-demand from a reader function in fixed-size chunks. Chunks are
 //! cached for repeated access within the same region.
 //!
-//! Like the iterator adaptors documented in
-//! [`altrep_data`](crate::altrep_data), these implement only
-//! the data-level traits ([`AltrepLen`] + `Alt*Data`); to expose one to R,
-//! wrap it in a concrete `#[derive(Altrep*)]` + `#[altrep(manual)]` struct
-//! that delegates the data-trait methods (see the
-//! [`altrep_data`](crate::altrep_data) module docs for the pattern).
+//! Move an owned stream into [`crate::RVector`] with `RVector::try_from`.
+//! This preserves both scalar caching and bulk reads without a wrapper or
+//! registration. The reader must be replayable and own its Rust data. R
+//! cannot trace a captured Rust root. Serialization writes the values, not
+//! the reader. A custom ALTREP class can still delegate the data traits.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -53,6 +52,29 @@ macro_rules! streaming_data {
                 let written = (self.reader)(start, dst).min(dst.len());
                 // R's ITERATE_BY_REGION uses every requested slot.
                 dst[written..].fill($na);
+            }
+        }
+
+        impl<F: Fn(usize, &mut [$ty]) -> usize + 'static> TryFrom<$name<F>>
+            for crate::RVector<$ty>
+        {
+            type Error = crate::SexpError;
+
+            fn try_from(stream: $name<F>) -> Result<Self, Self::Error> {
+                let len = stream.len;
+                crate::into_r_error::r_length(len)?;
+                let fill = move |_: crate::SEXP, start: usize, dst: &mut [$ty]| {
+                    if let [slot] = dst {
+                        *slot = stream.elt(start);
+                    } else {
+                        stream.get_region(start, dst.len(), dst);
+                    }
+                };
+                // SAFETY: R's NULL is permanently rooted. The owned stream
+                // fills every slot within the mapped family's checked bounds.
+                Ok(unsafe {
+                    <$ty as crate::rvector::Family>::mapped(crate::SEXP::nil(), len, fill)
+                })
             }
         }
 
@@ -130,7 +152,7 @@ streaming_data! {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```no_run
 /// use miniextendr_api::altrep_data::StreamingRealData;
 ///
 /// let data = StreamingRealData::new(1000, 64, |start, buf| {
@@ -140,6 +162,8 @@ streaming_data! {
 ///     }
 ///     count
 /// });
+/// let vector = miniextendr_api::RVector::try_from(data).unwrap();
+/// assert_eq!(vector.len(), 1000);
 /// ```
 StreamingRealData, f64, AltRealData, crate::altrep_traits::NA_REAL
 }
@@ -160,7 +184,7 @@ streaming_data! {
 ///
 /// # Example
 ///
-/// ```ignore
+/// ```no_run
 /// use miniextendr_api::altrep_data::StreamingIntData;
 ///
 /// let data = StreamingIntData::new(1000, 64, |start, buf| {
@@ -170,6 +194,8 @@ streaming_data! {
 ///     }
 ///     count
 /// });
+/// let vector = miniextendr_api::RVector::try_from(data).unwrap();
+/// assert_eq!(vector.len(), 1000);
 /// ```
 StreamingIntData, i32, AltIntegerData, crate::altrep_traits::NA_INTEGER
 }

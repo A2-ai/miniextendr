@@ -199,7 +199,7 @@ fn get_region(&self, start: usize, len: usize, buf: &mut [i32]) -> usize {
 }
 ```
 
-## Chunk-cached streaming types — forward `get_region` in wrappers
+## Chunk-cached streaming readers
 
 `StreamingIntData` / `StreamingRealData`
 (`miniextendr_api::altrep_data`) are lazy adaptors over a reader closure.
@@ -221,29 +221,33 @@ every slot it asked for. Both constructors fill the unwritten suffix of each
 reader call with R's `NA`. Readers must be replayable; the scalar cache does
 not turn a changing data source into a snapshot.
 
-That split only survives if newtype wrappers forward it. A wrapper that
-implements only `elt` silently reverts `get_region` to the default elt-loop,
-which re-walks the chunk cache once per element:
+Move an owned reader directly into `RVector`. There is no need to register
+an ALTREP class, box the closure or forward the two access methods. Single
+slots use the chunk cache; longer reads follow the chosen region contract.
 
 ```rust
-impl AltIntegerData for MyStreamingWrapper {
-    fn elt(&self, i: usize) -> i32 {
-        self.inner.elt(i)
+# use miniextendr_api::{RVector, SexpError, StreamingIntData};
+# fn example() -> Result<(), SexpError> {
+let source = StreamingIntData::new(12, 4, |start, dst| {
+    // Two valid entries per four-slot chunk.
+    let n = 2.min(dst.len());
+    for (i, value) in dst[..n].iter_mut().enumerate() {
+        *value = i32::try_from(start + i).unwrap();
     }
-
-    // Without this forward, sum()/anyNA()/printing degrade to
-    // per-element chunk-cache lookups.
-    fn get_region(&self, start: usize, len: usize, buf: &mut [i32]) -> usize {
-        self.inner.get_region(start, len, buf)
-    }
-}
+    n
+});
+let x = RVector::try_from(source)?;
+assert_eq!(x.get(2)?, i32::MIN); // NA_integer_
+assert_eq!(x.try_copy(1..5)?, [1, i32::MIN, i32::MIN, 4]);
+# Ok(())
+# }
 ```
 
-The rpkg fixtures (`rpkg/src/rust/streaming_altrep_tests.rs`, and the sparse
-iterator wrappers in `rpkg/src/rust/lib.rs`) forward this way. The same rule
-applies to any delegation wrapper: forward every optional method whose inner
-implementation is better than the default, or the derive quietly discards the
-optimization.
+The reader must own its Rust data. As with `map`, don't capture R roots in
+its closure. Serialization saves the values, not the closure. The example
+package's `streaming_int_range` and `streaming_real_squares` use `from_regions`.
+For a custom class, forward `get_region` as well as `elt`; otherwise the trait
+default reads one slot at a time.
 
 Sparse iterators (`SparseIterIntData` / `SparseIterRealData`) fill a region
 one element at a time through `elt`, so a region read skips and caches exactly
