@@ -1,117 +1,119 @@
-//! Test fixtures for `Lazy<T>` ALTREP wrappers.
+//! Plain Rust returns with `prefer = "lazy"`.
 
 use miniextendr_api::{
-    DataFrame, DataFrameRow, Lazy, RMatrix, RNativeType, RVector, SexpError, miniextendr,
+    DataFrame, DataFrameRow, RMatrix, RNativeType, RVector, SexpError, miniextendr,
 };
 
-// region: Lazy<Vec<T>> (already supported)
+// region: Vec<T>
 
-#[miniextendr(noexport)]
-pub fn test_lazy_vec_f64(n: i32) -> Lazy<Vec<f64>> {
-    Lazy::new((0..n).map(|i| f64::from(i).sin()).collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_vec_f64(n: i32) -> Vec<f64> {
+    (0..n).map(|i| f64::from(i).sin()).collect()
 }
 
-#[miniextendr(noexport)]
-pub fn test_lazy_vec_i32(n: i32) -> Lazy<Vec<i32>> {
-    Lazy::new((0..n).map(|i| i * i).collect())
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_vec_i32(n: i32) -> Vec<i32> {
+    (0..n).map(|i| i * i).collect()
+}
+
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_optional(n: i32) -> Option<Vec<i32>> {
+    (n >= 0).then(|| test_lazy_vec_i32(n))
 }
 
 // endregion
 
-// region: Lazy<Arrow arrays>
+// region: Arrow arrays
 
 #[cfg(feature = "arrow")]
 use miniextendr_api::optionals::arrow_impl::{BooleanArray, Float64Array, Int32Array, StringArray};
 
 #[cfg(feature = "arrow")]
-#[miniextendr(noexport)]
-pub fn test_lazy_arrow_f64(n: i32) -> Lazy<Float64Array> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_arrow_f64(n: i32) -> Float64Array {
     let values: Vec<f64> = (0..n).map(|i| f64::from(i) * 1.5).collect();
-    Lazy::new(Float64Array::from(values))
+    Float64Array::from(values)
 }
 
 #[cfg(feature = "arrow")]
-#[miniextendr(noexport)]
-pub fn test_lazy_arrow_i32(n: i32) -> Lazy<Int32Array> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_arrow_i32(n: i32) -> Int32Array {
     let values: Vec<i32> = (0..n).map(|i| i * 10).collect();
-    Lazy::new(Int32Array::from(values))
+    Int32Array::from(values)
 }
 
 #[cfg(feature = "arrow")]
-#[miniextendr(noexport)]
-pub fn test_lazy_arrow_bool(n: i32) -> Lazy<BooleanArray> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_arrow_bool(n: i32) -> BooleanArray {
     let values: Vec<bool> = (0..n).map(|i| i % 2 == 0).collect();
-    Lazy::new(BooleanArray::from(values))
+    BooleanArray::from(values)
 }
 
 #[cfg(feature = "arrow")]
-#[miniextendr(noexport)]
-pub fn test_lazy_arrow_f64_with_nulls() -> Lazy<Float64Array> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_arrow_f64_with_nulls() -> Float64Array {
     let values: Vec<Option<f64>> = vec![Some(1.0), None, Some(3.0), None, Some(5.0)];
-    Lazy::new(Float64Array::from(values))
+    Float64Array::from(values)
 }
 
 #[cfg(feature = "arrow")]
-#[miniextendr(noexport)]
-pub fn test_lazy_arrow_string() -> Lazy<StringArray> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_arrow_string() -> StringArray {
     let values = vec!["hello", "world", "foo"];
-    Lazy::new(StringArray::from(values))
+    StringArray::from(values)
 }
 
 #[cfg(feature = "arrow")]
-#[miniextendr(noexport)]
-pub fn test_lazy_arrow_string_with_nulls() -> Lazy<StringArray> {
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_arrow_string_with_nulls() -> StringArray {
     let values: Vec<Option<&str>> = vec![Some("a"), None, Some("c")];
-    Lazy::new(StringArray::from(values))
+    StringArray::from(values)
 }
 
 // endregion
 
-// region: Lazy<ndarray::Array1<T>>
+// region: ndarray::Array1<T>
 
 #[cfg(feature = "ndarray")]
 use miniextendr_api::optionals::ndarray_impl::Array1;
 
 #[cfg(feature = "ndarray")]
-#[miniextendr(noexport)]
-pub fn test_lazy_ndarray_f64(n: i32) -> Lazy<Array1<f64>> {
-    Lazy::new(Array1::from_iter((0..n).map(|i| f64::from(i) * 0.5)))
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_ndarray_f64(n: i32) -> Array1<f64> {
+    Array1::from_iter((0..n).map(|i| f64::from(i) * 0.5))
 }
 
 #[cfg(feature = "ndarray")]
-#[miniextendr(noexport)]
-pub fn test_lazy_ndarray_i32(n: i32) -> Lazy<Array1<i32>> {
-    Lazy::new(Array1::from_iter(0..n))
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_ndarray_i32(n: i32) -> Array1<i32> {
+    Array1::from_iter(0..n)
 }
 
 // endregion
 
-// region: Lazy<nalgebra::DVector<T>>
+// region: nalgebra::DVector<T>
 
 #[cfg(feature = "nalgebra")]
 use miniextendr_api::optionals::nalgebra_impl::DVector;
 
 #[cfg(feature = "nalgebra")]
-#[miniextendr(noexport)]
-pub fn test_lazy_nalgebra_f64(n: i32) -> Lazy<DVector<f64>> {
-    Lazy::new(DVector::from_iterator(
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_nalgebra_f64(n: i32) -> DVector<f64> {
+    DVector::from_iterator(
         usize::try_from(n).expect("nonnegative size"),
         (0..n).map(|i| f64::from(i) * 2.0),
-    ))
+    )
 }
 
 #[cfg(feature = "nalgebra")]
-#[miniextendr(noexport)]
-pub fn test_lazy_nalgebra_i32(n: i32) -> Lazy<DVector<i32>> {
-    Lazy::new(DVector::from_iterator(
-        usize::try_from(n).expect("nonnegative size"),
-        0..n,
-    ))
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_nalgebra_i32(n: i32) -> DVector<i32> {
+    DVector::from_iterator(usize::try_from(n).expect("nonnegative size"), 0..n)
 }
 
 // endregion
 
-// region: Lazy<Vec<Row>>
+// region: Vec<Row>
 
 #[derive(DataFrameRow)]
 pub enum Quality {
@@ -130,19 +132,25 @@ pub struct LazyReading {
     quality: Option<Quality>,
 }
 
-#[miniextendr(noexport)]
-pub fn test_lazy_readings(n: i32) -> Lazy<Vec<LazyReading>> {
-    Lazy::new(
-        (0..n)
-            .map(|id| LazyReading {
-                id,
-                score: (id == 0).then_some(i32::MIN),
-                label: (id != 0).then(|| format!("row {id}")),
-                pair: [f64::from(id), -f64::from(id)],
-                quality: (id == 0).then_some(Quality::High),
-            })
-            .collect(),
-    )
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_readings(n: i32) -> Vec<LazyReading> {
+    (0..n)
+        .map(|id| LazyReading {
+            id,
+            score: (id == 0).then_some(i32::MIN),
+            label: (id != 0).then(|| format!("row {id}")),
+            pair: [f64::from(id), -f64::from(id)],
+            quality: (id == 0).then_some(Quality::High),
+        })
+        .collect()
+}
+
+#[miniextendr(noexport, prefer = "lazy")]
+pub fn test_lazy_checked_rows(n: i32) -> Result<Vec<LazyReading>, &'static str> {
+    if n < 0 {
+        return Err("negative reading count");
+    }
+    Ok(test_lazy_readings(n))
 }
 
 /// Keep only the selected projections alive while generating a fresh matrix.

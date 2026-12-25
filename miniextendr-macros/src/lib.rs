@@ -562,6 +562,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `preconditions`, `no_preconditions` | Enable or disable the type-derived R argument checks for the function. Individual parameters can override this. |
 /// | `no_coerce`, `no_strict` | Turn off the corresponding crate-wide conversion default for this function. |
 /// | `prefer = "list"` | Choose the return conversion. Other values are `"externalptr"`, `"native"` (also `"vector"`) and `"auto"`. |
+/// | `prefer = "lazy"` | Move a supported owner into ALTREP or project a vector of rows into lazy columns. Works on functions and inherent methods, including `Some` and `Ok` payloads. |
 /// | `wrap = "r6"` | Return an object wrapped in the named class system. Also accepts `"env"`, `"s3"`, `"s4"`, `"s7"` and `"vctrs"`. |
 /// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
 /// | `r_on_exit = "..."`, `r_on_exit(expr = "...", add = true, after = false)` | Register wrapper cleanup with R's `on.exit()`. |
@@ -1441,11 +1442,12 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         c_wrapper_builder::ReturnHandling::IntoR
     } else {
         let auto = c_wrapper_builder::detect_return_handling(output, return_wrap.as_ref());
-        // Apply return_pref override: wraps the result in AsList/AsExternalPtr/AsRNative.
-        // Only applies to the plain IntoR variant — Option*/Result*/Unit/RawSexp/ExternalPtr
-        // variants have no bare T to wrap and now hard-error instead of silently ignoring
-        // prefer= (see apply_return_pref docstring).
-        match apply_return_pref(auto, return_pref, return_pref_span) {
+        match apply_return_pref(
+            auto,
+            return_pref,
+            return_pref_span,
+            serialize || unwrap_in_r || return_wrap.is_some() || abi.is_some(),
+        ) {
             Ok(handling) => handling,
             Err(err) => return err.into_compile_error().into(),
         }
@@ -1484,6 +1486,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             .output(output.clone())
             .call_expr(fn_call_expr)
             .return_handling(fn_return_handling)
+            .return_pref(return_pref)
             .err_parts(err_parts)
             .cfg_attrs(cfg_attrs.clone())
             .vis(vis.clone())
@@ -2314,78 +2317,47 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     expanded
 }
 
-/// Maps a `ReturnPref` attribute value onto an auto-detected `ReturnHandling`.
-///
-/// Only the plain `IntoR` variant has a bare `T` for `prefer=` to wrap, so it is the
-/// only variant substituted with its pref-specific counterpart
-/// (`AsListOf`/`AsExternalPtrOf`/`AsNativeOf`). Every other variant (`Unit`, `RawSexp`,
-/// `ExternalPtr`, `Option*`, `Result*`) has its own fixed SEXP-shape rule that
-/// `prefer=` cannot compose with — returning a compile error for those is better than
-/// silently dropping the attribute (see the BUG4 audit finding: `prefer = "list"` on an
-/// `Option<T>` return used to be accepted and silently ignored).
+/// A preference chooses the writer, never how to interpret an error.
+/// Only lazy returns also admit an outer Option or Result. Other preferences
+/// wrap a plain value and retain their existing restrictions.
 fn apply_return_pref(
-    auto: c_wrapper_builder::ReturnHandling,
-    pref: crate::miniextendr_fn::ReturnPref,
+    shape: c_wrapper_builder::ReturnHandling,
+    pref: miniextendr_fn::ReturnPref,
     pref_span: Option<proc_macro2::Span>,
+    fixed_transport: bool,
 ) -> syn::Result<c_wrapper_builder::ReturnHandling> {
-    use crate::miniextendr_fn::ReturnPref;
     use c_wrapper_builder::ReturnHandling;
-
-    let wrapped = match pref {
-        ReturnPref::Auto => return Ok(auto),
-        ReturnPref::List => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsListOf),
-            _ => None,
-        },
-        ReturnPref::ExternalPtr => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsExternalPtrOf),
-            _ => None,
-        },
-        ReturnPref::Native => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsNativeOf),
-            _ => None,
-        },
-    };
-
-    wrapped.ok_or_else(|| {
-        let (pref_name, wrapper_name) = return_pref_names(pref);
-        let span = pref_span.unwrap_or_else(proc_macro2::Span::call_site);
-        syn::Error::new(
+    use miniextendr_fn::ReturnPref;
+    let span = pref_span.unwrap_or_else(proc_macro2::Span::call_site);
+    if pref == ReturnPref::Auto {
+        return Ok(shape);
+    }
+    if fixed_transport {
+        return Err(syn::Error::new(
             span,
-            format!(
-                "`prefer = \"{pref_name}\"` cannot be honored on this return type. \
-                 `prefer=` only applies to a function returning a plain `T: IntoR` value, \
-                 which it wraps in `{wrapper_name}` before conversion. This function's return \
-                 type falls into a different codegen category ({}) with its own fixed \
-                 SEXP-shape rule, so there is no plain `T` for `prefer=` to wrap. Remove \
-                 `prefer=`, or change the return type to a plain `T`.",
-                return_handling_category_description(&auto),
-            ),
-        )
-    })
-}
-
-/// Human-readable `(attribute value, wrapper type)` pair for a [`ReturnPref`](crate::miniextendr_fn::ReturnPref),
-/// used to phrase the `apply_return_pref` compile error.
-fn return_pref_names(pref: crate::miniextendr_fn::ReturnPref) -> (&'static str, &'static str) {
-    use crate::miniextendr_fn::ReturnPref;
-    match pref {
-        ReturnPref::Auto => ("auto", ""),
+            "`prefer` cannot be combined with `serialize`, `unwrap_in_r`, explicit class wrapping or an extern function",
+        ));
+    }
+    if matches!(shape, ReturnHandling::IntoR) {
+        return Ok(shape);
+    }
+    let (pref_name, wrapper_name) = match pref {
+        ReturnPref::Auto => unreachable!(),
+        ReturnPref::Lazy => {
+            return match shape {
+                ReturnHandling::OptionIntoR => Ok(ReturnHandling::OptionPayload),
+                ReturnHandling::ResultIntoR | ReturnHandling::ResultNullOnErr => Ok(shape),
+                _ => Err(syn::Error::new(
+                    span,
+                    "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result",
+                )),
+            };
+        }
         ReturnPref::List => ("list", "AsList"),
         ReturnPref::ExternalPtr => ("externalptr", "AsExternalPtr"),
         ReturnPref::Native => ("native", "AsRNative"),
-    }
-}
-
-/// Human-readable description of a [`ReturnHandling`](c_wrapper_builder::ReturnHandling)
-/// category, for the `apply_return_pref` compile error. Only describes the categories
-/// [`c_wrapper_builder::detect_return_handling`] can actually produce;
-/// the wildcard arm covers variants that never reach `apply_return_pref` as `auto`
-/// (`IntoR` itself, method-only `SelfHandle`, and the `As*Of` variants `apply_return_pref`
-/// produces as *output*, never takes as input).
-fn return_handling_category_description(rh: &c_wrapper_builder::ReturnHandling) -> &'static str {
-    use c_wrapper_builder::ReturnHandling;
-    match rh {
+    };
+    let category = match shape {
         ReturnHandling::Unit => "the unit return type `()`",
         ReturnHandling::RawSexp => "a raw `SEXP` return type",
         ReturnHandling::ExternalPtr => {
@@ -2393,13 +2365,24 @@ fn return_handling_category_description(rh: &c_wrapper_builder::ReturnHandling) 
         }
         ReturnHandling::OptionUnit => "`Option<()>`",
         ReturnHandling::OptionSexp => "`Option<SEXP>`",
-        ReturnHandling::OptionIntoR | ReturnHandling::OptionClassPayload => "`Option<T>`",
+        ReturnHandling::OptionIntoR | ReturnHandling::OptionPayload => "`Option<T>`",
         ReturnHandling::ResultUnit => "`Result<(), E>`",
         ReturnHandling::ResultSexp => "`Result<SEXP, E>`",
         ReturnHandling::ResultIntoR => "`Result<T, E>`",
         ReturnHandling::ResultNullOnErr => "`Result<T, ()>`",
         _ => "this return type",
-    }
+    };
+    Err(syn::Error::new(
+        span,
+        format!(
+            "`prefer = \"{pref_name}\"` cannot be honored on this return type. \
+         `prefer=` only applies to a function returning a plain `T: IntoR` value, \
+         which it wraps in `{wrapper_name}` before conversion. This function's return \
+         type falls into a different codegen category ({category}) with its own fixed \
+         SEXP-shape rule, so there is no plain `T` for `prefer=` to wrap. Remove \
+         `prefer=`, or change the return type to a plain `T`."
+        ),
+    ))
 }
 
 /// Generate main-thread-checked wrappers for R FFI functions.

@@ -1,4 +1,4 @@
-test_that("Lazy<Vec<Row>> gives ordinary frames with independently lazy fields", {
+test_that("A plain Vec<Row> with lazy exports gives ordinary frames with independently lazy fields", {
   is_altrep <- miniextendr:::unsafe_C_altrep_sexp_is_altrep
   x <- miniextendr:::test_lazy_readings(2L)
   expect_false(is_altrep(x))
@@ -64,4 +64,14 @@ test_that("projected rows, a detached range and generated values survive edits a
   expect_identical(measurements(restored$frame), changed)
   expect_identical(miniextendr:::rarray_transpose(restored$matrix), t(changed))
   expect_identical(restored$snapshot, c(1, 2))
+})
+
+test_that("fallible lazy returns convert only successful rows", {
+  err <- tryCatch(miniextendr:::test_lazy_checked_rows(-1L), error = identity)
+  expect_s3_class(err, "error")
+  expect_match(conditionMessage(err), "negative reading count")
+  expect_identical(err$kind, "result_err")
+  x <- miniextendr:::test_lazy_checked_rows(2L)
+  expect_true(all(vapply(x, miniextendr:::unsafe_C_altrep_sexp_is_altrep, logical(1))))
+  expect_identical(x, miniextendr:::test_lazy_readings(2L))
 })

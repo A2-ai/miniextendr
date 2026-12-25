@@ -9,6 +9,7 @@
 //! The same infrastructure is used by both `#[miniextendr]` on standalone functions
 //! and `#[miniextendr(env|r6|s3|s4|s7)]` on impl blocks.
 
+use crate::miniextendr_fn::ReturnPref;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -59,12 +60,10 @@ pub enum ReturnHandling {
     /// (#1415, #2088); [`detect_return_handling`] picks it for every `Option<T>` but
     /// the shapes below.
     OptionIntoR,
-    /// Returns `Option<T>` under an explicit class wrap (`Option<WrapAs*<T>>` or
-    /// `wrap = "..."`): `Some` converts the class payload through `T: IntoR`, `None`
-    /// is `NULL`, as `IntoR for Option<T>` would give if it could exist (the orphan
-    /// rule refuses it in the class's crate). The R wrapper's class constructor lets
-    /// `NULL` through.
-    OptionClassPayload,
+    /// Convert only `Some` under explicit class wrapping or `prefer = "lazy"`.
+    /// Both represent an absent object as `NULL` even when `Option<T>` has no
+    /// ordinary `IntoR` implementation.
+    OptionPayload,
     /// Returns `Option<Self>` -- a lookup-shaped fallible constructor (e.g. `try_find`).
     /// A method-only shape: `Some(Self)` is wrapped in an `ExternalPtr` via
     /// `ExternalPtr::new` (same as [`ExternalPtr`](Self::ExternalPtr)), since `Self`
@@ -90,23 +89,6 @@ pub enum ReturnHandling {
     /// treated exactly like a bare `Self` return (wrapped class object via
     /// `ReturnStrategy::for_method` — see `ParsedMethod::returns_result_self`).
     ResultExternalPtr,
-    /// Returns `T` where `T: IntoList` -- wraps in `AsList(result)` then converts it.
-    ///
-    /// Produced when `#[miniextendr(prefer = "list")]` is used on a function returning `T: IntoList`.
-    /// Distinct from returning `AsList<T>` explicitly only in that the wrapping is generated
-    /// by the macro rather than written by the user.
-    AsListOf,
-    /// Returns `T` where `T: TypedExternal` -- wraps in `AsExternalPtr(result)` then converts it.
-    ///
-    /// Produced when `#[miniextendr(prefer = "externalptr")]` is used on a function returning
-    /// `T: TypedExternal`, including a type whose default `IntoR` is another representation
-    /// (`#[externalptr(no_into_r)]`). Distinct from the existing `ExternalPtr` variant (which
-    /// boxes `Self`): this one wraps a value of another type.
-    AsExternalPtrOf,
-    /// Returns `T` where `T: RNativeType` -- wraps in `AsRNative(result)` then converts it.
-    ///
-    /// Produced when `#[miniextendr(prefer = "native")]` is used on a function returning `T: RNativeType`.
-    AsNativeOf,
 }
 
 /// How the generated `Err` arm turns an error value into condition parts
@@ -226,6 +208,12 @@ pub(crate) fn return_conversion_at(
         },
         Err(error) => return syn::Error::new(span, error).into_compile_error(),
     };
+    conversion_result(&conversion, call)
+}
+
+/// Both ordinary and lazy writers report conversion failures through the
+/// same condition path, with the original call and structured error data.
+fn conversion_result(conversion: &TokenStream, call: &TokenStream) -> TokenStream {
     quote! {
         match #conversion {
             ::core::result::Result::Ok(__mx_sexp) => __mx_sexp,
@@ -279,6 +267,8 @@ pub struct CWrapperContext {
     pub call_expr: TokenStream,
     /// How to convert the Rust return value into a `SEXP` for R.
     pub return_handling: ReturnHandling,
+    /// How to convert a successful payload, after handling the outer shape.
+    return_pref: ReturnPref,
     /// When `true`, all parameters use coercing conversion (`Rf_coerceVector`) instead
     /// of strict type-matching. Set by `#[miniextendr(coerce)]`.
     pub coerce_all: bool,
@@ -376,6 +366,7 @@ impl CWrapperContext {
             post_conversion: Vec::new(),
             call_expr: None,
             return_handling: None,
+            return_pref: ReturnPref::Auto,
             coerce_all: false,
             conversions: Vec::new(),
             convert_params: Vec::new(),
@@ -824,9 +815,8 @@ impl CWrapperContext {
                     #conversion
                 }
             }
-            ReturnHandling::OptionClassPayload => {
-                // Option<Class> under an explicit class wrap: no `IntoR for Option<Class>`
-                // can exist, so convert Some's payload through `Class: IntoR`; None is NULL.
+            ReturnHandling::OptionPayload => {
+                // An explicit class or lazy writer converts the payload, not the Option.
                 let result_ident = format_ident!("__result");
                 let conversion = self.sexp_conversion_expr(&result_ident, true);
                 quote! {
@@ -914,36 +904,6 @@ impl CWrapperContext {
                     #conversion
                 }
             }
-            ReturnHandling::AsListOf => {
-                let conversion = return_conversion(
-                    &quote!(::miniextendr_api::convert::AsList(__result)),
-                    &wrapper_call,
-                );
-                quote! {
-                    let __result = #call_expr;
-                    #conversion
-                }
-            }
-            ReturnHandling::AsExternalPtrOf => {
-                let conversion = return_conversion(
-                    &quote!(::miniextendr_api::convert::AsExternalPtr(__result)),
-                    &wrapper_call,
-                );
-                quote! {
-                    let __result = #call_expr;
-                    #conversion
-                }
-            }
-            ReturnHandling::AsNativeOf => {
-                let conversion = return_conversion(
-                    &quote!(::miniextendr_api::convert::AsRNative(__result)),
-                    &wrapper_call,
-                );
-                quote! {
-                    let __result = #call_expr;
-                    #conversion
-                }
-            }
         }
     }
 
@@ -963,6 +923,37 @@ impl CWrapperContext {
         result_ident: &syn::Ident,
         result_holds_unwrapped: bool,
     ) -> TokenStream {
+        let call_slot = crate::naming::call_slot_ident();
+        let call = quote!(::core::option::Option::Some(#call_slot));
+        match self.return_pref {
+            ReturnPref::Auto => {}
+            ReturnPref::Lazy => {
+                use syn::spanned::Spanned;
+                let span = self.output.span();
+                let writer = quote::quote_spanned!(span=>
+                    ::miniextendr_api::IntoLazy::into_lazy_sexp(#result_ident)
+                );
+                return conversion_result(&writer, &call);
+            }
+            ReturnPref::List => {
+                return return_conversion(
+                    &quote!(::miniextendr_api::convert::AsList(#result_ident)),
+                    &call,
+                );
+            }
+            ReturnPref::ExternalPtr => {
+                return return_conversion(
+                    &quote!(::miniextendr_api::convert::AsExternalPtr(#result_ident)),
+                    &call,
+                );
+            }
+            ReturnPref::Native => {
+                return return_conversion(
+                    &quote!(::miniextendr_api::convert::AsRNative(#result_ident)),
+                    &call,
+                );
+            }
+        }
         if let Some(checked) =
             crate::conversion_policy::return_conversion(&self.output, result_ident)
         {
@@ -1001,11 +992,7 @@ impl CWrapperContext {
             }
         }
 
-        let call_slot = crate::naming::call_slot_ident();
-        return_conversion(
-            &quote!(#result_ident),
-            &quote!(::core::option::Option::Some(#call_slot)),
-        )
+        return_conversion(&quote!(#result_ident), &call)
     }
 
     /// Generates the `R_CallMethodDef` constant for R's `.Call` interface registration.
@@ -1117,6 +1104,7 @@ pub struct CWrapperContextBuilder {
     call_expr: Option<TokenStream>,
     /// Return handling override. If `None`, auto-detected from `output` via [`detect_return_handling`].
     return_handling: Option<ReturnHandling>,
+    return_pref: ReturnPref,
     /// Enable coercing conversion for all parameters.
     coerce_all: bool,
     /// Per-parameter input policy overrides.
@@ -1226,6 +1214,11 @@ impl CWrapperContextBuilder {
     /// via [`detect_return_handling`].
     pub fn return_handling(mut self, handling: ReturnHandling) -> Self {
         self.return_handling = Some(handling);
+        self
+    }
+
+    pub fn return_pref(mut self, pref: ReturnPref) -> Self {
+        self.return_pref = pref;
         self
     }
 
@@ -1438,6 +1431,7 @@ impl CWrapperContextBuilder {
             post_conversion: self.post_conversion,
             call_expr,
             return_handling,
+            return_pref: self.return_pref,
             coerce_all: self.coerce_all,
             conversions: self.conversions,
             convert_params: self.convert_params,
@@ -1469,7 +1463,7 @@ impl CWrapperContextBuilder {
 /// - An explicit type is analyzed by [`detect_return_handling_from_type`].
 /// - `wrap` is the explicit class wrap (`WrapAs*<T>` marker or `wrap = "..."`
 ///   attribute) when there is one: an `Option<Class>` under it converts its payload
-///   ([`ReturnHandling::OptionClassPayload`]), since no `IntoR for Option<Class>`
+///   ([`ReturnHandling::OptionPayload`]), since no `IntoR for Option<Class>`
 ///   can exist.
 pub fn detect_return_handling(
     output: &syn::ReturnType,
@@ -1479,7 +1473,7 @@ pub fn detect_return_handling(
         syn::ReturnType::Default => ReturnHandling::Unit,
         syn::ReturnType::Type(_, ty) => match detect_return_handling_from_type(ty) {
             ReturnHandling::OptionIntoR if wrap.is_some_and(|wrap| wrap.is_optional_class()) => {
-                ReturnHandling::OptionClassPayload
+                ReturnHandling::OptionPayload
             }
             handling => handling,
         },

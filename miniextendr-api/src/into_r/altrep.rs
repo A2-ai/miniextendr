@@ -1,9 +1,9 @@
-//! ALTREP marker type (`Altrep<T>` / `Lazy<T>`).
+//! Explicit ALTREP values and lazy export conversion.
 //!
 //! Wrapping a value in `Altrep(value)` opts into ALTREP representation
 //! instead of eager copy when returned from a `#[miniextendr]` function.
 //!
-//! `Lazy<T>` also handles rows: the frame is ordinary, its columns can be ALTREP.
+//! `IntoLazy` also handles rows: the frame is ordinary, its columns can be ALTREP.
 //!
 //! # Tradeoff
 //!
@@ -105,79 +105,50 @@ use crate::into_r::{IntoR, IntoRAltrep};
 #[repr(transparent)]
 pub struct Altrep<T: ?Sized>(pub T);
 
-/// Defer conversion of vector elements or the fields of a data frame.
+/// Choose the representation used by `#[miniextendr(prefer = "lazy")]`.
 ///
-/// `Lazy::new` only takes ownership. On return to R, a vector uses its
-/// [`Altrep`] conversion. A `Vec<Row>` derived with `DataFrameRow` becomes
-/// an ordinary frame over shared rows when the schema permits projection.
-/// Unsupported schemas are rejected at compile time. Use [`crate::IntoDataFrame`]
-/// for eager conversion or [`crate::NamedListBuilder`] to mix ready and projected columns.
+/// A vector becomes [`Altrep<Self>`](Altrep). Projectable `DataFrameRow`
+/// values become a rooted [`DataFrame`](crate::DataFrame) whose columns share
+/// the original rows. Use [`crate::IntoDataFrame`] for eager conversion.
+/// `Kind` is inferred: a downstream derive uses the local row type as its
+/// dispatch key so that its `Vec<Row>` impl can coexist with vector owners.
 ///
-/// ```
-/// use miniextendr_api::{DataFrameRow, Lazy};
+/// ```no_run
+/// use miniextendr_api::{DataFrame, DataFrameRow, IntoLazy};
 /// #[derive(DataFrameRow)]
 /// struct Reading { id: i32, label: Option<String> }
-/// let rows = Lazy::new(vec![Reading { id: 1, label: None }]);
-/// assert_eq!(rows.into_inner()[0].id, 1);
+/// let rows = vec![Reading { id: 1, label: None }];
+/// let frame: DataFrame = rows.into_lazy().unwrap();
 /// ```
-#[derive(Clone, Copy)]
-pub struct Lazy<T> {
-    value: T,
-    convert: fn(T) -> Result<crate::SEXP, crate::DataFrameError>,
-}
-
-// Rust cannot prove that a Vec of rows isn't also a registered ALTREP
-// vector. Infer the disjoint writer at construction. The returned marker
-// carries one function pointer per result, not a vtable or per-row dispatch.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has no lazy R conversion",
     note = "use an ALTREP vector or a DataFrameRow with projectable fields; use IntoDataFrame for eager rows or NamedListBuilder for mixed columns"
 )]
-#[doc(hidden)]
-pub trait LazySource<Kind> {
-    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError>;
+pub trait IntoLazy<Kind>: Sized {
+    /// A deferred vector owner or a rooted projected frame.
+    type Output: IntoR<Error = std::convert::Infallible>;
+
+    /// Move the source without reading its elements or projecting into temporary vectors.
+    fn into_lazy(self) -> Result<Self::Output, crate::DataFrameError>;
+
+    // Keep the output projection here: an unsupported export should diagnose
+    // IntoLazy at the return type, not a second, unrelated IntoR bound.
+    #[doc(hidden)]
+    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
+        self.into_lazy().map(IntoR::into_sexp)
+    }
 }
 
 #[diagnostic::do_not_recommend]
-impl<T: IntoRAltrep> LazySource<crate::altrep_sexp::AltrepSexp> for T {
-    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
-        Ok(self.into_sexp_altrep())
-    }
-}
+impl<T: IntoRAltrep> IntoLazy<crate::altrep_sexp::AltrepSexp> for T {
+    type Output = Altrep<Self>;
 
-impl<T> Lazy<T> {
-    /// Choose the conversion without allocating an R object or reading a field.
-    pub fn new<Kind>(value: T) -> Self
-    where
-        T: LazySource<Kind>,
-    {
-        Self {
-            value,
-            convert: T::into_lazy_sexp,
-        }
-    }
-
-    /// Recover the original Rust value without conversion.
-    pub fn into_inner(self) -> T {
-        self.value
-    }
-}
-
-impl<T> IntoR for Lazy<T> {
-    type Error = crate::DataFrameError;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        (self.convert)(self.value)
+    fn into_lazy(self) -> Result<Self::Output, crate::DataFrameError> {
+        Ok(Altrep(self))
     }
 }
 
 impl<T> Altrep<T> {
-    /// Create a new ALTREP marker wrapper.
-    #[inline]
-    pub fn new(value: T) -> Self {
-        Altrep(value)
-    }
-
     /// Unwrap and return the inner value.
     #[inline]
     pub fn into_inner(self) -> T {

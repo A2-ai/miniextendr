@@ -1579,9 +1579,9 @@ impl IntoR for ArrayRef {
 
 // endregion
 
-// region: ALTREP support for Arrow arrays (Lazy<T>)
+// region: ALTREP support for Arrow arrays (Altrep<T>)
 //
-// These impls allow `Lazy<Float64Array>`, `Lazy<Int32Array>`, etc. to return
+// These impls allow `Altrep<Float64Array>`, `Altrep<Int32Array>`, etc. to return
 // Arrow data as ALTREP vectors. R reads elements on demand; for null-free
 // arrays the Dataptr callback returns the Arrow buffer pointer directly
 // (true zero-copy, O(1)).

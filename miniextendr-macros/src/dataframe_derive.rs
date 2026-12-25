@@ -4370,15 +4370,15 @@ fn derive_struct_dataframe(
         // A local row type as the dispatch key permits the downstream impl
         // for Vec<Row> without overlapping the generic ALTREP vector writer.
         Some(quote! {
-            impl ::miniextendr_api::into_r::LazySource<#row_name> for ::std::vec::Vec<#row_name> {
-                fn into_lazy_sexp(self) -> ::core::result::Result<
-                    ::miniextendr_api::SEXP, ::miniextendr_api::DataFrameError,
-                > {
+            impl ::miniextendr_api::IntoLazy<#row_name> for ::std::vec::Vec<#row_name> {
+                type Output = ::miniextendr_api::DataFrame;
+
+                fn into_lazy(self) -> ::core::result::Result<Self::Output, ::miniextendr_api::DataFrameError> {
                     let rows = ::std::rc::Rc::new(self);
                     let mut columns = ::miniextendr_api::NamedListBuilder::with_capacity(#capacity);
                     #tag
                     #(#projections)*
-                    ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(columns.into_data_frame()?))
+                    columns.into_data_frame()
                 }
             }
         })

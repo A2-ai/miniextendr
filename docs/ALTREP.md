@@ -385,14 +385,15 @@ fn get_data() -> SEXP {
 
 ### Optional elements
 
-Return `Altrep<Vec<Option<T>>>` to move a vector into R without first building
-an R buffer of values. `Lazy` is another name for `Altrep`. Boxed slices and
+Use `#[miniextendr(prefer = "lazy")]` on a function returning `Vec<Option<T>>`
+to move the vector into R without first building an R buffer of values.
+The explicit marker `Altrep<Vec<Option<T>>>` works too. Boxed slices and
 fixed arrays use the same element rules. `None` is an R missing value, not
 `NULL`, an extra factor level or the string `"NA"`.
 
 <!-- docs-examples-check: optional-altrep -->
 ```rust
-use miniextendr_api::{Altrep, Lazy, RFactor, miniextendr};
+use miniextendr_api::{Altrep, RFactor, miniextendr};
 
 #[derive(RFactor)]
 pub enum Grade { Pass, Fail }
@@ -402,9 +403,9 @@ pub fn grades() -> Altrep<Vec<Option<Grade>>> {
     Altrep(vec![Some(Grade::Pass), None, Some(Grade::Fail)])
 }
 
-#[miniextendr]
-pub fn measurements() -> Lazy<[Option<f64>; 3]> {
-    Lazy::new([Some(1.0), None, Some(f64::NAN)])
+#[miniextendr(prefer = "lazy")]
+pub fn measurements() -> [Option<f64>; 3] {
+    [Some(1.0), None, Some(f64::NAN)]
 }
 ```
 
@@ -1415,29 +1416,30 @@ make writing to that buffer from another thread safe either.
 
 ### Standard collections
 
-`Altrep(collection)` moves a collection into the R vector. Without `Altrep`,
-the same collection converts at once to the same R value.
+Use `prefer = "lazy"` to move a collection into the R vector without changing
+the Rust return type. `Altrep(collection)` selects the same writer explicitly.
+Without either, the collection converts at once to the same R value.
 
 <!-- docs-examples-check -->
 ```rust
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use miniextendr_api::{Lazy, NamedVector, miniextendr};
+use miniextendr_api::{NamedVector, miniextendr};
 
-#[miniextendr]
-pub fn recent() -> Lazy<VecDeque<f64>> {
-    Lazy::new(VecDeque::from([1.5, 2.5]))
+#[miniextendr(prefer = "lazy")]
+pub fn recent() -> VecDeque<f64> {
+    VecDeque::from([1.5, 2.5])
 }
 
 /// A named list. Each vector converts when R first reads it.
-#[miniextendr]
-pub fn groups() -> Lazy<BTreeMap<String, Vec<i32>>> {
-    Lazy::new(BTreeMap::from([("a".to_string(), vec![1, 2])]))
+#[miniextendr(prefer = "lazy")]
+pub fn groups() -> BTreeMap<String, Vec<i32>> {
+    BTreeMap::from([("a".to_string(), vec![1, 2])])
 }
 
 /// A named integer vector.
-#[miniextendr]
-pub fn counts() -> Lazy<NamedVector<HashMap<String, i32>>> {
-    Lazy::new(NamedVector(HashMap::from([("a".to_string(), 1)])))
+#[miniextendr(prefer = "lazy")]
+pub fn counts() -> NamedVector<HashMap<String, i32>> {
+    NamedVector(HashMap::from([("a".to_string(), 1)]))
 }
 ```
 

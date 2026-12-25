@@ -7678,7 +7678,8 @@ pub fn gc_stress_altrep_collections() -> SEXP {
     unsafe {
         // The last page has one slot; reading it must not force the middle page.
         {
-            let pages = OwnedProtect::new(altrep_large_list(1025).into_sexp());
+            let pages = OwnedProtect::new(altrep_large_list(1025).into_sexp_altrep());
+            assert!(pages.get().is_altrep());
             let last = pages.get().vector_elt(1024);
             collect();
             pages.get().set_vector_elt(0, last);
@@ -7686,7 +7687,8 @@ pub fn gc_stress_altrep_collections() -> SEXP {
             assert_eq!(pages.get().vector_elt(0), last);
             assert_eq!(pages.get().vector_elt(1024), last);
         }
-        let list = OwnedProtect::new(altrep_large_list(12).into_sexp());
+        let list = OwnedProtect::new(altrep_large_list(12).into_sexp_altrep());
+        assert!(list.get().is_altrep());
         collect();
         let first = list.get().vector_elt(0);
         collect();
@@ -7699,13 +7701,15 @@ pub fn gc_stress_altrep_collections() -> SEXP {
 
         // The child outlives the only list that has it.
         let child = {
-            let list = OwnedProtect::new(altrep_large_list(3).into_sexp());
+            let list = OwnedProtect::new(altrep_large_list(3).into_sexp_altrep());
+            assert!(list.get().is_altrep());
             list.get().vector_elt(2)
         };
         let child = OwnedProtect::new(child);
         collect();
 
-        let counts = OwnedProtect::new(altrep_named_counts(3).into_sexp());
+        let counts = OwnedProtect::new(altrep_named_counts(3).into_sexp_altrep());
+        assert!(counts.get().is_altrep());
         let prices = OwnedProtect::new(altrep_prices(names, vec![1.5, 2.5]).into_sexp());
         let suits = altrep_suits(vec![Suit::Spades, Suit::Clubs]).into_sexp();
         let suits = OwnedProtect::new(suits);
@@ -7739,10 +7743,10 @@ pub fn gc_stress_altrep_row_frame() -> SEXP {
 #[miniextendr(noexport)]
 pub fn gc_stress_lazy_readings() -> SEXP {
     let (quality, snapshot) = {
-        let frame = miniextendr_api::DataFrame::from_sexp(
-            crate::lazy_tests::test_lazy_readings(2).into_sexp(),
-        )
-        .unwrap();
+        use miniextendr_api::IntoLazy;
+        let frame = crate::lazy_tests::test_lazy_readings(2)
+            .into_lazy()
+            .unwrap();
         let values = frame
             .column::<miniextendr_api::RVector<f64>>("pair_1")
             .unwrap()

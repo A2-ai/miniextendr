@@ -736,7 +736,7 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |
 | `strict` | Check supported integer inputs and reject returns that would lose precision or overflow R integers |
 | `no_strict` | Allow lossy conversions |
-| `prefer = "..."` | Return type preference: `"list"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
+| `prefer = "..."` | Return conversion on a function or inherent method: `"lazy"`, `"list"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
 
 ```rust
 #[miniextendr(strict)]
@@ -745,6 +745,36 @@ pub fn exact_value(x: i64) -> i64 { x }
 #[miniextendr(prefer = "list")]
 pub fn get_record() -> MyStruct { /* ... */ }
 ```
+
+##### Lazy returns without a Rust wrapper
+
+`prefer = "lazy"` changes the R export, not the Rust signature. The Rust
+function runs normally and produces the whole value. R can then read its
+elements on demand. This is not a streaming iterator.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(prefer = "lazy")]
+pub fn squares(n: i32) -> Option<Vec<i32>> {
+    (n >= 0).then(|| (0..n).map(|i| i * i).collect())
+}
+```
+
+A supported [vector owner](ALTREP.md#standard-collections) becomes ALTREP.
+[Projectable rows](DATAFRAME.md#lazy-fields-from-one-row-allocation) become an
+ordinary data frame with lazy columns. Unsupported values fail to compile;
+there is no eager fallback. On an inherent method put `prefer` on the method,
+not on its `impl` block.
+
+Only `"lazy"` also accepts an outer `Option<T>` or `Result<T, E>`. It converts
+`Some` or `Ok`, returns `NULL` for `None`, and preserves the usual error path
+for `Err`. In contrast, `None` inside `Vec<Option<T>>` is an `NA` element.
+Don't combine `prefer` with `serialize`, `unwrap_in_r`, or explicit class wrapping.
+Use `Altrep(values)` in Rust when a nested value or a shaped array needs an
+explicit marker. To migrate a `Lazy<T>` export, return `T` directly and put
+`prefer = "lazy"` on the function.
 
 ##### Choosing one input or return
 
