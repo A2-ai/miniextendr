@@ -10,5 +10,5 @@ conv_named_list_roundtrip(config)
 \item{config}{Input named list.}
 }
 \description{
-Test \code{NamedList} roundtrip: converts to \code{List} and back to R.
+Return the original named list without copying it or indexing its names.
 }
