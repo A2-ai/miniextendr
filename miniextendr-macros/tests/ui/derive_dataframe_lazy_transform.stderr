@@ -1,16 +1,9 @@
 error[E0277]: `Vec<Reading>` has no lazy R conversion
-  --> tests/ui/derive_dataframe_lazy_transform.rs:12:23
+  --> tests/ui/derive_dataframe_lazy_transform.rs:11:15
    |
-12 |     let _ = Lazy::new(rows);
-   |                       ^^^^ the trait `miniextendr_api::into_r::LazySource<AltrepSexp>` is not implemented for `Vec<Reading>`
+10 | #[miniextendr(prefer = "lazy")]
+   | ------------------------------- `Vec<Reading>` doesn't satisfy the trait bound
+11 | fn readings() -> Vec<Reading> {
+   |               ^ the trait `IntoLazy<AltrepSexp>` is not implemented for `Vec<Reading>`
    |
    = note: use an ALTREP vector or a DataFrameRow with projectable fields; use IntoDataFrame for eager rows or NamedListBuilder for mixed columns
-note: required by a bound in `Lazy::<T>::new`
-  --> $WORKSPACE/miniextendr-api/src/into_r/altrep.rs
-   |
-   | impl<T> Lazy<T> {
-   |     /// Choose the conversion without allocating an R object or reading a field.
-   |     pub fn new<Kind>(value: T) -> Self
-   |     where
-   |         T: LazySource<Kind>,
-   |            ^^^^^^^^^^^^^^^^ required by this bound in `Lazy::<T>::new`

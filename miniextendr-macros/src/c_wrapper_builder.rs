@@ -931,8 +931,7 @@ impl CWrapperContext {
                 use syn::spanned::Spanned;
                 let span = self.output.span();
                 let writer = quote::quote_spanned!(span=>
-                    ::miniextendr_api::IntoLazy::into_lazy(#result_ident)
-                        .map(::miniextendr_api::IntoR::into_sexp)
+                    ::miniextendr_api::IntoLazy::into_lazy_sexp(#result_ident)
                 );
                 return conversion_result(&writer, &call);
             }

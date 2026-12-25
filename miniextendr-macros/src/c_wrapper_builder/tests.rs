@@ -598,7 +598,7 @@ fn every_return_conversion_raises_its_error() {
             .generate_return_handling(&quote::quote!(f()))
             .to_string();
         let writer = match pref {
-            ReturnPref::Lazy => ":: miniextendr_api :: IntoLazy :: into_lazy (",
+            ReturnPref::Lazy => ":: miniextendr_api :: IntoLazy :: into_lazy_sexp (",
             _ => ":: miniextendr_api :: into_r :: IntoR :: try_into_sexp (",
         };
         assert_eq!(tokens.matches(writer).count(), 1, "{pref:?}: {tokens}");

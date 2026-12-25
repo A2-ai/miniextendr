@@ -130,6 +130,13 @@ pub trait IntoLazy<Kind>: Sized {
 
     /// Move the source without reading its elements or projecting into temporary vectors.
     fn into_lazy(self) -> Result<Self::Output, crate::DataFrameError>;
+
+    // Keep the output projection here: an unsupported export should diagnose
+    // IntoLazy at the return type, not a second, unrelated IntoR bound.
+    #[doc(hidden)]
+    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
+        self.into_lazy().map(IntoR::into_sexp)
+    }
 }
 
 #[diagnostic::do_not_recommend]
