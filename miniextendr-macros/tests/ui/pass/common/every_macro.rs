@@ -15,7 +15,7 @@ use miniextendr_api::dots::Dots;
 use miniextendr_api::either_impl::Either;
 use miniextendr_api::externalptr::{Computed, RSidecar, Sidecar};
 use miniextendr_api::{
-    Call, CallerCall, Checked, DataFrame, Experimental, ExternalPtr, Invisible, IntoR, LazyDots,
+    AsResult, Call, CallerCall, Checked, DataFrame, Experimental, ExternalPtr, Invisible, IntoR, LazyDots,
     List, MatchArg, Missing, NArgs, NonNa, Nullable, Quoted, RCondition, RCow, Rcomplex, RngGuard,
     SEXP, SoftDeprecated, StrVec, Superseded, TryFromSexp, Unchecked, Visible, as_factor,
     miniextendr, typed_list,
@@ -147,6 +147,11 @@ pub fn staged_option(x: i32) -> Experimental<::core::option::Option<Visible<i32>
 #[miniextendr]
 pub fn staged_nullable(x: i32) -> Nullable<Superseded<i32>> {
     Nullable(::core::option::Option::Some(Superseded(x)))
+}
+
+#[miniextendr]
+pub fn as_result(x: i32) -> AsResult<Invisible<i32>, ::std::string::String> {
+    AsResult(::core::result::Result::Ok(Invisible(x)))
 }
 
 #[miniextendr(unwrap_in_r)]

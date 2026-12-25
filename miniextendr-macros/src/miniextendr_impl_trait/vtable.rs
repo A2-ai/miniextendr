@@ -970,6 +970,8 @@ pub(super) fn extract_methods(
             // Validate and peel the return markers (#1213): the codegen sees
             // the inner type.
             let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&method.sig.output)?;
+            let unwrap_in_r =
+                markers.unwrap_in_r(attrs.unwrap_in_r, attrs.serialize.then_some("serialize"))?;
             let lifecycle = crate::lifecycle::LifecycleSpec::resolve(
                 markers.lifecycle,
                 attrs.lifecycle,
@@ -986,7 +988,7 @@ pub(super) fn extract_methods(
                     "ConvertTo/ConvertFrom require an inherent S7 impl method",
                 ));
             }
-            if return_wrap.is_some() && (attrs.serialize || attrs.unwrap_in_r) {
+            if return_wrap.is_some() && (attrs.serialize || unwrap_in_r) {
                 return Err(syn::Error::new_spanned(
                     &method.sig.output,
                     "explicit class wrapping cannot be combined with serialize or unwrap_in_r",
@@ -1004,7 +1006,7 @@ pub(super) fn extract_methods(
                 coerce: attrs.coerce,
                 check_interrupt: attrs.check_interrupt,
                 rng: attrs.rng,
-                unwrap_in_r: attrs.unwrap_in_r,
+                unwrap_in_r,
                 serialize: attrs.serialize,
                 return_wrap,
                 param_defaults: attrs.defaults,

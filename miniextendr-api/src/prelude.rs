@@ -81,11 +81,12 @@ pub use crate::{
 pub use crate::DotState;
 pub use crate::coerce::Coerced;
 pub use crate::{
-    BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut, ExternalPtrRef,
-    IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut, Missing, NArgs,
-    NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable, OwnedProtect, Preserved, Projection,
-    ProtectPool, ProtectScope, Protected, ProtectedStrVec, Quosure, Quoted, RCow, RFunction,
-    SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict, Superseded, Unchecked, Visible,
+    AsResult, BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut,
+    ExternalPtrRef, IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut, Missing,
+    NArgs, NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable, OwnedProtect, Preserved,
+    Projection, ProtectPool, ProtectScope, Protected, ProtectedStrVec, Quosure, Quoted, RCow,
+    RFunction, SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict, Superseded, Unchecked,
+    Visible,
 };
 // endregion
 

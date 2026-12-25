@@ -942,6 +942,9 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
             let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&sig.output)
                 .expect("the declaration validated its return markers");
             sig.output = output;
+            let unwrap_in_r = markers
+                .unwrap_in_r(false, None)
+                .expect("an empty impl has no option to contradict `AsResult`");
             let lifecycle = markers
                 .lifecycle
                 .map(|(stage, _)| crate::lifecycle::LifecycleSpec::new(stage));
@@ -955,7 +958,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 coerce: false,
                 check_interrupt: false,
                 rng: false,
-                unwrap_in_r: false,
+                unwrap_in_r,
                 serialize: false,
                 return_wrap: None,
                 param_defaults: Default::default(),

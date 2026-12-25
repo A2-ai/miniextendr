@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | [`Invisible<T>`](crate::Invisible), [`Visible<T>`](crate::Visible) | returns its value with or without printing it | `invisible`, `visible` |
 //! | [`Experimental<T>`](crate::Experimental), [`Superseded<T>`](crate::Superseded), [`SoftDeprecated<T>`](crate::SoftDeprecated), [`Defunct<T>`](crate::Defunct) | documents and signals its lifecycle stage | `lifecycle = "..."` |
+//! | [`AsResult<T, E>`](crate::convert::AsResult) | returns an `Err` as `list(error = ...)` | `unwrap_in_r` |
 //!
 //! A marker and its attribute generate the same R code. The macro takes the
 //! marker off before it looks at the rest of the type, so everything else
@@ -20,6 +21,7 @@
 //! pub fn c() -> Invisible<Experimental<f64>> { .. }
 //! ```
 //!
+//! `AsResult<T, E>` stands for the whole `Result`, so it goes around it only.
 //! Wherever the marker sits, it describes the R function: a `None` or an `Err`
 //! that R receives as a value is as invisible as a `Some`.
 //!
@@ -27,9 +29,9 @@
 //!
 //! A macro sees the text of a type and not the type, so it recognises a marker
 //! by the last part of its path. A type of your own with one of these names
-//! and one type argument is taken for the marker, and fails to compile with an
-//! error that says so ([`ReturnMarker`] is not implemented for it). Rename it,
-//! or return it through a type alias:
+//! and one type argument (`AsResult`: two) is taken for the marker, and fails
+//! to compile with an error that says so ([`ReturnMarker`] is not implemented
+//! for it). Rename it, or return it through a type alias:
 //!
 //! ```ignore
 //! type Fit = my_crate::Experimental<f64>;
@@ -50,7 +52,7 @@
     message = "`{Self}` has the name of a miniextendr return marker, but is another type",
     label = "`#[miniextendr]` takes this name for its own marker",
     note = "`#[miniextendr]` recognises `Invisible`, `Visible`, `Experimental`, `Superseded`, \
-            `SoftDeprecated` and `Defunct` in a return type by name",
+            `SoftDeprecated`, `Defunct` and `AsResult` in a return type by name",
     note = "to return a type of your own, name it through an alias \
             (`type Fit = Experimental<f64>;`, then `-> Fit`), or rename it"
 )]

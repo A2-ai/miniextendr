@@ -39,6 +39,8 @@ pub(crate) struct ReturnMarkers {
     /// `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>` or `Defunct<T>`,
     /// and where it is written.
     pub(crate) lifecycle: Option<(crate::lifecycle::LifecycleStage, proc_macro2::Span)>,
+    /// `AsResult<T, E>`: the `unwrap_in_r` option, and where it is written.
+    result: Option<proc_macro2::Span>,
     /// Where each marker around the whole value is written, outermost first.
     whole: Vec<proc_macro2::Span>,
     /// The same for the markers around the value inside [`Self::container`].
@@ -72,6 +74,21 @@ impl ReturnMarkers {
         };
         let mut whole = Vec::new();
         let mut peeled = markers.peel_layers(ty, &mut whole)?;
+        // `AsResult<T, E>` stands for the whole `Result`, whose `Ok` value may
+        // still carry the other markers.
+        if let syn::Type::Path(path) = &peeled
+            && let Some(seg) = path.path.segments.last()
+            && seg.ident == "AsResult"
+            && let (Some(value), Some(error), None) = (
+                first_type_argument(seg),
+                second_type_argument(seg),
+                nth_type_argument(seg, 2),
+            )
+        {
+            whole.push(seg.ident.span());
+            markers.result = Some(seg.ident.span());
+            peeled = syn::parse_quote!(::core::result::Result<#value, #error>);
+        }
         markers.whole = whole;
         if let Some((param_marker, _)) = outer_param_marker(&peeled)
             && !matches!(param_marker, ParamMarker::Strict { .. })
@@ -147,6 +164,23 @@ impl ReturnMarkers {
             inner = value;
         }
         Ok(inner.clone())
+    }
+
+    /// Whether R receives an `Err` as a value: `AsResult<T, E>`, or the
+    /// `unwrap_in_r` option as `option`. `other` is the option of the same item
+    /// that needs the `Result` for itself, which the parsers refuse next to
+    /// `unwrap_in_r`.
+    pub(crate) fn unwrap_in_r(&self, option: bool, other: Option<&str>) -> syn::Result<bool> {
+        match (self.result, other) {
+            (Some(span), Some(other)) => Err(syn::Error::new(
+                span,
+                format!(
+                    "`AsResult<T, E>` returns the `Result` to R as a value and raises nothing, so \
+                     it cannot be combined with `{other}`"
+                ),
+            )),
+            (marker, _) => Ok(option || marker.is_some()),
+        }
     }
 
     /// The returned value `call` without its markers, as [`Self::peel`] left

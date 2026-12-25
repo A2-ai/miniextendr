@@ -1,0 +1,74 @@
+error[E0277]: `Experimental<f64>` has the name of a miniextendr return marker, but is another type
+  --> tests/ui/fn_return_marker_name_taken.rs:15:19
+   |
+14 | #[miniextendr]
+   | -------------- in this attribute macro expansion
+15 | pub fn whole() -> Experimental<f64> {
+   |                   ^^^^^^^^^^^^ `#[miniextendr]` takes this name for its own marker
+   |
+help: the trait `ReturnMarker` is not implemented for `Experimental<f64>`
+  --> tests/ui/fn_return_marker_name_taken.rs:7:1
+   |
+ 7 | pub struct Experimental<T>(pub T);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[miniextendr]` recognises `Invisible`, `Visible`, `Experimental`, `Superseded`, `SoftDeprecated`, `Defunct` and `AsResult` in a return type by name
+   = note: to return a type of your own, name it through an alias (`type Fit = Experimental<f64>;`, then `-> Fit`), or rename it
+   = help: the following other types implement trait `ReturnMarker`:
+             Invisible<T>
+             SoftDeprecated<T>
+             Superseded<T>
+             Visible<T>
+             miniextendr_api::AsResult<T, E>
+             miniextendr_api::Defunct<T>
+             miniextendr_api::Experimental<T>
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Defunct<i32>` has the name of a miniextendr return marker, but is another type
+  --> tests/ui/fn_return_marker_name_taken.rs:20:27
+   |
+19 | #[miniextendr]
+   | -------------- in this attribute macro expansion
+20 | pub fn inside() -> Result<Defunct<i32>, String> {
+   |                           ^^^^^^^ `#[miniextendr]` takes this name for its own marker
+   |
+help: the trait `ReturnMarker` is not implemented for `Defunct<i32>`
+  --> tests/ui/fn_return_marker_name_taken.rs:10:1
+   |
+10 | pub struct Defunct<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[miniextendr]` recognises `Invisible`, `Visible`, `Experimental`, `Superseded`, `SoftDeprecated`, `Defunct` and `AsResult` in a return type by name
+   = note: to return a type of your own, name it through an alias (`type Fit = Experimental<f64>;`, then `-> Fit`), or rename it
+   = help: the following other types implement trait `ReturnMarker`:
+             Invisible<T>
+             SoftDeprecated<T>
+             Superseded<T>
+             Visible<T>
+             miniextendr_api::AsResult<T, E>
+             miniextendr_api::Defunct<T>
+             miniextendr_api::Experimental<T>
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `AsResult<i32, std::string::String>` has the name of a miniextendr return marker, but is another type
+  --> tests/ui/fn_return_marker_name_taken.rs:28:27
+   |
+27 | #[miniextendr]
+   | -------------- in this attribute macro expansion
+28 | pub fn two_arguments() -> AsResult<i32, String> {
+   |                           ^^^^^^^^ `#[miniextendr]` takes this name for its own marker
+   |
+help: the trait `ReturnMarker` is not implemented for `AsResult<i32, std::string::String>`
+  --> tests/ui/fn_return_marker_name_taken.rs:25:1
+   |
+25 | pub struct AsResult<T, E>(pub Vec<Result<T, E>>);
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `#[miniextendr]` recognises `Invisible`, `Visible`, `Experimental`, `Superseded`, `SoftDeprecated`, `Defunct` and `AsResult` in a return type by name
+   = note: to return a type of your own, name it through an alias (`type Fit = Experimental<f64>;`, then `-> Fit`), or rename it
+   = help: the following other types implement trait `ReturnMarker`:
+             Invisible<T>
+             SoftDeprecated<T>
+             Superseded<T>
+             Visible<T>
+             miniextendr_api::AsResult<T, E>
+             miniextendr_api::Defunct<T>
+             miniextendr_api::Experimental<T>
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

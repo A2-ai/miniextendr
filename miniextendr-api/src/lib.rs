@@ -842,7 +842,7 @@ pub use convert::{
     AsCharacter, AsCharacterVec, AsDataFrame, AsDataFrameExt, AsDenseNumericVec, AsDisplay,
     AsDisplayVec, AsExternalPtr, AsExternalPtrExt, AsFromStr, AsFromStrVec, AsInteger,
     AsIntegerVec, AsList, AsListExt, AsNamedList, AsNamedListExt, AsNamedVector, AsNamedVectorExt,
-    AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, Collect, CollectNA, CollectNAInt,
+    AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, AsResult, Collect, CollectNA, CollectNAInt,
     CollectStrings, ColumnSource,
 };
 #[cfg(feature = "vctrs")]

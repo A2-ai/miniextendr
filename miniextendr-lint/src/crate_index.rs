@@ -583,6 +583,7 @@ const RETURN_WRAPPERS: &[&str] = &[
     "Superseded",
     "SoftDeprecated",
     "Defunct",
+    "AsResult",
     "WrapAsR6",
     "WrapAsS7",
     "WrapAsS4",

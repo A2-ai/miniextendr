@@ -998,6 +998,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         Ok(peeled) => peeled,
         Err(err) => return err.into_compile_error().into(),
     };
+    let other_result_option = serialize
+        .then_some("serialize")
+        .or(serde_error.is_some().then_some("serde_error"));
+    let unwrap_in_r = match markers.unwrap_in_r(unwrap_in_r, other_result_option) {
+        Ok(unwrap_in_r) => unwrap_in_r,
+        Err(err) => return err.into_compile_error().into(),
+    };
     if let Err(error) = conversion_policy::strict_return(&peeled_output, serialize, false) {
         return error.into_compile_error().into();
     }

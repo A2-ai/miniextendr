@@ -226,3 +226,83 @@ fn lifecycle_marker_contradictions() {
         assert!(errors[0].starts_with(message), "{errors:?}");
     }
 }
+
+/// `AsResult<T, E>` writes what `unwrap_in_r` does: a visible `NULL` for
+/// `Ok(())`, which an error-raising function returns invisibly.
+#[test]
+fn as_result_writes_the_attribute() {
+    for (value, error) in [
+        (quote!(i32), quote!(String)),
+        (quote!(()), quote!(String)),
+        (quote!(i32), quote!(())),
+        (quote!(Vec<Option<f64>>), quote!(MyError)),
+    ] {
+        assert_same_r(
+            quote!(unwrap_in_r),
+            quote!(pub fn f(x: i32) -> Result<#value, #error> { todo!() }),
+            &[quote!(pub fn f(x: i32) -> AsResult<#value, #error> { todo!() })],
+        );
+    }
+    assert_same_r(
+        quote!(unwrap_in_r, invisible, lifecycle = "experimental"),
+        quote!(
+            pub fn f(x: i32) -> Result<i32, String> {
+                todo!()
+            }
+        ),
+        &[
+            quote!(
+                pub fn f(x: i32) -> Invisible<Experimental<AsResult<i32, String>>> {
+                    todo!()
+                }
+            ),
+            quote!(
+                pub fn f(x: i32) -> Experimental<AsResult<Invisible<i32>, String>> {
+                    todo!()
+                }
+            ),
+        ],
+    );
+    // Agreeing with the attribute changes nothing.
+    assert_eq!(
+        fn_r_wrapper(
+            quote!(unwrap_in_r),
+            quote!(
+                pub fn f(x: i32) -> AsResult<i32, String> {
+                    todo!()
+                }
+            )
+        ),
+        fn_r_wrapper(
+            quote!(unwrap_in_r),
+            quote!(
+                pub fn f(x: i32) -> Result<i32, String> {
+                    todo!()
+                }
+            )
+        )
+    );
+}
+
+/// The options that need the `Result` for themselves refuse `AsResult` as they
+/// refuse `unwrap_in_r`.
+#[test]
+fn as_result_contradictions() {
+    for (attr, option) in [
+        (quote!(serialize), "serialize"),
+        (quote!(serde_error(tag = "kind")), "serde_error"),
+    ] {
+        let errors = fn_compile_errors(
+            attr,
+            quote!(
+                pub fn f() -> AsResult<i32, String> {
+                    todo!()
+                }
+            ),
+        );
+        assert!(
+            errors[0].ends_with(&format!("it cannot be combined with `{option}`")),
+            "{errors:?}"
+        );
+    }
+}

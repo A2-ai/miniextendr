@@ -2591,6 +2591,12 @@ impl ParsedMethod {
         // Return markers (#1213): validated and recorded here, stripped from the
         // signature the codegen sees below.
         let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
+        let other_result_option = method_attrs
+            .serialize
+            .then_some("serialize")
+            .or(method_attrs.serde_error.is_some().then_some("serde_error"));
+        method_attrs.unwrap_in_r =
+            markers.unwrap_in_r(method_attrs.unwrap_in_r, other_result_option)?;
         method_attrs.lifecycle = crate::lifecycle::LifecycleSpec::resolve(
             markers.lifecycle,
             method_attrs.lifecycle.take(),

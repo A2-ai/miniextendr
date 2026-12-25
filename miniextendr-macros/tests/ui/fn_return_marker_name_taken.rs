@@ -21,4 +21,12 @@ pub fn inside() -> Result<Defunct<i32>, String> {
     Ok(Defunct { reason: None })
 }
 
+/// Two type arguments, as `miniextendr_api::AsResult` has.
+pub struct AsResult<T, E>(pub Vec<Result<T, E>>);
+
+#[miniextendr]
+pub fn two_arguments() -> AsResult<i32, String> {
+    AsResult(Vec::new())
+}
+
 fn main() {}
