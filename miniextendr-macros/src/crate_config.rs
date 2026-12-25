@@ -49,8 +49,18 @@ const ROXYGEN_PROSE_LINKS_KEY: &str = "package.metadata.miniextendr.roxygen_pros
 /// The classes the R raise helper appends to every Rust error. A crate-level
 /// class naming one of them would duplicate a layer of the vector.
 const FRAMEWORK_ERROR_CLASSES: [&str; 4] = ["rust_error", "simpleError", "error", "condition"];
-/// Dotted path of the table itself, used to reject the inline-table spelling.
+/// Dotted path of the table itself, used to reject the inline-table spelling
+/// and unknown keys.
 const TABLE_KEY: &str = "package.metadata.miniextendr";
+/// Every key of the table, for the message about an unknown one.
+const KEYS: [&str; 6] = [
+    NOEXPORT_POSTFIX_KEY,
+    SOURCE_TAGS_KEY,
+    CALL_ATTRIBUTION_KEY,
+    CONVERSION_ERROR_CLASS_KEY,
+    PRECONDITIONS_KEY,
+    ROXYGEN_PROSE_LINKS_KEY,
+];
 
 /// Crate-wide defaults declared under `[package.metadata.miniextendr]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -198,8 +208,9 @@ fn read_crate_config(manifest: &Path) -> Result<CrateConfig, CrateConfigError> {
 /// Tracks the current table header and resolves every `key = value` line to a
 /// dotted path, so the header form, `miniextendr.noexport_postfix = "..."`
 /// under `[package.metadata]`, and `metadata.miniextendr.noexport_postfix`
-/// under `[package]` all resolve to the same key. Everything else in the
-/// manifest is skipped without interpretation.
+/// under `[package]` all resolve to the same key. An unknown key directly in
+/// the table is an error. Everything else in the manifest is skipped without
+/// interpretation.
 pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
     let mut config = CrateConfig::default();
     let mut source_tags_seen = false;
@@ -315,6 +326,19 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
             continue;
         }
         if full != NOEXPORT_POSTFIX_KEY {
+            // A key the scanner skipped would leave the setting at its default
+            // without a word. Deeper tables belong to other tools.
+            if let Some(key) = full
+                .strip_prefix(TABLE_KEY)
+                .and_then(|k| k.strip_prefix('.'))
+                && !key.contains('.')
+            {
+                return Err(format!(
+                    "unknown key `{key}`; the keys are {}",
+                    KEYS.map(|k| format!("`{}`", &k[TABLE_KEY.len() + 1..]))
+                        .join(", ")
+                ));
+            }
             continue;
         }
         if config.noexport_postfix.is_some() {
