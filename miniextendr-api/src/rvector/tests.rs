@@ -51,3 +51,30 @@ fn ordered_positions_use_only_their_own_span_and_keep_empty_pages() {
         Rows::Indexed(_)
     ));
 }
+
+#[test]
+fn filter_tracks_the_span_of_matches_without_replaying_sparse_tails() {
+    crate::tests::with_r_thread(|| {
+        let x = RVector::<i32>::from_fn(65536, |i| i32::try_from(i).unwrap()).unwrap();
+        // A cluster, then a single isolated match, then enough matches in
+        // the second cluster to justify filling the gap with empty pages.
+        for tail in [0, 1, 2000] {
+            let keep =
+                |i| (1234..1800).contains(&i) && i % 3 != 1 || (62000..62000 + tail).contains(&i);
+            let mut visits = 0;
+            let rows = Rows::matching(&x, |&i| {
+                visits += 1;
+                keep(i)
+            })
+            .unwrap();
+            assert_eq!(visits, x.len());
+            assert_eq!(matches!(rows, Rows::Bitmap(_)), tail != 1);
+            let expected = (0..65536).filter(|&i| keep(i)).collect::<Vec<_>>();
+            let filtered = x.filter(|&i| keep(i)).unwrap();
+            assert_eq!(filtered.try_copy(..).unwrap(), expected);
+            for i in (0..expected.len()).rev().step_by(31) {
+                assert_eq!(filtered.get(i).unwrap(), expected[i]);
+            }
+        }
+    });
+}

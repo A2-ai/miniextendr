@@ -178,26 +178,21 @@ impl Bitmap {
         (size_of::<Self>() + pages * size_of::<Page>()) / size_of::<usize>()
     }
 
-    fn new(first: usize, pages: usize) -> Self {
-        Self {
-            first,
-            pages: vec![Page::default(); pages].into_boxed_slice(),
-        }
+    fn insert(pages: &mut [Page], offset: usize) {
+        pages[offset / 512].words[offset / 64 % 8] |= 1 << (offset % 64);
     }
 
-    fn insert(&mut self, row: usize) {
-        let i = row - self.first;
-        self.pages[i / 512].words[i / 64 % 8] |= 1 << (i % 64);
-    }
-
-    fn finish(mut self) -> Rows {
+    fn ranked(first: usize, mut pages: Vec<Page>) -> Self {
         let mut count = 0;
-        for page in &mut self.pages {
+        for page in &mut pages {
             count +=
                 usize::try_from(page.words.iter().map(|w| w.count_ones()).sum::<u32>()).unwrap();
             page.end = count;
         }
-        Rows::Bitmap(Rc::new(self))
+        Self {
+            first,
+            pages: pages.into_boxed_slice(),
+        }
     }
 
     fn positions(&self, rank: usize) -> impl Iterator<Item = usize> + '_ {
@@ -308,11 +303,11 @@ impl Rows {
         if increasing {
             let pages = (previous - first + 1).div_ceil(512);
             if indices.len() > Bitmap::cutoff(pages) {
-                let mut bitmap = Bitmap::new(first, pages);
+                let mut pages = vec![Page::default(); pages];
                 for &row in indices {
-                    bitmap.insert(row);
+                    Bitmap::insert(&mut pages, row - first);
                 }
-                return Ok(bitmap.finish());
+                return Ok(Self::Bitmap(Rc::new(Bitmap::ranked(first, pages))));
             }
         }
         Ok(Self::Indexed(Rc::from(indices)))
@@ -325,9 +320,8 @@ impl Rows {
         let mut prefix = 0..0;
         let mut step = 1;
         let mut indices = Vec::new();
-        let mut bitmap: Option<Bitmap> = None;
-        let page_count = v.len().div_ceil(512);
-        let cutoff = Bitmap::cutoff(page_count);
+        let mut pages = Vec::new();
+        let mut matches = 0;
         let mut errors = ElementErrors::default();
         let mut block = [T::Raw::R_NA; BLOCK];
         for start in (0..v.len()).step_by(BLOCK) {
@@ -346,19 +340,16 @@ impl Rows {
                 if !keep(&value) {
                     continue;
                 }
+                matches += 1;
                 // Keep a regular prefix as two endpoints and a step. Only
                 // expand it once the predicate breaks the progression.
-                if let Some(bits) = &mut bitmap {
-                    bits.insert(row);
-                    continue;
-                }
-                if indices.is_empty() {
-                    if prefix.is_empty() {
+                if pages.is_empty() && indices.is_empty() {
+                    if matches == 1 {
                         prefix = row..row + 1;
                         continue;
                     }
                     let gap = row - (prefix.end - 1);
-                    if prefix.len() == 1 {
+                    if matches == 2 {
                         step = gap;
                     }
                     if step == gap {
@@ -366,31 +357,50 @@ impl Rows {
                         continue;
                     }
                 }
-                let positions = prefix.clone().step_by(step);
-                if positions.len() + indices.len() < cutoff {
-                    indices.push(row);
-                    continue;
+                let offset = row - prefix.start;
+                let needed = offset / 512 + 1;
+                if needed > pages.len() {
+                    // Don't allocate through a gap on the strength of a single
+                    // distant match. Stage only the tail until growing the
+                    // bitmap is cheaper than keeping all matches as positions.
+                    if matches <= Bitmap::cutoff(needed) {
+                        indices.push(row);
+                        continue;
+                    }
+                    let first_page = pages.is_empty();
+                    pages.resize(needed, Page::default());
+                    if first_page {
+                        for prev in prefix.clone().step_by(step) {
+                            Bitmap::insert(&mut pages, prev - prefix.start);
+                        }
+                    }
+                    for prev in std::mem::take(&mut indices) {
+                        Bitmap::insert(&mut pages, prev - prefix.start);
+                    }
                 }
-                // The final bitmap, including its rank index, is now
-                // smaller. No predicate replay or source-sized index list.
-                let mut bits = Bitmap::new(0, page_count);
-                for prev in positions.chain(std::mem::take(&mut indices)) {
-                    bits.insert(prev);
-                }
-                bits.insert(row);
-                bitmap = Some(bits);
+                Bitmap::insert(&mut pages, offset);
             }
         }
         errors.into_result((), "element")?;
-        Ok(if let Some(bits) = bitmap {
-            bits.finish()
-        } else if !indices.is_empty() {
-            Self::Indexed(prefix.step_by(step).chain(indices).collect())
-        } else if step == 1 {
-            Self::Run(prefix)
-        } else {
-            Self::regular(prefix.start, prefix.end - 1, prefix.step_by(step).len())
-        })
+        if pages.is_empty() {
+            return Ok(if !indices.is_empty() {
+                Self::Indexed(prefix.step_by(step).chain(indices).collect())
+            } else if step == 1 {
+                Self::Run(prefix)
+            } else {
+                Self::regular(prefix.start, prefix.end - 1, matches)
+            });
+        }
+        let bitmap = Bitmap::ranked(prefix.start, pages);
+        if indices.is_empty() {
+            return Ok(Self::Bitmap(Rc::new(bitmap)));
+        }
+        // A sparse tail outlasted the scan. Expand the prefix once, without
+        // consulting the key again, rather than retaining two lookup paths.
+        let mut positions = Vec::with_capacity(matches);
+        positions.extend(bitmap.positions(0));
+        positions.extend(indices);
+        Ok(Self::Indexed(positions.into()))
     }
 
     pub(crate) fn len(&self) -> usize {
