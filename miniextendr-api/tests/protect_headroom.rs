@@ -282,6 +282,25 @@ fn named_ints() -> Vec<(String, i32)> {
 }
 
 #[test]
+fn duplicating_and_flattening_string_pages_uses_constant_protect_headroom() {
+    with_r(|| unsafe {
+        let values =
+            std::rc::Rc::<[String]>::from((0..N).map(|i| i.to_string()).collect::<Vec<_>>());
+        let x = OwnedProtect::new(Altrep(values).into_sexp());
+        under_headroom(|| {
+            for i in (0..x.get().xlength()).step_by(2) {
+                assert!(!x.get().string_elt(i).is_null_ptr());
+            }
+            let y = OwnedProtect::new(sys::Rf_duplicate(x.get()));
+            assert!(y.get().is_altrep());
+            assert!(!sys::DATAPTR_RO(y.get()).is_null());
+            assert_eq!(y.get().string_elt_str(4999), Some("4999"));
+            assert_eq!(x.get().string_elt_str(4998), Some("4998"));
+        });
+    });
+}
+
+#[test]
 fn collecting_strings_uses_constant_protect_headroom() {
     with_r(|| {
         let last = under_headroom(|| {

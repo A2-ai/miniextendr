@@ -258,10 +258,9 @@ pub trait AltrepDataptr<T> {
 
 /// Return the bridge's R vector cache, if materialization has started.
 ///
-/// Bridge-generated classes reserve data2 for a vector of the ALTREP's type.
-/// Once present, its values are the vector's: read them, not the Rust data.
-/// A string cache can be partial: slots not computed yet are C `NULL`, so
-/// read it through the string Elt callback, never directly.
+/// A flat data2 has the ALTREP's type. A character vector may instead
+/// have sparse string pages, which this function does not expose. Both
+/// layouts can hold edits and C `NULL` gaps: use the string Elt callback.
 ///
 /// # Safety
 /// `x` must be a live ALTREP using the bridge's data2 convention, on R's thread.
@@ -289,11 +288,15 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 pub unsafe fn altrep_values_written(x: SEXP) -> bool {
     use crate::SexpExt;
 
+    if x.type_of() == crate::SEXPTYPE::STRSXP {
+        // Both a sparse page tree and a flat cache carry the write marker.
+        let root = unsafe { x.altrep_data2_raw() };
+        return !root.is_null_ptr()
+            && !root.is_nil()
+            && unsafe { crate::altrep_impl::altstring_cache_written(root) };
+    }
     match unsafe { materialized_altrep_data2(x) } {
         None => false,
-        Some(cache) if cache.type_of() == crate::SEXPTYPE::STRSXP => unsafe {
-            crate::altrep_impl::altstring_cache_written(cache)
-        },
         Some(cache) if cache.type_of() == crate::SEXPTYPE::VECSXP => true,
         Some(cache) => unsafe {
             cache

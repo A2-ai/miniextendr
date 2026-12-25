@@ -14,7 +14,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::altrep_data::{AltrepExtract, materialized_altrep_data2};
-use crate::altrep_ext::AltrepSexpExt;
 use crate::altrep_traits::Altrep;
 use crate::{IntoR, OwnedProtect, SEXP, SexpExt};
 
@@ -46,14 +45,7 @@ macro_rules! impl_shared_slice {
                     })
                 };
                 let out = unsafe { OwnedProtect::new(crate::Altrep(owner).into_sexp()) };
-                if let Some(data2) = unsafe { materialized_altrep_data2(x) } {
-                    // R may have written into data2: copy its current values
-                    // rather than rebuild them from data1.
-                    unsafe {
-                        let copy = super::duplicate_altrep_data2(data2);
-                        AltrepSexpExt::set_altrep_data2(&out.get(), copy);
-                    }
-                }
+                unsafe { super::duplicate_altrep_data2(x, out.get()) };
                 out.get()
             }
         }

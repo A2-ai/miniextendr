@@ -1350,8 +1350,23 @@ existing scalar conversion.
 
 `Altrep<Vec<Box<str>>>`, `Altrep<Vec<Rc<str>>>` and `Altrep<Vec<Arc<str>>>`,
 including optional elements, retain their string owners and create CHARSXPs on
-demand. R writes materialize the authoritative STRSXP cache. The UTF-8 bytes of a
+demand. R writes update the character cache. The UTF-8 bytes of a
 single `str` are not exposed as a mutable R character-vector buffer.
+
+### Sparse character reads
+
+For bridge-generated character ALTREPs, including lazy map names, a scalar read
+caches the requested R string without allocating a pointer for every element.
+Up to 512 elements use one character vector. Longer vectors use a tree of R
+lists and character pages, each with at most 512 slots. An unread slot is not
+`NA_character_`: both missing and non-missing values are cached. Duplicating
+copies the populated pages without evaluating the gaps.
+
+A scalar write uses the same pages. A request for a contiguous pointer
+switches to a flat character vector and fills every remaining gap. If you need the full
+buffer, asking for it first avoids allocating both the pages and the flat
+vector. This cache policy does not change how a sequential Rust iterator
+reaches a requested position.
 
 ### Shared slices: `Rc<[T]>` and `Arc<[T]>`
 

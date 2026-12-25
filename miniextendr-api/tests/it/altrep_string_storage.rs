@@ -10,9 +10,10 @@ use miniextendr_api::altrep_data::{
 use miniextendr_api::altrep_traits::{AltString, AltVec};
 use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt, TryFromSexp};
 
-#[derive(miniextendr_api::AltrepString)]
-#[altrep(manual, class = "StringStorageAudit")]
+#[derive(Clone, miniextendr_api::AltrepString)]
+#[altrep(manual, duplicate = "clone", class = "StringStorageAudit")]
 pub struct LazyStrings {
+    len: usize,
     values: Vec<Option<String>>,
     calls: Cell<usize>,
     fail_at: Cell<Option<usize>>,
@@ -20,7 +21,7 @@ pub struct LazyStrings {
 
 impl AltrepLen for LazyStrings {
     fn altrep_len(&self) -> usize {
-        self.values.len()
+        self.len
     }
 }
 
@@ -28,7 +29,7 @@ impl AltStringData for LazyStrings {
     fn elt(&self, i: usize) -> Option<&str> {
         self.calls.set(self.calls.get() + 1);
         assert_ne!(self.fail_at.get(), Some(i), "fixture conversion failure");
-        self.values[i].as_deref()
+        self.values[i % self.values.len()].as_deref()
     }
 }
 
@@ -36,6 +37,7 @@ fn lazy(values: Vec<Option<String>>) -> OwnedProtect {
     unsafe {
         OwnedProtect::new(
             LazyStrings {
+                len: values.len(),
                 values,
                 calls: Cell::new(0),
                 fail_at: Cell::new(None),
@@ -43,6 +45,114 @@ fn lazy(values: Vec<Option<String>>) -> OwnedProtect {
             .into_sexp(),
         )
     }
+}
+
+#[test]
+fn sparse_strings_preserve_cached_positions_through_clone_and_promotion() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let len = 512 * 512 + 3;
+        let x = OwnedProtect::new(
+            LazyStrings {
+                len,
+                values: vec![Some("left".into()), None, Some("right".into())],
+                calls: Cell::new(0),
+                fail_at: Cell::new(None),
+            }
+            .into_sexp(),
+        );
+        let positions = [0, 511, 512, 262143, 262144, 262146];
+        let expected = positions.map(|i| x.get().string_elt(i));
+        assert_eq!(expected[1], SEXP::na_string());
+        assert!(materialized_altrep_data2(x.get()).is_none());
+        assert!(!altrep_values_written(x.get()));
+        let y = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        miniextendr_api::sys::R_gc();
+        assert_ne!(x.get().altrep_data2_raw(), y.get().altrep_data2_raw());
+        assert_eq!(positions.map(|i| y.get().string_elt(i)), expected);
+        assert_eq!(
+            LazyStrings::with_altrep_data(y.get(), |d| d.calls.get()),
+            positions.len()
+        );
+        y.get().set_string_elt(512, SEXP::na_string());
+        assert!(altrep_values_written(y.get()));
+        assert!(!altrep_values_written(x.get()));
+        assert_eq!(x.get().string_elt(512), expected[2]);
+        assert_eq!(y.get().string_elt(512), SEXP::na_string());
+        assert_eq!(y.get().string_elt(262146), expected[5]);
+        assert!(materialized_altrep_data2(y.get()).is_none());
+        assert_eq!(
+            LazyStrings::with_altrep_data(y.get(), |d| d.calls.get()),
+            positions.len()
+        );
+        assert!(!miniextendr_api::sys::DATAPTR_RO(x.get()).is_null());
+        assert_eq!(positions.map(|i| x.get().string_elt(i)), expected);
+        assert_eq!(
+            LazyStrings::with_altrep_data(x.get(), |d| d.calls.get()),
+            len
+        );
+    });
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn sparse_strings_keep_long_offsets_and_do_not_allocate_the_prefix() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let len = (1usize << 40) + 2;
+        let x = OwnedProtect::new(
+            LazyStrings {
+                len,
+                values: vec![Some("even".into()), None],
+                calls: Cell::new(0),
+                fail_at: Cell::new(None),
+            }
+            .into_sexp(),
+        );
+        for i in [1isize << 40, 1 << 31, 0] {
+            assert_eq!(x.get().string_elt_str(i), Some("even"));
+            assert_eq!(x.get().string_elt(i + 1), SEXP::na_string());
+        }
+        assert_eq!(LazyStrings::with_altrep_data(x.get(), |d| d.calls.get()), 6);
+        assert!(x.get().altrep_data2_raw().xlength() <= 512);
+        let copy = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        assert!(copy.get().is_altrep());
+        assert_eq!(copy.get().string_elt_str(1 << 40), Some("even"));
+        copy.get().set_string_elt(1 << 40, SEXP::na_string());
+        assert!(altrep_values_written(copy.get()));
+        assert!(materialized_altrep_data2(copy.get()).is_none());
+        assert_eq!(copy.get().string_elt(1 << 40), SEXP::na_string());
+        assert_eq!(x.get().string_elt_str(1 << 40), Some("even"));
+        assert_eq!(
+            LazyStrings::with_altrep_data(copy.get(), |d| d.calls.get()),
+            6
+        );
+    });
+}
+
+#[test]
+fn sparse_string_edits_survive_duplicate_serialization_and_pointer_promotion() {
+    type Data = std::rc::Rc<[String]>;
+    r_test_utils::with_r_thread(|| unsafe {
+        let values = Data::from((0..1025).map(|i| i.to_string()).collect::<Vec<_>>());
+        let x = OwnedProtect::new(miniextendr_api::Altrep(values).into_sexp());
+        x.get().set_string_elt(512, SEXP::na_string());
+        assert_eq!(<Data as AltString>::no_na(x.get()), 0);
+        assert!(materialized_altrep_data2(x.get()).is_none());
+        let y = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(x.get()));
+        assert!(y.get().is_altrep());
+        assert!(altrep_values_written(y.get()));
+        assert!(materialized_altrep_data2(y.get()).is_none());
+        y.get().set_string_elt(1024, SEXP::na_string());
+        let restored = crate::roundtrip(&y);
+        assert_eq!(restored.get().string_elt(512), SEXP::na_string());
+        assert_eq!(restored.get().string_elt(1024), SEXP::na_string());
+        assert_eq!(restored.get().string_elt_str(511), Some("511"));
+        let ptr = miniextendr_api::sys::DATAPTR_RO(x.get());
+        assert!(!ptr.is_null());
+        assert!(altrep_values_written(x.get()));
+        assert_eq!(x.get().string_elt(512), SEXP::na_string());
+        assert_eq!(x.get().string_elt_str(1024), Some("1024"));
+        assert_eq!(<Data as AltString>::no_na(x.get()), 0);
+    });
 }
 
 #[test]
