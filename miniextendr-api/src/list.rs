@@ -55,6 +55,17 @@ fn list_length(len: usize) -> isize {
 /// assert_eq!(list.len(), 3);
 /// let first: Option<i32> = list.get_index(0);
 /// ```
+///
+/// A `#[miniextendr(list)]` argument reads owned fields. A generic field
+/// cannot smuggle a borrowed slice out of a list; use `Vec<i32>` instead.
+///
+/// ```compile_fail
+/// use miniextendr_api::{miniextendr, TryFromSexp};
+/// #[miniextendr(list)]
+/// struct Row<T> { values: T }
+/// fn accepts_input<T: TryFromSexp>() {}
+/// accepts_input::<Row<&'static [i32]>>();
+/// ```
 #[derive(Clone, Copy, Debug)]
 pub struct List(SEXP);
 

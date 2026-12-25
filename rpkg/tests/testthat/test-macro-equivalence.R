@@ -23,9 +23,20 @@ test_that("#[miniextendr(list)] supports Vec<f64> fields (#861)", {
   expect_equal(fit$estimate, c(1.5, 2.5, 3.5))
   expect_equal(fit$sigma, 0.25)
 
-  # Round-trip through IntoList + TryFromList reconstructs the Vec<f64> field.
-  expect_equal(mx_fit_roundtrip(c(10, 20, 30), 1.0), c(10, 20, 30))
-  expect_equal(mx_fit_roundtrip(numeric(0), 0.0), numeric(0))
+  expect_identical(mx_fit_roundtrip(fit), fit)
+  empty <- list(estimate = numeric(), sigma = 0)
+  expect_identical(mx_fit_roundtrip(empty), empty)
+  reordered <- list(sigma = fit$sigma, other = 1L, estimate = fit$estimate, other = 2L)
+  expect_identical(mx_fit_roundtrip(reordered), fit)
+  expect_identical(mx_fit_roundtrip(structure(fit, class = "custom")), fit)
+})
+
+test_that("direct list arguments reject invalid input before the Rust body", {
+  expect_error(mx_fit_roundtrip(42L), "list")
+  expect_error(mx_fit_roundtrip(NULL), "list")
+  expect_error(mx_fit_roundtrip(list(estimate = 1)), "sigma")
+  expect_error(mx_fit_roundtrip(list(sigma = 1, sigma = 2, estimate = 1)), "sigma")
+  expect_error(mx_fit_roundtrip(list(sigma = 1, estimate = "wrong")))
 })
 
 test_that("#[miniextendr(dataframe)] on struct creates data.frame", {

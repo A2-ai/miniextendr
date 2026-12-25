@@ -835,7 +835,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// A bare struct derives [`ExternalPtr`](derive@ExternalPtr). `list` derives
 /// [`IntoList`](derive@IntoList), [`TryFromList`](derive@TryFromList) and
-/// [`PreferList`](derive@PreferList). `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
+/// [`PreferList`](derive@PreferList), and implements `TryFromSexp` through
+/// `TryFrom<List>` so the struct works as both an argument and a return value.
+/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
 /// Put derive helpers such as `#[into_list(class = "fit")]` or
 /// `#[dataframe(name = "FitFrame")]` below the matching struct attribute.
 /// A fieldless enum defaults to [`RFactor`](derive@RFactor). Use
@@ -3318,7 +3320,9 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// Implement `TryFrom<List, Error = SexpError>` for a struct (R list → Rust).
 ///
 /// Use `Record::try_from(list)` or `let record: Record = list.try_into()?`.
-/// No miniextendr conversion trait import is needed.
+/// No miniextendr conversion trait import is needed. This derive alone does
+/// not choose the struct's input representation. Use `#[miniextendr(list)]`
+/// to accept the struct directly as an R argument.
 ///
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the

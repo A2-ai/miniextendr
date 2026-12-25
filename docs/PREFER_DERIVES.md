@@ -189,7 +189,7 @@ On a struct, `prefer = "..."` selects what `#[miniextendr]` generates:
 
 | Attribute | Generates |
 |-----------|-----------|
-| `prefer = "list"` | Same as `#[miniextendr(list)]`: `IntoList` + `TryFromList` + `PreferList` |
+| `prefer = "list"` | Same as `#[miniextendr(list)]`: `IntoList` + `TryFromList` + `PreferList` + `TryFromSexp` |
 | `prefer = "dataframe"` | Same as `#[miniextendr(dataframe)]`: `DataFrameRow` |
 | `prefer = "externalptr"` | Same as the default: `ExternalPtr` |
 | `prefer = "native"` | `ExternalPtr` with `#[externalptr(no_into_r)]`, plus `PreferRNativeType` |
@@ -203,7 +203,7 @@ use miniextendr_api::{RNativeType, miniextendr};
 
 #[miniextendr(prefer = "list")]
 pub struct Config { pub name: String, pub value: f64 }
-// Generates: IntoList + TryFromList + PreferList
+// Generates: IntoList + TryFromList + PreferList + TryFromSexp
 
 #[miniextendr(prefer = "native")]
 #[repr(transparent)]
