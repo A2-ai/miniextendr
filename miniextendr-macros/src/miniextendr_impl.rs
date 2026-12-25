@@ -757,7 +757,7 @@ pub struct MethodAttrs {
     /// ```
     ///
     /// Valid values: data.frame, list, character, numeric, double, integer,
-    /// logical, matrix, vector, factor, Date, POSIXct, complex, raw,
+    /// logical, matrix, vector, Date, POSIXct, complex, raw,
     /// environment, function
     pub as_coercion: Option<String>,
     /// Span of `as = "..."` for error reporting.
@@ -2160,7 +2160,6 @@ impl ParsedMethod {
                         "logical",
                         "matrix",
                         "vector",
-                        "factor",
                         "Date",
                         "POSIXct",
                         "complex",
@@ -4756,7 +4755,7 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
         }
 
         // Map coercion target to (trait name, trait method name, return type tokens).
-        // Only the 15 standard targets that have corresponding traits in r_coerce.
+        // Only the 14 standard targets that have corresponding traits in r_coerce.
         let (trait_name, trait_method): (&str, &str) = match coercion_target {
             "data.frame" => ("RCoerceDataFrame", "as_data_frame"),
             "list" => ("RCoerceList", "as_list"),
@@ -4766,7 +4765,6 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
             "logical" => ("RCoerceLogical", "as_logical"),
             "matrix" => ("RCoerceMatrix", "as_matrix"),
             "vector" => ("RCoerceVector", "as_vector"),
-            "factor" => ("RCoerceFactor", "as_factor"),
             "Date" => ("RCoerceDate", "as_date"),
             "POSIXct" => ("RCoercePOSIXct", "as_posixct"),
             "complex" => ("RCoerceComplex", "as_complex"),

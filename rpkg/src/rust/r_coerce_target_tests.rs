@@ -2,10 +2,9 @@
 //! on one Env class, plus the `RCoerce*` trait each of them implements.
 
 use miniextendr_api::expression::r_eval_str;
-use miniextendr_api::factor::build_factor_with_levels;
 use miniextendr_api::r_coerce::{
-    RCoerceComplex, RCoerceDate, RCoerceEnvironment, RCoerceError, RCoerceFactor, RCoerceFunction,
-    RCoerceLogical, RCoerceMatrix, RCoerceNumeric, RCoercePOSIXct, RCoerceRaw, RCoerceVector,
+    RCoerceComplex, RCoerceDate, RCoerceEnvironment, RCoerceError, RCoerceFunction, RCoerceLogical,
+    RCoerceMatrix, RCoerceNumeric, RCoercePOSIXct, RCoerceRaw, RCoerceVector,
 };
 use miniextendr_api::{
     ExternalPtr, IntoR, OwnedProtect, Rcomplex, SEXP, SexpExt, miniextendr, sys,
@@ -60,16 +59,6 @@ impl CoerceTargets {
     #[miniextendr(as = "vector")]
     pub fn as_vector(&self) -> Result<SEXP, RCoerceError> {
         Ok(vec![self.days, self.days * 24].into_sexp())
-    }
-
-    /// The day of the week, counted from a Thursday.
-    #[miniextendr(as = "factor")]
-    pub fn as_factor(&self) -> Result<SEXP, RCoerceError> {
-        let day = self.days.rem_euclid(7) + 1;
-        Ok(build_factor_with_levels(
-            &[day],
-            &["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"],
-        ))
     }
 
     /// The date that many days after 1970-01-01.
@@ -149,7 +138,6 @@ pub fn coerce_target_through_trait(x: &CoerceTargets, to: &str) -> Result<SEXP, 
         "double" => RCoerceNumeric::as_numeric(x),
         "matrix" => RCoerceMatrix::as_matrix(x),
         "vector" => RCoerceVector::as_vector(x),
-        "factor" => RCoerceFactor::as_factor(x),
         "Date" => RCoerceDate::as_date(x),
         "POSIXct" => RCoercePOSIXct::as_posixct(x),
         "complex" => RCoerceComplex::as_complex(x),

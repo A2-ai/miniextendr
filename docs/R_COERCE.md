@@ -74,7 +74,6 @@ as.character.Person <- function(x, ...) {
 | `"logical"` | `as.logical()` | `RCoerceLogical` | Logical vector |
 | `"matrix"` | `as.matrix()` | `RCoerceMatrix` | Matrix representation |
 | `"vector"` | `as.vector()` | `RCoerceVector` | Generic vector |
-| `"factor"` | none: see below | `RCoerceFactor` | Factor conversion |
 | `"Date"` | `as.Date()` | `RCoerceDate` | Date objects |
 | `"POSIXct"` | `as.POSIXct()` | `RCoercePOSIXct` | DateTime objects |
 | `"complex"` | `as.complex()` | `RCoerceComplex` | Complex numbers |
@@ -85,9 +84,8 @@ as.character.Person <- function(x, ...) {
 R uses one generic for `as.numeric()` and `as.double()`, so give a type only one
 of those two.
 
-Base R's `as.factor()` is not a generic: it never looks for a method, so nothing
-in R dispatches to the one `as = "factor"` writes. Offer an ordinary method that
-returns the factor instead.
+There is no `"factor"`: base R's `as.factor()` is not a generic and never looks for
+a method. Offer an ordinary method that returns the factor.
 
 ## Error Handling
 

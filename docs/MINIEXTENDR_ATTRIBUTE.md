@@ -1700,7 +1700,7 @@ to `methods::show`. Two instance methods of one impl block on the same generic
 are a compile error, since the second `setMethod()` would replace the first.
 
 Valid `as = "..."` targets: `data.frame`, `list`, `character`, `numeric`, `double`,
-`integer`, `logical`, `matrix`, `vector`, `factor`, `Date`, `POSIXct`, `complex`,
+`integer`, `logical`, `matrix`, `vector`, `Date`, `POSIXct`, `complex`,
 `raw`, `environment`, `function`, `tibble`, `data.table`, `array`, `ts`.
 
 #### R6-Specific Method Attributes

@@ -8,7 +8,6 @@
 \alias{CoerceTargets$as_character}
 \alias{CoerceTargets$as_matrix}
 \alias{CoerceTargets$as_vector}
-\alias{CoerceTargets$as_factor}
 \alias{CoerceTargets$as_date}
 \alias{CoerceTargets$as_posixct}
 \alias{CoerceTargets$as_complex}
@@ -20,7 +19,6 @@
 \alias{as.character.CoerceTargets}
 \alias{as.matrix.CoerceTargets}
 \alias{as.vector.CoerceTargets}
-\alias{as.factor.CoerceTargets}
 \alias{as.Date.CoerceTargets}
 \alias{as.POSIXct.CoerceTargets}
 \alias{as.complex.CoerceTargets}
@@ -42,8 +40,6 @@ CoerceTargets
 \method{as.matrix}{CoerceTargets}(x, ...)
 
 \method{as.vector}{CoerceTargets}(x, ...)
-
-\method{as.factor}{CoerceTargets}(x, ...)
 
 \method{as.Date}{CoerceTargets}(x, ...)
 
@@ -91,8 +87,6 @@ Targets of \verb{as.<class>()}.
 
 \code{CoerceTargets$as_vector()}: Days and hours without a dimension.
 
-\code{CoerceTargets$as_factor()}: The day of the week, counted from a Thursday.
-
 \code{CoerceTargets$as_date()}: The date that many days after 1970-01-01.
 
 \code{CoerceTargets$as_posixct()}: Midnight UTC of that date.
@@ -114,8 +108,6 @@ Text, returned as a \code{String} rather than a \code{SEXP}.
 One row of days and hours.
 
 Days and hours without a dimension.
-
-The day of the week, counted from a Thursday.
 
 The date that many days after 1970-01-01.
 
