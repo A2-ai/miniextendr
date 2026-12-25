@@ -351,7 +351,47 @@ impl<T, const N: usize> RArray<T, N> {
     }
 }
 
+impl<T: crate::rvector::LazyElement, const N: usize> RArray<T, N> {
+    /// Publish the prefix of `iter` specified by `dims`, in column-major order.
+    /// Dimensions are checked before the first read, even for infinite sources.
+    pub fn lazy(
+        dims: [usize; N],
+        iter: impl Iterator<Item = T> + 'static,
+    ) -> Result<Self, SexpError> {
+        Self::build(dims, |len| RVector::lazy_prefix(iter, len))
+    }
+
+    /// As [`Self::lazy`], remembering item errors at their flat positions.
+    pub fn try_lazy<E: std::fmt::Display + 'static>(
+        dims: [usize; N],
+        iter: impl Iterator<Item = Result<T, E>> + 'static,
+    ) -> Result<Self, SexpError> {
+        Self::build(dims, |len| RVector::try_lazy_prefix(iter, len))
+    }
+}
+
+impl<T: RVectorElement, const N: usize> IntoIterator for RArray<T, N> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = crate::rvector::Iter<'static, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.into_iter()
+    }
+}
+
+impl<'a, T: RVectorElement, const N: usize> IntoIterator for &'a RArray<T, N> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = crate::rvector::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.iter()
+    }
+}
+
 impl<T: RVectorElement, const N: usize> RArray<T, N> {
+    /// Iterate over the flat column-major storage without copying it.
+    pub fn iter(&self) -> crate::rvector::Iter<'_, T> {
+        self.values.iter()
+    }
+
     /// Read one cell without requesting contiguous storage.
     pub fn get(&self, indices: [usize; N]) -> Result<T, SexpError> {
         self.values.get(self.linear_index(indices)?)

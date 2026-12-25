@@ -538,3 +538,26 @@ pub(crate) fn test_iter_complex_basic() {
     assert_eq!(z2.r, 2.0);
     assert_eq!(z2.i, 4.0);
 }
+
+#[test]
+fn iterator_text_borrows_survive_growth_and_short_sources_do_not_restart() {
+    use std::cell::Cell;
+    let calls = Cell::new(0);
+    let data = IterStringData::from_exact_iter(
+        (0..1000)
+            .inspect(|_| calls.set(calls.get() + 1))
+            .map(|i| i.to_string()),
+    );
+    let first = data.elt(0).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(data.elt(31), Some("31"));
+    assert_eq!(data.elt(30), Some("30"));
+    assert_eq!(calls.get(), 32);
+    assert_eq!(data.elt(999), Some("999"));
+    assert!(std::ptr::eq(first, data.elt(0).unwrap()));
+    assert_eq!(data.elt(1000), None);
+    let short = IterStringData::from_iter(std::iter::once("ok".to_owned()), usize::MAX);
+    assert_eq!(short.elt(0), Some("ok"));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| short.elt(2))).is_err());
+    assert_eq!(short.elt(0), Some("ok"));
+}

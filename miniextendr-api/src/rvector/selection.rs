@@ -271,12 +271,12 @@ impl Rows {
             SEXPTYPE::RAWSXP => native!(u8),
             SEXPTYPE::CPLXSXP => native!(Rcomplex),
             SEXPTYPE::STRSXP => SelectedStrings {
-                selection,
+                source_kind: PointerSource::Selection(selection),
                 source: Sidecar::new(Source(x)),
             }
             .into_sexp(),
             SEXPTYPE::VECSXP => SelectedList {
-                selection,
+                source_kind: PointerSource::Selection(selection),
                 source: Sidecar::new(Source(x)),
             }
             .into_sexp(),
@@ -322,6 +322,11 @@ pub(crate) unsafe fn selected_list(x: SEXP) -> Option<SEXP> {
         return Some(values);
     }
     let owner = unsafe { crate::altrep_data1_as::<SelectedList>(x) }.unwrap();
+    // A one-pass list can still generate arbitrary aliases. Its sidecar is
+    // only a partial cache, not a preflightable source list.
+    if matches!(owner.borrow().source_kind, PointerSource::Generated { .. }) {
+        return None;
+    }
     Some(SelectedList::source(&owner).0)
 }
 
@@ -416,6 +421,46 @@ impl Gather {
     }
 }
 
+enum PointerSource {
+    Selection(Gather),
+    Generated {
+        len: usize,
+        read: Box<dyn Fn(SEXP, usize) -> SEXP>,
+    },
+}
+
+/// The producer and its R-visible cache are shared across duplicates. Only
+/// complete, private writable snapshots enter data2.
+///
+/// # Safety
+/// `kind` and the rooted children returned by `read` match T's storage.
+pub(super) unsafe fn generated<T>(
+    kind: SEXPTYPE,
+    len: usize,
+    read: impl Fn(SEXP, usize) -> SEXP + 'static,
+) -> RVector<T> {
+    let source_kind = PointerSource::Generated {
+        len,
+        read: Box::new(read),
+    };
+    let holder = unsafe { OwnedProtect::new(SEXP::alloc_list(1)) };
+    let source = Sidecar::new(Source(holder.get()));
+    let x = match kind {
+        SEXPTYPE::STRSXP => SelectedStrings {
+            source_kind,
+            source,
+        }
+        .into_sexp(),
+        SEXPTYPE::VECSXP => SelectedList {
+            source_kind,
+            source,
+        }
+        .into_sexp(),
+        _ => unreachable!(),
+    };
+    unsafe { RVector::from_storage(x, len) }
+}
+
 // Forward R pointers, not UTF-8 or converted list values. data1 is immutable;
 // data2, once published, is a complete private R vector. R traces both edges.
 macro_rules! selected_pointer {
@@ -423,7 +468,7 @@ macro_rules! selected_pointer {
         #[derive(miniextendr_macros::$derive)]
         #[altrep(manual, no_lowlevel)]
         struct $class {
-            selection: Gather,
+            source_kind: PointerSource,
             #[r_data(ref)]
             source: Sidecar<Source>,
         }
@@ -431,7 +476,13 @@ macro_rules! selected_pointer {
         impl Altrep for $class {
             fn length(x: SEXP) -> R_xlen_t {
                 unsafe {
-                    Self::with_altrep_data(x, |v| R_xlen_t::try_from(v.selection.len).unwrap())
+                    Self::with_altrep_data(x, |v| {
+                        R_xlen_t::try_from(match &v.source_kind {
+                            PointerSource::Selection(g) => g.len,
+                            PointerSource::Generated { len, .. } => *len,
+                        })
+                        .unwrap()
+                    })
                 }
             }
             const HAS_DUPLICATE: bool = true;
@@ -478,7 +529,12 @@ macro_rules! selected_pointer {
                     let (src, index) = {
                         let owner = crate::altrep_data1_as::<Self>(x).unwrap();
                         let borrowed = owner.borrow();
-                        let selection = &borrowed.selection;
+                        let selection = match &borrowed.source_kind {
+                            PointerSource::Selection(g) => g,
+                            PointerSource::Generated { read, .. } => {
+                                return read(Self::source(&owner).0, usize::try_from(i).unwrap());
+                            }
+                        };
                         let rows = selection.rows.len();
                         let i = usize::try_from(i).unwrap();
                         let index = i / rows * selection.stride

@@ -129,7 +129,7 @@ impl<T: MapInput> RVector<T> {
 }
 
 /// Elements accepted by [`RVector::map`] and [`RVector::zip_map`]: native
-/// slots (including transparent newtypes), `Option<i32>`, `Option<f64>`,
+/// slots (including transparent newtypes), `bool`, `Option<i32>`, `Option<f64>`,
 /// `Option<Rcomplex>`, `Option<RLogical>` and `Option<bool>`.
 pub trait MapInput: RVectorElement + Input {}
 impl<T: RVectorElement + Input> MapInput for T {}
@@ -156,7 +156,7 @@ impl<T: RNativeType> Input for T {
 }
 
 /// Results of [`RVector::map`] and [`RVector::zip_map`]: the five native
-/// types and the nullable types accepted by [`MapInput`].
+/// types, `bool` and the nullable types accepted by [`MapInput`].
 pub trait MapOutput: MapInput + Family {}
 
 // Not re-exported. In particular, shape attachment relies on every output
@@ -384,6 +384,7 @@ mapped! {
         Option<Rcomplex> => |v: Option<Rcomplex>| v.unwrap_or(Rcomplex::R_NA);
     MappedLogical, LogicalReader, AltrepLogical, AltLogicalData, RLogical, Logical, i32,
         RLogical => std::convert::identity,
+        bool => RLogical::from,
         Option<RLogical> => |v: Option<RLogical>| v.unwrap_or(RLogical::NA),
         Option<bool> => |v: Option<bool>| v.map_or(RLogical::NA, RLogical::from);
 }

@@ -179,51 +179,118 @@ where
     }
 }
 
-define_iter_data! {
-/// Iterator-backed string vector data adaptor.
+/// Iterator-backed character data. Reading `i` generates through `i` only.
+/// Cached strings stay at stable addresses while later reads extend the prefix.
+/// For a registered R vector use [`crate::RVector::lazy`] directly.
 ///
-/// Wraps an iterator producing `String` values and implements the data-level
-/// traits ([`AltrepLen`] + [`AltStringData`]) for backing an ALTREP character
-/// vector. To expose it to R, wrap it in a `#[derive(AltrepString)]` +
-/// `#[altrep(manual)]` struct (see the iterator module documentation).
-///
-/// # Performance Warning
-///
-/// Unlike other `Iter*Data` types, **accessing ANY element forces full materialization
-/// of the entire iterator**. This is because R's `AltStringData::elt()` returns a borrowed
-/// `&str`, which requires stable storage. The internal `RefCell` cannot provide the required
-/// lifetime, so all strings must be materialized upfront.
-///
-/// This means:
-/// - `elt(0)` on a million-element iterator will generate ALL million strings
-/// - There is no lazy evaluation benefit for string iterators
-/// - Memory usage equals the full vector regardless of access patterns
-///
-/// For truly lazy string ALTREP, consider implementing a custom type that stores
-/// strings in a way that allows borrowing without full materialization (e.g., arena
-/// allocation or caching generated strings incrementally).
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::altrep_data::IterStringData;
-///
-/// let iter = (0..5).map(|x| format!("item_{}", x));
-/// let data = IterStringData::from_iter(iter, 5);
-/// // First access to ANY element will materialize all 5 strings
 /// ```
-IterStringData, String
+/// use miniextendr_api::altrep_data::{AltStringData, IterStringData};
+/// let data = IterStringData::from_iter((0..).map(|i| i.to_string()), 100);
+/// let first = data.elt(0).unwrap();
+/// assert_eq!(data.elt(80), Some("80"));
+/// assert_eq!(first, "0");
+/// ```
+#[derive(Clone)]
+pub struct IterStringData<I: Iterator<Item = String>> {
+    iter: std::cell::RefCell<Option<I>>,
+    len: usize,
+    filled: std::cell::Cell<usize>,
+    pages: Box<[std::cell::OnceCell<StringPage>]>,
 }
 
-impl<I> AltStringData for IterStringData<I>
-where
-    I: Iterator<Item = String>,
-{
+type StringPage = Box<[std::cell::OnceCell<String>]>;
+
+impl<I: Iterator<Item = String>> IterStringData<I> {
+    /// Cache at most `len` items. Does not advance `iter`.
+    pub fn from_iter(iter: I, len: usize) -> Self {
+        Self::new(Some(iter), len)
+    }
+
+    fn new(iter: Option<I>, len: usize) -> Self {
+        Self {
+            iter: std::cell::RefCell::new(iter),
+            len,
+            filled: std::cell::Cell::new(0),
+            pages: (0..usize::BITS - len.leading_zeros())
+                .map(|_| std::cell::OnceCell::new())
+                .collect(),
+        }
+    }
+
+    // One-based indices [1], [2..4), [4..8), ... share a page. Growth never
+    // moves a previous page, so no RefCell guard or unsafe lifetime is needed.
+    fn slot(&self, i: usize) -> &std::cell::OnceCell<String> {
+        let n = i + 1;
+        let page = usize::try_from(n.ilog2()).unwrap();
+        let base = 1usize << page;
+        let cells = self.pages[page].get_or_init(|| {
+            let count = base.min(self.len - (base - 1));
+            (0..count).map(|_| std::cell::OnceCell::new()).collect()
+        });
+        &cells[n - base]
+    }
+
+    fn read(&self, i: usize) -> Option<&str> {
+        let start = self.filled.get();
+        if start <= i {
+            // Taking ownership also prevents retry after a panic or early None.
+            let mut source = self.iter.take()?;
+            for k in start..=i {
+                self.slot(k).set(source.next()?).unwrap();
+                self.filled.set(k + 1);
+            }
+            if i + 1 < self.len {
+                self.iter.replace(Some(source));
+            }
+        }
+        self.slot(i).get().map(String::as_str)
+    }
+}
+
+impl<I: ExactSizeIterator<Item = String>> IterStringData<I> {
+    /// Use the remaining length of an exact-size source.
+    pub fn from_exact_iter(iter: I) -> Self {
+        let len = iter.len();
+        Self::from_iter(iter, len)
+    }
+}
+
+impl<I: Iterator<Item = String>> AltrepLen for IterStringData<I> {
+    fn altrep_len(&self) -> usize {
+        self.len
+    }
+}
+
+impl<I: Iterator<Item = String>> AltStringData for IterStringData<I> {
     fn elt(&self, i: usize) -> Option<&str> {
-        // Materialize to get stable storage for &str references
-        // This is necessary because we can't return &str from RefCell borrows
-        let materialized = self.state.materialize_all();
-        materialized.get(i).map(|s| s.as_str())
+        if i >= self.len {
+            return None;
+        }
+        Some(self.read(i).unwrap_or_else(|| {
+            panic!(
+                "ALTREP iterator ended before element {} of its declared length {}",
+                self.filled.get() + 1,
+                self.len
+            )
+        }))
+    }
+}
+
+impl<I: Iterator<Item = String>> crate::altrep_data::AltrepSerialize for IterStringData<I> {
+    fn serialized_state(&self) -> crate::SEXP {
+        let values = (0..self.len)
+            .map(|i| self.read(i))
+            .collect::<Option<Vec<_>>>();
+        values.map_or_else(crate::SEXP::null, crate::IntoR::into_sexp)
+    }
+    fn unserialize(state: crate::SEXP) -> Option<Self> {
+        let values = <Vec<String> as crate::TryFromSexp>::try_from_sexp(state).ok()?;
+        let data = Self::new(None, values.len());
+        for (i, s) in values.into_iter().enumerate() {
+            data.slot(i).set(s).unwrap();
+        }
+        data.filled.set(data.len);
+        Some(data)
     }
 }
 

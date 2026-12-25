@@ -140,7 +140,7 @@ use miniextendr_api::{RObject, RVector, SexpError, miniextendr};
 /// The first value above `limit`. Reads nothing after it.
 #[miniextendr]
 pub fn first_above(x: RVector<f64>, limit: f64) -> Result<Option<f64>, SexpError> {
-    for value in x.iter() {
+    for value in &x {
         let value = value?;
         if value > limit {
             return Ok(Some(value));
@@ -164,12 +164,33 @@ pub fn block_sum(x: RVector<f64>) -> Result<f64, SexpError> {
 #[miniextendr]
 pub fn integer_lengths(items: RVector<RObject>) -> Result<Vec<i32>, SexpError> {
     let mut lengths = Vec::new();
-    for item in items.iter() {
+    for item in items {
         if let Ok(ints) = item?.vector::<i32>() {
             lengths.push(i32::try_from(ints.len()).unwrap_or(i32::MAX));
         }
     }
     Ok(lengths)
+}
+```
+
+`for value in &x` borrows the handle. `for value in x` moves the handle
+into the iterator. Both yield `Result<T, SexpError>` in R order, without
+copying the vector. A failed read is one item, not the end of the sequence.
+Use `?` to stop there or `RVector::from_results` to collect all errors.
+
+`x.iter()` and `x.into_iter()` are exact-size, double-ended and fused. The
+cursor can jump directly to an index: `nth`, `nth_back` and `last` request
+only the selected element; `count` uses the length without reading. This
+skips errors at unrequested positions. The provider can still do more work:
+[a one-pass iterator](ALTREP.md#iterator-backed-altrep) generates the prefix
+through the requested index. Cloning the cursor doesn't clone any elements.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn every_other_reversed(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::from_results(x.into_iter().rev().step_by(2))
 }
 ```
 
@@ -195,6 +216,7 @@ change the element type. Native `i32`, `f64`, `RLogical`, `Rcomplex` and `u8`
 pass their slots through as stored. For instance, `x.map(f64::from)` on an
 integer vector converts `NA_integer_` to the number −2147483648.
 
+`bool` maps to logical slots and rejects missing inputs.
 To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
 `Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of
 `map` or `zip_map`. The closure receives **every requested slot**, including

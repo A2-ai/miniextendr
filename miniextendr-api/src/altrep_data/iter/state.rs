@@ -149,6 +149,29 @@ where
         Some(value)
     }
 
+    /// Advance once to the last requested slot, then copy the entire region.
+    /// A short iterator reports the length of the stable prefix it produced.
+    pub(crate) fn copy_region(&self, start: usize, dst: &mut [T]) -> Result<(), usize>
+    where
+        T: Copy,
+    {
+        if dst.is_empty() {
+            return Ok(());
+        }
+        let end = start + dst.len();
+        let Some(last) = self.get_element(end - 1) else {
+            return Err(self.cache.borrow().len());
+        };
+        if dst.len() == 1 {
+            dst[0] = last;
+        } else if let Some(full) = self.materialized.get() {
+            dst.copy_from_slice(&full[start..end]);
+        } else {
+            dst.copy_from_slice(&self.cache.borrow()[start..end]);
+        }
+        Ok(())
+    }
+
     /// Materialize exactly the declared prefix, including already cached elements.
     ///
     /// Does not request an element beyond `len`, including when `len` is zero

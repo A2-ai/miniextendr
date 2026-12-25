@@ -515,3 +515,34 @@ test_that("scoped edits protect borrowed elements across nested GC", {
   skip_gc_stress_if_disabled()
   with_gc_torture(run())
 })
+
+test_that("standard Rust iterators return live ALTREP vectors and serialize as values", {
+  x <- miniextendr:::rvector_lazy_squares(600L)
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+  expect_identical(length(x), 600L)
+  expect_identical(x[[7L]], 36)
+  expect_identical(miniextendr:::rvector_copy(x, 4L, 9L), (4:8)^2)
+  alias <- x
+  x[[7L]] <- -1
+  expect_identical(alias[[7L]], 36)
+  expect_identical(x[[7L]], -1)
+  path <- tempfile(fileext = ".rds")
+  z <- miniextendr:::rvector_lazy_prefix(5L)
+  saveRDS(list(x, alias, z), path)
+  expect_identical(readRDS(path), list(replace((0:599)^2, 7L, -1), (0:599)^2,
+                                       c(-2147483648, NA, 7, -2147483648, NA)))
+  expect_identical(miniextendr:::rvector_lazy_prefix(0L), numeric())
+})
+
+test_that("short iterator prefixes error instead of fabricating values", {
+  x <- miniextendr:::rvector_lazy_short()
+  expect_identical(x[[2L]], 2)
+  expect_error(x[[4L]], "ended before element 3")
+  expect_error(miniextendr:::rvector_copy(x, 0L, 4L), "ended before element 3")
+  expect_identical(x[[1L]], 1)
+})
+
+test_that("the iterator cache survives collection during advancement", {
+  skip_gc_stress_if_disabled()
+  expect_null(with_gc_torture(miniextendr:::gc_stress_rvector_lazy()))
+})

@@ -1047,3 +1047,36 @@ fn scoped_edits_use_bounded_headroom_for_both_pointer_vectors() {
         assert!(items.get(N - 1).unwrap().is_null());
     });
 }
+
+#[test]
+fn one_pass_iterator_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let x =
+                miniextendr_api::RVector::lazy((0..N).map(|i| i32::try_from(i).unwrap())).unwrap();
+            x.map(|i| i + 1).try_to_vec().unwrap()[N - 1]
+        });
+        assert_eq!(last, 5000);
+    });
+}
+
+#[test]
+fn lazy_pipeline_pointer_caches_use_constant_headroom() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        under_headroom(|| {
+            let s = RVector::lazy((0..N).map(|i| i.to_string())).unwrap();
+            let v = RVector::try_lazy(
+                (0..N).map(|i| RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp())),
+            )
+            .unwrap();
+            for i in [0, 8, 17, N - 1, 1] {
+                assert_eq!(s.get(i).unwrap(), i.to_string());
+                assert_eq!(
+                    v.get(i).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+                    i32::try_from(i).unwrap()
+                );
+            }
+        })
+    });
+}

@@ -2129,3 +2129,359 @@ fn scoped_edits_keep_uncached_children_alive_and_distinguish_null_from_keep() {
         assert_eq!(items.as_sexp(), original.as_sexp());
     });
 }
+
+#[test]
+fn one_pass_iterator_shares_a_prefix_not_writable_storage() {
+    r_test_utils::with_r_thread(|| unsafe {
+        use std::{cell::Cell, rc::Rc};
+        let count = Rc::new(Cell::new(0));
+        let calls = count.clone();
+        // Neither the source nor the captured environment needs Clone.
+        struct Cursor(i32);
+        let mut next = Cursor(0);
+        let source = RVector::lazy((0..600).inspect(move |&i| {
+            let Cursor(expected) = &mut next;
+            assert_eq!(i, *expected);
+            *expected += 1;
+            calls.set(calls.get() + 1);
+        }))
+        .unwrap();
+        let duplicate = RVector::<i32>::try_from_sexp(sys::Rf_duplicate(source.as_sexp())).unwrap();
+        let fused = source.map(|i| i * 2);
+        assert!(source.is_altrep() && duplicate.is_altrep());
+        assert_eq!(source.len(), 600);
+        assert_eq!(count.get(), 0);
+        assert_eq!(source.get(42).unwrap(), 42);
+        assert_eq!(count.get(), 43);
+        assert_eq!(duplicate.try_copy(13..16).unwrap(), [13, 14, 15]);
+        assert_eq!(count.get(), 43);
+        assert_eq!(
+            fused.try_copy(41..299).unwrap(),
+            (41..299).map(|i| i * 2).collect::<Vec<_>>()
+        );
+        assert_eq!(count.get(), 299);
+        assert!(sys::DATAPTR_OR_NULL(source.as_sexp()).is_null());
+        *i32::dataptr_mut(duplicate.as_sexp()).add(42) = -1;
+        assert_eq!(count.get(), 600);
+        sys::R_gc();
+        assert_eq!(source.get(42).unwrap(), 42);
+        assert_eq!(duplicate.get(42).unwrap(), -1);
+        assert_eq!(fused.get(42).unwrap(), 84);
+        assert_eq!(source.get(599).unwrap(), 599);
+        assert_eq!(count.get(), 600);
+    });
+}
+
+#[test]
+fn iterator_prefix_stops_at_the_boundary_or_first_none() {
+    r_test_utils::with_r_thread(|| {
+        let never = || -> Option<i32> { panic!("should not probe the source") };
+        assert!(RVector::lazy_prefix(std::iter::from_fn(never), usize::MAX).is_err());
+        let empty = RVector::lazy_prefix(std::iter::from_fn(never), 0).unwrap();
+        assert!(empty.try_to_vec().unwrap().is_empty());
+        let exact = RVector::lazy_prefix(
+            (1..).filter(|i| i % 2 == 0).inspect(|&i| assert!(i <= 8)),
+            4,
+        )
+        .unwrap();
+        assert_eq!(exact.try_to_vec().unwrap(), [2, 4, 6, 8]);
+        let mut step = 0;
+        let short = RVector::lazy_prefix(
+            std::iter::from_fn(move || {
+                step += 1;
+                (step != 3).then_some(step)
+            }),
+            5,
+        )
+        .unwrap();
+        assert!(short.get(4).is_err());
+        assert!(short.try_copy(0..5).is_err());
+        assert!(short.get(2).is_err());
+        assert_eq!(short.try_copy(0..2).unwrap(), [1, 2]);
+    });
+}
+
+#[test]
+fn panicking_iterator_is_never_retried() {
+    r_test_utils::with_r_thread(|| {
+        use std::{cell::Cell, rc::Rc};
+        let count = Rc::new(Cell::new(0));
+        let calls = count.clone();
+        let x = RVector::lazy((0..4).inspect(move |&i| {
+            calls.set(calls.get() + 1);
+            assert_ne!(i, 1, "lost item");
+        }))
+        .unwrap();
+        assert!(x.get(2).is_err());
+        assert!(x.get(1).is_err());
+        assert_eq!(count.get(), 2);
+    });
+}
+
+#[test]
+fn registered_iterators_reuse_all_map_encodings() {
+    r_test_utils::with_r_thread(|| {
+        macro_rules! check {
+            ($data:expr) => {{
+                let items = $data;
+                let x = RVector::lazy(items.into_iter()).unwrap();
+                assert!(x.is_altrep());
+                reads(x.as_sexp(), &items);
+            }};
+        }
+        check!([0_u8, 255]);
+        check!([1.5, 2.5]);
+        check!([false, true]);
+        check!([RLogical::FALSE, RLogical::NA]);
+        check!([Rcomplex { r: 1.0, i: 2.0 }]);
+        check!([Some(Rcomplex { r: 1.0, i: 2.0 }), None]);
+        check!([Some(5.5), None]);
+        check!([Some(true), None, Some(false)]);
+        check!([Some(RLogical::TRUE), None]);
+        check!([Some(i32::MIN), None, Some(i32::MAX)]);
+        let flags = RVector::lazy([true, false].into_iter()).unwrap();
+        assert_eq!(flags.map(|v| !v).try_to_vec().unwrap(), [false, true]);
+    });
+}
+
+#[test]
+fn vector_iterators_skip_unrequested_indices_and_share_only_the_root() {
+    use std::{cell::RefCell, rc::Rc};
+    fn check_traits<
+        I: DoubleEndedIterator + ExactSizeIterator + std::iter::FusedIterator + Clone,
+    >(
+        _: &I,
+    ) {
+    }
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let calls = reads.clone();
+        let x = RVector::<i32>::try_from_sexp(r("1:1000000").get())
+            .unwrap()
+            .map(move |i| {
+                calls.borrow_mut().push(i);
+                i
+            });
+        let mut borrowed = (&x).into_iter();
+        check_traits(&borrowed);
+        assert_eq!(borrowed.nth(999_990).unwrap().unwrap(), 999_991);
+        assert_eq!(borrowed.nth_back(2).unwrap().unwrap(), 999_998);
+        assert_eq!(borrowed.size_hint(), (6, Some(6)));
+        assert_eq!(borrowed.clone().count(), 6);
+        assert!(borrowed.nth(usize::MAX).is_none());
+        assert!(borrowed.next_back().is_none());
+        assert_eq!(*reads.borrow(), [999_991, 999_998]);
+        let mut owned = x.into_iter();
+        check_traits(&owned);
+        unsafe { sys::R_gc() };
+        let mut other = owned.clone();
+        assert_eq!(owned.next_back().unwrap().unwrap(), 1_000_000);
+        assert_eq!(other.next().unwrap().unwrap(), 1);
+        assert_eq!(owned.len(), 999_999);
+        assert_eq!(Iterator::last(owned).unwrap().unwrap(), 999_999);
+        assert_eq!(*reads.borrow(), [999_991, 999_998, 1_000_000, 1, 999_999]);
+    });
+}
+
+#[test]
+fn vector_iteration_keeps_non_clone_items_and_errors_as_values() {
+    #[derive(Debug, PartialEq, miniextendr_api::RFactor)]
+    enum Shade {
+        Light,
+        Dark,
+    }
+    r_test_utils::with_r_thread(|| {
+        let x: RVector<_> = [Shade::Light, Shade::Dark].into_iter().collect();
+        let mut seen = Vec::new();
+        for shade in &x {
+            seen.push(shade.unwrap());
+        }
+        assert_eq!(seen, [Shade::Light, Shade::Dark]);
+        let cycle = x.into_iter().cycle().take(3);
+        let y = RVector::from_results(cycle).unwrap();
+        assert_eq!(
+            y.try_to_vec().unwrap(),
+            [Shade::Light, Shade::Dark, Shade::Light]
+        );
+        let input = r("c(TRUE, NA, FALSE)");
+        let mut items = RVector::<bool>::try_from_sexp(input.get())
+            .unwrap()
+            .into_iter();
+        assert!(items.next().unwrap().unwrap());
+        assert!(items.next().unwrap().is_err());
+        assert!(!items.next().unwrap().unwrap());
+        assert!(items.next().is_none());
+    });
+}
+
+#[test]
+fn lazy_pipeline_arrays_bound_and_reuse_the_flat_cursor() {
+    r_test_utils::with_r_thread(|| {
+        let x = RMatrix::lazy([2, 3], (0..).inspect(|&i| assert!(i < 6))).unwrap();
+        assert_eq!(x.get([0, 2]).unwrap(), 4);
+        assert_eq!(
+            (&x).into_iter()
+                .rev()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap(),
+            [5, 4, 3, 2, 1, 0]
+        );
+        assert_eq!(
+            x.into_iter().collect::<Result<Vec<_>, _>>().unwrap(),
+            [0, 1, 2, 3, 4, 5]
+        );
+        let empty =
+            RMatrix::<i32>::lazy([0, 3], std::iter::from_fn(|| panic!("empty source read")))
+                .unwrap();
+        assert_eq!(empty.iter().len(), 0);
+        assert!(RMatrix::lazy([usize::MAX, 2], 0..).is_err());
+        let m =
+            RMatrix::try_lazy([2, 2], [Ok(1), Err("bad cell"), Ok(3), Ok(4)].into_iter()).unwrap();
+        assert_eq!(m.get([1, 1]).unwrap(), 4);
+        assert!(m.get([1, 0]).unwrap_err().to_string().contains("bad cell"));
+    });
+}
+
+#[test]
+fn lazy_pipeline_caches_errors_and_skips_them_outside_the_requested_range() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::try_lazy((0..6).map(|i| match i {
+            1 => Err("first failure"),
+            4 => Err("last failure"),
+            _ => Ok(i),
+        }))
+        .unwrap();
+        assert_eq!(x.get(5).unwrap(), 5);
+        assert_eq!(x.try_copy(2..4).unwrap(), [2, 3]);
+        for _ in 0..2 {
+            let msg = x.try_copy(0..6).unwrap_err().to_string();
+            assert!(
+                msg.contains("first failure") && msg.contains("last failure"),
+                "{msg}"
+            );
+        }
+        assert_eq!(x.get(0).unwrap(), 0);
+    });
+}
+
+#[test]
+fn lazy_pipeline_text_growth_and_duplicates_never_replay() {
+    r_test_utils::with_r_thread(|| unsafe {
+        use std::{cell::Cell, rc::Rc};
+        let count = Rc::new(Cell::new(0));
+        let seen = count.clone();
+        let v = RVector::lazy(
+            (0..50)
+                .inspect(move |_| seen.set(seen.get() + 1))
+                .map(|i| (i != 1).then(|| format!("α{i}"))),
+        )
+        .unwrap();
+        assert_eq!(count.get(), 0);
+        let copy =
+            RVector::<Option<String>>::try_from_sexp(sys::Rf_duplicate(v.as_sexp())).unwrap();
+        assert_eq!(copy.get(1).unwrap(), None);
+        assert_eq!(count.get(), 2);
+        let original = v.as_sexp().string_elt(0);
+        assert_eq!(v.get(30).unwrap().as_deref(), Some("α30"));
+        sys::R_gc();
+        assert_eq!(copy.as_sexp().string_elt(0), original);
+        assert_eq!(count.get(), 31);
+        copy.as_sexp().set_string_elt(0, SEXP::charsxp("edit"));
+        assert_eq!(v.get(0).unwrap().as_deref(), Some("α0"));
+        assert_eq!(copy.get(0).unwrap().as_deref(), Some("edit"));
+        assert_eq!(count.get(), 50);
+    });
+}
+
+#[test]
+fn lazy_pipeline_character_failures_are_distinct_from_na() {
+    r_test_utils::with_r_thread(|| {
+        let v = RVector::try_lazy_prefix(
+            [
+                Err("failed label"),
+                Ok(Some("a\0b".to_owned())),
+                Ok(None),
+                Ok(Some("ok".to_owned())),
+            ]
+            .into_iter(),
+            5,
+        )
+        .unwrap();
+        assert_eq!(v.get(3).unwrap().as_deref(), Some("ok"));
+        assert!(v.get(0).unwrap_err().to_string().contains("failed label"));
+        assert!(v.get(1).unwrap_err().to_string().contains("embedded NUL"));
+        assert!(v.get(4).is_err());
+        assert_eq!(v.get(2).unwrap(), None);
+        let t =
+            RVector::lazy((0..4).map(|i| miniextendr_api::RString::new(i.to_string()).unwrap()))
+                .unwrap();
+        let s = t.get(2).unwrap();
+        assert_eq!(s.as_charsxp(), t.as_sexp().string_elt(2));
+    });
+}
+
+#[test]
+fn lazy_pipeline_lists_trace_children_after_growth_and_source_drop() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let v = RVector::try_lazy(
+            (0..32)
+                .map(|i| RObject::try_from_sexp(if i == 1 { SEXP::nil() } else { i.into_sexp() })),
+        )
+        .unwrap();
+        let copy = RVector::<RObject>::try_from_sexp(sys::Rf_duplicate(v.as_sexp())).unwrap();
+        let first = v.get(0).unwrap().as_sexp();
+        assert!(v.get(1).unwrap().as_sexp().is_nil());
+        assert_eq!(
+            v.get(18).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+            18
+        );
+        drop(v);
+        sys::R_gc();
+        assert_eq!(copy.get(0).unwrap().as_sexp(), first);
+        assert_eq!(
+            copy.get(0)
+                .unwrap()
+                .vector::<i32>()
+                .unwrap()
+                .get(0)
+                .unwrap(),
+            0
+        );
+    });
+}
+
+#[test]
+fn lazy_pipeline_partial_pointer_sources_roundtrip_through_r() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let labels =
+            RMatrix::lazy([2, 10], (0..).map(|i| (i != 1).then(|| format!("α{i}")))).unwrap();
+        let x = OwnedProtect::new(labels.as_sexp());
+        assert_eq!(labels.get([1, 0]).unwrap(), None);
+        let saved = crate::roundtrip(&x);
+        let decoded = RMatrix::<Option<String>>::try_from_sexp(saved.get()).unwrap();
+        assert_eq!(decoded.get([1, 0]).unwrap(), None);
+        assert_eq!(decoded.get([0, 9]).unwrap().as_deref(), Some("α18"));
+        drop(saved);
+        drop(x);
+        let list = RVector::try_lazy(
+            (0..20)
+                .map(|i| RObject::try_from_sexp(if i == 1 { SEXP::nil() } else { i.into_sexp() })),
+        )
+        .unwrap();
+        let x = OwnedProtect::new(list.as_sexp());
+        assert!(list.get(1).unwrap().as_sexp().is_nil());
+        let saved = crate::roundtrip(&x);
+        let decoded = RVector::<RObject>::try_from_sexp(saved.get()).unwrap();
+        assert!(decoded.get(1).unwrap().as_sexp().is_nil());
+        assert_eq!(
+            decoded
+                .get(19)
+                .unwrap()
+                .vector::<i32>()
+                .unwrap()
+                .get(0)
+                .unwrap(),
+            19
+        );
+    });
+}

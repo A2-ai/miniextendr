@@ -2,10 +2,12 @@
 //!
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
+mod lazy;
 mod map;
 mod scoped;
 mod selection;
 mod string;
+pub use lazy::LazyElement;
 pub(crate) use map::with_map;
 pub use map::{MapInput, MapOutput};
 pub use scoped::ScopedElement;
@@ -200,6 +202,82 @@ impl<T> RVector<T> {
     }
 }
 
+/// Indexed, fallible reads from a borrowed or owned [`RVector`]. Cloning
+/// copies the remaining range and shares the vector, not its elements.
+/// `nth`, `nth_back` and `last` request only the chosen index; `count` uses
+/// the length. A one-pass provider may still have to generate a prefix.
+pub struct Iter<'a, T> {
+    vector: std::borrow::Cow<'a, RVector<T>>,
+    remaining: Range<usize>,
+}
+
+impl<T> Clone for Iter<'_, T> {
+    fn clone(&self) -> Self {
+        Self {
+            vector: self.vector.clone(),
+            remaining: self.remaining.clone(),
+        }
+    }
+}
+
+impl<T: RVectorElement> Iterator for Iter<'_, T> {
+    type Item = Result<T, SexpError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.remaining.next().map(|i| self.vector.get(i))
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.remaining.nth(n).map(|i| self.vector.get(i))
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+
+    fn count(self) -> usize {
+        self.remaining.len()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.remaining.size_hint()
+    }
+}
+
+impl<T: RVectorElement> DoubleEndedIterator for Iter<'_, T> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.remaining.next_back().map(|i| self.vector.get(i))
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.remaining.nth_back(n).map(|i| self.vector.get(i))
+    }
+}
+
+impl<T: RVectorElement> ExactSizeIterator for Iter<'_, T> {}
+impl<T: RVectorElement> std::iter::FusedIterator for Iter<'_, T> {}
+
+impl<T: RVectorElement> IntoIterator for RVector<T> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = Iter<'static, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Iter {
+            remaining: 0..self.len,
+            vector: std::borrow::Cow::Owned(self),
+        }
+    }
+}
+
+impl<'a, T: RVectorElement> IntoIterator for &'a RVector<T> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 impl<T: RVectorElement> RVector<T> {
     /// Read one element, without examining other elements.
     pub fn get(&self, index: usize) -> Result<T, SexpError> {
@@ -231,11 +309,20 @@ impl<T: RVectorElement> RVector<T> {
         }
     }
 
-    /// Lazy, fallible element reads. Stopping early does not read the tail.
-    pub fn iter(
-        &self,
-    ) -> impl ExactSizeIterator<Item = Result<T, SexpError>> + DoubleEndedIterator + '_ {
-        (0..self.len).map(|i| self.get(i))
+    /// Lazy, fallible element reads. `for value in &x` borrows the same way;
+    /// `for value in x` transfers the handle to the iterator instead.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// # fn odds(x: RVector<i32>) -> Result<RVector<i32>, SexpError> {
+    /// RVector::from_results(x.into_iter().skip(1).step_by(2))
+    /// # }
+    /// ```
+    pub fn iter(&self) -> Iter<'_, T> {
+        Iter {
+            vector: std::borrow::Cow::Borrowed(self),
+            remaining: 0..self.len,
+        }
     }
 
     // Normalize inclusive and open bounds before either destination allocates.
@@ -1044,18 +1131,23 @@ present!(
         values.iter().all(|s| !s.as_bytes().contains(&0))
     }
 );
+impl map::Input for bool {
+    type Raw = RLogical;
+    fn decode(slot: RLogical) -> Result<Self, SexpError> {
+        slot.to_option_bool().ok_or_else(|| {
+            SexpNaError {
+                sexp_type: SEXPTYPE::LGLSXP,
+            }
+            .into()
+        })
+    }
+}
+
 present!(
     bool,
     LGLSXP, items => RVector::encoded(items.map(|v| v.map(RLogical::from))),
     unsafe fn copy(v: &RVector<Self>, range: Range<usize>) -> Result<Vec<Self>, SexpError> {
-        decode_blocks(v.object.as_sexp(), range, |x: RLogical| {
-            x.to_option_bool().ok_or_else(|| {
-                SexpNaError {
-                    sexp_type: SEXPTYPE::LGLSXP,
-                }
-                .into()
-            })
-        })
+        decode_blocks(v.object.as_sexp(), range, <Self as map::Input>::decode)
     }
 );
 
