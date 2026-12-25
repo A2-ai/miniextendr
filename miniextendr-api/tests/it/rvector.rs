@@ -4399,6 +4399,79 @@ fn update_does_not_replace_data_frame_columns_as_unchecked_list_elements() {
 }
 
 #[test]
+fn updates_batch_producer_failures_once_without_reading_ahead() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let source = RVector::try_indexed_fn(514, {
+            let calls = reads.clone();
+            move |i| {
+                calls.set(calls.get() + 1);
+                match i {
+                    0 | 256 | 513 => Err("unavailable"),
+                    255 => Ok(300i32),
+                    512 => Ok(42),
+                    _ => Ok(1),
+                }
+            }
+        })
+        .unwrap();
+        let mut nullable = RVector::<Option<i32>>::try_from(&source).unwrap();
+        let mut calls = 0;
+        let e = nullable
+            .update(|v| {
+                calls += 1;
+                assert_eq!(reads.get(), calls + if calls <= 255 { 1 } else { 2 });
+                v
+            })
+            .unwrap_err();
+        assert_eq!(e.to_string(), "unavailable (elements 1, 257, 514)");
+        assert_eq!(calls, 511);
+        assert_eq!(reads.replace(0), 514);
+        assert_eq!(nullable.as_sexp(), source.as_sexp());
+        let mut narrow = RVector::<i8>::try_from(&source).unwrap();
+        calls = 0;
+        let e = narrow
+            .try_update(|v| {
+                calls += 1;
+                if v == 42 {
+                    Err("reserved".into())
+                } else {
+                    Ok(v)
+                }
+            })
+            .unwrap_err();
+        assert!(e.to_string().contains("unavailable (elements 1, 257, 514)"));
+        let SexpError::Elements { index, .. } = e else {
+            panic!("expected a batch")
+        };
+        assert_eq!(index, [1, 256, 257, 513, 514]);
+        assert_eq!(reads.get(), 514);
+        assert_eq!(calls, 510);
+        assert_eq!(narrow.as_sexp(), source.as_sexp());
+        assert!(unsafe { sys::DATAPTR_OR_NULL(source.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn updates_see_buffers_published_between_edits() {
+    r_test_utils::with_r_thread(|| {
+        let mut x = RVector::indexed_fn(4, |i| i32::try_from(i).unwrap()).unwrap();
+        let alias = x.clone();
+        x.update(|n| {
+            if n == 0 {
+                unsafe { sys::SET_INTEGER_ELT(alias.as_sexp(), 1, 99) };
+            }
+            n + 1
+        })
+        .unwrap();
+        assert_eq!(x.try_to_vec().unwrap(), [1, 100, 3, 4]);
+        assert_eq!(alias.try_to_vec().unwrap(), [0, 99, 2, 3]);
+        assert_ne!(x.as_sexp(), alias.as_sexp());
+    });
+}
+
+#[test]
 fn updates_across_blocks_batch_invalid_input_and_edit_errors() {
     r_test_utils::with_r_thread(|| {
         let source = RVector::<f64>::from_fn(514, |i| match i {

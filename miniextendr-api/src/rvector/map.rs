@@ -408,6 +408,23 @@ impl Rejected {
         start: usize,
         dst: &mut [T::Raw],
     ) -> Result<Self, SexpError> {
+        if let Some(failed) = unsafe { Self::try_producer(x, start, dst)? } {
+            return Ok(failed);
+        }
+        // Ordinary vectors, published buffers and other classes retain their
+        // checked region path, including malformed-provider diagnostics.
+        unsafe { T::fill(x, start, dst)? };
+        Ok(Self::default())
+    }
+
+    // Only the matching producer can return unformatted slot errors. Leave
+    // fallback access to the caller: edits must use Elt, not Get_region.
+    // SAFETY: as for read, with a matching physical slot type.
+    pub(super) unsafe fn try_producer<S: RNativeType>(
+        x: SEXP,
+        start: usize,
+        dst: &mut [S],
+    ) -> Result<Option<Self>, SexpError> {
         let mut failed = Self::default();
         let mut filled = false;
         unsafe {
@@ -415,13 +432,7 @@ impl Rejected {
                 filled = failed.fill(source, start, dst);
             })?;
         }
-        if filled {
-            return Ok(failed);
-        }
-        // Ordinary vectors, published buffers and other classes retain their
-        // checked region path, including malformed-provider diagnostics.
-        unsafe { T::fill(x, start, dst)? };
-        Ok(Self::default())
+        Ok(filled.then_some(failed))
     }
 
     fn fill<S: RNativeType>(&mut self, source: &Source, start: usize, dst: &mut [S]) -> bool {
