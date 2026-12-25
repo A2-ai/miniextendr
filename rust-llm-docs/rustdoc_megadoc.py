@@ -555,17 +555,17 @@ def document_function(func_item: dict, index: dict, paths: dict) -> list:
     return lines
 
 
+def macro_label(item: dict) -> str:
+    """Use the invocation syntax rather than the implementation function name."""
+    name = item.get("name", "?")
+    kind = item["inner"].get("proc_macro", {}).get("kind", "bang")
+    return {"attr": f"#[{name}]", "derive": f"#[derive({name})]", "bang": f"{name}!"}[kind]
+
+
 def document_macro(macro: dict, index: dict, paths: dict) -> list:
     """Generate documentation for a macro_rules! or proc-macro."""
-    name = macro.get("name", "?")
     inner = macro.get("inner", {})
-    if "proc_macro" in inner:
-        kind = inner["proc_macro"].get("kind", "bang")
-        label = {"attr": f"#[{name}]", "derive": f"#[derive({name})]"}.get(
-            kind, f"{name}!"
-        )
-    else:
-        label = f"{name}!"
+    label = macro_label(macro)
     lines = [f"{'#' * ITEM_LEVEL} `{label}`", ""]
     if "proc_macro" in inner:
         helpers = inner["proc_macro"].get("helpers", []) or []

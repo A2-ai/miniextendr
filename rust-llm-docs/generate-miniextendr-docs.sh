@@ -9,10 +9,11 @@
 # Outputs to generated/ beside this script (gitignored; see README.md):
 #   <crate>.md                     — single-file API digest (rustdoc_megadoc.py)
 #   <crate>-impl-inventory.md      — every trait impl grouped by trait + span
+#   macro-attribute-inventory.md  — proc macros and options by placement
 #   conversion-impl-inventory.md   — conversion traits only, the dedup-audit view
 #
 # Requires an installed nightly toolchain (nightly by default) and
-# python3 (no third-party deps for the local-crate path). R-package and
+# Python 3.10+ (no third-party deps for the local-crate path). R-package and
 # cross-package crates are fixture surfaces rather than framework API crates.
 set -euo pipefail
 
@@ -76,16 +77,20 @@ gen miniextendr_lint   miniextendr-lint
 gen miniextendr        miniextendr-cli
 gen_revendor cargo_revendor cargo-revendor
 
+python3 "$HERE/rustdoc_macro_inventory.py" "$ROOT_TARGET/doc/miniextendr_macros.json" \
+  --repo "$ROOT" --out "$GEN/macro-attribute-inventory.md"
+echo "   macro-attribute-inventory.md"
+
 # Conversion-only inventory — the dedup-audit lens.
 python3 "$HERE/rustdoc_impl_inventory.py" "$ROOT_TARGET/doc/miniextendr_api.json" \
-  --traits TryFromSexp,IntoR,Coerce,TryCoerce,IntoRAs,RSerializeNative,RDeserializeNative,IntoRAltrep,AltrepSerialize \
+  --traits TryFromSexp,IntoR,Coerce,TryCoerce,IntoRAs,RSerializeNative,RDeserializeNative,IntoRAltrep,RegisterAltrep,AltrepSerialize \
   --source-label "target/doc/miniextendr_api.json" \
   --out "$GEN/conversion-impl-inventory.md" >/dev/null
 echo "   conversion-impl-inventory.md"
 
 # Manual-vs-macro lens — hand-rolled impls a macro could absorb.
 python3 "$HERE/rustdoc_manual_vs_macro.py" "$ROOT_TARGET/doc/miniextendr_api.json" \
-  --traits TryFromSexp,IntoR,IntoRAs,Coerce,TryCoerce \
+  --traits TryFromSexp,IntoR,IntoRAs,Coerce,TryCoerce,IntoRAltrep,RegisterAltrep \
   --source-label "target/doc/miniextendr_api.json" \
   --out "$GEN/conversion-manual-vs-macro.md" >/dev/null
 echo "   conversion-manual-vs-macro.md"
