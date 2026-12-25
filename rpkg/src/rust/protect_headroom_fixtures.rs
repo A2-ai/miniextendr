@@ -95,4 +95,27 @@ pub fn protect_headroom_tuple_rows(n: i32) -> Vec<(i32, String)> {
     (0..n).map(|i| (i, i.to_string())).collect()
 }
 
+/// An Arrow batch of `n` rows with a list column, a binary column and a
+/// dictionary of `n` levels, returned as a data frame.
+/// @param n Number of rows.
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn protect_headroom_arrow_lists(n: i32) -> miniextendr_api::arrow_impl::RecordBatch {
+    use miniextendr_api::arrow_impl::arrow_array::{BinaryArray, ListArray, types::Int32Type};
+    use miniextendr_api::arrow_impl::{ArrayRef, RecordBatch, StringDictionaryArray};
+    use std::sync::Arc;
+
+    let names: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
+    let lists =
+        ListArray::from_iter_primitive::<Int32Type, _, _>((0..n).map(|i| Some([Some(i), Some(i)])));
+    let levels: StringDictionaryArray = names.iter().map(String::as_str).collect();
+    let bytes = BinaryArray::from_iter_values(&names);
+    RecordBatch::try_from_iter([
+        ("lists", Arc::new(lists) as ArrayRef),
+        ("levels", Arc::new(levels) as ArrayRef),
+        ("bytes", Arc::new(bytes) as ArrayRef),
+    ])
+    .expect("columns of n rows")
+}
+
 // endregion

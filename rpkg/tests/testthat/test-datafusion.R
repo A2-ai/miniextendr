@@ -33,6 +33,32 @@ test_that("DataFusion SQL aggregation works", {
   expect_equal(result$total, 150.0)
 })
 
+test_that("a POSIXct column keeps its fraction and time zone through SQL", {
+  df <- data.frame(id = 1:3, at = .POSIXct(c(0.5, NA, 90.25), tz = "UTC"))
+  result <- miniextendr:::test_df_sql_query(
+    df,
+    "SELECT id, at FROM df WHERE at > TIMESTAMP '1970-01-01 00:00:01'"
+  )
+  expect_identical(result, data.frame(id = 3L, at = .POSIXct(90.25, tz = "UTC")))
+})
+
+test_that("the types SQL computes return as R values", {
+  df <- data.frame(id = 1:2, at = .POSIXct(c(0.5, 90.25), tz = "UTC"))
+  result <- miniextendr:::test_df_sql_query(
+    df,
+    "SELECT
+       CAST(SUM(id) AS BIGINT UNSIGNED) AS total,
+       CAST(1.25 AS DECIMAL(10, 2)) AS dose,
+       MAX(at) - MIN(at) AS span,
+       arrow_cast('x', 'Utf8View') AS label
+     FROM df"
+  )
+  expect_identical(
+    result,
+    data.frame(total = 3, dose = 1.25, span = as.difftime(89.75, units = "secs"), label = "x")
+  )
+})
+
 # endregion
 
 # region: RDataFrame operations

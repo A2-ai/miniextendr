@@ -10,5 +10,5 @@ arrow_posixct_roundtrip(v)
 \item{v}{R POSIXct SEXP to convert to Arrow timestamp.}
 }
 \description{
-Test POSIXct roundtrip through Arrow TimestampSecondArray.
+Test POSIXct roundtrip through Arrow TimestampMicrosecondArray.
 }
