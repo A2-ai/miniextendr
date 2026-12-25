@@ -220,14 +220,17 @@ A supported string-keyed map becomes a named `RVector<RObject>` (a list);
 For a custom owner or a different compatible reader, name the reader in
 `RVector::<T>::try_from(Altrep(owner))?`.
 
-A half-open `Range<i32>`, `Range<i64>` or `Range<f64>` keeps just the
-remaining endpoints. The reader matches the endpoint type. R stores both
-integer ranges as integers: `i32::MIN` is the native missing sentinel, while
-an `i64` reader cannot read missing slots. The direct conversion therefore
-rejects a nonempty `i64` range containing any value outside
-`-2147483647..=2147483647` up front. To read those slots as missing instead,
-use `RVector::<Option<i32>>::try_from(Altrep(range))?`. Double ranges step by
-one, with the length rounded up. All three check R's vector length limit.
+`RVector::try_from` accepts half-open and inclusive integer ranges over
+`i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64` and `usize`,
+including `0..x.len()` and partially consumed iterators. It keeps only the
+remaining range. The reader matches the endpoint type. Bytes (`u8`) use raw
+storage. Other integers use R integer slots: `i32::MIN` is the native missing
+sentinel, while a non-native reader cannot read missing slots. The direct
+conversion therefore rejects non-native integer ranges with values outside
+`-2147483647..=2147483647` up front. For a `Range<i64>`, use
+`RVector::<Option<i32>>::try_from(Altrep(range))?` to read those slots as missing.
+Half-open `Range<f64>` steps by one, with the length rounded up.
+All conversions check R's vector length limit.
 
 <!-- docs-examples-check -->
 ```rust
