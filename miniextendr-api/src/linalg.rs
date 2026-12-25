@@ -31,10 +31,45 @@
 //! let x = solve(2, 1, &[2.0, 1.0, 1.0, 3.0], &[3.0, 4.0], f64::EPSILON)?;
 //! ```
 
+use std::ffi::CStr;
 use std::fmt;
 use std::os::raw::c_int;
 
 use crate::{TryCoerce, sys};
+
+mod cholesky;
+
+pub use cholesky::{cholesky, cholesky_inverse, cholesky_solve};
+
+/// Which triangle of a square matrix, diagonal included, holds the data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Triangle {
+    /// The elements on and above the diagonal.
+    Upper,
+    /// The elements on and below the diagonal.
+    Lower,
+}
+
+impl Triangle {
+    /// The UPLO flag of BLAS and LAPACK.
+    fn flag(self) -> &'static CStr {
+        match self {
+            Self::Upper => c"U",
+            Self::Lower => c"L",
+        }
+    }
+
+    /// The off-diagonal elements of an `n x n` column-major matrix, as pairs
+    /// of the index inside this triangle and that of its mirror image.
+    fn pairs(self, n: usize) -> impl Iterator<Item = (usize, usize)> {
+        (0..n).flat_map(move |j| {
+            (0..j).map(move |i| match self {
+                Self::Upper => (i + j * n, j + i * n),
+                Self::Lower => (j + i * n, i + j * n),
+            })
+        })
+    }
+}
 
 /// Which norm a condition number is measured in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,8 +104,8 @@ pub enum LinalgError {
         /// The buffer's length.
         actual: usize,
     },
-    /// DGESV found the pivot `U(index, index)` (1-based) exactly zero: `A`
-    /// is singular and no solution was computed (DGESV `INFO > 0`).
+    /// The diagonal element `(index, index)` of a triangular factor is
+    /// exactly zero: the matrix is singular and nothing was computed.
     Singular {
         /// 1-based index of the zero pivot.
         index: usize,
@@ -80,6 +115,12 @@ pub enum LinalgError {
     ComputationallySingular {
         /// The estimated reciprocal condition number in the one norm.
         rcond: f64,
+    },
+    /// The leading minor of this order is not positive, so the matrix has no
+    /// Cholesky factor.
+    NotPositiveDefinite {
+        /// Order of the leading minor (DPOTRF's INFO).
+        order: usize,
     },
     /// The matrix contains NaN or an infinite value, which the routine
     /// cannot work with.
@@ -130,11 +171,15 @@ impl fmt::Display for LinalgError {
             ),
             Self::Singular { index } => write!(
                 f,
-                "matrix is exactly singular: U[{index},{index}] = 0 (DGESV)"
+                "matrix is exactly singular: pivot [{index},{index}] of its triangular factor is zero"
             ),
             Self::ComputationallySingular { rcond } => write!(
                 f,
                 "matrix is computationally singular: reciprocal condition number = {rcond:e}"
+            ),
+            Self::NotPositiveDefinite { order } => write!(
+                f,
+                "matrix is not positive definite: its leading minor of order {order} is not positive"
             ),
             Self::NonFiniteMatrix => f.write_str("the matrix must contain only finite numbers"),
             Self::NotSymmetric => f.write_str("the matrix must be symmetric"),
@@ -263,6 +308,92 @@ pub fn matrix_product(
             1,
             1,
         );
+    }
+    Ok(c)
+}
+
+/// The symmetric product `A' A` through R's BLAS (`dsyrk`), as
+/// `base::crossprod()` gives.
+///
+/// `a` is `A`, `m x n`, column-major, and is not modified; the result is
+/// `n x n`, column-major and exactly symmetric. With `n = 0` it is empty and
+/// with `m = 0` it is zeros; neither case calls the BLAS.
+///
+/// This is about half the work of [`matrix_product`] with the transpose. As
+/// there, NaN and infinite inputs may vanish from a sum: `base::crossprod()`
+/// uses its own loop for them.
+///
+/// # Errors
+///
+/// [`LinalgError::DimensionTooLarge`], [`LinalgError::SizeOverflow`] and
+/// [`LinalgError::LengthMismatch`] for dimensions that do not fit R's BLAS or
+/// `a`.
+///
+/// # Panics
+///
+/// Off R's main thread (through the checked [`sys::dsyrk_`]).
+pub fn crossprod(m: usize, n: usize, a: &[f64]) -> Result<Vec<f64>, LinalgError> {
+    symmetric_product(m, n, a, true)
+}
+
+/// The symmetric product `A A'` through R's BLAS (`dsyrk`), as
+/// `base::tcrossprod()` gives.
+///
+/// `a` is `A`, `m x n`, column-major; the result is `m x m`. Everything else
+/// is as for [`crossprod`].
+///
+/// # Errors
+///
+/// As for [`crossprod`].
+///
+/// # Panics
+///
+/// Off R's main thread (through the checked [`sys::dsyrk_`]).
+pub fn tcrossprod(m: usize, n: usize, a: &[f64]) -> Result<Vec<f64>, LinalgError> {
+    symmetric_product(m, n, a, false)
+}
+
+/// `A' A` when `transpose`, else `A A'`, for an `m x n` matrix `A`.
+fn symmetric_product(
+    m: usize,
+    n: usize,
+    a: &[f64],
+    transpose: bool,
+) -> Result<Vec<f64>, LinalgError> {
+    let (m_int, n_int) = (blas_int("m", m)?, blas_int("n", n)?);
+    check_len("a", m, n, a)?;
+    let (trans, order, order_int, inner_int) = if transpose {
+        (c"T", n, n_int, m_int)
+    } else {
+        (c"N", m, m_int, n_int)
+    };
+    let mut c = vec![0.0; elements("result", order, order)?];
+    if m == 0 || n == 0 {
+        return Ok(c);
+    }
+    let triangle = Triangle::Upper;
+    let (alpha, beta) = (1.0, 0.0);
+    // SAFETY: both dimensions are positive and fit c_int; a is m x n with
+    // lda = m, and c a fresh order x order buffer with ldc = order. The
+    // flags are valid and have one hidden length each.
+    unsafe {
+        sys::dsyrk_(
+            triangle.flag().as_ptr(),
+            trans.as_ptr(),
+            &order_int,
+            &inner_int,
+            &alpha,
+            a.as_ptr(),
+            &m_int,
+            &beta,
+            c.as_mut_ptr(),
+            &order_int,
+            1,
+            1,
+        );
+    }
+    for (kept, other) in triangle.pairs(order) {
+        c[other] = c[kept];
     }
     Ok(c)
 }
@@ -496,12 +627,8 @@ pub fn symmetric_eigen(n: usize, a: &[f64], vectors: bool) -> Result<SymmetricEi
     if !a.iter().all(|x| x.is_finite()) {
         return Err(LinalgError::NonFiniteMatrix);
     }
-    for j in 0..n {
-        for i in 0..j {
-            if a[i + j * n] != a[j + i * n] {
-                return Err(LinalgError::NotSymmetric);
-            }
-        }
+    if Triangle::Upper.pairs(n).any(|(u, l)| a[u] != a[l]) {
+        return Err(LinalgError::NotSymmetric);
     }
 
     let minimum = order.checked_mul(3).ok_or(LinalgError::InvalidWorkspace)? - 1;

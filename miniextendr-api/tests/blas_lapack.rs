@@ -22,11 +22,14 @@ mod r_test_utils;
 
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::linalg::{
-    LinalgError, Norm, matrix_product, reciprocal_condition, solve, symmetric_eigen,
+    LinalgError, Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod,
+    matrix_product, reciprocal_condition, solve, symmetric_eigen, tcrossprod,
 };
 use miniextendr_api::r_str;
-use miniextendr_api::sys::{dgecon_, dgemm_, dgesv_, dgetrf_, dlange_, dsyev_};
+use miniextendr_api::sys::{dgecon_, dgemm_, dgesv_, dgetrf_, dlange_, dpotrf_, dsyev_, dsyrk_};
 use std::os::raw::{c_char, c_int};
+
+const TRIANGLES: [Triangle; 2] = [Triangle::Upper, Triangle::Lower];
 
 #[test]
 fn blas_lapack_suite() {
@@ -39,6 +42,9 @@ fn blas_lapack_suite() {
         matrix_product_vector_shapes();
         matrix_product_zero_sizes();
         matrix_product_rejects_bad_input();
+        dsyrk_flags_alpha_beta();
+        crossprod_matches_r();
+        crossprod_edge_cases();
         dgesv_raw_reports_pivots_and_zero_pivot();
         solve_hand_example();
         solve_matches_r_with_pivoting();
@@ -50,6 +56,11 @@ fn blas_lapack_suite() {
         dgecon_from_dgetrf_factors();
         reciprocal_condition_matches_r();
         reciprocal_condition_edge_cases();
+        dpotrf_leaves_the_other_triangle_alone();
+        cholesky_matches_r();
+        cholesky_solve_and_inverse_match_r();
+        cholesky_refuses_unsuitable_matrices();
+        cholesky_edge_cases();
         dsyev_reads_the_selected_triangle();
         symmetric_eigen_matches_r();
         symmetric_eigen_edge_cases();
@@ -166,6 +177,7 @@ fn raw_gemm(
 /// `.mx_A` (5 x 3), `.mx_B` (3 x 4): integer-valued, non-square.
 /// `.mx_X` (6 x 4), `.mx_Y` (4 x 7): real-valued (`rnorm`).
 /// `.mx_S` (4 x 4, `[1, 1]` is zero so DGESV must pivot), `.mx_R` (4 x 3).
+/// `.mx_P` (4 x 4): symmetric positive definite.
 fn define_inputs() {
     r_str!(
         "set.seed(20261002); \
@@ -174,7 +186,8 @@ fn define_inputs() {
          .mx_X <- matrix(rnorm(24), 6, 4); \
          .mx_Y <- matrix(rnorm(28), 4, 7); \
          .mx_S <- matrix(c(0, 2, -1, 3,  1, 1, 4, -2,  2, -3, 1, 1,  5, 1, 0, 2), 4, 4); \
-         .mx_R <- matrix(rnorm(12), 4, 3)"
+         .mx_R <- matrix(rnorm(12), 4, 3); \
+         .mx_P <- crossprod(.mx_X) + diag(4)"
     )
     .expect("define inputs");
 }
@@ -346,6 +359,115 @@ fn matrix_product_rejects_bad_input() {
 
 // endregion
 
+// region: dsyrk_ and crossprod
+
+fn dsyrk_flags_alpha_beta() {
+    // C := 2 op(A) - C in one triangle, the other left alone. Integer-valued,
+    // so exact.
+    let a = r_reals(".mx_A"); // 5 x 3
+    for (trans, order, inner) in [(b'N', 5, 3), (b'T', 3, 5), (b'C', 3, 5), (b't', 3, 5)] {
+        let transposed = trans != b'N';
+        let c0: Vec<f64> = (0..order * order)
+            .map(|i| f64::from(u8::try_from(i).unwrap()) - 7.0)
+            .collect();
+        let full = naive_gemm(
+            (transposed, !transposed),
+            (order, order, inner),
+            2.0,
+            &a,
+            5,
+            &a,
+            5,
+            -1.0,
+            &c0,
+        );
+        for uplo in *b"UL" {
+            let mut c = c0.clone();
+            let flags = [uplo, trans].map(|flag| c_char::from_ne_bytes([flag]));
+            // SAFETY: a is 5 x 3 with lda = 5 and c order x order.
+            unsafe {
+                dsyrk_(
+                    &flags[0],
+                    &flags[1],
+                    &to_c_int(order),
+                    &to_c_int(inner),
+                    &2.0,
+                    a.as_ptr(),
+                    &5,
+                    &-1.0,
+                    c.as_mut_ptr(),
+                    &to_c_int(order),
+                    1,
+                    1,
+                );
+            }
+            for j in 0..order {
+                for i in 0..order {
+                    let at = i + j * order;
+                    let inside = if uplo == b'U' { i <= j } else { i >= j };
+                    let want = if inside { full[at] } else { c0[at] };
+                    assert_eq!(c[at], want, "{uplo} {trans} [{i}, {j}]");
+                }
+            }
+        }
+    }
+}
+
+fn crossprod_matches_r() {
+    let a = r_reals(".mx_A"); // 5 x 3, integer-valued
+    let before = a.clone();
+    let inner = crossprod(5, 3, &a).unwrap();
+    let outer = tcrossprod(5, 3, &a).unwrap();
+    assert_eq!(inner, r_reals("crossprod(.mx_A)"));
+    assert_eq!(outer, r_reals("tcrossprod(.mx_A)"));
+    assert_eq!(a, before, "input unchanged");
+    // Without R's results: the transpose first, then the plain product.
+    let t = transpose(&a, 5, 3);
+    assert_eq!(inner, matrix_product(3, 3, 5, &t, &a).unwrap());
+    assert_eq!(outer, matrix_product(5, 5, 3, &a, &t).unwrap());
+    // A wide matrix swaps the two roles.
+    assert_eq!(crossprod(3, 5, &t).unwrap(), outer);
+    assert_eq!(tcrossprod(3, 5, &t).unwrap(), inner);
+
+    let x = r_reals(".mx_X"); // 6 x 4
+    let got = crossprod(6, 4, &x).unwrap();
+    assert_close(&got, &r_reals("crossprod(.mx_X)"), 1e-13);
+    assert_eq!(got, transpose(&got, 4, 4), "exactly symmetric");
+    let got = tcrossprod(6, 4, &x).unwrap();
+    assert_close(&got, &r_reals("tcrossprod(.mx_X)"), 1e-13);
+    assert_eq!(got, transpose(&got, 6, 6), "exactly symmetric");
+}
+
+fn crossprod_edge_cases() {
+    // No columns: an empty result; no rows: zeros, as in R.
+    assert_eq!(crossprod(3, 0, &[]), Ok(vec![]));
+    assert_eq!(crossprod(0, 2, &[]), Ok(vec![0.0; 4]));
+    assert_eq!(tcrossprod(3, 0, &[]), Ok(vec![0.0; 9]));
+    assert_eq!(tcrossprod(0, 2, &[]), Ok(vec![]));
+    assert_eq!(crossprod(0, 0, &[]), Ok(vec![]));
+    assert_eq!(crossprod(1, 1, &[-3.0]), Ok(vec![9.0]));
+    let too_big = usize::try_from(c_int::MAX).unwrap() + 1;
+    for product in [crossprod, tcrossprod] {
+        assert_eq!(
+            product(2, 2, &[0.0; 3]),
+            Err(LinalgError::LengthMismatch {
+                what: "a",
+                expected: 4,
+                actual: 3
+            })
+        );
+        assert_eq!(
+            product(0, too_big, &[]),
+            Err(LinalgError::DimensionTooLarge {
+                what: "n",
+                value: too_big
+            })
+        );
+    }
+}
+
+// endregion
+
 // region: dgesv_ and solve
 
 fn dgesv_raw_reports_pivots_and_zero_pivot() {
@@ -466,7 +588,7 @@ fn solve_singular() {
         Err(LinalgError::Singular { index: 1 })
     );
     let shown = LinalgError::Singular { index: 2 }.to_string();
-    assert!(shown.contains("U[2,2] = 0"), "{shown}");
+    assert!(shown.contains("pivot [2,2]"), "{shown}");
 }
 
 fn solve_zero_sizes() {
@@ -698,6 +820,185 @@ fn reciprocal_condition_edge_cases() {
         reciprocal_condition(usize::MAX, &[], Norm::One),
         Err(LinalgError::DimensionTooLarge { what: "n", .. })
     ));
+}
+
+// endregion
+
+// region: Cholesky
+
+/// `A' A` of the `n x n` matrix for an upper factor, `A A'` for a lower one.
+fn from_factor(n: usize, factor: &[f64], triangle: Triangle) -> Vec<f64> {
+    let t = transpose(factor, n, n);
+    match triangle {
+        Triangle::Upper => matrix_product(n, n, n, &t, factor),
+        Triangle::Lower => matrix_product(n, n, n, factor, &t),
+    }
+    .unwrap()
+}
+
+fn dpotrf_leaves_the_other_triangle_alone() {
+    // [4 2; 2 10] = U'U with U = [2 1; 0 3].
+    for (uplo, mut a, want) in [
+        (c"U", [4.0, 99.0, 2.0, 10.0], [2.0, 99.0, 1.0, 3.0]),
+        (c"L", [4.0, 2.0, 99.0, 10.0], [2.0, 1.0, 99.0, 3.0]),
+    ] {
+        let mut info = -99;
+        // SAFETY: a is 2 x 2 with lda = 2; one hidden length for the flag.
+        unsafe { dpotrf_(uplo.as_ptr(), &2, a.as_mut_ptr(), &2, &mut info, 1) };
+        assert_eq!((info, a), (0, want), "{uplo:?}");
+    }
+}
+
+fn cholesky_matches_r() {
+    let p = r_reals(".mx_P");
+    let before = p.clone();
+    let upper = cholesky(4, &p, Triangle::Upper).unwrap();
+    let lower = cholesky(4, &p, Triangle::Lower).unwrap();
+    assert_eq!(p, before, "input unchanged");
+    assert_close(&upper, &r_reals("chol(.mx_P)"), 1e-13);
+    assert_close(&lower, &r_reals("t(chol(.mx_P))"), 1e-13);
+    for (factor, triangle) in [(&upper, TRIANGLES[0]), (&lower, TRIANGLES[1])] {
+        assert_close(&from_factor(4, factor, triangle), &p, 1e-13);
+        // The other triangle is zero, and the diagonal positive.
+        for j in 0..4 {
+            assert!(factor[j + j * 4] > 0.0);
+            for i in 0..j {
+                let other = match triangle {
+                    Triangle::Upper => factor[j + i * 4],
+                    Triangle::Lower => factor[i + j * 4],
+                };
+                assert_eq!(other.to_bits(), 0);
+            }
+        }
+    }
+}
+
+fn cholesky_solve_and_inverse_match_r() {
+    let (p, b) = (r_reals(".mx_P"), r_reals(".mx_R")); // 4 x 4 and 4 x 3
+    for triangle in TRIANGLES {
+        let factor = cholesky(4, &p, triangle).unwrap();
+        let (factor_before, b_before) = (factor.clone(), b.clone());
+        let x = cholesky_solve(4, 3, &factor, &b, triangle).unwrap();
+        assert_close(&x, &r_reals("solve(.mx_P, .mx_R)"), 1e-12);
+        assert_close(&matrix_product(4, 3, 4, &p, &x).unwrap(), &b, 1e-12);
+
+        let inverse = cholesky_inverse(4, &factor, triangle).unwrap();
+        assert_close(&inverse, &r_reals("chol2inv(chol(.mx_P))"), 1e-13);
+        assert_eq!(inverse, transpose(&inverse, 4, 4), "exactly symmetric");
+        let identity = matrix_product(4, 4, 4, &p, &inverse).unwrap();
+        assert_close(&identity, &r_reals("diag(4)"), 1e-12);
+        assert_eq!((factor, &b), (factor_before, &b_before), "inputs unchanged");
+
+        // Only the named triangle of the factor counts.
+        let mut factor = cholesky(4, &p, triangle).unwrap();
+        for j in 0..4 {
+            for i in 0..j {
+                match triangle {
+                    Triangle::Upper => factor[j + i * 4] = f64::NAN,
+                    Triangle::Lower => factor[i + j * 4] = f64::NAN,
+                }
+            }
+        }
+        assert_eq!(cholesky_solve(4, 3, &factor, &b, triangle).unwrap(), x);
+        assert_eq!(cholesky_inverse(4, &factor, triangle).unwrap(), inverse);
+    }
+}
+
+fn cholesky_refuses_unsuitable_matrices() {
+    // R's chol() names the same minor.
+    let msg =
+        r_str!("tryCatch(chol(matrix(c(1, 2, 2, 1), 2)), error = function(e) conditionMessage(e))")
+            .expect("R chol()");
+    let msg = String::try_from_sexp(msg).unwrap();
+    assert!(msg.contains("order 2 is not positive"), "R said: {msg}");
+    for triangle in TRIANGLES {
+        for (a, order) in [
+            ([1.0, 2.0, 2.0, 1.0], 2),     // indefinite
+            ([1.0, 2.0, 2.0, 4.0], 2),     // singular
+            ([-1.0, 0.0, 0.0, 1.0], 1),    // negative
+            ([0.0, 0.0, 0.0, 0.0], 1),     // zero
+            ([1.0, 1e200, 1e200, 1.0], 2), // overflows on the way
+        ] {
+            let error = cholesky(2, &a, triangle).unwrap_err();
+            assert_eq!(error, LinalgError::NotPositiveDefinite { order });
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("order {order} is not positive")),
+                "{error}"
+            );
+        }
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                cholesky(2, &[2.0, bad, bad, 2.0], triangle),
+                Err(LinalgError::NonFiniteMatrix)
+            );
+            assert_eq!(
+                cholesky(2, &[2.0, 0.0, 0.0, bad], triangle),
+                Err(LinalgError::NonFiniteMatrix)
+            );
+        }
+        // A zero on the diagonal of a factor.
+        let factor = [1.0, 0.0, 0.0, 0.0];
+        assert_eq!(
+            cholesky_solve(2, 1, &factor, &[1.0, 1.0], triangle),
+            Err(LinalgError::Singular { index: 2 })
+        );
+        assert_eq!(
+            cholesky_inverse(2, &factor, triangle),
+            Err(LinalgError::Singular { index: 2 })
+        );
+    }
+    // The other triangle is not read, so not checked either.
+    let a = [4.0, f64::NAN, 2.0, 10.0];
+    assert_eq!(
+        cholesky(2, &a, Triangle::Upper),
+        Ok(vec![2.0, 0.0, 1.0, 3.0])
+    );
+    assert_eq!(
+        cholesky(2, &a, Triangle::Lower),
+        Err(LinalgError::NonFiniteMatrix)
+    );
+}
+
+fn cholesky_edge_cases() {
+    let short = |what, expected, actual| {
+        Err(LinalgError::LengthMismatch {
+            what,
+            expected,
+            actual,
+        })
+    };
+    for triangle in TRIANGLES {
+        assert_eq!(cholesky(0, &[], triangle), Ok(vec![]));
+        assert_eq!(cholesky_solve(0, 3, &[], &[], triangle), Ok(vec![]));
+        assert_eq!(cholesky_solve(2, 0, &[0.0; 4], &[], triangle), Ok(vec![]));
+        assert_eq!(cholesky_inverse(0, &[], triangle), Ok(vec![]));
+        assert_eq!(cholesky(1, &[9.0], triangle), Ok(vec![3.0]));
+        assert_eq!(
+            cholesky_solve(1, 1, &[3.0], &[18.0], triangle),
+            Ok(vec![2.0])
+        );
+        assert_eq!(cholesky_inverse(1, &[2.0], triangle), Ok(vec![0.25]));
+
+        assert_eq!(cholesky(2, &[0.0; 3], triangle), short("a", 4, 3));
+        assert_eq!(
+            cholesky_solve(2, 1, &[0.0; 3], &[0.0; 2], triangle),
+            short("factor", 4, 3)
+        );
+        assert_eq!(
+            cholesky_solve(2, 1, &[1.0; 4], &[0.0; 3], triangle),
+            short("b", 2, 3)
+        );
+        assert_eq!(
+            cholesky_inverse(2, &[0.0; 5], triangle),
+            short("factor", 4, 5)
+        );
+        assert!(matches!(
+            cholesky(usize::MAX, &[], triangle),
+            Err(LinalgError::DimensionTooLarge { what: "n", .. })
+        ));
+    }
 }
 
 // endregion

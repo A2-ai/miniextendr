@@ -10,7 +10,10 @@
 //! through without validation: an invalid one reaches R's `xerbla`, whose R
 //! error the `#[miniextendr]` body catches.
 
-use miniextendr_api::linalg::{Norm, matrix_product, reciprocal_condition, solve};
+use miniextendr_api::linalg::{
+    Norm, Triangle, cholesky, cholesky_inverse, cholesky_solve, crossprod, matrix_product,
+    reciprocal_condition, solve, tcrossprod,
+};
 use miniextendr_api::miniextendr;
 use miniextendr_api::sys::{dgemm_, dgesv_};
 use std::os::raw::{c_char, c_int};
@@ -18,6 +21,14 @@ use std::os::raw::{c_char, c_int};
 /// Dimensions arrive as R integers; negative ones are refused here.
 fn dim(name: &str, value: i32) -> Result<usize, String> {
     usize::try_from(value).map_err(|_| format!("`{name}` must be non-negative, got {value}"))
+}
+
+fn triangle(upper: bool) -> Triangle {
+    if upper {
+        Triangle::Upper
+    } else {
+        Triangle::Lower
+    }
 }
 
 /// The first byte of a flag string, as a Fortran CHARACTER.
@@ -80,6 +91,62 @@ pub fn blas_solve(
 pub fn blas_rcond(n: i32, a: &[f64], infinity: bool) -> Result<f64, String> {
     let norm = if infinity { Norm::Infinity } else { Norm::One };
     reciprocal_condition(dim("n", n)?, a, norm).map_err(|e| e.to_string())
+}
+
+/// The symmetric product `A' A` or `A A'` through `linalg::crossprod` and
+/// `linalg::tcrossprod` (DSYRK).
+/// @param m Integer: rows of `A`.
+/// @param n Integer: columns of `A`.
+/// @param a Double vector: `A`, column-major.
+/// @param outer Logical scalar: `A A'` instead of `A' A`.
+/// @return Double vector: the square product, column-major.
+#[miniextendr]
+pub fn blas_crossprod(m: i32, n: i32, a: &[f64], outer: bool) -> Result<Vec<f64>, String> {
+    let product = if outer { tcrossprod } else { crossprod };
+    product(dim("m", m)?, dim("n", n)?, a).map_err(|e| e.to_string())
+}
+
+/// The Cholesky factor through `linalg::cholesky` (DPOTRF).
+/// @param n Integer: order of the matrix.
+/// @param a Double vector: the symmetric positive definite matrix `A`,
+///   column-major.
+/// @param upper Logical scalar: read the upper triangle and return `U` with
+///   `A = U' U` as `chol()` does, else the lower one and `L` with `A = L L'`.
+/// @return Double vector: the factor, column-major, zero in the other triangle.
+#[miniextendr]
+pub fn blas_cholesky(n: i32, a: &[f64], upper: bool) -> Result<Vec<f64>, String> {
+    cholesky(dim("n", n)?, a, triangle(upper)).map_err(|e| e.to_string())
+}
+
+/// The solution of `A X = B` from the Cholesky factor of `A` through
+/// `linalg::cholesky_solve` (DPOTRS).
+/// @param n Integer: order of `A`.
+/// @param nrhs Integer: columns of `B` (right-hand sides).
+/// @param factor Double vector: the factor from `blas_cholesky()`.
+/// @param b Double vector: `B`, column-major.
+/// @param upper Logical scalar: whether `factor` is the upper factor.
+/// @return Double vector: `X`, column-major, length `n * nrhs`.
+#[miniextendr]
+pub fn blas_cholesky_solve(
+    n: i32,
+    nrhs: i32,
+    factor: &[f64],
+    b: &[f64],
+    upper: bool,
+) -> Result<Vec<f64>, String> {
+    cholesky_solve(dim("n", n)?, dim("nrhs", nrhs)?, factor, b, triangle(upper))
+        .map_err(|e| e.to_string())
+}
+
+/// The inverse of a matrix from its Cholesky factor through
+/// `linalg::cholesky_inverse` (DPOTRI).
+/// @param n Integer: order of the matrix.
+/// @param factor Double vector: the factor from `blas_cholesky()`.
+/// @param upper Logical scalar: whether `factor` is the upper factor.
+/// @return Double vector: the inverse, column-major, as `chol2inv()` gives.
+#[miniextendr]
+pub fn blas_cholesky_inverse(n: i32, factor: &[f64], upper: bool) -> Result<Vec<f64>, String> {
+    cholesky_inverse(dim("n", n)?, factor, triangle(upper)).map_err(|e| e.to_string())
 }
 
 /// Raw `dgemm_`: `alpha * op(A) * op(B) + beta * C`, with every argument

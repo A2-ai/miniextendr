@@ -2,11 +2,12 @@
 # raw sys::dgemm_ / sys::dgesv_ declarations and the safe linalg adapters,
 # called through .Call fixtures. The package links
 # $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS), so these are the same routines R's
-# %*% and solve() use.
+# own linear algebra uses.
 #
 # Integer-valued matrices keep every product exact in any summation order.
 # solve() runs the same DGESV on copies of the same inputs, so its results
-# must be identical.
+# must be identical. The factorizations are compared with base R's and with
+# what they must reconstruct.
 
 set.seed(20261002)
 A <- matrix(as.double(sample(-9:9, 15, TRUE)), 5, 3)
@@ -134,10 +135,10 @@ test_that("blas_solve leaves its inputs unchanged", {
 test_that("blas_solve reports an exactly singular matrix like solve()", {
   skip_if_missing_feature("blas-lapack")
   sing <- matrix(c(1, 3, 5, 0, 0, 0, 2, 4, 6), 3)
-  expect_error(blas_solve(3L, 1L, sing, c(1, 2, 3)), "U\\[2,2\\] = 0")
-  expect_error(solve(sing, c(1, 2, 3)), "U\\[2,2\\] = 0")
-  expect_error(blas_solve(2L, 2L, matrix(c(1, 2, 2, 4), 2), diag(2)), "U\\[2,2\\] = 0")
-  expect_error(blas_solve(2L, 1L, matrix(0, 2, 2), c(1, 1)), "U\\[1,1\\] = 0")
+  expect_error(blas_solve(3L, 1L, sing, c(1, 2, 3)), "exactly singular: .*pivot \\[2,2\\]")
+  expect_error(solve(sing, c(1, 2, 3)), "exactly singular: U\\[2,2\\] = 0")
+  expect_error(blas_solve(2L, 2L, matrix(c(1, 2, 2, 4), 2), diag(2)), "pivot \\[2,2\\]")
+  expect_error(blas_solve(2L, 1L, matrix(0, 2, 2), c(1, 1)), "pivot \\[1,1\\]")
   # Raw dgesv_ returns INFO = 2 for the same matrix.
   expect_identical(blas_dgesv_info(3L, 1L, sing, 3L, c(1, 2, 3), 3L), 2L)
   expect_identical(blas_dgesv_info(4L, 3L, S, 4L, R, 4L), 0L)
@@ -186,4 +187,42 @@ test_that("blas_rcond matches rcond()", {
   expect_identical(blas_rcond(2L, matrix(c(1, 2, 2, 4), 2), FALSE), 0)
   expect_identical(blas_rcond(0L, double(), FALSE), 1)
   expect_error(blas_rcond(1L, NaN, FALSE), "only finite numbers")
+})
+
+test_that("blas_crossprod matches crossprod() and tcrossprod()", {
+  skip_if_missing_feature("blas-lapack")
+  expect_identical(matrix(blas_crossprod(5L, 3L, A, FALSE), 3), crossprod(A))
+  expect_identical(matrix(blas_crossprod(5L, 3L, A, TRUE), 5), tcrossprod(A))
+  expect_identical(blas_crossprod(0L, 2L, double(), FALSE), double(4))
+  expect_identical(blas_crossprod(0L, 2L, double(), TRUE), double())
+})
+
+test_that("the Cholesky fixtures match chol() and chol2inv()", {
+  skip_if_missing_feature("blas-lapack")
+  p <- crossprod(matrix(rnorm(24), 6, 4)) + diag(4)
+  u <- matrix(blas_cholesky(4L, p, TRUE), 4)
+  l <- matrix(blas_cholesky(4L, p, FALSE), 4)
+  expect_equal(u, chol(p), tolerance = 1e-13)
+  expect_equal(crossprod(u), p, tolerance = 1e-13)
+  expect_equal(tcrossprod(l), p, tolerance = 1e-13)
+  for (upper in c(TRUE, FALSE)) {
+    factor <- if (upper) u else l
+    x <- matrix(blas_cholesky_solve(4L, 3L, factor, R, upper), 4)
+    expect_equal(x, solve(p, R), tolerance = 1e-12)
+    expect_equal(p %*% x, R, tolerance = 1e-12)
+    inverse <- matrix(blas_cholesky_inverse(4L, factor, upper), 4)
+    expect_equal(inverse, chol2inv(chol(p)), tolerance = 1e-12)
+    expect_identical(inverse, t(inverse))
+  }
+})
+
+test_that("blas_cholesky refuses what chol() refuses", {
+  skip_if_missing_feature("blas-lapack")
+  indefinite <- matrix(c(1, 2, 2, 1), 2)
+  expect_error(blas_cholesky(2L, indefinite, TRUE), "order 2 is not positive")
+  expect_error(chol(indefinite), "order 2 is not positive")
+  expect_error(blas_cholesky(1L, NA_real_, TRUE), "only finite numbers")
+  expect_error(blas_cholesky_solve(2L, 1L, matrix(0, 2, 2), c(1, 1), TRUE), "pivot \\[1,1\\]")
+  expect_error(blas_cholesky_inverse(2L, matrix(0, 2, 2), TRUE), "pivot \\[1,1\\]")
+  expect_identical(blas_cholesky(0L, double(), TRUE), double())
 })

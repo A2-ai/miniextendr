@@ -2064,6 +2064,38 @@ unsafe extern "C-unwind" {
         transb_len: FC_LEN_T,
     );
 
+    /// Symmetric rank-k product `C := alpha * A A' + beta * C` or
+    /// `C := alpha * A' A + beta * C`: `F77_NAME(dsyrk)` from
+    /// `R_ext/BLAS.h` (the routine behind `base::crossprod()`).
+    ///
+    /// `trans` selects `A A'` (`N`, with an `n x k` `A`) or `A' A` (`T` or
+    /// `C`, with a `k x n` `A`). `C` is `n x n`; only the triangle `uplo`
+    /// names (`U` or `L`) is read and written. `lda` is at least the number
+    /// of rows of `A` and `ldc >= max(1, n)`. With `*beta == 0.0`, `C` need
+    /// not be initialised.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for both
+    /// hidden lengths. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dsyrk_(
+        uplo: *const ::std::os::raw::c_char,
+        trans: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        k: *const ::std::os::raw::c_int,
+        alpha: *const f64,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        beta: *const f64,
+        c: *mut f64,
+        ldc: *const ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+        trans_len: FC_LEN_T,
+    );
+
     /// Solve `A X = B` for a general square `A` by LU factorisation with
     /// partial pivoting: `F77_NAME(dgesv)` from `R_ext/Lapack.h` (the
     /// routine behind `base::solve()`).
@@ -2200,6 +2232,81 @@ unsafe extern "C-unwind" {
         iwork: *mut ::std::os::raw::c_int,
         info: *mut ::std::os::raw::c_int,
         norm_len: FC_LEN_T,
+    );
+
+    /// Cholesky factorisation of a symmetric positive definite matrix:
+    /// `F77_NAME(dpotrf)` from `R_ext/Lapack.h` (the routine behind
+    /// `base::chol()`).
+    ///
+    /// `uplo` names the triangle that is read and overwritten with the
+    /// factor: `U` for `A = U' U`, `L` for `A = L L'`. The other triangle of
+    /// `a` (`lda x n`, `lda >= max(1, n)`) is left alone. A positive
+    /// `info = i` means that the leading minor of order `i` is not positive,
+    /// so there is no factor.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    pub fn dpotrf_(
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+    );
+
+    /// Solve `A X = B` from the Cholesky factor of `A`: `F77_NAME(dpotrs)`
+    /// from `R_ext/Lapack.h`.
+    ///
+    /// `uplo` says which factor `a` (`lda x n`) holds, as for [`dpotrf_`].
+    /// `b` is `ldb x nrhs` with `ldb >= max(1, n)` and is overwritten with
+    /// `X`. A zero on the factor's diagonal is not reported: it divides.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    #[allow(clippy::too_many_arguments)]
+    pub fn dpotrs_(
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        nrhs: *const ::std::os::raw::c_int,
+        a: *const f64,
+        lda: *const ::std::os::raw::c_int,
+        b: *mut f64,
+        ldb: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
+    );
+
+    /// Invert a symmetric positive definite matrix from its Cholesky factor:
+    /// `F77_NAME(dpotri)` from `R_ext/Lapack.h` (the routine behind
+    /// `base::chol2inv()`).
+    ///
+    /// The factor in the `uplo` triangle of `a` (`lda x n`) is overwritten
+    /// with the same triangle of the inverse; the other triangle is left
+    /// alone. A positive `info = i` means that the factor's diagonal element
+    /// `(i, i)` is zero and there is no inverse.
+    ///
+    /// # Safety
+    ///
+    /// Call on R's main thread in a process where R is initialised, with
+    /// valid buffers of the sizes above that do not overlap and 1 for the
+    /// hidden length. R's `xerbla` raises an R error (a longjmp) on an
+    /// invalid argument.
+    pub fn dpotri_(
+        uplo: *const ::std::os::raw::c_char,
+        n: *const ::std::os::raw::c_int,
+        a: *mut f64,
+        lda: *const ::std::os::raw::c_int,
+        info: *mut ::std::os::raw::c_int,
+        uplo_len: FC_LEN_T,
     );
 
     /// Compute the spectrum of a real symmetric matrix with LAPACK's DSYEV.
