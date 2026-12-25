@@ -2609,6 +2609,7 @@ pub fn r_ffi_checked(
 /// impl RNativeType for UserId {
 ///     type Storage = i32;
 ///     fn from_storage(value: i32) -> Self { Self(value) }
+///     fn into_storage(self) -> i32 { self.0 }
 ///
 ///     const SEXP_TYPE: SEXPTYPE = <i32 as RNativeType>::SEXP_TYPE;
 ///     const R_NA: Self = UserId(<i32 as RNativeType>::R_NA);
@@ -2730,6 +2731,10 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
             fn from_storage(value: Self::Storage) -> Self {
                 let val = <#inner_ty as ::miniextendr_api::RNativeType>::from_storage(value);
                 #elt_ctor
+            }
+            #[inline]
+            fn into_storage(self) -> Self::Storage {
+                <#inner_ty as ::miniextendr_api::RNativeType>::into_storage(self.#field)
             }
 
             const SEXP_TYPE: ::miniextendr_api::SEXPTYPE =

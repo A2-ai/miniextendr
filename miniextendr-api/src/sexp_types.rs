@@ -128,10 +128,13 @@ impl SEXPTYPE {
 pub trait RNativeType: Sized + Copy + 'static {
     /// Physical element supplied by a native ALTREP producer. Transparent
     /// newtypes forward this through their fields to the underlying scalar.
-    type Storage: RNativeType<Storage = Self::Storage>;
+    type Storage: RNativeType<Storage = Self::Storage> + crate::rvector::Physical;
 
     /// Interpret a copied storage value without borrowing the R buffer.
     fn from_storage(value: Self::Storage) -> Self;
+
+    /// Return the physical slot for this value, preserving native NA bits.
+    fn into_storage(self) -> Self::Storage;
 
     /// The SEXPTYPE for vectors containing this element type.
     const SEXP_TYPE: SEXPTYPE;
@@ -303,6 +306,10 @@ impl RNativeType for i32 {
     fn from_storage(value: Self) -> Self {
         value
     }
+    #[inline]
+    fn into_storage(self) -> Self {
+        self
+    }
 
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::INTSXP;
     const R_NA: Self = i32::MIN; // NA_INTEGER
@@ -339,6 +346,10 @@ impl RNativeType for f64 {
     fn from_storage(value: Self) -> Self {
         value
     }
+    #[inline]
+    fn into_storage(self) -> Self {
+        self
+    }
 
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::REALSXP;
     const R_NA: Self = NA_REAL; // R's canonical NA double bit pattern, not f64::NAN
@@ -374,6 +385,10 @@ impl RNativeType for u8 {
     #[inline]
     fn from_storage(value: Self) -> Self {
         value
+    }
+    #[inline]
+    fn into_storage(self) -> Self {
+        self
     }
 
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::RAWSXP;
@@ -412,6 +427,10 @@ impl RNativeType for RLogical {
     fn from_storage(value: Self) -> Self {
         value
     }
+    #[inline]
+    fn into_storage(self) -> Self {
+        self
+    }
 
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::LGLSXP;
     const R_NA: Self = RLogical::NA; // NA_LOGICAL
@@ -449,6 +468,10 @@ impl RNativeType for Rcomplex {
     #[inline]
     fn from_storage(value: Self) -> Self {
         value
+    }
+    #[inline]
+    fn into_storage(self) -> Self {
+        self
     }
 
     const SEXP_TYPE: SEXPTYPE = SEXPTYPE::CPLXSXP;

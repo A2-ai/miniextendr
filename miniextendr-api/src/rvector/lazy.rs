@@ -1,6 +1,6 @@
 //! Indexed providers read positions on demand; one-pass sources extend a shared prefix.
 use super::map::Report;
-use super::{IndexedSource, MapOutput, RObject, RString, RVector, RVectorElement};
+use super::{IndexedSource, MapElement, RObject, RString, RVector, RVectorElement};
 use crate::{RNativeType, SEXP, SEXPTYPE, SexpError, SexpExt, sys};
 use std::{
     cell::{Cell, RefCell},
@@ -173,13 +173,13 @@ impl<T: LazyElement> RVector<T> {
     }
 }
 
-impl<T: MapOutput> Provider for T {
+impl<T: MapElement> Provider for T {
     fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
         source: S,
         len: usize,
         decode: impl Fn(S::Item) -> Result<T, E> + 'static,
     ) -> RVector<T> {
-        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot], report: &mut Report<'_>| {
+        let fill = move |_: SEXP, start: usize, dst: &mut [T::Raw], report: &mut Report<'_>| {
             if let [slot] = dst {
                 match decode(source.get(start)) {
                     Ok(value) => *slot = T::encode(value),
@@ -229,13 +229,13 @@ impl<T: MapOutput> Provider for T {
                         .unwrap()
                         .borrow_mut()
                         .insert(i, e.to_string());
-                    T::Slot::R_NA
+                    T::Raw::R_NA
                 }
             }),
             len,
         );
         let reading = Cell::new(false);
-        let fill = move |_: SEXP, start: usize, dst: &mut [T::Slot], report: &mut Report<'_>| {
+        let fill = move |_: SEXP, start: usize, dst: &mut [T::Raw], report: &mut Report<'_>| {
             assert!(
                 !reading.replace(true),
                 "recursive read or previously panicked ALTREP iterator"

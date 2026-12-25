@@ -13,7 +13,7 @@ fn integer_widening_advances_across_scratch_blocks() {
         .unwrap();
         let mut out = [0.0; 2 * BLOCK + 1];
         // SAFETY: integer storage, rooted input and a valid range starting at 1.
-        unsafe { <Option<i32> as map::Input>::fill(input.as_sexp(), 1, &mut out) }.unwrap();
+        unsafe { <Option<i32> as map::Codec>::fill(input.as_sexp(), 1, &mut out) }.unwrap();
         for (i, slot) in out.into_iter().enumerate() {
             let n = input.get(i + 1).unwrap();
             if n.is_na() {
