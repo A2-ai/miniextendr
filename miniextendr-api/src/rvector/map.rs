@@ -9,6 +9,7 @@ use crate::altrep_data::{
 use crate::externalptr::Sidecar;
 use crate::{IntoR, OwnedProtect, RLogical, RNativeType, Rcomplex, SEXP, SexpError, SexpExt};
 use std::any::{Any, TypeId};
+use std::cell::Cell;
 use std::convert::Infallible;
 use std::fmt::Display;
 use std::rc::Rc;
@@ -438,6 +439,48 @@ impl<S, F: Fn(SEXP, usize, &mut [S]) + 'static> Fill<S> for F {
     }
 }
 
+thread_local! {
+    /// Stack address of the outermost running [`NestedRead`], or 0.
+    static OUTERMOST_READ: Cell<usize> = const { Cell::new(0) };
+}
+
+/// One lazy step reading the step below it. Each step uses more of the C
+/// stack, and running out of that ends the R session, so a vector of several
+/// thousand steps is refused with an error instead.
+struct NestedRead {
+    previous: usize,
+}
+
+impl NestedRead {
+    /// Half of the usual 8 MiB. R and the package's own code need the rest.
+    const STACK: usize = 4 << 20;
+
+    #[inline]
+    fn enter() -> Self {
+        let here = 0_u8;
+        let here = std::ptr::from_ref(std::hint::black_box(&here)).addr();
+        let previous = OUTERMOST_READ.get();
+        // The stack grows down. An address above the recorded one belongs to
+        // a new read: an R error can jump past the drop that clears it.
+        if previous <= here {
+            OUTERMOST_READ.set(here);
+        } else {
+            assert!(
+                previous - here < Self::STACK,
+                "too many lazy steps (`map`, `zip_map`, `chain`) on top of each other to read \
+                 this vector: copy it with `try_copy_to_r` every few hundred steps"
+            );
+        }
+        Self { previous }
+    }
+}
+
+impl Drop for NestedRead {
+    fn drop(&mut self) {
+        OUTERMOST_READ.set(self.previous);
+    }
+}
+
 macro_rules! mapped {
     ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty, $($result:ty => $encode:expr),+;)+) => {
         // A map reads its source only until it has a cache. Borrow preflight
@@ -451,6 +494,7 @@ macro_rules! mapped {
                     && unsafe { $class::get_or_init_class().inherits(x) }
                     && unsafe { x.altrep_data2_raw_unchecked() }.is_nil()
                 {
+                    let _step = NestedRead::enter();
                     // SAFETY: class identity establishes the private owner
                     // type. Rooting it can run finalizers; recheck the cache.
                     return unsafe { $class::with_reader(x, |view| {

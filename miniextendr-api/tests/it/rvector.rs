@@ -3430,3 +3430,40 @@ fn lazy_pipeline_partial_pointer_sources_roundtrip_through_r() {
         );
     });
 }
+
+#[test]
+fn too_many_lazy_steps_are_an_error_not_a_crash() {
+    r_test_utils::with_r_thread(|| {
+        let ones = |n| RVector::from_fn(n, |_| 1.0_f64).unwrap();
+        type Step<'a> = &'a dyn Fn(RVector<f64>) -> RVector<f64>;
+        let steps: [Step; 4] = [
+            &|v| v.map(|x| x),
+            &|v| v.chain(&ones(1)).unwrap(),
+            &|v| v.zip_map(&ones(1), |a, _| a).unwrap(),
+            // A change of slot type goes back through R at every step.
+            &|v| {
+                v.map(Some)
+                    .map(|x: Option<f64>| x.is_some())
+                    .map(|x| f64::from(u8::from(x)))
+            },
+        ];
+        for step in steps {
+            let mut v = ones(300);
+            for _ in 0..200 {
+                v = step(v);
+            }
+            let shallow = v.clone();
+            for _ in 200..6_000 {
+                v = step(v);
+            }
+            for error in [v.get(0).unwrap_err(), v.try_to_vec().unwrap_err()] {
+                let error = error.to_string();
+                assert!(error.contains("too many lazy steps"), "{error}");
+            }
+            // The refusal leaves nothing behind, and a copy starts over.
+            assert_eq!(shallow.get(0).unwrap(), 1.0);
+            let copy = shallow.try_copy_to_r(..).unwrap();
+            assert_eq!(step(copy).get(299).unwrap(), 1.0);
+        }
+    });
+}
