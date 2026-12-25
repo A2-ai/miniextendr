@@ -11,6 +11,12 @@ fn main() {
     divan::main();
 }
 
+/// What a checked call adds to the R function it wraps.
+#[divan::bench(sample_size = 1000)]
+fn thread_check() {
+    miniextendr_api::with_r_thread(|| divan::black_box(()));
+}
+
 #[divan::bench]
 fn scalar_integer_checked() {
     unsafe {

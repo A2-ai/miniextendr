@@ -21,15 +21,23 @@
 //! Threads the package spawns stay pure Rust: compute there, then hand the
 //! results to R on the main thread (see `rayon_bridge` for the pattern).
 //!
-use std::cell::OnceCell;
-use std::sync::OnceLock;
+use std::cell::{Cell, OnceCell};
+use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
-use std::thread::{LocalKey, ThreadId};
+use std::thread::LocalKey;
 
 // region: R's main thread
 
-static R_MAIN_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
+/// Completed by the first [`miniextendr_runtime_init`].
+static RUNTIME_INIT: Once = Once::new();
+
+thread_local! {
+    /// Set on the thread of the first [`miniextendr_runtime_init`]. Every
+    /// checked R call reads it, so it is a flag and not a comparison with
+    /// `std::thread::current().id()`, which clones and drops an `Arc`.
+    static IS_R_MAIN_THREAD: Cell<bool> = const { Cell::new(false) };
+}
 
 // Tokio catches panics at task boundaries. An R unwind must reach the
 // original .Call wrapper, even on a single-threaded executor. The future
@@ -53,10 +61,7 @@ fn in_tokio_task() -> bool {
 /// can run on the same OS thread as its caller and still be unable to call R.
 #[inline(always)]
 pub fn is_r_main_thread() -> bool {
-    R_MAIN_THREAD_ID
-        .get()
-        .is_some_and(|&id| id == std::thread::current().id())
-        && !in_tokio_task()
+    IS_R_MAIN_THREAD.get() && !in_tokio_task()
 }
 
 /// Run a closure that calls R's C API, after checking that this is R's main
@@ -86,23 +91,42 @@ pub fn with_r_thread<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
 {
-    assert_runtime_initialized();
     if !is_r_main_thread() {
-        if in_tokio_task() {
-            panic!(
-                "R's C API cannot be called from a spawned Tokio task. \
-                 Return Rust data to the calling future and call R there."
-            );
-        }
-        panic!(
-            "R's C API was called from a thread other than R's main thread.\n\
-             \n\
-             R API calls can only happen on R's main thread. Keep code on other \
-             threads (Rayon, std::thread) pure Rust: collect its results and convert \
-             them to R objects after the parallel section returns."
-        );
+        refuse_r_call();
     }
     f()
+}
+
+#[cold]
+fn refuse_r_call() -> ! {
+    if !RUNTIME_INIT.is_completed() {
+        panic!(
+            "miniextendr_runtime_init() must be called before using R FFI APIs.\n\
+             \n\
+             This is typically done in R_init_<pkgname>() via:\n\
+             \n\
+             void R_init_pkgname(DllInfo *dll) {{\n\
+             miniextendr_runtime_init();\n\
+             R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);\n\
+             }}\n\
+             \n\
+             If you're embedding R in Rust, call miniextendr_runtime_init() from the main thread \
+             before any R API calls."
+        );
+    }
+    if in_tokio_task() {
+        panic!(
+            "R's C API cannot be called from a spawned Tokio task. \
+             Return Rust data to the calling future and call R there."
+        );
+    }
+    panic!(
+        "R's C API was called from a thread other than R's main thread.\n\
+         \n\
+         R API calls can only happen on R's main thread. Keep code on other \
+         threads (Rayon, std::thread) pure Rust: collect its results and convert \
+         them to R objects after the parallel section returns."
+    );
 }
 
 /// Convert a joined worker's panic into an error for a `#[miniextendr]` return.
@@ -167,7 +191,7 @@ impl WorkerNotification {
 #[doc(hidden)]
 #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
 pub extern "C-unwind" fn miniextendr_runtime_init() {
-    let _ = R_MAIN_THREAD_ID.set(std::thread::current().id());
+    RUNTIME_INIT.call_once(|| IS_R_MAIN_THREAD.set(true));
     crate::deferred_condition::open_channel();
     crate::unwind_protect::open_release_channel();
 }
@@ -185,25 +209,6 @@ pub extern "C-unwind" fn miniextendr_runtime_shutdown() {
     crate::altrep::clear_class_caches();
     crate::set_altrep_dll_info(std::ptr::null_mut());
     crate::backtrace::miniextendr_panic_hook_uninstall();
-}
-
-/// Panic if the runtime hasn't been initialized.
-fn assert_runtime_initialized() {
-    if R_MAIN_THREAD_ID.get().is_none() {
-        panic!(
-            "miniextendr_runtime_init() must be called before using R FFI APIs.\n\
-             \n\
-             This is typically done in R_init_<pkgname>() via:\n\
-             \n\
-             void R_init_pkgname(DllInfo *dll) {{\n\
-             miniextendr_runtime_init();\n\
-             R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);\n\
-             }}\n\
-             \n\
-             If you're embedding R in Rust, call miniextendr_runtime_init() from the main thread \
-             before any R API calls."
-        );
-    }
 }
 // endregion
 
