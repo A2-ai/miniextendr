@@ -1040,6 +1040,90 @@ fn parsed_fn_rejects_unparsable_r_formals() {
     }
 }
 
+/// An `@export` tag on a function that is not `pub` is refused, unless
+/// `export` asks for it (#1770). The wrappers of the accepted ones carry the
+/// tag as before.
+#[test]
+fn export_tag_needs_pub_or_the_export_option() {
+    let expand = |attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream| {
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item);
+        expanded.to_string()
+    };
+    for (attr, item) in [
+        (
+            quote::quote!(),
+            quote::quote! {
+                /// Add one.
+                /// @export
+                fn add_one(x: i32) -> i32 { x }
+            },
+        ),
+        (
+            quote::quote!(),
+            quote::quote! {
+                /** Add one.
+                    @export */
+                pub(crate) fn add_one(x: i32) -> i32 { x }
+            },
+        ),
+        (
+            quote::quote!(doc = "@title Add one\n@export"),
+            quote::quote! {
+                fn add_one(x: i32) -> i32 { x }
+            },
+        ),
+    ] {
+        let expanded = expand(attr, item);
+        assert!(
+            expanded.contains("compile_error")
+                && expanded.contains("`add_one` has an `@export` tag but is not `pub`")
+                && expanded.contains("`#[miniextendr(export)]`"),
+            "{expanded}"
+        );
+    }
+    for (attr, item, exported) in [
+        (
+            quote::quote!(),
+            quote::quote! {
+                /// Add one.
+                /// @export
+                pub fn add_one(x: i32) -> i32 { x }
+            },
+            true,
+        ),
+        (
+            quote::quote!(export),
+            quote::quote! {
+                /// Add one.
+                /// @export
+                fn add_one(x: i32) -> i32 { x }
+            },
+            true,
+        ),
+        // `doc` replaces the comment, tag included.
+        (
+            quote::quote!(doc = "@title Add one"),
+            quote::quote! {
+                /// @export
+                fn add_one(x: i32) -> i32 { x }
+            },
+            false,
+        ),
+        // A mention inside a line is no tag.
+        (
+            quote::quote!(),
+            quote::quote! {
+                /// Add one; there is no @export here.
+                fn add_one(x: i32) -> i32 { x }
+            },
+            false,
+        ),
+    ] {
+        let wrapper = fn_r_wrapper(attr, item);
+        assert_eq!(wrapper.contains("#' @export"), exported, "{wrapper}");
+    }
+}
+
 // region: per-parameter preconditions (#1566 §2)
 
 fn parsed_fn(tokens: proc_macro2::TokenStream) -> MiniextendrFunctionParsed {

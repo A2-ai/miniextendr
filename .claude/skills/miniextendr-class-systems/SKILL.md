@@ -74,7 +74,7 @@ R6:
   means they compose directly under R's native pipe: `b <- new_builder() |>
   builder_set_name("World") |> builder_set_loud(TRUE)`. S4 method names are
   auto-prefixed (`add` → `s4_add`; naming the Rust method `s4_*` yourself
-  trips MXL111). S7 names are **not** auto-prefixed, so fixtures write
+  is a compile error). S7 names are **not** auto-prefixed, so fixtures write
   `s7_add`/`s7_total` explicitly to keep the generated generics in a clean
   namespace.
 - A terminal step normally takes `&self` (not `self`) and returns a
@@ -549,9 +549,10 @@ later, unpredictably.
   reference them. This ordering is automatic when using `collect_r_wrappers()`.
   It becomes a risk only if wrapper fragments are assembled manually.
 
-- **MXL111 — `s4_` prefix on S4 method names**: a method named `s4_something` on
-  a `#[miniextendr(s4)]` impl block generates `s4_s4_something` in R (the lint
-  fires). Drop the `s4_` prefix from the Rust method name.
+- **`s4_` prefix on S4 method names**: the default generic is `s4_` plus the R
+  method name, so an instance method `s4_something` on a `#[miniextendr(s4)]`
+  impl block would get `s4_s4_something`. The macro refuses it
+  (`check_s4_generics`). Drop the prefix, or set `s4(generic = "...")`.
 
 - **`DotCallBuilder` vs sidecar wrappers**: `DotCallBuilder` (in `r_wrapper_builder.rs`)
   emits `.call = sys.call()`. Sidecar accessors from `externalptr_derive.rs` do
@@ -577,4 +578,4 @@ later, unpredictably.
 - `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, MXL301.
 - `miniextendr-altrep` — for compute-on-access vectors; separate from impl-block
   class systems.
-- `miniextendr-lint` — MXL111 (s4 prefix) and other rules that affect class codegen.
+- `miniextendr-lint` — MXL121 (a class R code can never create) and the crate-wide rules.

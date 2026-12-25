@@ -178,8 +178,8 @@ otherwise.
   by another package.
 - **S4**: the struct is held in a single `ptr` slot; generics/methods are
   registered via `methods::setGeneric`/`setMethod`. Don't name Rust methods
-  `s4_*` — the generator prefixes `s4_` itself (the MXL111 lint catches the
-  resulting `s4_s4_*`).
+  `s4_*` — the generator prefixes `s4_` itself, and the macro refuses a name
+  that would become `s4_s4_*`.
 - **Existing S3/S4 generics**: `s3(generic = "summary", receiver = "object")`
   or `s4(generic = "show", receiver = "object", no_dots)` adds a method to a
   generic another package owns, with that generic's receiver formal, instead

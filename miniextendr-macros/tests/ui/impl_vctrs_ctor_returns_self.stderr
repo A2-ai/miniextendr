@@ -1,4 +1,4 @@
-error: [MXL120] vctrs constructor `new` cannot return `Self`, `Currency` or an `ExternalPtr`.
+error: vctrs constructor `new` cannot return `Self`, `Currency` or an `ExternalPtr`.
 
        The generated R wrapper passes the constructor result to `vctrs::new_vctr()` (or `new_rcrd`/`new_list_of`), which requires a plain vector payload. An `ExternalPtr` is an `EXTPTRSXP`.
 
@@ -9,7 +9,7 @@ error: [MXL120] vctrs constructor `new` cannot return `Self`, `Currency` or an `
 12 |     pub fn new(amounts: Vec<f64>) -> Self {
    |                                   ^^^^^^^
 
-error: [MXL120] vctrs constructor `new` cannot return `Self`, `PointerCurrency` or an `ExternalPtr`.
+error: vctrs constructor `new` cannot return `Self`, `PointerCurrency` or an `ExternalPtr`.
 
        The generated R wrapper passes the constructor result to `vctrs::new_vctr()` (or `new_rcrd`/`new_list_of`), which requires a plain vector payload. An `ExternalPtr` is an `EXTPTRSXP`.
 
