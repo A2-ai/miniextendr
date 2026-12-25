@@ -228,8 +228,11 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             assert_eq!((edited.nrow(), edited.ncol()), (3, 4));
             assert_eq!(edited.names().unwrap(), ["row", "id", "estimate", "flag"]);
             // Reads go through `Deref<Target = DataFrame>`.
-            assert_eq!(edited.column::<Vec<i32>>("id"), Some(vec![1, 2, 3]));
-            assert_eq!(edited.column::<Vec<f64>>("value"), None);
+            assert_eq!(
+                edited.column::<Vec<i32>>("id").unwrap(),
+                Some(vec![1, 2, 3])
+            );
+            assert_eq!(edited.column::<Vec<f64>>("value").unwrap(), None);
             assert!(!edited.contains_column("note"));
 
             let rows: BuiltDataFrame = edited.select_rows(&[2, 0]);
@@ -247,7 +250,10 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             drop(edited);
             allocation_burst();
             // The row subset owns its own root.
-            assert_eq!(rows.column::<Vec<String>>("row").unwrap(), ["r3", "r1"]);
+            assert_eq!(
+                rows.column::<Vec<String>>("row").unwrap().unwrap(),
+                ["r3", "r1"]
+            );
         });
     });
 }
@@ -272,8 +278,11 @@ fn built_data_frame_no_op_and_empty_edits() {
             let replaced = (*same).with_column("id", replacement.as_sexp());
             assert_ne!(replaced.as_sexp(), original);
             allocation_burst();
-            assert_eq!(same.column::<Vec<i32>>("id"), Some(vec![1, 2]));
-            assert_eq!(replaced.column::<Vec<i32>>("id"), Some(vec![10, 20]));
+            assert_eq!(same.column::<Vec<i32>>("id").unwrap(), Some(vec![1, 2]));
+            assert_eq!(
+                replaced.column::<Vec<i32>>("id").unwrap(),
+                Some(vec![10, 20])
+            );
 
             // No rows: every column keeps its type.
             let no_rows = replaced.select_rows(&[]);

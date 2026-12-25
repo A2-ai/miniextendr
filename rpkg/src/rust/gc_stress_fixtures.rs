@@ -839,12 +839,12 @@ pub fn gc_stress_dataframe_split_multi_variant() -> SEXP {
     let s = split.get();
     let click = expect_split_partition(s, "click", 4, &["id", "x", "y"]);
     assert_eq!(
-        click.column::<Vec<f64>>("x"),
+        click.column::<Vec<f64>>("x").unwrap(),
         Some(vec![0.0, 3.0, 6.0, 9.0])
     );
     let impression = expect_split_partition(s, "impression", 4, &["id", "slot"]);
     assert_eq!(
-        impression.column::<Vec<String>>("slot"),
+        impression.column::<Vec<String>>("slot").unwrap(),
         Some(vec![
             "slot_1".to_string(),
             "slot_4".to_string(),
@@ -854,7 +854,7 @@ pub fn gc_stress_dataframe_split_multi_variant() -> SEXP {
     );
     let error = expect_split_partition(s, "error", 4, &["id", "code", "message"]);
     assert_eq!(
-        error.column::<Vec<i32>>("code"),
+        error.column::<Vec<i32>>("code").unwrap(),
         Some(vec![402, 405, 408, 411])
     );
 
@@ -870,7 +870,7 @@ pub fn gc_stress_dataframe_split_multi_variant() -> SEXP {
     let unit_split = unsafe { OwnedProtect::new(unit_rows.into_dataframe_split().into_sexp()) };
     expect_split_partition(unit_split.get(), "active", 3, &[]);
     let pending = expect_split_partition(unit_split.get(), "pending", 2, &["id"]);
-    assert_eq!(pending.column::<Vec<i32>>("id"), Some(vec![7, 8]));
+    assert_eq!(pending.column::<Vec<i32>>("id").unwrap(), Some(vec![7, 8]));
     drop(unit_split);
 
     s
@@ -913,12 +913,15 @@ pub fn gc_stress_dataframe_split_nested_flatten() -> SEXP {
     let mut variants = vec![Some("Ok".to_string()), Some("Err".to_string())];
     variants.resize(8, None);
     assert_eq!(
-        df.column::<Vec<Option<String>>>("status_variant"),
+        df.column::<Vec<Option<String>>>("status_variant").unwrap(),
         Some(variants)
     );
     let mut codes = vec![None, Some(401)];
     codes.resize(8, None);
-    assert_eq!(df.column::<Vec<Option<i32>>>("status_code"), Some(codes));
+    assert_eq!(
+        df.column::<Vec<Option<i32>>>("status_code").unwrap(),
+        Some(codes)
+    );
     drop(aligned);
 
     // SAFETY: as above.
@@ -926,15 +929,18 @@ pub fn gc_stress_dataframe_split_nested_flatten() -> SEXP {
     let s = split.get();
     let tracked = expect_split_partition(s, "tracked", 2, &["id", "status_variant", "status_code"]);
     assert_eq!(
-        tracked.column::<Vec<String>>("status_variant"),
+        tracked.column::<Vec<String>>("status_variant").unwrap(),
         Some(vec!["Ok".to_string(), "Err".to_string()])
     );
     assert_eq!(
-        tracked.column::<Vec<Option<i32>>>("status_code"),
+        tracked.column::<Vec<Option<i32>>>("status_code").unwrap(),
         Some(vec![None, Some(401)])
     );
     let other = expect_split_partition(s, "other", 6, &["id"]);
-    assert_eq!(other.column::<Vec<i32>>("id"), Some((2..8).collect()));
+    assert_eq!(
+        other.column::<Vec<i32>>("id").unwrap(),
+        Some((2..8).collect())
+    );
     s
 }
 
@@ -1171,12 +1177,12 @@ pub fn gc_stress_dataframe_split_held() -> SEXP {
     let s = split.get();
     let click = expect_split_partition(s, "click", 4, &["id", "x", "y"]);
     assert_eq!(
-        click.column::<Vec<f64>>("x"),
+        click.column::<Vec<f64>>("x").unwrap(),
         Some(vec![0.0, 3.0, 6.0, 9.0])
     );
     let impression = expect_split_partition(s, "impression", 4, &["id", "slot"]);
     assert_eq!(
-        impression.column::<Vec<String>>("slot"),
+        impression.column::<Vec<String>>("slot").unwrap(),
         Some(vec![
             "slot_1".to_string(),
             "slot_4".to_string(),
@@ -1186,12 +1192,12 @@ pub fn gc_stress_dataframe_split_held() -> SEXP {
     );
     let error = expect_split_partition(s, "error", 4, &["id", "code", "message"]);
     assert_eq!(
-        error.column::<Vec<i32>>("code"),
+        error.column::<Vec<i32>>("code").unwrap(),
         Some(vec![402, 405, 408, 411])
     );
     let single_df = expect_data_frame(single.get(), "single-variant split", 4, &["x", "y"]);
     assert_eq!(
-        single_df.column::<Vec<f64>>("y"),
+        single_df.column::<Vec<f64>>("y").unwrap(),
         Some(vec![0.5, 1.5, 2.5, 3.5])
     );
     expect_data_frame(other.get(), "other frame", 4, &["name", "age"]);
@@ -2897,7 +2903,10 @@ pub fn gc_stress_dataframe_edit_chain() {
         idx.len(),
         "select_rows: nrow corrupted under GC"
     );
-    let xs: Vec<f64> = dense.column("x").expect("select_rows: x column reclaimed");
+    let xs: Vec<f64> = dense
+        .column("x")
+        .unwrap()
+        .expect("select_rows: x column reclaimed");
     assert_eq!(xs[1], 2.0, "select_rows: values corrupted under GC");
     let names = Vec::<String>::try_from_sexp(dense.as_sexp().get_row_names())
         .expect("select_rows: character row names");
@@ -2928,6 +2937,7 @@ pub fn gc_stress_dataframe_edit_chain() {
     );
     let doubled: Vec<i32> = chained
         .column("doubled")
+        .unwrap()
         .expect("chain: doubled column reclaimed");
     assert_eq!(doubled[3], 6, "chain: appended values corrupted under GC");
 
@@ -2965,7 +2975,10 @@ pub fn gc_stress_dataframe_edit_chain() {
     let replaced = prepended.with_column("x", *replcol);
     drop(replcol);
     churn();
-    let xs: Vec<f64> = replaced.column("x").expect("replace: x column reclaimed");
+    let xs: Vec<f64> = replaced
+        .column("x")
+        .unwrap()
+        .expect("replace: x column reclaimed");
     assert_eq!(xs[2], -2.0, "replace: values corrupted under GC");
     assert_eq!(replaced.nrow(), N, "replace: nrow corrupted under GC");
 }
@@ -3042,8 +3055,8 @@ pub fn gc_stress_dataframe_remote() -> miniextendr_api::BuiltDataFrame {
     let borrowed = Labels::from_remote_ref(&rows).unwrap();
     let owned = Labels::from_remote(rows).unwrap();
     assert_eq!(
-        borrowed.column::<Vec<String>>("end").unwrap(),
-        owned.column::<Vec<String>>("end").unwrap()
+        borrowed.column::<Vec<String>>("end").unwrap().unwrap(),
+        owned.column::<Vec<String>>("end").unwrap().unwrap()
     );
     borrowed
 }
@@ -4806,12 +4819,15 @@ pub fn gc_stress_satellite() {
         &["sensor", "value", "ok", "note"],
     );
     assert_eq!(
-        readings.column::<Vec<Option<String>>>("note"),
+        readings.column::<Vec<Option<String>>>("note").unwrap(),
         Some(vec![Some("nominal".into()), None, Some("drift".into())])
     );
     expect_split_partition(split.get(), "Started", 1, &["at"]);
     let measured = expect_split_partition(split.get(), "Measured", 1, &["sensor", "value"]);
-    assert_eq!(measured.column::<Vec<f64>>("value"), Some(vec![21.5]));
+    assert_eq!(
+        measured.column::<Vec<f64>>("value").unwrap(),
+        Some(vec![21.5])
+    );
     expect_split_partition(split.get(), "Failed", 1, &["code"]);
 }
 
@@ -7617,6 +7633,7 @@ pub fn gc_stress_altrep_collections() -> SEXP {
 pub fn gc_stress_altrep_row_frame() -> SEXP {
     let labels = crate::altrep_collection_tests::altrep_row_frame(false)
         .column::<miniextendr_api::RVector<Option<String>>>("label")
+        .unwrap()
         .unwrap();
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(labels.get(0).unwrap().as_deref(), Some("first"));

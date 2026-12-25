@@ -47,14 +47,14 @@ fn list_cells_keep_identity_and_distinguish_empty_from_null() {
         ]
         .into_dataframe()
         .unwrap();
-        let cells = frame.column::<List>("cell").unwrap();
-        let optional = frame.column::<List>("optional").unwrap();
+        let cells = frame.column::<List>("cell").unwrap().unwrap();
+        let optional = frame.column::<List>("optional").unwrap().unwrap();
         assert_eq!(cells.get(0), Some(named.get()));
         assert_eq!(cells.get(1), Some(named.get()));
         assert_eq!(optional.get(0), Some(empty.get()));
         assert_eq!(optional.get(1), Some(SEXP::nil()));
         let zero = Vec::<ListRow>::new().into_dataframe().unwrap();
-        assert_eq!(zero.column::<List>("cell").unwrap().len(), 0);
+        assert_eq!(zero.column::<List>("cell").unwrap().unwrap().len(), 0);
         drop(restore);
         let rows = vec![
             ListRow {
@@ -66,7 +66,7 @@ fn list_cells_keep_identity_and_distinguish_empty_from_null() {
         miniextendr_api::protect_headroom::with_protect_headroom(1_000, || {
             let large = rows.into_dataframe().unwrap();
             assert_eq!(
-                large.column::<List>("cell").unwrap().get(4_999),
+                large.column::<List>("cell").unwrap().unwrap().get(4_999),
                 Some(named.get())
             );
         });

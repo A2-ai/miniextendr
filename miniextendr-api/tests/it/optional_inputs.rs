@@ -75,7 +75,7 @@ fn optional_frame_null_and_data_frame() {
             3,
             "the subclass is kept"
         );
-        let v: Vec<Option<f64>> = frame.column("v").expect("column v");
+        let v: Vec<Option<f64>> = frame.column("v").unwrap().expect("column v");
         assert_eq!(v, [Some(1.0), None, Some(3.0)], "the NA cell is kept");
         assert!(!some.__mx_has_na());
         assert!(!some.__mx_input_has_na(input.get()), "NA cells pass");

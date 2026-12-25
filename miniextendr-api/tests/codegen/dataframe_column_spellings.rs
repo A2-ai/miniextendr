@@ -22,7 +22,7 @@ fn tag_only_struct_keeps_its_row_count() {
                 assert_eq!(frame.nrow(), n);
                 assert_eq!(frame.names().unwrap(), ["kind"]);
                 assert_eq!(
-                    frame.column::<Vec<String>>("kind").unwrap(),
+                    frame.column::<Vec<String>>("kind").unwrap().unwrap(),
                     vec!["Marker"; n]
                 );
             };
@@ -130,7 +130,7 @@ fn enum_variants_align_on_the_final_label_and_split_in_field_order() {
                 frame.names().unwrap(),
                 ["row kind", "a.b_1", "a.b_2", "a_b", "_tag"]
             );
-            assert_eq!(frame.column::<Vec<i32>>("a.b_2").unwrap(), [2, 5]);
+            assert_eq!(frame.column::<Vec<i32>>("a.b_2").unwrap().unwrap(), [2, 5]);
             assert_eq!(Vec::<Measure>::from_dataframe(*frame).unwrap(), rows);
             #[cfg(feature = "rayon")]
             assert_eq!(Vec::<Measure>::from_dataframe_par(*frame).unwrap(), rows);
@@ -289,15 +289,22 @@ fn tagged_structs_and_optional_nested_rows_keep_their_labels() {
                 ["kind", "_tag", "a.b", "self", "detail_unit.cost"]
             );
             assert_eq!(
-                frame.column::<Vec<String>>("kind").unwrap(),
+                frame.column::<Vec<String>>("kind").unwrap().unwrap(),
                 ["Receipt", "Receipt"]
             );
-            assert_eq!(frame.column::<Vec<i32>>("_tag").unwrap(), [1, 2]);
-            assert_eq!(frame.column::<Vec<String>>("a.b").unwrap(), ["x", ""]);
-            assert_eq!(frame.column::<Vec<f64>>("self").unwrap(), [0.5, 1.5]);
+            assert_eq!(frame.column::<Vec<i32>>("_tag").unwrap().unwrap(), [1, 2]);
+            assert_eq!(
+                frame.column::<Vec<String>>("a.b").unwrap().unwrap(),
+                ["x", ""]
+            );
+            assert_eq!(
+                frame.column::<Vec<f64>>("self").unwrap().unwrap(),
+                [0.5, 1.5]
+            );
             assert_eq!(
                 frame
                     .column::<Vec<Option<i32>>>("detail_unit.cost")
+                    .unwrap()
                     .unwrap(),
                 [Some(2), None]
             );
@@ -360,27 +367,42 @@ fn borrowed_splits_and_fills_keep_labels_that_are_not_identifiers() {
                 ]
             );
             assert_eq!(
-                parcel.column::<Vec<Option<String>>>("a.b_1").unwrap(),
+                parcel
+                    .column::<Vec<Option<String>>>("a.b_1")
+                    .unwrap()
+                    .unwrap(),
                 [Some("p".into())]
             );
             assert_eq!(
-                parcel.column::<Vec<Option<String>>>("a.b_2").unwrap(),
+                parcel
+                    .column::<Vec<Option<String>>>("a.b_2")
+                    .unwrap()
+                    .unwrap(),
                 [None]
             );
-            assert_eq!(parcel.column::<Vec<f64>>("x y_2").unwrap(), [2.0]);
+            assert_eq!(parcel.column::<Vec<f64>>("x y_2").unwrap().unwrap(), [2.0]);
             assert_eq!(
-                parcel.column::<Vec<i32>>("line item_unit.cost").unwrap(),
+                parcel
+                    .column::<Vec<i32>>("line item_unit.cost")
+                    .unwrap()
+                    .unwrap(),
                 [3]
             );
             assert_eq!(
-                parcel.column::<Vec<Vec<String>>>("key map_values").unwrap(),
+                parcel
+                    .column::<Vec<Vec<String>>>("key map_values")
+                    .unwrap()
+                    .unwrap(),
                 [["v"]]
             );
             let (name, letter) = &parts[1];
             assert_eq!(name, "letter");
             assert_eq!(letter.names().unwrap(), ["_tag", "z.z_1", "z.z_2"]);
-            assert_eq!(letter.column::<Vec<i32>>("_tag").unwrap(), [4]);
-            assert_eq!(letter.column::<Vec<String>>("z.z_2").unwrap(), ["r"]);
+            assert_eq!(letter.column::<Vec<i32>>("_tag").unwrap().unwrap(), [4]);
+            assert_eq!(
+                letter.column::<Vec<String>>("z.z_2").unwrap().unwrap(),
+                ["r"]
+            );
         }
         for frame in [
             rows.clone().into_dataframe().unwrap(),
@@ -406,16 +428,17 @@ fn borrowed_splits_and_fills_keep_labels_that_are_not_identifiers() {
                 ]
             );
             assert_eq!(
-                frame.column::<Vec<String>>("row kind").unwrap(),
+                frame.column::<Vec<String>>("row kind").unwrap().unwrap(),
                 ["Parcel", "Letter"]
             );
             assert_eq!(
-                frame.column::<Vec<Option<i32>>>("_tag").unwrap(),
+                frame.column::<Vec<Option<i32>>>("_tag").unwrap().unwrap(),
                 [None, Some(4)]
             );
             assert_eq!(
                 frame
                     .column::<Vec<Option<i32>>>("line item_unit.cost")
+                    .unwrap()
                     .unwrap(),
                 [Some(3), None]
             );
@@ -455,11 +478,14 @@ fn parallel_static_tags_allow_borrowed_text() {
             events.into_dataframe_par().unwrap()
         };
         assert_eq!(
-            frame.column::<Vec<String>>("kind").unwrap(),
+            frame.column::<Vec<String>>("kind").unwrap().unwrap(),
             ["Named", "Bare"]
         );
         assert_eq!(
-            frame.column::<Vec<Option<String>>>("name").unwrap(),
+            frame
+                .column::<Vec<Option<String>>>("name")
+                .unwrap()
+                .unwrap(),
             [Some(String::from("on the stack")), None]
         );
     });
@@ -485,7 +511,7 @@ fn parallel_tags_follow_variant_order() {
             })
             .collect();
         let frame = rows.into_dataframe_par().unwrap();
-        let tags = frame.column::<Vec<String>>("kind").unwrap();
+        let tags = frame.column::<Vec<String>>("kind").unwrap().unwrap();
         assert_eq!(tags, ["Direct", "Renamed"].repeat(2_500));
     });
 }
@@ -505,7 +531,7 @@ fn raw_and_renamed_enum_fields_share_unescaped_r_columns() {
         ];
         let frame = rows.as_slice().into_dataframe().unwrap();
         assert_eq!(frame.names().unwrap(), ["kind", "gen", "type"]);
-        assert_eq!(frame.column::<Vec<i32>>("gen").unwrap(), [2, 3]);
+        assert_eq!(frame.column::<Vec<i32>>("gen").unwrap().unwrap(), [2, 3]);
         assert_eq!(Vec::<KeywordColumns>::from_dataframe(*frame).unwrap(), rows);
         #[cfg(feature = "rayon")]
         {
@@ -626,7 +652,7 @@ fn expanded_conflicts_keep_each_cell_and_padding_across_row_paths() {
                 ("dynamic_2", Some("5"), None),
             ] {
                 assert_eq!(
-                    frame.column::<Vec<Option<String>>>(name).unwrap(),
+                    frame.column::<Vec<Option<String>>>(name).unwrap().unwrap(),
                     [first, second, None].map(|cell| cell.map(str::to_owned)),
                     "{name}",
                 );
@@ -675,11 +701,14 @@ fn equivalent_scalar_spellings_keep_native_columns_and_roundtrip() {
         ];
         let frame = rows.clone().into_dataframe().unwrap();
         assert_eq!(
-            frame.column::<Vec<Option<i32>>>("id").unwrap(),
+            frame.column::<Vec<Option<i32>>>("id").unwrap().unwrap(),
             [Some(1), Some(2), None]
         );
         assert_eq!(
-            frame.column::<Vec<Option<String>>>("label").unwrap(),
+            frame
+                .column::<Vec<Option<String>>>("label")
+                .unwrap()
+                .unwrap(),
             [Some("first".into()), Some("second".into()), None]
         );
         assert_eq!(Vec::<Scalars>::from_dataframe(*frame).unwrap(), rows);
@@ -696,7 +725,7 @@ fn macro_fragment_types_share_the_written_column() {
     r_test_utils::with_r_thread(|| {
         let rows = vec![FromMacro::Generated { id: 1 }, FromMacro::Written { id: 2 }];
         let frame = rows.clone().into_dataframe().unwrap();
-        assert_eq!(frame.column::<Vec<i32>>("id").unwrap(), [1, 2]);
+        assert_eq!(frame.column::<Vec<i32>>("id").unwrap().unwrap(), [1, 2]);
         assert_eq!(Vec::<FromMacro>::from_dataframe(*frame).unwrap(), rows);
         #[cfg(feature = "rayon")]
         {
@@ -716,7 +745,10 @@ fn macro_fragment_types_share_the_written_column() {
         ];
         let frame = rows.clone().into_dataframe().unwrap();
         assert_eq!(
-            frame.column::<Vec<Option<i32>>>("series_2").unwrap(),
+            frame
+                .column::<Vec<Option<i32>>>("series_2")
+                .unwrap()
+                .unwrap(),
             [Some(2), None]
         );
         assert_eq!(Vec::<MacroFields>::from_dataframe(*frame).unwrap(), rows);
@@ -732,7 +764,7 @@ fn string_conflicts_coerce_only_different_types() {
         ]
         .into_dataframe()
         .unwrap();
-        assert_eq!(frame.column::<Vec<i32>>("value").unwrap(), [1, 2]);
+        assert_eq!(frame.column::<Vec<i32>>("value").unwrap().unwrap(), [1, 2]);
         let frame = vec![
             RealConflict::Numeric { value: 1.5 },
             RealConflict::Text {
@@ -742,7 +774,7 @@ fn string_conflicts_coerce_only_different_types() {
         .into_dataframe()
         .unwrap();
         assert_eq!(
-            frame.column::<Vec<String>>("value").unwrap(),
+            frame.column::<Vec<String>>("value").unwrap().unwrap(),
             ["1.5", "text"]
         );
     });
@@ -766,11 +798,17 @@ fn qualified_containers_merge_static_and_dynamic_columns() {
         .into_dataframe()
         .unwrap();
         assert_eq!(
-            frame.column::<Vec<Option<i32>>>("values_1").unwrap(),
+            frame
+                .column::<Vec<Option<i32>>>("values_1")
+                .unwrap()
+                .unwrap(),
             [Some(1), Some(3)]
         );
         assert_eq!(
-            frame.column::<Vec<Option<i32>>>("values_2").unwrap(),
+            frame
+                .column::<Vec<Option<i32>>>("values_2")
+                .unwrap()
+                .unwrap(),
             [Some(2), None]
         );
     });
