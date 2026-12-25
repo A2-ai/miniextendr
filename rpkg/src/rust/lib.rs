@@ -36,6 +36,7 @@
 //! # R Interface
 //!
 //! - [`dots_tests`]: R dots (`...`) handling tests
+//! - [`duration_tests`]: `std::time::Duration` as a `difftime`
 //! - [`dots_position_tests`]: a `&Dots` parameter at any position (formals after `...`)
 //! - [`default_tests`]: Default parameter value tests
 //! - [`binding_hygiene_tests`]: Parameters named like generated wrapper and trait-shim bindings (#1677)
@@ -233,6 +234,7 @@ mod doc_attr_tests;
 mod dots_policy_tests;
 mod dots_position_tests;
 mod dots_tests;
+mod duration_tests;
 #[cfg(feature = "either")]
 mod either_adapter_tests;
 #[cfg(feature = "either")]

@@ -115,6 +115,18 @@ the `RNativeType` blanket. Instead, `bool` has separate explicit impls:
 If you need NA-aware logical handling, use `RLogical` (which carries
 `RLogical::True`, `RLogical::False`, `RLogical::Na`).
 
+### Durations and difftime
+
+`std::time::Duration` (no feature), `time::Duration` (`time`) and
+`jiff::SignedDuration` (`jiff`) convert to and from a `difftime` through one
+implementation, `miniextendr-api/src/difftime.rs`: the `Difftime` trait plus
+`impl_difftime!`, on top of `impl_realsxp_datetime!`
+(`optionals/datetime_realsxp.rs`), which also serves the date and time types.
+Input is a `difftime` in its `units`, or an unclassed number of seconds, in
+integer or double storage. An object of another class is refused, and so is a
+negative value for `std::time::Duration`. Output is a double `difftime` in
+seconds. A new duration type implements `Difftime` and calls `impl_difftime!`.
+
 ### Empty-vector pointer trap
 
 R returns a sentinel pointer (`0x1`, not null) for the data pointer of
@@ -190,6 +202,8 @@ Do you need NA-awareness?
         LGLSXP → bool (error on NA) or RLogical (NA-aware)
         STRSXP → &str (borrowed, no alloc) or String (owned)
         RAWSXP → u8
+        difftime → std::time::Duration (or time::Duration, jiff::SignedDuration
+          for negative values)
       No (vector)?
         Vec<i32>, Vec<f64>, Vec<u8>, Vec<bool>, Vec<String>, Vec<RLogical>
         Vec<Option<T>> for NA-aware variants
@@ -231,6 +245,8 @@ Avoid strict mode when:
   implementations. Submodules for large integers, collections, Result.
 - `miniextendr-api/src/coerce.rs` — `Coerce<R>` and `TryCoerce<R>` traits
   used internally by the coerce-mode `TryFromSexp` impls.
+- `miniextendr-api/src/difftime.rs` — the shared `difftime` conversions of the
+  duration types.
 - `miniextendr-api/src/strict.rs` — `checked_into_sexp_i64`,
   `checked_into_sexp_u64`, `checked_into_sexp_isize`, `checked_into_sexp_usize`,
   and their vector variants.

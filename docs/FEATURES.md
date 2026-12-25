@@ -42,7 +42,7 @@ Only `default` features are enabled automatically.
 | `aho-corasick` | Multi-pattern search with byte or character offsets | aho-corasick |
 | `globset` | Path-aware glob matching with reusable path candidates | globset |
 | **Date / Time** | | |
-| `time` | `OffsetDateTime`, `Date` conversions; `Duration` methods | time (with formatting/parsing/macros) |
+| `time` | `OffsetDateTime`, `Date`, `Duration` conversions | time (with formatting/parsing/macros) |
 | `jiff` | `Timestamp`/`Zoned`/`civil::Date`/`SignedDuration` conversions + ALTREP + vctrs | jiff 0.2 (bundled tzdb) |
 | **Random Number Generation** | | |
 | `rand` | Wraps R's RNG with `rand` traits (`RRng`) | rand |
@@ -893,11 +893,12 @@ macro features.
 |-----------|--------|-------|
 | `OffsetDateTime` | `POSIXct` | Read and returned in UTC |
 | `Date` | `Date` | Calendar date |
+| `Duration` | `difftime` | Signed nanosecond-precision duration, read in its `units` and returned in seconds |
 
 **Adapter traits:** `RDateTimeFormat`, `RDuration`
 
-`time::Duration` has no R conversion. To read a `difftime`, use
-`jiff::SignedDuration`.
+`std::time::Duration` converts to and from a `difftime` without a feature (see
+[Durations](CONVERSION_MATRIX.md#durations-difftime)).
 
 ---
 

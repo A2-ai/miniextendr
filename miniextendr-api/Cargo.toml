@@ -122,7 +122,8 @@ regex-unicode = ["regex", "regex/unicode"]
 regex-default = ["regex", "regex/default"]
 ## Enable indexmap integration. Provides IndexMap<String, T> ⇄ named list conversions.
 indexmap = ["dep:indexmap"]
-## Enable time crate integration. Provides OffsetDateTime ⇄ POSIXct, Date conversions.
+## Enable time crate integration. Provides OffsetDateTime ⇄ POSIXct, Date and
+## Duration ⇄ difftime conversions.
 time = ["dep:time"]
 ## Enable jiff integration for datetime types with first-class IANA timezone support.
 ## Provides conversions for Timestamp/Zoned/civil::Date/SignedDuration, ExternalPtr

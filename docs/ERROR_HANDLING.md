@@ -880,6 +880,7 @@ give the `<reason>` in R terms.
 | `i64`, `u64`, `isize`, `usize` under `strict` | `a single whole number` / `a single non-negative whole number` |
 | `Uuid`, `Url`, `Regex`, `BigInt`, `BigUint` | `a single string`, or `character` for their `Vec<T>` and `Vec<Option<T>>` conversions |
 | `time` and `jiff` date and timestamp adapters | `a single double`, or `double` for vectors. The conversion reads the double storage and does not require an R class |
+| `std::time::Duration`, `time::Duration`, `jiff::SignedDuration` | `a single difftime or number`, or `a difftime or numeric` for vectors |
 | `ExternalPtr<T>` | `an external pointer or a miniextendr class object wrapping one` |
 | a custom `TryFromSexp` type | its `R_EXPECTATION` if declared, else the expectation supplied by the error, if any |
 

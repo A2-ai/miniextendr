@@ -18,6 +18,7 @@ directly when it needs to validate an R object or preserve its metadata.
 | `logical()` | `bool` (errors on NA) or `RLogical` (three-state) | |
 | `character()` | `&str`, `String`, `Vec<String>` | `NA_character_` arrives as `""` unless `Option` |
 | `raw()` | `u8`, `Vec<u8>` | |
+| `difftime` | `std::time::Duration`, `Vec<Duration>` | Read in its `units`, returned in seconds. Errors on NA and negative values |
 | optional scalar | `Option<T>` | `NULL` and plain `NA` become `None` for primitive scalars |
 | `list()` | `Dots`, typed structs via derives, `SEXP` | see the dataframe/classes skills |
 
@@ -65,6 +66,22 @@ Output direction: scalar `Option<T>` → `None` becomes the matching NA;
 `Option<Vec<T>>` → `None` becomes `NULL` (not NA). Downstream R code checking
 `is.null()` vs `is.na()` cares about this difference.
 
+## Durations
+
+`std::time::Duration` converts to and from a `difftime` without a Cargo
+feature, so `as.difftime(5, units = "mins")` arrives as 300 seconds. Don't take
+an `f64` and guess the unit.
+
+- `Option<Duration>` and `Vec<Option<Duration>>` read `NA` as `None` and return
+  `None` as `NA`. A plain `Duration` or `Vec<Duration>` refuses `NA`.
+- A number without a class counts seconds. A `Date` or another classed object
+  is an error.
+- It has no sign, so a negative `difftime` is an error. For signed durations
+  use `time::Duration` (feature `time`) or `jiff::SignedDuration` (feature
+  `jiff`), which convert the same way.
+- The result is always in seconds. Set another unit in R:
+  `units(x) <- "mins"`.
+
 ## Choosing a signature (decision tree)
 
 ```
@@ -73,6 +90,7 @@ Read-only vector input?            → &[f64] / &[i32] / &str   (zero-copy)
 Mutating or keeping the data?      → Vec<T> / String          (owned copy)
 Logical that can be NA?            → RLogical
 Caller may pass integer OR double? → f64 with #[miniextendr(coerce)]
+A length of time?                  → std::time::Duration (a difftime in R)
 Exact-type contract?               → i32/f64 + optionally #[miniextendr(strict)]
 Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
                                      miniextendr-classes (stateful objects)

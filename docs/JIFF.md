@@ -18,11 +18,16 @@ All scalar types support `Option<T>`, `Vec<T>`, and `Vec<Option<T>>` variants.
 An R `NA` is refused by `T` and `Vec<T>` and is `None` in the optional forms
 (so is `NULL` for `Option<T>`). `None` returns as `NA`.
 
-`SignedDuration` reads a `difftime` in the unit its `units` attribute names:
-`"secs"`, `"mins"`, `"hours"`, `"days"` or `"weeks"`. So `as.difftime(5, units =
-"mins")` is 300 seconds. Any other value of the attribute is an error, and a
-double without the attribute is a number of seconds. The value is rounded to the
-nearest nanosecond. A duration always returns to R in seconds.
+`SignedDuration` reads a `difftime`, stored as integers or doubles, in the unit
+its `units` attribute names: `"secs"`, `"mins"`, `"hours"`, `"days"` or
+`"weeks"`. So `as.difftime(5, units = "mins")` is 300 seconds. Any other value
+of the attribute is an error. A number without a class is a number of seconds,
+and an object of another class (`Date`, `POSIXct`, ...) is an error. The value
+is rounded to the nearest nanosecond. A duration always returns to R in seconds.
+
+`std::time::Duration` converts the same way without this feature, and
+`time::Duration` with the `time` feature. See
+[Durations](CONVERSION_MATRIX.md#durations-difftime) in the conversion matrix.
 
 ## Timezone policy
 

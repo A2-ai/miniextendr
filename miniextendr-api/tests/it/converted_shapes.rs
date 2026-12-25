@@ -17,6 +17,7 @@ use std::fmt::{Debug, Display};
 
 #[cfg(feature = "arrow")]
 mod arrow;
+mod durations;
 #[cfg(feature = "ndarray")]
 mod ndarray;
 mod optionals;
