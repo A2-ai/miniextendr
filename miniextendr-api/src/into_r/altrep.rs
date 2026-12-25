@@ -142,12 +142,6 @@ impl<T: IntoRAltrep> IntoLazy<crate::altrep_sexp::AltrepSexp> for T {
 }
 
 impl<T> Altrep<T> {
-    /// Create a new ALTREP marker wrapper.
-    #[inline]
-    pub fn new(value: T) -> Self {
-        Altrep(value)
-    }
-
     /// Unwrap and return the inner value.
     #[inline]
     pub fn into_inner(self) -> T {
