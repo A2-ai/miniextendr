@@ -9,9 +9,9 @@
 //! | Solve `A X = B` | [`solve`] | [`dgesv`](sys::dgesv_), [`dgecon`](sys::dgecon_) | `solve()` |
 //! | Reciprocal condition number | [`reciprocal_condition`] | [`dlange`](sys::dlange_), [`dgetrf`](sys::dgetrf_), [`dgecon`](sys::dgecon_) | `rcond()` |
 //! | Triangular solve | [`triangular_solve`] | [`dtrtrs`](sys::dtrtrs_) | `backsolve()`, `forwardsolve()` |
-//! | Cholesky factor, solve and inverse from it | [`cholesky`], [`cholesky_solve`], [`cholesky_inverse`] | [`dpotrf`](sys::dpotrf_), [`dpotrs`](sys::dpotrs_), [`dpotri`](sys::dpotri_) | `chol()`, `chol2inv()` |
+//! | Cholesky factor, solve and inverse from it | [`cholesky()`], [`cholesky_solve`], [`cholesky_inverse`] | [`dpotrf`](sys::dpotrf_), [`dpotrs`](sys::dpotrs_), [`dpotri`](sys::dpotri_) | `chol()`, `chol2inv()` |
 //! | QR with column pivoting, rank, least squares | [`pivoted_qr`] | [`dgeqp3`](sys::dgeqp3_), [`dorgqr`](sys::dorgqr_), [`dormqr`](sys::dormqr_) | `qr(LAPACK = TRUE)`, `qr.Q()`, `qr.coef()` |
-//! | Singular values and vectors | [`svd`] | [`dgesdd`](sys::dgesdd_) | `svd()`, `La.svd()` |
+//! | Singular values and vectors | [`svd()`] | [`dgesdd`](sys::dgesdd_) | `svd()`, `La.svd()` |
 //! | Eigenvalues and eigenvectors, symmetric | [`symmetric_eigen`] | [`dsyev`](sys::dsyev_) | `eigen(symmetric = TRUE)` |
 //! | Eigenvalues and eigenvectors, general | [`general_eigen`] | [`dgeev`](sys::dgeev_) | `eigen(symmetric = FALSE)` |
 //!

@@ -26,7 +26,7 @@ Only `default` features are enabled automatically.
 | **Matrix / Array** | | |
 | `ndarray` | N-dimensional array conversions (`Array1`..`Array6`, views) | ndarray |
 | `nalgebra` | Linear algebra types (`DVector`, `DMatrix`, `SVector`, `SMatrix`) | nalgebra 0.35 (Rust 1.89 or later) |
-| `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
+| `blas-lapack` | Matrix products, linear solves, factorisations, SVD and eigenvalues with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
@@ -351,20 +351,64 @@ The `nalgebra` feature converts R vectors and matrices to and from nalgebra 0.35
 
 ### `blas-lapack`
 
-The raw bindings `sys::dgemm_`, `sys::dgesv_` and `sys::dsyev_` call the BLAS
-and LAPACK that R uses. Each CHARACTER argument has a hidden length passed
-as `sys::FC_LEN_T` (`usize`). The safe adapters handle those arguments and
-validate the matrix sizes.
-- `linalg::matrix_product(m, n, k, a, b)` and `linalg::solve(n, nrhs, a, b)`:
-  safe adapters over column-major `&[f64]` that copy their inputs, check
-  every length and dimension (no overflow), never pass a zero-size problem to
-  Fortran, and report a singular matrix as `LinalgError::Singular { index }`.
-- `linalg::symmetric_eigen(n, a, vectors)` accepts a finite, exactly symmetric
-  column-major square matrix. It returns all values in ascending order.
-  With `vectors = true`, column `i` of the returned matrix corresponds to
-  `values[i]`. R's `eigen(symmetric = TRUE)` lists values in reverse order.
-  A nonconvergent solve returns `LinalgError::NonConvergence` and discards
-  partial results.
+Dense linear algebra with the BLAS and LAPACK that R itself uses, so a package
+gets R's numbers without a second copy of either library.
+The functions in `linalg` take column-major `&[f64]` buffers and return owned
+results:
+
+| Function | Computes | In base R |
+|---|---|---|
+| `matrix_product(m, n, k, a, b)` | `A B` | `%*%` |
+| `matrix_vector_product(m, n, a, x, transpose)` | `A x` or `A' x` | `%*%`, `crossprod()` |
+| `crossprod(m, n, a)`, `tcrossprod(m, n, a)` | `A' A`, `A A'` | `crossprod()`, `tcrossprod()` |
+| `solve(n, nrhs, a, b, tol)` | `X` in `A X = B` | `solve()` |
+| `reciprocal_condition(n, a, norm)` | The reciprocal condition number | `rcond()` |
+| `triangular_solve(n, nrhs, a, b, triangle, transpose)` | `X` for a triangular `A` | `backsolve()`, `forwardsolve()` |
+| `cholesky(n, a, triangle)` | `U` in `A = U' U`, or `L` in `A = L L'` | `chol()` |
+| `cholesky_solve(n, nrhs, factor, b, triangle)`, `cholesky_inverse(n, factor, triangle)` | `X`, or the inverse of `A`, from its factor | `chol2inv()` |
+| `pivoted_qr(m, n, a)` | A `PivotedQr` with `q()`, `r()`, `pivot()`, `rank(tol)`, `multiply_q()` and `least_squares(nrhs, b, tol)` | `qr(LAPACK = TRUE)` and the `qr.*()` functions |
+| `svd(m, n, a, vectors)` | Singular values, and `U` and `V'` | `La.svd()` |
+| `symmetric_eigen(n, a, vectors)` | Ascending eigenvalues, and orthonormal eigenvectors | `eigen(symmetric = TRUE)`, which is descending |
+| `general_eigen(n, a, vectors)` | Complex eigenvalues and eigenvectors, unsorted | `eigen(symmetric = FALSE)` |
+
+```rust
+use miniextendr_api::linalg::{LinalgError, pivoted_qr};
+use miniextendr_api::miniextendr;
+
+/// Least squares coefficients of `y` on the columns of `x` (`n` rows).
+#[miniextendr]
+fn fit(n: i32, x: &[f64], y: &[f64]) -> Result<Vec<f64>, String> {
+    let rows = usize::try_from(n).map_err(|e| e.to_string())?;
+    let qr = pivoted_qr(rows, x.len() / rows.max(1), x).map_err(|e| e.to_string())?;
+    match qr.least_squares(1, y, 1e-7) {
+        Err(LinalgError::RankDeficient { rank, .. }) => {
+            Err(format!("only columns {:?} are independent", &qr.pivot()[..rank]))
+        }
+        other => other.map_err(|e| e.to_string()),
+    }
+}
+```
+
+- The inputs are never modified. Every length and dimension is checked without
+  overflow before Fortran is called, and a zero-size problem is answered
+  without calling it.
+- A problem without an answer is a `LinalgError` that says why: `Singular`,
+  `ComputationallySingular` (below the `tol` of `solve`, as in base R),
+  `NotPositiveDefinite`, `RankDeficient` or `NonConvergence`. Nothing falls
+  back to a pseudoinverse or a regularised problem.
+- The factorisations, eigenvalues, condition numbers and `solve` with a `tol`
+  refuse NaN and infinite values. Products and solves from a factor or a
+  triangle let them through, but a BLAS may skip a term whose multiplier is
+  zero.
+- `general_eigen` returns `Rcomplex`, which converts to an R complex vector.
+  With the `num-complex` feature, `num_complex_impl::from_rcomplex` turns one
+  into a `Complex<f64>`.
+- Complex matrices are not covered.
+
+The raw routines are in `sys`, under their Fortran names with an underscore
+(`sys::dgemm_`, `sys::dgesv_`). Each CHARACTER argument has a hidden length
+passed as `sys::FC_LEN_T` (`usize`). Besides the routines behind the functions
+above, `sys` has `ddot_`, `daxpy_`, `dscal_`, `dnrm2_`, `dtrsm_` and `dsyevr_`.
 
 Linking is not automatic for R packages: declare a package feature that
 forwards to `miniextendr-api/blas-lapack`, which `configure` turns into
