@@ -150,6 +150,7 @@ pub mod tinyvec;
 pub mod tuple_borrow_preflight;
 pub mod tuple_into_r;
 pub mod tuple_traits;
+pub mod unrepresentable_sizes;
 pub mod uuid;
 pub mod vctrs_attributes;
 pub mod vecdeque;

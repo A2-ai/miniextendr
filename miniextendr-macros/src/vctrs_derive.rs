@@ -1122,13 +1122,14 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
                             let data = unsafe { __scope.protect(::miniextendr_api::IntoR::into_sexp(self.#data_ident)) };
                             let list = unsafe { List::from_raw(data.get()) };
                             // For list_of, we pass size = list length, ptype = None (handled in R wrapper)
-                            let size = ::core::option::Option::Some(
-                                i32::try_from(list.len()).expect("list_of length exceeds i32::MAX"),
-                            );
+                            let len = list.len();
+                            let size = i32::try_from(len).map_err(|_| {
+                                ::miniextendr_api::vctrs::VctrsBuildError::ListTooLong { len }
+                            })?;
                             ::miniextendr_api::vctrs::new_list_of(
                                 list,
                                 ::core::option::Option::None,  // ptype - handled in R wrapper via attribute
-                                size,
+                                ::core::option::Option::Some(size),
                                 #class_slice_expr,
                                 &attrs,
                             )

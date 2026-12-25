@@ -51,10 +51,24 @@ pub(crate) fn r_length(len: usize) -> Result<crate::R_xlen_t, IntoRError> {
     crate::R_xlen_t::try_from(len).map_err(|_| IntoRError::LengthOverflow { len })
 }
 
+/// Check a string's byte length against R's limit for one string.
+pub(crate) fn r_string_length(len: usize) -> Result<i32, IntoRError> {
+    i32::try_from(len).map_err(|_| IntoRError::StringTooLong { len })
+}
+
 /// Convert one Rust axis length to the integer stored in an R `dim` attribute.
-#[cfg(any(feature = "ndarray", feature = "nalgebra"))]
+#[cfg(any(feature = "ndarray", feature = "nalgebra", feature = "rayon"))]
 pub(crate) fn r_dimension(len: usize) -> Result<i32, IntoRError> {
     i32::try_from(len).map_err(|_| IntoRError::DimensionOverflow { len })
+}
+
+impl IntoRError {
+    /// Leave a conversion that has no `Result` to return with this error as
+    /// the R condition a failed `try_into_sexp` gives.
+    #[cold]
+    pub(crate) fn raise(self) -> ! {
+        RCondition::from_data(&self).raise()
+    }
 }
 
 impl std::fmt::Display for IntoRError {

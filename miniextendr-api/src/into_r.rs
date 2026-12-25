@@ -517,7 +517,7 @@ where
 pub(crate) unsafe fn alloc_r_vector<T: crate::RNativeType>(
     n: usize,
 ) -> (crate::SEXP, &'static mut [std::mem::MaybeUninit<T>]) {
-    let len = crate::R_xlen_t::try_from(n).expect("vector length exceeds R_xlen_t");
+    let len = crate::into_r_error::r_length(n).unwrap_or_else(|e| e.raise());
     unsafe {
         let sexp = crate::sys::Rf_allocVector(T::SEXP_TYPE, len);
         // An empty vector's pointer is aligned and dangling (`dataptr_mut`).
@@ -535,7 +535,7 @@ pub(crate) unsafe fn alloc_r_vector<T: crate::RNativeType>(
 pub(crate) unsafe fn alloc_r_vector_unchecked<T: crate::RNativeType>(
     n: usize,
 ) -> (crate::SEXP, &'static mut [std::mem::MaybeUninit<T>]) {
-    let len = crate::R_xlen_t::try_from(n).expect("vector length exceeds R_xlen_t");
+    let len = crate::into_r_error::r_length(n).unwrap_or_else(|e| e.raise());
     unsafe {
         let sexp = crate::sys::Rf_allocVector_unchecked(T::SEXP_TYPE, len);
         let slots = std::slice::from_raw_parts_mut(T::dataptr_mut(sexp).cast(), n);
@@ -908,7 +908,7 @@ impl IntoR for Cow<'_, str> {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        unsafe { self.as_ref().try_into_sexp_unchecked() }
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -930,7 +930,7 @@ impl IntoR for Option<Cow<'_, str>> {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        unsafe { self.as_deref().try_into_sexp_unchecked() }
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -980,7 +980,7 @@ macro_rules! impl_lossy_string_into_r {
             }
             #[inline]
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                unsafe { self.to_string_lossy().into_owned().try_into_sexp_unchecked() }
             }
             #[inline]
             fn into_sexp(self) -> crate::SEXP {
@@ -1001,7 +1001,7 @@ macro_rules! impl_lossy_string_into_r {
             }
             #[inline]
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                unsafe { self.to_string_lossy().into_owned().try_into_sexp_unchecked() }
             }
             #[inline]
             fn into_sexp(self) -> crate::SEXP {
@@ -1022,7 +1022,8 @@ macro_rules! impl_lossy_string_into_r {
             }
             #[inline]
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                let text = self.map(|v| v.to_string_lossy().into_owned());
+                unsafe { text.try_into_sexp_unchecked() }
             }
             #[inline]
             fn into_sexp(self) -> crate::SEXP {
