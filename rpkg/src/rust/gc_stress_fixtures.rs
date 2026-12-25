@@ -7681,3 +7681,18 @@ pub fn gc_stress_lazy_readings() -> SEXP {
     unsafe { miniextendr_api::sys::R_gc() };
     quality.as_sexp()
 }
+
+/// Collect during generation and after the original shaped handle drops.
+#[miniextendr(noexport)]
+pub fn gc_stress_rarray_generate() -> miniextendr_api::RArray3D<i32> {
+    let cube = miniextendr_api::RArray3D::from_fn([2, 3, 2], |[i, j, k]| {
+        // SAFETY: this no-arg fixture runs on R's main thread.
+        unsafe { miniextendr_api::sys::R_gc() };
+        i32::try_from(i + 10 * j + 100 * k).unwrap()
+    })
+    .unwrap();
+    let values = cube.values().clone();
+    drop(cube);
+    unsafe { miniextendr_api::sys::R_gc() };
+    values.array().unwrap()
+}
