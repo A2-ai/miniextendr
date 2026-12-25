@@ -100,7 +100,16 @@ fn non_native_arrays_use_authoritative_materialized_storage() {
                 miniextendr_api::Altrep(["one".to_owned(), "two".to_owned()]).into_sexp(),
             )
         };
-        <[String; 2] as AltString>::set_elt(strings.get(), 0, SEXP::na_string());
+        unsafe {
+            let copy = OwnedProtect::new(miniextendr_api::sys::Rf_duplicate(strings.get()));
+            assert!(copy.get().is_altrep());
+            assert_eq!(
+                copy.get().altrep_data1_raw(),
+                strings.get().altrep_data1_raw()
+            );
+            <[String; 2] as AltString>::set_elt(strings.get(), 0, SEXP::na_string());
+            assert_eq!(copy.get().string_elt_str(0), Some("one"));
+        }
         assert_eq!(
             Vec::<Option<String>>::try_from_sexp(strings.get()).unwrap(),
             vec![None, Some("two".to_owned())]
@@ -109,7 +118,7 @@ fn non_native_arrays_use_authoritative_materialized_storage() {
 }
 
 #[test]
-fn arrays_duplicate_and_serialize_as_current_ordinary_vectors() {
+fn native_arrays_duplicate_and_serialize_as_current_ordinary_vectors() {
     r_test_utils::with_r_thread(|| {
         use miniextendr_api::expression::RCall;
 
