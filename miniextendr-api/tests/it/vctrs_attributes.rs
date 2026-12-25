@@ -4,7 +4,7 @@
 use crate::r_test_utils;
 
 use miniextendr_api::expression::r_eval_str_global;
-use miniextendr_api::list::List;
+use miniextendr_api::list::NamedList;
 use miniextendr_api::protect_headroom::with_protect_headroom;
 use miniextendr_api::{
     IntoR, IntoVctrs, Preserved, ProtectScope, SEXP, SexpExt, Vctrs, VctrsClass, new_list_of,
@@ -39,12 +39,12 @@ fn check_constructors(names: &[String]) {
             let vctr =
                 Preserved::new(new_vctr(vec![3.5].into_sexp(), &["length"], &attrs, None).unwrap());
             let col = inputs.scalar_integer(17);
-            let fields = List::from_raw_pairs(vec![("n", col.get())]);
-            let rcrd = Preserved::new(new_rcrd(fields, &["record"], &attrs).unwrap());
+            let fields: NamedList = [("n", col.get())].into_iter().collect();
+            let rcrd = Preserved::new(new_rcrd(fields.as_list(), &["record"], &attrs).unwrap());
             let ptype = inputs.protect(Vec::<i32>::new().into_sexp());
             let list = Preserved::new(
                 new_list_of(
-                    List::from_raw_pairs_empty(),
+                    NamedList::default().as_list(),
                     Some(ptype.get()),
                     Some(0),
                     &["integers"],
