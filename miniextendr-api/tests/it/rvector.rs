@@ -10,6 +10,48 @@ use miniextendr_api::{
 use std::fmt::Debug;
 
 #[test]
+fn streaming_owners_keep_scalar_cache_and_direct_bulk_reads() {
+    use miniextendr_api::{StreamingIntData, StreamingRealData};
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let calls = reads.clone();
+        let stream = StreamingIntData::from_regions(1_000_000, 64, move |start, dst| {
+            calls.borrow_mut().push((start, dst.len()));
+            for (i, slot) in dst.iter_mut().enumerate() {
+                *slot = i32::try_from(start + i).unwrap();
+            }
+            dst.len()
+        });
+        let x = RVector::try_from(stream).unwrap();
+        assert!(reads.borrow().is_empty());
+        assert_eq!(x.get(999_999).unwrap(), 999_999);
+        assert_eq!(x.get(999_998).unwrap(), 999_998);
+        assert_eq!(*reads.borrow(), [(999_936, 64)]);
+        let expected = (7..520).collect::<Vec<i32>>();
+        assert_eq!(x.try_copy(7..520).unwrap(), expected);
+        assert_eq!(reads.borrow()[1..], [(7, 513)]);
+        assert_eq!(x.map(f64::from).get(999_997).unwrap(), 999_997.0);
+        assert_eq!(reads.borrow().len(), 2);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()) }.is_null());
+        let fixed = StreamingRealData::new(10, 4, |start, dst| {
+            dst[0] = f64::from(u32::try_from(start).unwrap());
+            1
+        });
+        let y = RVector::try_from(fixed).unwrap();
+        let nullable = RVector::<Option<f64>>::try_from_sexp(y.as_sexp()).unwrap();
+        assert_eq!(nullable.get(3).unwrap(), None);
+        assert_eq!(
+            nullable.try_copy(3..9).unwrap(),
+            [None, Some(4.0), None, None, None, Some(8.0)]
+        );
+        assert!(unsafe { sys::DATAPTR_OR_NULL(y.as_sexp()) }.is_null());
+        let oversized = StreamingIntData::new(usize::MAX, 1, |_, _| unreachable!());
+        assert!(RVector::try_from(oversized).is_err());
+    });
+}
+
+#[test]
 fn adapted_positions_keep_the_remaining_stride_and_reject_only_visible_overflow() {
     r_test_utils::with_r_thread(|| unsafe {
         let mut positions = (0usize..100).rev().skip(3).step_by(4).take(20);

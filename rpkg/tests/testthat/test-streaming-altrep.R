@@ -28,3 +28,20 @@ test_that("streaming real ALTREP works with sum", {
   v <- streaming_real_squares(4L)
   expect_equal(sum(v), 1 + 4 + 9 + 16)
 })
+
+test_that("owned streams reject negative lengths and preserve aliases across edits", {
+  expect_error(streaming_int_range(-1L), "n must be nonnegative")
+  expect_error(streaming_real_squares(-1L), "n must be nonnegative")
+  expect_identical(streaming_real_squares(0L), numeric())
+  for (x in list(streaming_int_range(129L), streaming_real_squares(129L))) {
+    expected <- if (is.integer(x)) seq_len(129L) else seq_len(129L)^2
+    alias <- x
+    expect_identical(x[[65L]], expected[[65L]])
+    x[[65L]] <- NA_integer_
+    gc()
+    expect_identical(alias, expected)
+    expected[[65L]] <- NA_integer_
+    expect_identical(x, expected)
+    expect_identical(unserialize(serialize(x, NULL)), expected)
+  }
+})
