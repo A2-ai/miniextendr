@@ -359,6 +359,8 @@ impl crate::altrep_traits::Altrep for &'static [String] {
 impl crate::altrep_traits::AltVec for &'static [String] {}
 
 impl crate::altrep_traits::AltString for &'static [String] {
+    const USES_STRING_CACHE: bool = true;
+
     fn elt(x: crate::SEXP, i: crate::R_xlen_t) -> crate::SEXP {
         unsafe { super::altstring_elt::<&'static [String]>(x, i) }
     }
@@ -398,6 +400,8 @@ impl crate::altrep_traits::Altrep for &'static [&'static str] {
 impl crate::altrep_traits::AltVec for &'static [&'static str] {}
 
 impl crate::altrep_traits::AltString for &'static [&'static str] {
+    const USES_STRING_CACHE: bool = true;
+
     fn elt(x: crate::SEXP, i: crate::R_xlen_t) -> crate::SEXP {
         unsafe { super::altstring_elt::<&'static [&'static str]>(x, i) }
     }

@@ -343,6 +343,29 @@ mod string_altrep {
         }
     }
 
+    /// Scan the same number of slots cold and cached. Constructing the Rust
+    /// strings and priming the cache are outside the timed section (#2864).
+    #[divan::bench(args = [false, true], sample_size = 1)]
+    fn scan(bencher: divan::Bencher, cached: bool) {
+        const N: isize = 4096;
+        bencher
+            .with_inputs(|| unsafe {
+                let data = (0..N).map(|i| Some(format!("name-{i:09}"))).collect();
+                let x = miniextendr_api::OwnedProtect::new(BenchString { data }.into_sexp());
+                if cached {
+                    for i in 0..N {
+                        raw_ffi::STRING_ELT(x.get(), i);
+                    }
+                }
+                x
+            })
+            .bench_local_refs(|x| {
+                for i in 0..N {
+                    divan::black_box(unsafe { raw_ffi::STRING_ELT(x.get(), i) });
+                }
+            });
+    }
+
     /// Forces materialization into STRSXP cached in data2 slot.
     #[divan::bench(args = SIZE_INDICES)]
     fn force_materialize(size_idx: usize) {

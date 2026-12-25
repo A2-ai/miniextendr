@@ -1105,6 +1105,8 @@ macro_rules! __impl_altstring_methods {
     // Generic form: `[$gen] $ty [$where]`.
     ({$($gen:tt)*} $ty:ty {$($whr:tt)*}) => {
         impl<$($gen)*> $crate::altrep_traits::AltString for $ty where $($whr)* {
+            const USES_STRING_CACHE: bool = true;
+
             // Each element is computed once into the data2 cache; see
             // `altrep_impl::altstring_elt` for the cache convention.
             fn elt(x: $crate::SEXP, i: $crate::R_xlen_t) -> $crate::SEXP {

@@ -8,9 +8,10 @@
 //!   based on the `HAS_*` const gates declared by the safe traits.
 //!
 //! Non-allocating callbacks select `T::GUARD` at monomorphization time.
-//! Callbacks returning SEXP, Dataptr and string/list setters always use
+//! Providers returning SEXP, Dataptr and string/list setters always use
 //! R_UnwindProtect: their generated bridges can allocate even when the
-//! underlying data provider is pure Rust.
+//! underlying data provider is pure Rust. A plain string cache hit needs no
+//! provider call and is already rooted by the ALTREP object.
 //!
 //! ## Why a separate bridge module
 //!
@@ -425,10 +426,48 @@ pub unsafe extern "C-unwind" fn t_cplx_get_region<T: AltComplex>(
 
 // region: ALTSTRING TRAMPOLINES
 
+/// R's public STRING_ELT checks XLENGTH before dispatching Elt. Once the
+/// bridge has allocated its cache, its length is authoritative even when some
+/// slots are still empty. Never dispatch into another ALTREP outside a guard.
+///
+/// # Safety
+/// `x` must be a live ALTSTRING using the bridge's cache, on R's thread.
+unsafe extern "C-unwind" fn t_str_length<T: AltString>(x: SEXP) -> R_xlen_t {
+    if let Some(cache) = unsafe { plain_string_cache(x) } {
+        return unsafe { crate::sys::Rf_xlength_unchecked(cache) };
+    }
+    unsafe { t_length::<T>(x) }
+}
+
+/// # Safety
+/// `x` must be a live ALTSTRING on R's thread.
+#[inline]
+unsafe fn plain_string_cache(x: SEXP) -> Option<SEXP> {
+    unsafe {
+        let cache = x.altrep_data2_raw_unchecked();
+        (!cache.is_null_ptr()
+            && crate::sys::TYPEOF_unchecked(cache) == SEXPTYPE::STRSXP
+            && crate::sys::ALTREP_unchecked(cache) == 0)
+            .then_some(cache)
+    }
+}
+
 /// Trampoline for string Elt method (REQUIRED for ALTSTRING).
 /// # Safety
 /// `x` must be a valid ALTREP STRSXP and `i` within bounds.
 pub unsafe extern "C-unwind" fn t_str_elt<T: AltString>(x: SEXP, i: R_xlen_t) -> SEXP {
+    // R roots x, which roots the cache and its CHARSXPs. Only an in-bounds
+    // plain read can skip the guard: no allocation or provider code runs here.
+    if T::USES_STRING_CACHE
+        && let Some(cache) = unsafe { plain_string_cache(x) }
+        && i >= 0
+        && i < unsafe { crate::sys::Rf_xlength_unchecked(cache) }
+    {
+        let value = unsafe { crate::sys::STRING_ELT_unchecked(cache, i) };
+        if !value.is_null_ptr() {
+            return value;
+        }
+    }
     guarded_altrep_sexp_call(|| T::elt(x, i))
 }
 
@@ -625,6 +664,7 @@ def_installer! {
     /// Must be called during R initialization with a valid ALTREP class handle.
     /// Note: Elt is always installed for ALTSTRING (required).
     install_str<T: AltString> {
+        USES_STRING_CACHE => set_length_method, t_str_length;
         HAS_SET_ELT => set_string_set_elt_method, t_str_set_elt;
         HAS_IS_SORTED => set_string_is_sorted_method, t_str_is_sorted;
         HAS_NO_NA => set_string_no_na_method, t_str_no_na;
