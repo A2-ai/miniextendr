@@ -292,6 +292,11 @@ pub fn differences(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, Sex
 }
 ```
 
+When both arguments are the same R object with the same Rust element type,
+`zip_map` and `try_zip_map` read each requested position once and pass the
+value twice. This also applies to cloned handles, not to different views
+of the same storage. A later request reads the source again.
+
 `try_zip_map` checks the same length rules at construction, but the closure
 can reject individual pairs. The example below returns `NA` if either value
 is missing and raises an error for a zero divisor in a complete pair. Reading
