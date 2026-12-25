@@ -220,6 +220,25 @@ A supported string-keyed map becomes a named `RVector<RObject>` (a list);
 For a custom owner or a different compatible reader, name the reader in
 `RVector::<T>::try_from(Altrep(owner))?`.
 
+A half-open `Range<i32>`, `Range<i64>` or `Range<f64>` keeps just the
+remaining endpoints. The reader matches the endpoint type. R stores both
+integer ranges as integers: `i32::MIN` is the native missing sentinel, while
+an `i64` reader cannot read missing slots. The direct conversion therefore
+rejects a nonempty `i64` range containing any value outside
+`-2147483647..=2147483647` up front. To read those slots as missing instead,
+use `RVector::<Option<i32>>::try_from(Altrep(range))?`. Double ranges step by
+one, with the length rounded up. All three check R's vector length limit.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn last_pair() -> Result<Vec<i32>, SexpError> {
+    let x = RVector::try_from(0..1_000_000)?;
+    x.try_copy(999_998..)
+}
+```
+
 When Rust can compute any position independently, give `RVector::indexed`
 an owned `IndexedSource`. Supply the length and a zero-based lookup. No
 per-source R registration, index vector or prefix cache is needed.

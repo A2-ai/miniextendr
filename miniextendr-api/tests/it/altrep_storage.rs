@@ -474,6 +474,10 @@ fn wide_range_state_is_exact_little_endian_and_fixed_length() {
             <Range<i64> as AltrepSerialize>::unserialize(state.get()),
             Some(wide)
         );
+        let huge = OwnedProtect::new(AltrepSerialize::serialized_state(&(i64::MIN..i64::MAX)));
+        assert!(<Range<i64> as AltrepSerialize>::unserialize(huge.get()).is_none());
+        let huge = OwnedProtect::new(AltrepSerialize::serialized_state(&(0.0..f64::MAX)));
+        assert!(<Range<f64> as AltrepSerialize>::unserialize(huge.get()).is_none());
         for len in [0, 15, 17] {
             let short = OwnedProtect::new(vec![0u8; len].into_sexp());
             assert!(<Range<i64> as AltrepSerialize>::unserialize(short.get()).is_none());

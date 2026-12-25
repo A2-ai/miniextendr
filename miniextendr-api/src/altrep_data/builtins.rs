@@ -473,7 +473,9 @@ impl AltrepSerialize for Range<i32> {
     fn unserialize(state: SEXP) -> Option<Self> {
         use crate::from_r::TryFromSexp;
         let [start, end] = <[i32; 2]>::try_from_sexp(state).ok()?;
-        Some(start..end)
+        let range = start..end;
+        range.checked_len()?;
+        Some(range)
     }
 }
 
@@ -493,7 +495,9 @@ macro_rules! range_state_64 {
                 use crate::from_r::TryFromSexp;
                 let bytes = <[u8; 16]>::try_from_sexp(state).ok()?;
                 let (ends, _) = bytes.as_chunks::<8>();
-                Some(<$ty>::from_le_bytes(ends[0])..<$ty>::from_le_bytes(ends[1]))
+                let range = <$ty>::from_le_bytes(ends[0])..<$ty>::from_le_bytes(ends[1]);
+                range.checked_len()?;
+                Some(range)
             }
         }
     };
@@ -504,6 +508,83 @@ range_state_64!(f64);
 // endregion
 
 // region: Built-in implementations for Range types
+
+// A direct conversion and a saved recipe can reject an invalid length
+// before handing R a vector. The low-level length callback is infallible.
+trait CompactRange {
+    fn span(&self) -> u64;
+
+    fn checked_len(&self) -> Option<usize> {
+        let len = self.span();
+        if len > R_XLEN_T_MAX {
+            return None;
+        }
+        usize::try_from(len).ok()
+    }
+
+    fn check_reader(&self) -> Result<(), crate::SexpError> {
+        Ok(())
+    }
+}
+
+impl CompactRange for Range<i32> {
+    fn span(&self) -> u64 {
+        self.len() as u64
+    }
+}
+
+impl CompactRange for Range<i64> {
+    fn span(&self) -> u64 {
+        if self.is_empty() {
+            0
+        } else {
+            self.end.abs_diff(self.start)
+        }
+    }
+
+    // Unlike the native i32 reader, i64 cannot read an NA slot.
+    fn check_reader(&self) -> Result<(), crate::SexpError> {
+        if self.no_na() == Some(false) {
+            return Err(crate::SexpError::InvalidValue(format!(
+                "{self:?} contains values outside R's non-missing integer range"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl CompactRange for Range<f64> {
+    fn span(&self) -> u64 {
+        // Step is 1. Negative and unordered spans cast to zero; positive
+        // overflow saturates above R's limit and fails checked_len.
+        (self.end - self.start).ceil() as u64
+    }
+}
+
+impl<T> AltrepLen for Range<T>
+where
+    Self: CompactRange,
+{
+    fn altrep_len(&self) -> usize {
+        self.checked_len()
+            .expect("range exceeds R's maximum vector length")
+    }
+}
+
+impl<T: crate::RVectorElement> TryFrom<Range<T>> for crate::RVector<T>
+where
+    Range<T>: CompactRange + crate::IntoRAltrep,
+{
+    type Error = crate::SexpError;
+
+    fn try_from(range: Range<T>) -> Result<Self, Self::Error> {
+        range.checked_len().ok_or_else(|| {
+            crate::SexpError::InvalidValue("range exceeds R's maximum vector length".into())
+        })?;
+        range.check_reader()?;
+        Self::try_from(crate::Altrep(range))
+    }
+}
 
 // The representable R integers form one contiguous run. Anything outside
 // it (including i32::MIN) reads as NA. A propagated NA asks R for its typed
@@ -540,17 +621,6 @@ macro_rules! integer_range_summaries {
     };
 }
 
-impl AltrepLen for Range<i32> {
-    fn altrep_len(&self) -> usize {
-        let len = self.len();
-        assert!(
-            len as u64 <= R_XLEN_T_MAX,
-            "range exceeds R's maximum vector length"
-        );
-        len
-    }
-}
-
 impl AltIntegerData for Range<i32> {
     fn elt(&self, i: usize) -> i32 {
         self.clone()
@@ -571,20 +641,6 @@ impl AltIntegerData for Range<i32> {
     }
 
     integer_range_summaries!();
-}
-
-impl AltrepLen for Range<i64> {
-    fn altrep_len(&self) -> usize {
-        if self.is_empty() {
-            return 0;
-        }
-        let len = self.end.abs_diff(self.start);
-        assert!(
-            len <= R_XLEN_T_MAX,
-            "range exceeds R's maximum vector length"
-        );
-        len as usize
-    }
 }
 
 impl AltIntegerData for Range<i64> {
@@ -616,22 +672,6 @@ impl AltIntegerData for Range<i64> {
     }
 
     integer_range_summaries!();
-}
-
-impl AltrepLen for Range<f64> {
-    fn altrep_len(&self) -> usize {
-        // For f64 ranges, assume step of 1.0
-        if self.end > self.start {
-            let len = (self.end - self.start).ceil();
-            assert!(
-                len <= R_XLEN_T_MAX as f64,
-                "range exceeds R's maximum vector length"
-            );
-            len as usize
-        } else {
-            0
-        }
-    }
 }
 
 impl AltRealData for Range<f64> {

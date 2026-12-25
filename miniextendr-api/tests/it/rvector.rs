@@ -10,6 +10,49 @@ use miniextendr_api::{
 use std::fmt::Debug;
 
 #[test]
+fn range_owners_keep_remaining_endpoints_and_infer_the_reader() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let mut range = -2..100_001;
+        assert_eq!(range.nth(1), Some(-1));
+        assert_eq!(range.next_back(), Some(100_000));
+        let x = RVector::try_from(range).unwrap();
+        assert_eq!(x.len(), 100_000);
+        assert_eq!(x.try_copy(99_998..).unwrap(), [99_998, 99_999]);
+        let native = RVector::try_from(i32::MIN..i32::MIN + 2).unwrap();
+        assert_eq!(native.get(0).unwrap(), i32::MIN);
+        let hi = i64::from(i32::MAX);
+        let wide = RVector::try_from(hi - 1..hi + 1).unwrap();
+        assert_eq!(wide.try_to_vec().unwrap(), [hi - 1, hi]);
+        let real = RVector::try_from(-0.25..2.0).unwrap();
+        assert_eq!(real.try_to_vec().unwrap(), [-0.25, 0.75, 1.75]);
+        for value in [
+            x.as_sexp(),
+            native.as_sexp(),
+            wide.as_sexp(),
+            real.as_sexp(),
+        ] {
+            assert!(sys::DATAPTR_OR_NULL(value).is_null());
+        }
+    });
+}
+
+#[test]
+fn checked_range_owners_refuse_unreadable_values_before_exposure() {
+    r_test_utils::with_r_thread(|| {
+        let hi = i64::from(i32::MAX);
+        for invalid in [hi..hi + 2, -hi - 1..-hi + 1, i64::MIN..i64::MAX] {
+            assert!(RVector::try_from(invalid).is_err());
+        }
+        assert!(RVector::try_from(i64::MAX..i64::MAX).unwrap().is_empty());
+        let nullable = RVector::<Option<i32>>::try_from(Altrep(hi..hi + 2)).unwrap();
+        assert_eq!(nullable.try_to_vec().unwrap(), [Some(i32::MAX), None]);
+        for end in [f64::INFINITY, f64::MAX, 2.0_f64.powi(52) + 1.0] {
+            assert!(RVector::try_from(0.0..end).is_err());
+        }
+    });
+}
+
+#[test]
 fn collection_owners_keep_their_allocation_and_ring_layout() {
     use std::collections::{BinaryHeap, VecDeque};
     r_test_utils::with_r_thread(|| unsafe {
