@@ -10,6 +10,38 @@ use miniextendr_api::{
 use std::fmt::Debug;
 
 #[test]
+fn adapted_positions_keep_the_remaining_stride_and_reject_only_visible_overflow() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let mut positions = (0usize..100).rev().skip(3).step_by(4).take(20);
+        assert_eq!(positions.next(), Some(96));
+        assert_eq!(positions.next_back(), Some(20));
+        let expected = positions.clone().collect::<Vec<_>>();
+        let v = RVector::try_from(positions).unwrap();
+        assert_eq!(v.get(v.len() - 1).unwrap(), expected[expected.len() - 1]);
+        assert_eq!(v.try_copy(2..7).unwrap(), expected[2..7]);
+        assert_eq!(v.try_to_vec().unwrap(), expected);
+        assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+        let max = usize::try_from(i32::MAX).unwrap();
+        assert!(RVector::try_from((0..max + 2).rev()).is_err());
+        assert!(RVector::try_from((0..max + 2).step_by(1)).is_err());
+        let v = RVector::try_from((max - 1..max + 2).take(2)).unwrap();
+        assert_eq!(v.try_to_vec().unwrap(), [max - 1, max]);
+        #[cfg(target_pointer_width = "64")]
+        {
+            let v = RVector::try_from((0..max + 2).rev().skip(1)).unwrap();
+            assert_eq!(v.get(0).unwrap(), max);
+            assert_eq!(v.get(max).unwrap(), 0);
+            assert!(sys::DATAPTR_OR_NULL(v.as_sexp()).is_null());
+        }
+        assert!(
+            RVector::try_from((max..max + 2).skip(2))
+                .unwrap()
+                .is_empty()
+        );
+    });
+}
+
+#[test]
 fn integer_owners_use_remaining_items_even_after_exhaustion() {
     r_test_utils::with_r_thread(|| unsafe {
         macro_rules! check {

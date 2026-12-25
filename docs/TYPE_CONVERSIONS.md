@@ -242,6 +242,22 @@ fn last_pair() -> Result<Vec<i32>, SexpError> {
 }
 ```
 
+A half-open `usize` range can also carry `rev`, `skip`, `take` and `step_by`
+in any order. Only the remaining positions must fit. A contiguous run keeps
+the compact range representation. A stride computes positions on demand with
+no prefix cache; R serialization saves its values. To use positions to read
+*another* vector, use `x.project(...)` instead. Arbitrary callbacks such as
+`inspect` can have side effects and are not positional adapters.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn newest_positions(n: usize) -> Result<RVector<usize>, SexpError> {
+    RVector::try_from((0..n).rev().step_by(4).take(1000))
+}
+```
+
 When Rust can compute any position independently, give `RVector::indexed`
 an owned `IndexedSource`. Supply the length and a zero-based lookup. No
 per-source R registration, index vector or prefix cache is needed.

@@ -32,6 +32,50 @@ impl<I> IndexRange for I where
 {
 }
 
+// Keep only the remaining arithmetic progression, not the adapter chain.
+// A run can use the integer range class (including its compact RDS state).
+// For a stride, the same descriptor as project() supplies integer slots.
+impl RVector<usize> {
+    fn from_positions(indices: impl IndexRange) -> Result<Self, SexpError> {
+        let limit = usize::try_from(i32::MAX).unwrap() + 1;
+        let rows = Rows::from_positions(indices, limit).map_err(|index| {
+            SexpError::InvalidValue(format!("position {index} exceeds R's integer domain"))
+        })?;
+        if let Rows::Run(range) = rows {
+            return Self::try_from(range);
+        }
+        struct Positions(Rows);
+        impl crate::IndexedSource for Positions {
+            type Item = i32;
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn get(&self, index: usize) -> i32 {
+                i32::try_from(self.0.positions(index).next().unwrap()).unwrap()
+            }
+            fn region(&self, range: Range<usize>) -> impl Iterator<Item = i32> + '_ {
+                self.0
+                    .positions(range.start)
+                    .take(range.len())
+                    .map(|i| i32::try_from(i).unwrap())
+            }
+        }
+        RVector::indexed(Positions(rows))?.object.vector()
+    }
+}
+
+macro_rules! position_owners {
+    ($($adapter:ident),+) => {$(
+        impl<I: IndexRange> TryFrom<std::iter::$adapter<I>> for RVector<usize> {
+            type Error = SexpError;
+            fn try_from(indices: std::iter::$adapter<I>) -> Result<Self, Self::Error> {
+                Self::from_positions(indices)
+            }
+        }
+    )+};
+}
+position_owners!(Rev, Skip, Take, StepBy);
+
 impl<T: RVectorElement> RVector<T> {
     /// Project a regular sequence of flat positions without storing indices or
     /// consuming a prefix of values. The closure runs once on `0..self.len()`;
@@ -166,7 +210,12 @@ impl Rows {
         source_len: usize,
         positions: impl FnOnce(Range<usize>) -> I,
     ) -> Result<Self, SexpError> {
-        let mut indices = positions(0..source_len);
+        Self::from_positions(positions(0..source_len), source_len).map_err(|index| {
+            format!("row index out of bounds: {index} for length {source_len}").into()
+        })
+    }
+
+    fn from_positions(mut indices: impl IndexRange, source_len: usize) -> Result<Self, usize> {
         let len = indices.len();
         let Some(first) = indices.next() else {
             return Ok(Self::Run(0..0));
@@ -175,12 +224,7 @@ impl Rows {
         // The caller can return a different range. Both ends must fit;
         // every intermediate position is between them by construction.
         if first.max(last) >= source_len {
-            return Err(format!(
-                "row index out of bounds: {} for length {}",
-                first.max(last),
-                source_len
-            )
-            .into());
+            return Err(first.max(last));
         }
         Ok(Self::regular(first, last, len))
     }
