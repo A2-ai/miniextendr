@@ -3,6 +3,9 @@
 \name{s4_noctor4_value}
 \alias{s4_noctor4_value}
 \title{The \code{s4_noctor4_value()} generic}
+\usage{
+s4_noctor4_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

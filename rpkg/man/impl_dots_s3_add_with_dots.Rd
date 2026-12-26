@@ -3,6 +3,9 @@
 \name{impl_dots_s3_add_with_dots}
 \alias{impl_dots_s3_add_with_dots}
 \title{The \code{impl_dots_s3_add_with_dots()} generic}
+\usage{
+impl_dots_s3_add_with_dots(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

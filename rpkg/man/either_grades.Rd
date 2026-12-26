@@ -3,6 +3,9 @@
 \name{either_grades}
 \alias{either_grades}
 \title{The \code{either_grades()} generic}
+\usage{
+either_grades(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

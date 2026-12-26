@@ -3,6 +3,9 @@
 \name{s7_raise_warning_classed}
 \alias{s7_raise_warning_classed}
 \title{The \code{s7_raise_warning_classed()} generic}
+\usage{
+s7_raise_warning_classed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

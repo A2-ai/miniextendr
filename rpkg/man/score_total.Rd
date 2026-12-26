@@ -3,6 +3,9 @@
 \name{score_total}
 \alias{score_total}
 \title{The \code{score_total()} generic}
+\usage{
+score_total(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
