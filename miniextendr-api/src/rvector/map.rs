@@ -15,8 +15,9 @@ use std::convert::Infallible;
 use std::fmt::Display;
 use std::rc::Rc;
 
-impl<T: MapElement> RVector<T> {
-    /// Lazily transform native or nullable elements. No input values are read here.
+impl<T: super::LazyElement> RVector<T> {
+    /// Lazily transform atomic, character or list elements into atomic slots.
+    /// No input values are read here.
     ///
     /// `f` must be deterministic: R may request indices repeatedly, in any
     /// order, and cache the result. Native slots include R's NA sentinels;
@@ -72,7 +73,7 @@ impl<T: MapElement> RVector<T> {
                 self.as_sexp(),
                 self.len(),
                 move |x, start, dst: &mut [U::Raw], report: &mut Report<'_>| {
-                    Source(x).visit::<T, _>(start, dst, |i, value, slot| {
+                    T::visit(x, start, dst, |i, value, slot| {
                         match value.and_then(|v| f(v).map_err(|e| e.to_string().into())) {
                             Ok(v) => *slot = U::encode(v),
                             Err(e) => report.push(i, e),
@@ -82,7 +83,9 @@ impl<T: MapElement> RVector<T> {
             )
         }
     }
+}
 
+impl<T: MapElement> RVector<T> {
     /// Combine native slots lazily. Equal lengths pair by index. A length-one
     /// input broadcasts to the other length (including zero); other unequal
     /// lengths are errors. No truncation or partial recycling. Like [`Self::map`],
@@ -264,7 +267,7 @@ impl<T: MapElement> RVector<T> {
     }
 }
 
-/// Elements accepted as inputs and outputs by [`RVector::map`] and [`RVector::zip_map`]: native
+/// Atomic outputs of [`RVector::map`] and both sides of [`RVector::zip_map`]: native
 /// slots (including transparent newtypes), `bool`, `Option<i32>`, `Option<f64>`,
 /// `Option<Rcomplex>`, `Option<RLogical>` and `Option<bool>`.
 pub trait MapElement: RVectorElement + Codec {}
@@ -568,7 +571,7 @@ impl Source {
 
     // Unary transforms and the varying side of broadcasts use the same
     // in-place producer path. The visitor owns error reporting for both.
-    fn visit<T: MapElement, S: RNativeType>(
+    pub(super) fn visit<T: MapElement, S: RNativeType>(
         &self,
         start: usize,
         dst: &mut [S],

@@ -5731,3 +5731,84 @@ fn too_many_lazy_steps_are_an_error_not_a_crash() {
         }
     });
 }
+
+#[test]
+fn unary_map_reads_only_requested_children_and_batches_both_failures() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| unsafe {
+        let reads = Rc::new(Cell::new(0));
+        let calls = Rc::new(Cell::new(0));
+        let count = reads.clone();
+        let text = RVector::<String>::try_indexed_fn(1_000_000, move |i| {
+            count.set(count.get() + 1);
+            match i {
+                5 => Err("unavailable"),
+                256 => Ok("bad".to_owned()),
+                _ => Ok(i.to_string()),
+            }
+        })
+        .unwrap();
+        let count = calls.clone();
+        let mapped = text.try_map(move |s| {
+            count.set(count.get() + 1);
+            s.parse::<f64>().map_err(|_| "non-numeric")
+        });
+        drop(text);
+        sys::R_gc();
+        assert_eq!((reads.get(), calls.get()), (0, 0));
+        assert_eq!(mapped.get(999_999).unwrap(), 999_999.);
+        assert_eq!((reads.get(), calls.get()), (1, 1));
+        assert!(sys::DATAPTR_OR_NULL(mapped.as_sexp()).is_null());
+        let msg = mapped.try_copy(0..520).unwrap_err().to_string();
+        for expected in ["unavailable", "element 6", "non-numeric", "element 257"] {
+            assert!(msg.contains(expected), "{msg}");
+        }
+        assert_eq!((reads.get(), calls.get()), (521, 520));
+        assert_eq!(mapped.get(0).unwrap(), 0.);
+    });
+}
+
+#[test]
+fn unary_map_keeps_text_and_list_children_rooted() {
+    use miniextendr_api::RString;
+    r_test_utils::with_r_thread(|| unsafe {
+        let labels =
+            RMatrix::indexed_fn([2, 2], |[i, j]| (i == j).then(|| format!("{i}{j}"))).unwrap();
+        let parsed = labels.try_map(|s| s.map(|s| s.parse::<f64>()).transpose());
+        assert_eq!(parsed.dims(), [2, 2]);
+        assert_eq!(
+            parsed.values().try_copy(..).unwrap(),
+            [Some(0.), None, None, Some(11.)]
+        );
+
+        let strings =
+            RVector::<RString>::try_from_sexp(r_eval_str_global("as.character(1:1000)").unwrap())
+                .unwrap();
+        let lengths = strings.map(|s| i32::try_from(s.len()).unwrap());
+        drop(strings);
+        let maybe = RVector::<Option<RString>>::try_from_sexp(
+            r_eval_str_global("c(NA_character_, '', 'λ')").unwrap(),
+        )
+        .unwrap();
+        let blanks = maybe.map(|s| s.map(|v| v.is_empty()));
+        drop(maybe);
+        let rows = RVector::indexed_fn(3, |i| {
+            RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp()).unwrap()
+        })
+        .unwrap();
+        let cells = rows.try_map(|row| {
+            sys::R_gc();
+            row.vector::<i32>()?.get(0)
+        });
+        drop(rows);
+        sys::R_gc();
+        r_eval_str_global("gctorture(TRUE)").unwrap();
+        assert_eq!(lengths.get(999).unwrap(), 4);
+        assert_eq!(
+            blanks.try_copy(..).unwrap(),
+            [None, Some(true), Some(false)]
+        );
+        assert_eq!(cells.try_copy(..).unwrap(), [0, 1, 2]);
+        r_eval_str_global("gctorture(FALSE)").unwrap();
+    });
+}
