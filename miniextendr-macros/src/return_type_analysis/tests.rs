@@ -13,34 +13,28 @@ fn calls(ty: &str, helper: &str) -> bool {
 
 #[test]
 fn list_of_vectors_shapes_use_checked_row_helpers() {
-    assert!(calls("Vec<Vec<usize>>", "checked_vec_vec_usize_into_sexp"));
-    assert!(calls("Vec<Vec<i64>>", "checked_vec_vec_i64_into_sexp"));
-    assert!(calls(
-        "Vec<Option<Vec<u64>>>",
-        "checked_vec_option_vec_u64_into_sexp"
-    ));
+    assert!(calls("Vec<Vec<usize>>", "checked_rows_into_sexp"));
+    assert!(calls("Vec<Vec<i64>>", "checked_rows_into_sexp"));
+    assert!(calls("Vec<Option<Vec<u64>>>", "checked_rows_into_sexp"));
     assert!(calls(
         "std::vec::Vec<std::vec::Vec<isize>>",
-        "checked_vec_vec_isize_into_sexp"
+        "checked_rows_into_sexp"
     ));
 }
 
 #[test]
 fn option_vec_lossy_checks_some_and_returns_null_for_none() {
     let expr = strict_expr("Option<Vec<usize>>").expect("strict arm");
-    assert!(expr.contains("checked_vec_usize_into_sexp"), "{expr}");
+    assert!(expr.contains("checked_slice_into_sexp"), "{expr}");
     assert!(expr.contains("SEXP :: nil ()"), "{expr}");
 }
 
 #[test]
-fn flat_lossy_shapes_keep_their_helpers() {
-    assert!(calls("usize", "checked_into_sexp_usize"));
-    assert!(calls("Option<i64>", "checked_option_i64_into_sexp"));
-    assert!(calls("Vec<u64>", "checked_vec_u64_into_sexp"));
-    assert!(calls(
-        "Vec<Option<isize>>",
-        "checked_vec_option_isize_into_sexp"
-    ));
+fn flat_lossy_shapes_share_writers_by_shape() {
+    assert!(calls("usize", "checked_scalar_into_sexp"));
+    assert!(calls("Option<i64>", "checked_scalar_into_sexp"));
+    assert!(calls("Vec<u64>", "checked_slice_into_sexp"));
+    assert!(calls("Vec<Option<isize>>", "checked_slice_into_sexp"));
 }
 
 #[test]

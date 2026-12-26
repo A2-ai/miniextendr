@@ -23,6 +23,8 @@
 //! directions between [`crate::SEXP`] and `Strict<T>`,
 //! `Strict<Option<T>>`, `Strict<Vec<T>>`, `Strict<Vec<Option<T>>>`,
 //! `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
+//! For output only, `SEXP::try_from` also accepts `Strict<Vec<Vec<T>>>`
+//! and `Strict<Vec<Option<Vec<T>>>>`; missing rows become `NULL`.
 //! Failures are [`crate::SexpError`] values. Direct calls have
 //! no parameter name. A generated wrapper adds the R argument's name.
 //!

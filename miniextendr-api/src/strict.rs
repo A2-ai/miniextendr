@@ -38,7 +38,7 @@ use crate::unwind_protect::Boundary;
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt, Strict};
 
 /// Fold a batched strict-vec [`BatchedErrors`] into the single panic every
-/// `checked_vec_*_into_sexp` raises for the return value of Rust type
+/// strict vector writer raises for the return value of Rust type
 /// `container` (e.g. `"Vec<i64>"`).
 ///
 /// Uses [`BatchedErrors::element_message`]'s grammar (#1192/#1097), each
@@ -112,7 +112,11 @@ impl_strict_r_int!(signed: i64, isize);
 impl_strict_r_int!(unsigned: u64, usize);
 
 /// The scalar strict conversion: the R integer, or the panic.
-fn checked_scalar_into_sexp<T: StrictRInt>(val: T) -> SEXP {
+#[doc(hidden)]
+pub fn checked_scalar_into_sexp<T: StrictRInt>(val: Option<T>) -> SEXP {
+    let Some(val) = val else {
+        return Option::<i32>::None.into_sexp();
+    };
     match val.to_r_int() {
         Some(v) => v.into_sexp(),
         None => panic!(
@@ -122,15 +126,14 @@ fn checked_scalar_into_sexp<T: StrictRInt>(val: T) -> SEXP {
     }
 }
 
-/// The `Vec<T>` / `Vec<Option<T>>` strict conversion: `None` is `NA_integer_`.
-///
-/// Walks the whole vector, batching every out-of-range element into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-fn checked_elems_into_sexp<T: StrictRInt>(
+/// Checked output for slices, arrays and vectors of required or nullable integers.
+/// Only a missing value may use R's integer NA sentinel.
+#[doc(hidden)]
+pub fn checked_slice_into_sexp<T: StrictRInt>(
     container: &str,
-    elems: impl ExactSizeIterator<Item = Option<T>>,
+    values: &[impl Copy + Into<Option<T>>],
 ) -> SEXP {
-    match try_checked_elems_into_sexp(elems) {
+    match try_checked_elems_into_sexp::<T>(values.iter().copied().map(Into::into)) {
         Ok(sexp) => sexp,
         Err(errors) => panic_strict_vec_batched(container, errors),
     }
@@ -141,13 +144,14 @@ fn checked_elems_into_sexp<T: StrictRInt>(
 fn try_checked_elems_into_sexp<T: StrictRInt>(
     elems: impl ExactSizeIterator<Item = Option<T>>,
 ) -> Result<SEXP, BatchedErrors> {
-    let mut coerced: Vec<Option<i32>> = Vec::with_capacity(elems.len());
+    // `to_r_int` excludes NA_INTEGER, so only a missing element can write it.
+    let mut coerced = Vec::with_capacity(elems.len());
     let mut errors = BatchedErrors::default();
     for (i, elem) in elems.enumerate() {
         match elem.map(|x| (x, x.to_r_int())) {
-            Some((_, Some(v))) => coerced.push(Some(v)),
+            Some((_, Some(v))) => coerced.push(v),
             Some((x, None)) => errors.push(i, || x.range_reason()),
-            None => coerced.push(None),
+            None => coerced.push(crate::altrep_traits::NA_INTEGER),
         }
     }
     if errors.is_empty() {
@@ -155,13 +159,6 @@ fn try_checked_elems_into_sexp<T: StrictRInt>(
     } else {
         Err(errors)
     }
-}
-
-/// Strict conversion shared by borrowed slices, boxed slices and arrays.
-/// Generated wrappers supply the written return type for the diagnostic.
-#[doc(hidden)]
-pub fn checked_slice_into_sexp<T: StrictRInt>(container: &str, values: &[T]) -> SEXP {
-    checked_elems_into_sexp(container, values.iter().copied().map(Some))
 }
 
 /// The list-of-vectors strict conversion (`Vec<Vec<T>>`, `Vec<Option<Vec<T>>>`):
@@ -177,6 +174,15 @@ pub fn checked_rows_into_sexp<T: StrictRInt, R: AsRef<[T]>>(
     container: &str,
     rows: impl ExactSizeIterator<Item = Option<R>>,
 ) -> SEXP {
+    match try_checked_rows_into_sexp(rows) {
+        Ok(value) => value,
+        Err(errors) => panic_strict_vec_batched(container, errors),
+    }
+}
+
+fn try_checked_rows_into_sexp<T: StrictRInt, R: AsRef<[T]>>(
+    rows: impl ExactSizeIterator<Item = Option<R>>,
+) -> Result<SEXP, BatchedErrors> {
     let mut coerced: Vec<Option<Vec<i32>>> = Vec::with_capacity(rows.len());
     let mut errors = BatchedErrors::default();
     for (i, row) in rows.enumerate() {
@@ -194,178 +200,11 @@ pub fn checked_rows_into_sexp<T: StrictRInt, R: AsRef<[T]>>(
             out
         }));
     }
-    if !errors.is_empty() {
-        panic_strict_vec_batched(container, errors);
+    if errors.is_empty() {
+        Ok(coerced.into_sexp())
+    } else {
+        Err(errors)
     }
-    coerced.into_sexp()
-}
-
-/// Convert `i64` to R integer, panicking if outside i32 range.
-///
-/// The valid range is `(i32::MIN, i32::MAX]` — `i32::MIN` is excluded because
-/// it is `NA_integer_` in R.
-#[inline]
-pub fn checked_into_sexp_i64(val: i64) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `u64` to R integer, panicking if > i32::MAX.
-#[inline]
-pub fn checked_into_sexp_u64(val: u64) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `isize` to R integer, panicking if outside i32 range.
-#[inline]
-pub fn checked_into_sexp_isize(val: isize) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `usize` to R integer, panicking if > i32::MAX.
-#[inline]
-pub fn checked_into_sexp_usize(val: usize) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `Vec<i64>` to R integer vector, panicking if any element is outside i32 range.
-///
-/// Walks the whole vector, batching every out-of-range element into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-pub fn checked_vec_i64_into_sexp(val: Vec<i64>) -> SEXP {
-    checked_elems_into_sexp("Vec<i64>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<u64>` to R integer vector, panicking if any element > i32::MAX.
-///
-/// Walks the whole vector, batching every out-of-range element into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-pub fn checked_vec_u64_into_sexp(val: Vec<u64>) -> SEXP {
-    checked_elems_into_sexp("Vec<u64>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<isize>` to R integer vector, panicking if any element is outside i32 range.
-pub fn checked_vec_isize_into_sexp(val: Vec<isize>) -> SEXP {
-    checked_elems_into_sexp("Vec<isize>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<usize>` to R integer vector, panicking if any element > i32::MAX.
-pub fn checked_vec_usize_into_sexp(val: Vec<usize>) -> SEXP {
-    checked_elems_into_sexp("Vec<usize>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Option<i64>>` to R integer vector in strict mode.
-///
-/// Panics if any `Some(x)` value is outside i32 range. `None` becomes
-/// `NA_INTEGER`. Walks the whole vector, batching every out-of-range `Some`
-/// into one panic instead of aborting at the first — see
-/// `panic_strict_vec_batched`.
-pub fn checked_vec_option_i64_into_sexp(val: Vec<Option<i64>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<i64>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<u64>>` to R integer vector in strict mode.
-///
-/// Walks the whole vector, batching every out-of-range `Some` into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-pub fn checked_vec_option_u64_into_sexp(val: Vec<Option<u64>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<u64>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<isize>>` to R integer vector in strict mode.
-pub fn checked_vec_option_isize_into_sexp(val: Vec<Option<isize>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<isize>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<usize>>` to R integer vector in strict mode.
-pub fn checked_vec_option_usize_into_sexp(val: Vec<Option<usize>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<usize>>", val.into_iter())
-}
-
-/// Convert `Option<i64>` to R integer in strict mode.
-/// Panics if `Some(x)` is outside i32 range. `None` becomes `NA_integer_`.
-#[inline]
-pub fn checked_option_i64_into_sexp(val: Option<i64>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_i64(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Option<u64>` to R integer in strict mode.
-/// Panics if `Some(x)` exceeds i32::MAX. `None` becomes `NA_integer_`.
-#[inline]
-pub fn checked_option_u64_into_sexp(val: Option<u64>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_u64(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Option<isize>` to R integer in strict mode.
-#[inline]
-pub fn checked_option_isize_into_sexp(val: Option<isize>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_isize(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Option<usize>` to R integer in strict mode.
-#[inline]
-pub fn checked_option_usize_into_sexp(val: Option<usize>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_usize(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Vec<Vec<i64>>` to an R list of integer vectors, panicking if any
-/// element of any row is outside i32 range. Every failing element is listed in
-/// one panic.
-pub fn checked_vec_vec_i64_into_sexp(val: Vec<Vec<i64>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<i64>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Vec<u64>>` to an R list of integer vectors, panicking if any
-/// element of any row exceeds `i32::MAX`.
-pub fn checked_vec_vec_u64_into_sexp(val: Vec<Vec<u64>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<u64>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Vec<isize>>` to an R list of integer vectors, panicking if any
-/// element of any row is outside i32 range.
-pub fn checked_vec_vec_isize_into_sexp(val: Vec<Vec<isize>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<isize>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Vec<usize>>` to an R list of integer vectors, panicking if any
-/// element of any row exceeds `i32::MAX`.
-pub fn checked_vec_vec_usize_into_sexp(val: Vec<Vec<usize>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<usize>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Option<Vec<i64>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row is outside i32 range.
-pub fn checked_vec_option_vec_i64_into_sexp(val: Vec<Option<Vec<i64>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<i64>>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<Vec<u64>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row exceeds `i32::MAX`.
-pub fn checked_vec_option_vec_u64_into_sexp(val: Vec<Option<Vec<u64>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<u64>>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<Vec<isize>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row is outside i32 range.
-pub fn checked_vec_option_vec_isize_into_sexp(val: Vec<Option<Vec<isize>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<isize>>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<Vec<usize>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row exceeds `i32::MAX`.
-pub fn checked_vec_option_vec_usize_into_sexp(val: Vec<Option<Vec<usize>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<usize>>>", val.into_iter())
 }
 
 // endregion
@@ -567,6 +406,24 @@ macro_rules! strict_value {
 
 macro_rules! strict_values {
     ($t:ty) => {
+        impl TryFrom<Strict<Vec<Vec<$t>>>> for SEXP {
+            type Error = SexpError;
+
+            fn try_from(Strict(rows): Strict<Vec<Vec<$t>>>) -> Result<Self, Self::Error> {
+                try_checked_rows_into_sexp::<$t, _>(rows.into_iter().map(Some))
+                    .map_err(BatchedErrors::into_element_error)
+            }
+        }
+
+        impl TryFrom<Strict<Vec<Option<Vec<$t>>>>> for SEXP {
+            type Error = SexpError;
+
+            fn try_from(Strict(rows): Strict<Vec<Option<Vec<$t>>>>) -> Result<Self, Self::Error> {
+                try_checked_rows_into_sexp::<$t, _>(rows.into_iter())
+                    .map_err(BatchedErrors::into_element_error)
+            }
+        }
+
         impl TryFrom<SEXP> for Strict<$t> {
             type Error = SexpError;
 

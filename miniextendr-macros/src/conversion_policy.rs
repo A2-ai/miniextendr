@@ -249,9 +249,12 @@ pub(crate) fn return_conversion(
     if let Some(vector) = strict_elements(ty).ok()? {
         let checked = crate::return_type_analysis::strict_conversion_for_type(&vector, result)?;
         return Some(quote!({
-            let #result = ::core::iter::Iterator::collect(::core::iter::Iterator::map(
-                ::core::iter::IntoIterator::into_iter(#result), |value| value.0,
-            ));
+            // The checked writers take any slice, so they don't name the vector.
+            let #result = ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+                ::core::iter::Iterator::map(
+                    ::core::iter::IntoIterator::into_iter(#result), |value| value.0,
+                ),
+            );
             #checked
         }));
     }

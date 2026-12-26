@@ -73,17 +73,7 @@ pub(crate) fn output_is_result(output: &syn::ReturnType) -> bool {
 /// In strict mode, these types use checked conversions that panic on overflow.
 pub(crate) const LOSSY_SCALARS: &[&str] = &["i64", "u64", "isize", "usize"];
 
-/// The lossy scalar `T` when `ty` is `Vec<T>` with `T` in [`LOSSY_SCALARS`].
-fn lossy_vec_element(ty: &syn::Type) -> Option<String> {
-    if last_segment_ident(ty)? != "Vec" {
-        return None;
-    }
-    let elem = last_segment_ident(first_type_arg_from_type(ty)?)?.to_string();
-    LOSSY_SCALARS.contains(&elem.as_str()).then_some(elem)
-}
-
 /// A contiguous return shape whose conversion can borrow its elements.
-/// Vec has existing named helpers; these are the other owned/borrowed shapes.
 fn lossy_slice_element(ty: &syn::Type) -> Option<&syn::Type> {
     let elem = match ty {
         syn::Type::Reference(reference) => return lossy_slice_element(&reference.elem),
@@ -91,6 +81,9 @@ fn lossy_slice_element(ty: &syn::Type) -> Option<&syn::Type> {
         syn::Type::Array(array) => array.elem.as_ref(),
         syn::Type::Paren(paren) => return lossy_slice_element(&paren.elem),
         syn::Type::Group(group) => return lossy_slice_element(&group.elem),
+        _ if last_segment_ident(ty).is_some_and(|name| name == "Vec") => {
+            first_type_arg_from_type(ty)?
+        }
         _ if last_segment_ident(ty).is_some_and(|name| name == "Box") => {
             return lossy_slice_element(first_type_arg_from_type(ty)?);
         }
@@ -127,112 +120,53 @@ pub(crate) fn strict_conversion_for_type(
     if let Some(conversion) = strict_slice_conversion(ty, result_ident) {
         return Some(conversion);
     }
-    let type_name = last_segment_ident(ty)?;
-    let name = type_name.to_string();
-
-    // Check for scalar lossy types: i64, u64, isize, usize
-    if LOSSY_SCALARS.contains(&name.as_str()) {
-        let helper = quote::format_ident!("checked_into_sexp_{}", name);
+    let optional = crate::type_inspect::option_inner_type(ty);
+    let payload = optional.unwrap_or(ty);
+    if last_segment_ident(payload)
+        .is_some_and(|name| LOSSY_SCALARS.contains(&name.to_string().as_str()))
+    {
+        let value = if optional.is_some() {
+            quote::quote!(#result_ident)
+        } else {
+            quote::quote!(::core::option::Option::Some(#result_ident))
+        };
         return Some(quote::quote! {
-            ::miniextendr_api::strict::#helper(#result_ident)
+            ::miniextendr_api::strict::checked_scalar_into_sexp::<#payload>(#value)
         });
     }
-
-    // Check for Option<lossy> or Option<Vec<lossy>>
-    if name == "Option"
-        && let Some(inner) = first_type_arg_from_type(ty)
-    {
+    if let Some(inner) = optional {
         let value = syn::Ident::new("__mx_strict_slice", proc_macro2::Span::mixed_site());
-        if let Some(conversion) = strict_slice_conversion(inner, &value) {
-            return Some(quote::quote! {
-                match #result_ident {
-                    ::core::option::Option::Some(#value) => #conversion,
-                    ::core::option::Option::None => ::miniextendr_api::SEXP::nil(),
-                }
-            });
-        }
-        // Option<Vec<lossy>>: `Some` is the checked vector, `None` is NULL
-        // (what the lax `Option<Vec<T>>` impl gives `None`).
-        if let Some(elem) = lossy_vec_element(inner) {
-            let helper = quote::format_ident!("checked_vec_{}_into_sexp", elem);
-            return Some(quote::quote! {
-                match #result_ident {
-                    ::core::option::Option::Some(__mx_strict_vec) => {
-                        ::miniextendr_api::strict::#helper(__mx_strict_vec)
-                    }
-                    ::core::option::Option::None => ::miniextendr_api::SEXP::nil(),
-                }
-            });
-        }
-        let inner_name = last_segment_ident(inner)?.to_string();
-        if LOSSY_SCALARS.contains(&inner_name.as_str()) {
-            let helper = quote::format_ident!("checked_option_{}_into_sexp", inner_name);
-            return Some(quote::quote! {
-                ::miniextendr_api::strict::#helper(#result_ident)
-            });
-        }
+        let conversion = strict_slice_conversion(inner, &value)?;
+        return Some(quote::quote! {
+            match #result_ident {
+                ::core::option::Option::Some(#value) => #conversion,
+                ::core::option::Option::None => ::miniextendr_api::SEXP::nil(),
+            }
+        });
     }
-
-    // Check for Vec<lossy>, Vec<Option<lossy>>, Vec<Vec<lossy>>, Vec<Option<Vec<lossy>>>
-    if name == "Vec"
-        && let Some(inner) = first_type_arg_from_type(ty)
-    {
-        let optional = last_segment_ident(inner).is_some_and(|name| name == "Option");
-        let row = if optional {
-            first_type_arg_from_type(inner)?
+    if last_segment_ident(ty)? != "Vec" {
+        return None;
+    }
+    let inner = first_type_arg_from_type(ty)?;
+    let optional = crate::type_inspect::option_inner_type(inner);
+    let row = optional.unwrap_or(inner);
+    let container = crate::type_inspect::type_display(ty);
+    let values = quote::quote!(::core::iter::IntoIterator::into_iter(#result_ident));
+    if let Some(elem) = lossy_slice_element(row) {
+        let rows = if optional.is_some() {
+            values
         } else {
-            inner
+            quote::quote!(::core::iter::Iterator::map(#values, ::core::option::Option::Some))
         };
-        if let Some(elem) = lossy_slice_element(row) {
-            let rows = if optional {
-                quote::quote! { ::core::iter::IntoIterator::into_iter(#result_ident) }
-            } else {
-                quote::quote! {
-                    ::core::iter::Iterator::map(
-                        ::core::iter::IntoIterator::into_iter(#result_ident),
-                        ::core::option::Option::Some,
-                    )
-                }
-            };
-            let container = crate::type_inspect::type_display(ty);
-            return Some(quote::quote! {
-                ::miniextendr_api::strict::checked_rows_into_sexp::<#elem, _>(
-                    #container, #rows
-                )
-            });
-        }
-        if let Some(elem) = lossy_vec_element(inner) {
-            let helper = quote::format_ident!("checked_vec_vec_{}_into_sexp", elem);
-            return Some(quote::quote! {
-                ::miniextendr_api::strict::#helper(#result_ident)
-            });
-        }
-        let inner_name = last_segment_ident(inner)?.to_string();
-        if LOSSY_SCALARS.contains(&inner_name.as_str()) {
-            let helper = quote::format_ident!("checked_vec_{}_into_sexp", inner_name);
-            return Some(quote::quote! {
-                ::miniextendr_api::strict::#helper(#result_ident)
-            });
-        }
-        // Check for Vec<Option<lossy>> and Vec<Option<Vec<lossy>>>
-        if inner_name == "Option"
-            && let Some(option_inner) = first_type_arg_from_type(inner)
-        {
-            if let Some(elem) = lossy_vec_element(option_inner) {
-                let helper = quote::format_ident!("checked_vec_option_vec_{}_into_sexp", elem);
-                return Some(quote::quote! {
-                    ::miniextendr_api::strict::#helper(#result_ident)
-                });
-            }
-            let option_inner_name = last_segment_ident(option_inner)?.to_string();
-            if LOSSY_SCALARS.contains(&option_inner_name.as_str()) {
-                let helper =
-                    quote::format_ident!("checked_vec_option_{}_into_sexp", option_inner_name);
-                return Some(quote::quote! {
-                    ::miniextendr_api::strict::#helper(#result_ident)
-                });
-            }
-        }
+        return Some(quote::quote! {
+            ::miniextendr_api::strict::checked_rows_into_sexp::<#elem, _>(#container, #rows)
+        });
+    }
+    if optional.is_some() && LOSSY_SCALARS.contains(&last_segment_ident(row)?.to_string().as_str())
+    {
+        return Some(quote::quote! {
+            ::miniextendr_api::strict::checked_slice_into_sexp::<#row>(#container, &#result_ident)
+        });
     }
 
     None

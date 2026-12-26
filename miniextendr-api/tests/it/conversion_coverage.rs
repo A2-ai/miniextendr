@@ -88,15 +88,13 @@ unsafe fn vec_raw(values: &[u8], g: &mut Guard) -> SEXP {
 
 // endregion
 
-// region: strict.rs — checked_into_sexp_* (outbound strict conversions)
+// region: strict.rs — checked return values
 
-/// `checked_into_sexp_i64` — in-range fits as INTSXP.
+/// in-range fits as INTSXP.
 #[test]
 fn strict_i64_in_range_yields_intsxp() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_into_sexp_i64;
-
-        let sexp = checked_into_sexp_i64(42i64);
+        let sexp = SEXP::try_from(Strict(42i64)).unwrap();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
         assert_eq!(sexp.len(), 1);
         let v: i32 = TryFromSexp::try_from_sexp(sexp).unwrap();
@@ -104,83 +102,63 @@ fn strict_i64_in_range_yields_intsxp() {
     });
 }
 
-/// `checked_into_sexp_i64` — i32::MAX boundary is accepted.
+/// i32::MAX boundary is accepted.
 #[test]
 fn strict_i64_at_i32_max_yields_intsxp() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_into_sexp_i64;
-        let sexp = checked_into_sexp_i64(i32::MAX as i64);
+        let sexp = SEXP::try_from(Strict(i64::from(i32::MAX))).unwrap();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
     });
 }
 
-/// `checked_into_sexp_i64` — i32::MIN (NA_integer_ sentinel) panics in strict mode.
+/// i32::MIN (NA_integer_ sentinel) is rejected.
 #[test]
-#[should_panic(expected = "strict conversion failed")]
-fn strict_i64_at_i32_min_panics() {
-    r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_into_sexp_i64;
-        let _ = checked_into_sexp_i64(i32::MIN as i64);
-    });
+fn strict_i64_at_i32_min_is_rejected() {
+    assert!(SEXP::try_from(Strict(i64::from(i32::MIN))).is_err());
 }
 
-/// `checked_into_sexp_i64` — value above i32::MAX panics in strict mode.
+/// value above i32::MAX is rejected.
 #[test]
-#[should_panic(expected = "strict conversion failed")]
-fn strict_i64_above_i32_max_panics() {
-    r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_into_sexp_i64;
-        let _ = checked_into_sexp_i64(i32::MAX as i64 + 1);
-    });
+fn strict_i64_above_i32_max_is_rejected() {
+    assert!(SEXP::try_from(Strict(i64::from(i32::MAX) + 1)).is_err());
 }
 
-/// `checked_into_sexp_u64` — in-range value yields INTSXP.
+/// in-range value yields INTSXP.
 #[test]
 fn strict_u64_in_range_yields_intsxp() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_into_sexp_u64;
-        let sexp = checked_into_sexp_u64(100u64);
+        let sexp = SEXP::try_from(Strict(100u64)).unwrap();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
     });
 }
 
-/// `checked_into_sexp_u64` — value above i32::MAX panics.
+/// value above i32::MAX is rejected.
 #[test]
-#[should_panic(expected = "strict conversion failed")]
-fn strict_u64_above_i32_max_panics() {
-    r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_into_sexp_u64;
-        let _ = checked_into_sexp_u64(i32::MAX as u64 + 1);
-    });
+fn strict_u64_above_i32_max_is_rejected() {
+    assert!(SEXP::try_from(Strict(i32::MAX as u64 + 1)).is_err());
 }
 
-/// `checked_vec_i64_into_sexp` — all in range yields INTSXP vector.
+/// all in range yields INTSXP vector.
 #[test]
 fn strict_vec_i64_all_in_range_yields_intsxp() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_i64_into_sexp;
-        let sexp = checked_vec_i64_into_sexp(vec![1i64, 2, 3, i32::MAX as i64]);
+        let sexp = SEXP::try_from(Strict(vec![1i64, 2, 3, i32::MAX as i64])).unwrap();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
         assert_eq!(sexp.len(), 4);
     });
 }
 
-/// `checked_vec_i64_into_sexp` — any element out of range panics.
+/// any element out of range is rejected.
 #[test]
-#[should_panic(expected = "strict conversion failed")]
-fn strict_vec_i64_out_of_range_panics() {
-    r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_i64_into_sexp;
-        let _ = checked_vec_i64_into_sexp(vec![1i64, i64::MAX]);
-    });
+fn strict_vec_i64_out_of_range_is_rejected() {
+    assert!(SEXP::try_from(Strict(vec![1i64, i64::MAX])).is_err());
 }
 
-/// `checked_vec_option_i64_into_sexp` — None maps to NA, Some in-range is kept.
+/// None maps to NA, Some in-range is kept.
 #[test]
 fn strict_vec_option_i64_none_becomes_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_i64_into_sexp;
-        let sexp = checked_vec_option_i64_into_sexp(vec![Some(5i64), None, Some(10i64)]);
+        let sexp = SEXP::try_from(Strict(vec![Some(5i64), None, Some(10i64)])).unwrap();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
         let slice: &[i32] = unsafe { sexp.as_slice() };
         assert_eq!(slice[0], 5);
@@ -189,12 +167,11 @@ fn strict_vec_option_i64_none_becomes_na() {
     });
 }
 
-/// `checked_option_i64_into_sexp` — None yields NA_integer_.
+/// None yields NA_integer_.
 #[test]
 fn strict_option_i64_none_yields_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_option_i64_into_sexp;
-        let sexp = checked_option_i64_into_sexp(None);
+        let sexp = SEXP::try_from(Strict::<Option<i64>>(None)).unwrap();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
         let v: Option<i32> = TryFromSexp::try_from_sexp(sexp).unwrap();
         assert!(v.is_none());
