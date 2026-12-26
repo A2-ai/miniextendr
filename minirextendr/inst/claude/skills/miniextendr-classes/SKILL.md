@@ -126,7 +126,11 @@ the blocks.
   Prefer the generated constructor: one written by hand around a `.Call` loses
   that check, and a panic then silently yields a corrupt object.
 - **S7 parent ordering**: parent classes are emitted before children in the
-  wrappers file automatically. A parent written by hand in R
+  wrappers file automatically, and so are the classes of a class's properties;
+  `S7::convert()` methods follow every class. Name the parent of an S7 or R6
+  class once, `impl RSubclass for Circle { type Parent = Shape; }`, or in a string
+  on every impl block, `s7(parent = "Shape")` / `r6(inherit = "Shape")`. Only the
+  string names a class of another package or one written in R. That one
   (`s7(parent = "Shape")`, `Shape <- S7::new_class("Shape", abstract = TRUE)`)
   must be in a file R sources before the wrappers file: without a `Collate`
   field, R sources the files in name order. A parent constructor that takes
@@ -137,8 +141,8 @@ the blocks.
   Supply the full R argument list, using `.ptr` to refer to the new pointer.
   The same expressions run when wrapping a returned `Self`, so the child's
   constructor formals are unavailable.
-- **vctrs load order**: the generated `@importFrom vctrs ...` lines in
-  NAMESPACE force the vctrs DLL to load first. If vctrs dispatch fails,
+- **vctrs dispatch**: the generated methods register on generics that the
+  `@importFrom vctrs ...` lines bring into NAMESPACE. If vctrs dispatch fails,
   check those lines survived your last `document()` run.
 - **Method documentation**: `///` doc comments with `@param`/`@return` flow
   into `man/` per method.
@@ -168,9 +172,12 @@ the blocks.
 - **S7**: properties come from `#[miniextendr(s7(getter))]` /
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.
-- **vctrs**: constructor wraps `vctrs::new_vctr()` / `new_rcrd()` /
-  `new_list_of()`. Constructors must return the vector payload (such as
-  `Vec<f64>`). The impl block supports only static methods.
+- **vctrs**: the constructor returns the vector, which the wrapper passes to
+  `vctrs::new_vctr()` / `new_rcrd()` / `new_list_of()`. Its type decides which:
+  `Vec<i32>` is integers, `Vec<Vec<i32>>` a list_of, a struct of fields with
+  `#[derive(IntoList, PreferList)]` a record. A type without one R type
+  (`Vec<i64>`, `SEXP`) needs `vctrs(kind = "vctr", base = "double")`. Static
+  methods only. `#[derive(Vctrs)]` reads its struct's fields the same way.
 
 ## Traits callable from R
 

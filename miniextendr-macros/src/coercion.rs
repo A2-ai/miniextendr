@@ -379,7 +379,6 @@ pub(crate) fn attribute_trait_impls(parsed: &ParsedImpl) -> TokenStream {
         if method.env != ReceiverKind::Ref
             || !method.sig.inputs.is_empty()
             || method.rng_guard.is_some()
-            || method.visibility_marker.is_some()
             || method.return_wrap.is_some()
             || method.sig.asyncness.is_some()
             || attrs.serialize
@@ -423,6 +422,11 @@ pub(crate) fn attribute_trait_impls(parsed: &ParsedImpl) -> TokenStream {
         let trait_ident = syn::Ident::new(target.trait_name, first);
         let trait_method = syn::Ident::new(target.method, first);
         let user_method = &method.ident;
+        // The trait returns the bare `Result`, without the method's markers.
+        // The method is the type's own, which Rust prefers over the trait's.
+        let call = method
+            .markers
+            .unwrap(quote::quote_spanned!(first=> self.#user_method()));
         Some(quote::quote_spanned! {first=>
             #(#cfg_attrs)*
             #[allow(deprecated, refining_impl_trait)]
@@ -431,8 +435,7 @@ pub(crate) fn attribute_trait_impls(parsed: &ParsedImpl) -> TokenStream {
                     #value,
                     ::miniextendr_api::r_coerce::RCoerceError,
                 > {
-                    // The type's own method, which Rust prefers over the trait's.
-                    self.#user_method()
+                    #call
                 }
             }
         })

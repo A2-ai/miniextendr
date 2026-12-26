@@ -3,6 +3,9 @@
 \name{s3_value}
 \alias{s3_value}
 \title{The \code{s3_value()} generic}
+\usage{
+s3_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

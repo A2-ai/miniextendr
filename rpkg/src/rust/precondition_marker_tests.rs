@@ -13,12 +13,15 @@
 use miniextendr_api::{Checked, ExternalPtr, NonNa, Unchecked, miniextendr};
 
 // region: free functions
+//
+// `call_arg` keeps the type guards in R: a function that passes its frame has
+// its types checked in Rust, whatever the switches say.
 
 /// `Checked` keeps `n`'s checks under the function's `no_preconditions`;
 /// `tol` follows the function.
 /// @param n Iteration count.
 /// @param tol Tolerance.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn pm_checked(n: Checked<i32>, tol: f64) -> f64 {
     f64::from(*n) * tol
 }
@@ -26,7 +29,7 @@ pub fn pm_checked(n: Checked<i32>, tol: f64) -> f64 {
 /// `Unchecked` drops `xs`'s check; `factor` keeps its own.
 /// @param factor Multiplier.
 /// @param xs Values.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_unchecked(factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
     xs.into_inner().into_iter().map(|x| x * factor).collect()
 }
@@ -34,7 +37,7 @@ pub fn pm_unchecked(factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
 /// The per-parameter keyword spelling of `pm_checked`: the same R wrapper.
 /// @param n Iteration count.
 /// @param tol Tolerance.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn pm_keyword_checked(#[miniextendr(preconditions)] n: i32, tol: f64) -> f64 {
     f64::from(n) * tol
 }
@@ -42,7 +45,7 @@ pub fn pm_keyword_checked(#[miniextendr(preconditions)] n: i32, tol: f64) -> f64
 /// The per-parameter keyword spelling of `pm_unchecked`.
 /// @param factor Multiplier.
 /// @param xs Values.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_keyword_unchecked(
     factor: f64,
     #[miniextendr(no_preconditions)] xs: Vec<f64>,
@@ -52,21 +55,21 @@ pub fn pm_keyword_unchecked(
 
 /// `Unchecked` drops the type check; the named `no_na` check stays.
 /// @param xs Values without NA.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_unchecked_no_na(#[miniextendr(no_na)] xs: Unchecked<Vec<f64>>) -> f64 {
     xs.iter().sum()
 }
 
 /// `Checked<u16>` under `coerce`: the widened (coerced) guard is kept.
 /// @param n A non-negative whole number.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn pm_checked_coerce(#[miniextendr(coerce)] n: Checked<u16>) -> i32 {
     i32::from(*n)
 }
 
 /// `Checked<Option<i32>>`: `NULL`, or the integer checks.
 /// @param n An integer, or NULL.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn pm_checked_option(n: Checked<Option<i32>>) -> i32 {
     n.unwrap_or(-1)
 }
@@ -81,28 +84,28 @@ pub fn pm_caller_unchecked(n: Unchecked<i32>) -> i32 {
 
 /// `NonNa` refuses an `NA` (or `NaN`) in `xs`; the body needs no check.
 /// @param xs Values without NA.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_non_na_sum(xs: NonNa<Vec<f64>>) -> f64 {
     xs.iter().sum()
 }
 
 /// `NonNa<String>` refuses `NA_character_`, which a plain `String` reads as `""`.
 /// @param name A name.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_non_na_name(name: NonNa<String>) -> String {
     name.unwrap()
 }
 
 /// `Unchecked` drops the type check; the `NonNa` check stays.
 /// @param xs Values without NA.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_unchecked_non_na(xs: Unchecked<NonNa<Vec<i32>>>) -> i32 {
     xs.into_inner().iter().sum()
 }
 
 /// A borrowed slice: the C wrapper's check runs before the rooted borrow.
 /// @param xs Values without NA.
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call_arg)]
 pub fn pm_non_na_slice(xs: NonNa<&[f64]>) -> f64 {
     xs.iter().sum()
 }

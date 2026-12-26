@@ -3,6 +3,9 @@
 \name{s4_split4_doubled}
 \alias{s4_split4_doubled}
 \title{The \code{s4_split4_doubled()} generic}
+\usage{
+s4_split4_doubled(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

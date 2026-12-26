@@ -93,11 +93,12 @@ pub use crate::{
 pub use crate::DotState;
 pub use crate::coerce::Coerced;
 pub use crate::{
-    BuiltList, Call, CallerCall, Checked, ExternalPtrMut, ExternalPtrRef, IntoList, Invisible, Lax,
-    Lazy, LazyDots, List, ListBuilder, ListMut, Missing, NArgs, NamedListBuilder, NamedVec,
-    NamedVector, NonNa, Nullable, OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope,
-    Protected, ProtectedStrVec, Quosure, Quoted, RCow, RFunction, SliceView, StrVec, StrVecBuilder,
-    Strict, Unchecked, Visible,
+    AsResult, BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut,
+    ExternalPtrRef, IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut, Missing,
+    NArgs, NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable, OwnedProtect, Preserved,
+    Projection, ProtectPool, ProtectScope, Protected, ProtectedStrVec, Quosure, Quoted, RCow,
+    RFunction, SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict, Superseded, Unchecked,
+    Visible,
 };
 // endregion
 
@@ -400,9 +401,13 @@ pub use indicatif;
 // --- vctrs ---
 #[cfg(feature = "vctrs")]
 pub use crate::{IntoVctrs, VctrsClass};
+pub use crate::{VctrsBase, VctrsElement, VctrsPayload};
 // endregion
 
 // Explicit class-system return markers.
 pub use crate::wrap_as::{
     ConvertFrom, ConvertTo, WrapAsEnv, WrapAsR6, WrapAsS3, WrapAsS4, WrapAsS7, WrapAsVctrs,
 };
+
+// The parent of an R6 or S7 class.
+pub use crate::subclass::RSubclass;

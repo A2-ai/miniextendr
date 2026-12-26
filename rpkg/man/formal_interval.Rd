@@ -3,6 +3,9 @@
 \name{formal_interval}
 \alias{formal_interval}
 \title{The \code{formal_interval()} generic}
+\usage{
+formal_interval(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

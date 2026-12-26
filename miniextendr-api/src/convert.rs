@@ -9,6 +9,7 @@
 //! - [`AsList<T>`]: Convert `T` to an R list via [`IntoList`]
 //! - [`AsExternalPtr<T>`]: Convert `T` to an R external pointer
 //! - [`AsRNative<T>`]: Convert scalar `T` to a length-1 R vector
+//! - [`AsResult<T, E>`]: Return an `Err` as a value instead of raising it
 //!
 //! ```ignore
 //! #[miniextendr]
@@ -512,6 +513,97 @@ impl<T: RNativeType> IntoR for AsRNative<T> {
             std::ptr::write(ptr, self.0);
             sexp
         }
+    }
+}
+
+/// Hand a whole [`Result`] to R as a value, instead of raising its `Err`.
+///
+/// `Ok(value)` is `value` itself, and `Err(e)` is `list(error = "<message>")`
+/// with `e`'s `Display` text, so R code tests the result where it would
+/// otherwise need `tryCatch()`. `Err(())` is `NULL`, as it is without the
+/// wrapper. This is the return-type form of `#[miniextendr(unwrap_in_r)]`, and
+/// both write the same R function.
+///
+/// # `?` in the body
+///
+/// The function returns an `AsResult`, not a `Result`, so `?` has nothing to
+/// return an error to. Put the fallible work in a function that returns
+/// `Result` and wrap its result:
+///
+/// ```
+/// use miniextendr_api::AsResult;
+/// use std::num::ParseIntError;
+///
+/// fn parse_sum(a: &str, b: &str) -> Result<i32, ParseIntError> {
+///     Ok(a.parse::<i32>()? + b.parse::<i32>()?)
+/// }
+///
+/// // With `#[miniextendr]` in front, R gets 3L from `safe_sum("1", "2")` and
+/// // list(error = "invalid digit found in string") from `safe_sum("1", "x")`.
+/// pub fn safe_sum(a: String, b: String) -> AsResult<i32, ParseIntError> {
+///     AsResult(parse_sum(&a, &b))
+/// }
+///
+/// assert_eq!(*safe_sum("1".into(), "2".into()), Ok(3));
+/// assert!(safe_sum("1".into(), "x".into()).is_err());
+/// ```
+///
+/// A function whose own body needs `?` can keep `Result` as its return type
+/// and take the attribute instead.
+///
+/// # Position
+///
+/// `AsResult<T, E>` is the whole return type, or the whole type inside a
+/// visibility or lifecycle marker (`Invisible<AsResult<T, E>>`). It can't be
+/// combined with `serialize` or `serde_error(...)`, as the attribute can't.
+#[must_use = "this holds a `Result`, whose `Err` should be handled"]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AsResult<T, E>(pub Result<T, E>);
+
+impl<T, E> AsResult<T, E> {
+    /// The `Result` itself, for `?` and the other uses that need to own it.
+    #[inline]
+    pub fn into_inner(self) -> Result<T, E> {
+        self.0
+    }
+}
+
+impl<T, E> From<Result<T, E>> for AsResult<T, E> {
+    #[inline]
+    fn from(value: Result<T, E>) -> Self {
+        AsResult(value)
+    }
+}
+
+impl<T, E> std::ops::Deref for AsResult<T, E> {
+    type Target = Result<T, E>;
+
+    #[inline]
+    fn deref(&self) -> &Result<T, E> {
+        &self.0
+    }
+}
+
+impl<T, E> crate::return_marker::ReturnMarker for AsResult<T, E> {
+    type Value = Result<T, E>;
+
+    #[inline]
+    fn __mx_into_value(self) -> Result<T, E> {
+        self.0
+    }
+}
+
+/// The conversion of a `Result` as a value, for an `AsResult` the macro can't
+/// see (behind a type alias).
+impl<T, E> IntoR for AsResult<T, E>
+where
+    Result<T, E>: IntoR,
+{
+    type Error = <Result<T, E> as IntoR>::Error;
+
+    #[inline]
+    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+        self.0.try_into_sexp()
     }
 }
 // endregion

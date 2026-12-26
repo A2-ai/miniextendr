@@ -3,6 +3,9 @@
 \name{box_share}
 \alias{box_share}
 \title{The \code{box_share()} generic}
+\usage{
+box_share(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

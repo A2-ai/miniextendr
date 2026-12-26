@@ -7,7 +7,7 @@
 \description{
 R6 counter class with constructor, accessor, and mutation methods.
 
-A static method that returns a default counter (value = 0).
+\code{R6Counter$default_counter()}: A static method that returns a default counter (value = 0).
 }
 \section{Methods}{
 \subsection{Public methods}{

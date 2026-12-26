@@ -34,8 +34,7 @@ No integer conversion reads a factor, whose values are level codes. `i32`,
 `Option<i32>`, `&[i32]`, `Vec<i32>` and the containers read through it,
 `Vec<Option<i32>>`, `RArray<i32, N>`, and the integer input of the wider
 numeric types (`i64`, `Vec<i64>`, `Option<u32>`, ...) refuse it with
-`got a factor`, also when the R-side check is off (`no_preconditions`, a
-direct `.Call`). Take the codes with `as.integer(f)` in R, or a numeric label
+`got a factor`, also in a direct `.Call`. Take the codes with `as.integer(f)` in R, or a numeric label
 such as `"42"` with [AsNumeric](#numbers-from-text-factors-or-numbers-asnumeric)
 or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
 
@@ -493,7 +492,7 @@ total(c("", "NA", NA))             # 0      blank, "NA" and NA are NA
 total(c("1", "n/a", "3", "<0.1"))
 #> Error: ... non-numeric value(s): "n/a", "<0.1" (elements 2, 4)
 total(list(1))
-#> Error: 'x' must be numeric, logical, character, or factor
+#> Error: 'x' must be numeric: got list
 ```
 
 | Input | Result |
@@ -502,7 +501,7 @@ total(list(1))
 | integer, logical | widened to `f64`; `NA` → `None` |
 | character | R's `R_strtod` on each value, the rest must be blank (surrounding spaces, `Inf`, `-inf`, `NaN`, `1e3`, hex such as `0x1A` all accepted); `NA_character_`, blank strings and the token `"NA"` → `None` |
 | factor | each label (`levels(x)[x]`) parsed as character; code `NA` → `None` |
-| raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
+| raw, complex, list, … | refused by the type check, and by the conversion (`SexpError::Type`) |
 
 Every value that is not a number is reported in one error, with 1-based element
 numbers and at most 10 values listed (the rest counted as `and N more`).
@@ -557,7 +556,7 @@ total(c(1, 2.5, -2^31))
 | double | a whole number in R's integer range as is; `NA` and `NaN` → `None` (`as.integer(NaN)` is `NA`) |
 | character | parsed as for `AsNumericVec`, then read as a double |
 | factor | each label (`levels(x)[x]`) read as character; code `NA` → `None` |
-| raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
+| raw, complex, list, … | refused by the type check, and by the conversion (`SexpError::Type`) |
 
 R's integer range is `-2147483647` to `2147483647`: `-2147483648` is
 `NA_integer_`'s bit pattern, so it is refused as out of range. Every refused
@@ -597,7 +596,7 @@ n_subjects(c(101L, 102L, 101L))        # 2
 n_subjects(factor(c("S1", "S2", NA)))  # 2  factor labels, not codes
 n_subjects(c(0.1 + 0.2, 0.3))          # 1  both read as "0.3"
 n_subjects(list(1))
-#> Error: 'ids' must be atomic
+#> Error: 'ids' must be coercible to character: got list
 ```
 
 | Input | Result |
@@ -607,7 +606,7 @@ n_subjects(list(1))
 | logical | `"TRUE"` / `"FALSE"`; `NA` → `None` |
 | complex, raw | `"1+2i"`, `"ff"` (as `as.character()`) |
 | classed vector (factor, `Date`, `POSIXct`, …) | its `as.character()` method: factor labels, `"2024-01-15"` for a `Date` |
-| list, data frame, `NULL`, … | refused (R precondition `is.atomic(x)`, then `SexpError::Type`) |
+| list, data frame, `NULL`, … | refused by the type check, as `is.atomic(x)` would, and by the conversion (`SexpError::Type`) |
 
 The text always comes from R, never from Rust formatting (`format!("{}", 0.1 +
 0.2)` is `"0.30000000000000004"`). A plain vector goes through R's
@@ -928,10 +927,10 @@ A value that fails its Rust-side conversion raises an R error with
 `'<p>' must be <expected>: <reason>` (`invalid '<p>' argument: <reason>` for an
 opaque custom type without an R-facing expectation). A vector reports every
 failing element at once, by reason and 1-based position
-(`NA is not allowed (elements 2, 4)`). Most built-in types are checked by an
-R-side precondition first, which raises the same condition with its own
-message (`'x' must have length 1`); the examples below use `no_preconditions`
-(or, per argument, `Unchecked<T>`) so the value reaches Rust. An argument type whose error implements
+(`NA is not allowed (elements 2, 4)`). Some wrappers check the type and length
+with R guards first, which raise the same condition with their own message
+(`'x' must have length 1`): methods, and the functions
+[listed here](ARGUMENT_CHECKS.md#guards-that-stay-in-r). An argument type whose error implements
 `RConditionData` contributes its own classes and fields; see
 [ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors) for the wording
 table and [classed conversion errors](ERROR_HANDLING.md#classed-conversion-errors).
@@ -941,7 +940,7 @@ table and [classed conversion errors](ERROR_HANDLING.md#classed-conversion-error
 When R type doesn't match expected Rust type:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_integer(x: i32) -> i32 { x }
 ```
 
@@ -955,7 +954,7 @@ needs_integer(1.5)
 When NA is passed to non-Option parameter:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_value(x: i32) -> i32 { x }
 ```
 

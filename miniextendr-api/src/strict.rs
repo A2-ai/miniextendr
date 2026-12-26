@@ -553,14 +553,7 @@ fn refuse_non_numeric_object(sexp: SEXP) -> Result<(), SexpError> {
     if numeric {
         return Ok(());
     }
-    let class = <Vec<String>>::try_from_sexp(sexp.get_class())?
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(SexpError::InvalidValue(format!(
-        "got an object of class {class}"
-    )))
+    Err(SexpError::object_of_class(sexp))
 }
 
 /// Convert every element of `slice`, batching every failure (its reason and

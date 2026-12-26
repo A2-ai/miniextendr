@@ -3,6 +3,9 @@
 \name{lazy_s3_report}
 \alias{lazy_s3_report}
 \title{The \code{lazy_s3_report()} generic}
+\usage{
+lazy_s3_report(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

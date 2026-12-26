@@ -3,6 +3,9 @@
 \name{set_loud}
 \alias{set_loud}
 \title{The \code{set_loud()} generic}
+\usage{
+set_loud(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

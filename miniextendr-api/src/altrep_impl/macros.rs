@@ -282,7 +282,7 @@ macro_rules! __impl_altvec_dataptr {
                 }
 
                 // The underlying data can't provide a contiguous pointer (e.g., Arrow
-                // array with null bitmask). Materialize into data2 via Elt methods.
+                // array with null bitmask). Materialize into data2 by region.
                 // Must never return null — R doesn't fall back when custom Dataptr is set.
                 unsafe { $crate::altrep_data::materialize_altrep_data2::<$elem>(x, writable) }
             }

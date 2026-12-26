@@ -119,7 +119,7 @@ Trait-ABI shims also return a tagged condition. The runtime keeps
 guard can report it, the generated loader drops the payload before
 calling the fixed-message fallback in `miniextendr-api/src/init.rs`.
 
-Opt-out: `#[miniextendr(unwrap_in_r)]` passes `Result<T, E>` to R as a value
+Opt-out: `#[miniextendr(unwrap_in_r)]`, or an `AsResult<T, E>` return, passes the `Result` to R as a value
 rather than treating `Err` as a Rust-origin failure: `Ok(v)` is `v` and `Err(e)`
 is `list(error = "<message>")`. This is orthogonal to the transport (tagged
 conditions only fire for panics and unwrapped errors).
@@ -146,7 +146,7 @@ package library during the build. It calls
 
 1. Emits the `.miniextendr_raise_condition` helper (hard-coded preamble).
 2. Iterates `collect_r_wrappers()`: reads `MX_R_WRAPPERS`, deduplicates, sorts by
-   `RWrapperPriority`, and topologically sorts S7 classes parent-before-child.
+   `RWrapperPriority`, and topologically sorts S7 classes after the classes they name.
 3. Performs post-processing: replaces `.__MX_MATCH_ARG_CHOICES_*` placeholders
    with actual enum choices, `.__MX_CLASS_REF_*__` with resolved R class names,
    and `.__MX_S7_SIDECAR_PROP_DOCS_*__` with `@prop` roxygen lines.
@@ -252,9 +252,17 @@ no vtable: the impl becomes the `as.<class>()` S3 method that
 | `noexport` | Omits `@export` from generated roxygen; function is not exported from the package namespace. |
 | `unwrap_in_r` | `Result<T, E>` is passed to R as a value instead of treating `Err` as a Rust-origin failure: `Ok(v)` is `v`, `Err(e)` is `list(error = "<message>")`. Orthogonal to the tagged-condition transport (which only fires for panics and unwrapped errors). |
 | `check_interrupt` | Inserts `R_CheckUserInterrupt` around the call. |
-| `rng` | Wraps the call in `GetRNGstate`/`PutRNGstate`. A `&RngGuard` parameter (no R formal) receives the guard; draw with `rng.unif_rand()` etc. `&RngGuard` without `rng` is a compile error. |
+| `rng` | Wraps the call in `GetRNGstate`/`PutRNGstate`. A `&RngGuard` parameter (no R formal) receives the guard; draw with `rng.unif_rand()` etc. The parameter turns `rng` on by itself (`manages_rng`); next to `rng = false` it is a compile error. |
 | `dots = typed_list!(...)` | Validates `...` arguments; generates `dots_typed` parameter. See `miniextendr-dots` skill. |
 | `coerce_all` | Applies coercion mappings to all eligible types (`CoercionMapping::from_type`: `i32`, `f64`, `bool` and the other numeric scalars as `T`, `Vec<T>`, `Option<T>`, `Vec<Option<T>>`, each also under `Missing<..>`); skips the rest. `no_na` on a coerced parameter also checks the argument SEXP before conversion (`RustConversionBuilder::non_na_check`). A per-parameter `#[miniextendr(coerce)]` on a type without a mapping is a compile error (#2274). |
+
+Return markers are the type form of the options that shape the whole R function
+(`type_inspect::ReturnMarkers`, unwrapped through `return_marker::ReturnMarker`):
+`Invisible<T>` / `Visible<T>` = `invisible` / `visible`; `Experimental<T>`,
+`Superseded<T>`, `SoftDeprecated<T>`, `Defunct<T>` = `lifecycle = "..."` (Rust's
+`#[deprecated]` = `"deprecated"`); `AsResult<T, E>` = `unwrap_in_r`. They go around
+the whole return type or, `AsResult` apart, around the value of a `Result`, `Option` or
+`Nullable`. Both forms write identical R text, and a contradiction is a compile error.
 
 Attributes for impl block methods are the same, with class-system–specific
 additions (e.g., `r6(prop = "name")`, `r6(finalize)`, `r6(private)`,

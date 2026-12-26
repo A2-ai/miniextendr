@@ -7,6 +7,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         class_system,
         class_name: None,
         vctrs_attrs: VctrsAttrs::default(),
+        vctrs_written: Default::default(),
         r6_inherit: None,
         r6_portable: None,
         r6_cloneable: None,
@@ -581,21 +582,36 @@ fn rng_guard_method_param_is_no_formal_in_every_class_system() {
     );
 }
 
-/// A method's guard needs `rng`, and takes none of the method-level
-/// parameter options.
+/// A method's guard is the `rng` option: the C wrapper is the same with and
+/// without it.
+#[test]
+fn rng_guard_method_param_is_the_rng_option() {
+    let bare = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Sampler {
+                pub fn draw(&self, rng: &RngGuard) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    let option = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Sampler {
+                #[miniextendr(rng)]
+                pub fn draw(&self, rng: &RngGuard) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    let tokens = c_wrapper_tokens(&bare, "draw");
+    assert!(tokens.contains("PutRNGstate"), "{tokens}");
+    assert_eq!(tokens, c_wrapper_tokens(&option, "draw"));
+}
+
+/// A method's guard takes none of the method-level parameter options.
 #[test]
 fn rng_guard_method_param_errors() {
     for (item_impl, expected) in [
-        (
-            syn::parse_quote! {
-                impl Sampler {
-                    pub fn draw(&self, rng: &RngGuard) -> f64 {
-                        unimplemented!()
-                    }
-                }
-            },
-            "a `&RngGuard` parameter needs `#[miniextendr(rng)]`",
-        ),
         (
             syn::parse_quote! {
                 impl Sampler {
@@ -4600,9 +4616,9 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
     };
 
     // Parse-time facts: the marker is recorded and peeled.
-    assert_eq!(m("tick").visibility_marker, None);
+    assert_eq!(m("tick").markers.invisible, None);
     assert!(!m("tick").is_invisible());
-    assert_eq!(m("tick_quietly").visibility_marker, Some(true));
+    assert_eq!(m("tick_quietly").markers.invisible, Some(true));
     assert!(
         m("tick_quietly").returns_unit(),
         "marker peeled before returns_unit"
@@ -4617,7 +4633,7 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
         m("snapshot").returns_self(),
         "marker peeled before returns_self"
     );
-    assert_eq!(m("loud_unit").visibility_marker, Some(false));
+    assert_eq!(m("loud_unit").markers.invisible, Some(false));
     assert!(!m("loud_unit").is_invisible());
     assert!(m("agreeing").is_invisible());
     for name in ["tick", "tick_quietly", "tick_attr", "tick_attr_top", "add"] {
@@ -4658,14 +4674,17 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
     );
     assert_eq!(last("agreeing"), "invisible(.val)");
 
-    // The C wrapper unwraps the newtype before conversion (`.0`).
+    // The C wrapper unwraps the marker before conversion.
     let tokens = c_wrapper_tokens(&parsed, "peek");
     assert!(
-        tokens.contains(") . 0"),
+        tokens.contains("__mx_into_value"),
         "marker unwrapped in call glue: {tokens}"
     );
     let tokens = c_wrapper_tokens(&parsed, "tick");
-    assert!(!tokens.contains(") . 0"), "no marker, no unwrap: {tokens}");
+    assert!(
+        !tokens.contains("__mx_into_value"),
+        "no marker, no unwrap: {tokens}"
+    );
 }
 
 /// #1213: a marker that cannot be honoured is a parse error.
@@ -5886,7 +5905,8 @@ fn s7_wrapper_parent() {
 #[test]
 fn s7_parent_arguments_apply_to_both_constructor_paths() {
     // Argument order in the attribute does not matter. The class settings
-    // must include both keys so that split impls agree on the initializer.
+    // must include the arguments so that split impls agree on the initializer.
+    // The wrapper writer compares the parent by itself.
     let attrs = syn::parse_str(
         r#"s7(parent_args = "label = 'child', source = .ptr", parent = "otherpkg::Base")"#,
     )
@@ -5900,10 +5920,9 @@ fn s7_parent_arguments_apply_to_both_constructor_paths() {
         },
     )
     .unwrap();
-    assert!(
-        parsed.class_settings().contains(
-            r#"parent = "otherpkg::Base", parent_args = "label = 'child', source = .ptr""#
-        )
+    assert_eq!(
+        parsed.class_settings(),
+        r#"s7(parent_args = "label = 'child', source = .ptr")"#
     );
     let wrapper = generate_s7_r_wrapper(&parsed);
     for expected in [
@@ -5921,9 +5940,8 @@ fn s7_parent_arguments_apply_to_both_constructor_paths() {
 }
 
 #[test]
-fn s7_parent_arguments_require_one_nonempty_value_and_a_parent() {
+fn s7_parent_arguments_require_one_nonempty_value() {
     for (input, message) in [
-        (r#"s7(parent_args = "x = 1")"#, "requires a parent"),
         (
             r#"s7(parent = "Base", parent_args = " ")"#,
             "must not be empty",
@@ -5935,6 +5953,67 @@ fn s7_parent_arguments_require_one_nonempty_value_and_a_parent() {
     ] {
         let err = syn::parse_str::<ImplAttrs>(input).unwrap_err();
         assert!(err.to_string().contains(message), "{err}");
+    }
+}
+
+/// The rendering for a type whose `RSubclass` impl names the parent is the
+/// one of the attribute, with the parent's name left to the wrapper writer.
+#[test]
+fn typed_parent_renders_as_the_attribute_does() {
+    let methods: [syn::ItemImpl; 2] = [
+        syn::parse_quote! {
+            /// A circle.
+            impl Circle {
+                pub fn new(radius: f64) -> Self { unimplemented!() }
+                pub fn unit() -> Self { unimplemented!() }
+                pub fn grow(&mut self, by: f64) { unimplemented!() }
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+        syn::parse_quote! {
+            impl Circle {
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+    ];
+    for (silent, named) in [
+        ("s7", r#"s7(parent = "Shape")"#),
+        ("s7(abstract)", r#"s7(parent = "Shape", abstract)"#),
+        (
+            r#"s7(parent_args = "x = 1")"#,
+            r#"s7(parent = "Shape", parent_args = "x = 1")"#,
+        ),
+        ("r6", r#"r6(inherit = "Shape")"#),
+        (
+            "r6(portable = false, cloneable)",
+            r#"r6(inherit = "Shape", portable = false, cloneable)"#,
+        ),
+    ] {
+        for methods in &methods {
+            let parse =
+                |attrs| ParsedImpl::parse(syn::parse_str(attrs).unwrap(), methods.clone()).unwrap();
+            let mut attribute = parse(named);
+            let (attribute_text, None) = generate_class_wrapper(&mut attribute) else {
+                panic!("a block that names its parent has one rendering");
+            };
+            let mut typed = parse(silent);
+            let (plain, Some(subclass)) = generate_class_wrapper(&mut typed) else {
+                panic!("a block that names no parent has a rendering for each case");
+            };
+            assert_eq!(typed.class_settings(), attribute.class_settings());
+            assert!(typed.parent_name_mut().unwrap().is_none());
+
+            let written = subclass.render().replace("11.__mx_parent__", "Shape__");
+            assert_eq!(written, attribute_text.render());
+            assert!(!plain.render().contains("__mx_parent"));
+        }
+    }
+
+    // The other class systems have no parent, so there is nothing to choose.
+    for system in ["env", "s3", "s4"] {
+        let mut parsed =
+            ParsedImpl::parse(syn::parse_str(system).unwrap(), methods[0].clone()).unwrap();
+        assert!(generate_class_wrapper(&mut parsed).1.is_none());
     }
 }
 
@@ -7480,8 +7559,8 @@ fn impl_call_none_covers_constructors_statics_and_guards() {
                 }
             }
         };
-        let parsed = ParsedImpl::parse(attrs, methods).unwrap();
-        let wrapper = generate_class_wrapper(&parsed).render();
+        let mut parsed = ParsedImpl::parse(attrs, methods).unwrap();
+        let wrapper = generate_class_wrapper(&mut parsed).0.render();
         for line in wrapper.lines().filter(|line| line.contains(".Call(")) {
             calls.push(format!("{system} {}", line.trim()));
         }
@@ -7503,7 +7582,7 @@ fn impl_call_none_covers_constructors_statics_and_guards() {
 
 #[test]
 fn method_call_none_overrides_dispatch_without_affecting_siblings() {
-    let parsed = parse_impl(
+    let mut parsed = parse_impl(
         ClassSystem::S3,
         syn::parse_quote! {
             impl Score {
@@ -7515,7 +7594,7 @@ fn method_call_none_overrides_dispatch_without_affecting_siblings() {
             }
         },
     );
-    let wrapper = generate_class_wrapper(&parsed).render();
+    let wrapper = generate_class_wrapper(&mut parsed).0.render();
     for expected in [
         "Score__select, .call = FALSE",
         "Score__text, .call = FALSE",
@@ -8876,7 +8955,8 @@ fn serialize_methods_bypass_class_and_result_wrapping_in_every_class_system() {
                 .iter()
                 .find(|m| m.ident == "quiet")
                 .unwrap()
-                .visibility_marker,
+                .markers
+                .invisible,
             Some(true)
         );
     }
@@ -13033,4 +13113,65 @@ fn literal_choice_labels_in_method_wrappers() {
     let choices = r#"c("12\"", "C:\\temp", "small")"#;
     assert!(wrapper.matches(choices).count() >= 2, "{wrapper}");
     assert!(wrapper.contains(r#"\verb{"C:\\\\temp"}"#), "{wrapper}");
+}
+
+/// A stage on a constructor, an instance method or a static one, by marker or
+/// by attribute, changes neither the exports of the class nor the keywords of
+/// its page.
+#[test]
+fn lifecycle_stages_keep_the_class_exports() {
+    let exports = |class_system: ClassSystem, item: syn::ItemImpl| -> Vec<String> {
+        generate_class_wrapper(&parse_impl(class_system, item))
+            .render()
+            .lines()
+            .filter(|line| {
+                line.starts_with("#'") && (line.contains("export") || line.contains("@keywords"))
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    for class_system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::S4,
+        ClassSystem::S7,
+    ] {
+        let plain = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    pub fn new() -> Self { unimplemented!() }
+                    pub fn count(&self) -> i32 { unimplemented!() }
+                    pub fn limit() -> i32 { unimplemented!() }
+                }
+            },
+        );
+        assert!(!plain.is_empty(), "{class_system:?}");
+        let marked = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    pub fn new() -> Experimental<Self> { unimplemented!() }
+                    pub fn count(&self) -> Experimental<i32> { unimplemented!() }
+                    pub fn limit() -> Experimental<i32> { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(marked, plain, "{class_system:?}");
+        let tagged = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn new() -> Self { unimplemented!() }
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn count(&self) -> i32 { unimplemented!() }
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn limit() -> i32 { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(tagged, plain, "{class_system:?}");
+    }
 }
