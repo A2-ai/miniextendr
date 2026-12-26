@@ -468,7 +468,9 @@ impl Rejected {
     }
 
     fn fill<S: RNativeType>(&mut self, source: &Source, start: usize, dst: &mut [S]) -> bool {
-        let mut report = Report::Slots(&mut |slot, e| {
+        // Named, because Rust 1.88 drops a closure written inside `Report::Slots`
+        // at the end of that statement.
+        let mut record = |slot: usize, e: SexpError| {
             // A failed pair can report both sides for the same slot.
             match self.0.entry(slot) {
                 Entry::Vacant(v) => {
@@ -478,7 +480,8 @@ impl Rejected {
                     *v.get_mut() = format!("{}; {e}", v.get()).into();
                 }
             }
-        });
+        };
+        let mut report = Report::Slots(&mut record);
         // Option<i32> admits both INTSXP and REALSXP. Normalize the former
         // to double slots here as in Codec::fill, without crossing back into
         // R and finalizing recoverable errors at the first failed block.
