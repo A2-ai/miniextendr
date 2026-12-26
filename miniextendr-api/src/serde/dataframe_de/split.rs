@@ -2,12 +2,12 @@
 //! time. An ALTREP list can compute a new object for each element access.
 
 use super::{
-    DfEnumAccess, EnumReadConfig, RowDeserializer, dataframe_to_vec_collated, is_empty_dataframe,
-    read_tag_variant,
+    DfEnumAccess, EnumReadConfig, Frame, Row, RowDeserializer, dataframe_to_vec_collated,
+    is_empty_dataframe, read_tag_variant,
 };
 use crate::condition::RConditionData;
 use crate::serde::{RSerdeError, SplitShape};
-use crate::{DataFrame, IntoR, OwnedProtect, SEXP, SEXPTYPE, SexpExt, TryFromSexp};
+use crate::{DataFrame, IntoR, OwnedProtect, ProtectScope, SEXP, SEXPTYPE, SexpExt, TryFromSexp};
 use serde::de::{
     DeserializeOwned,
     value::{EnumAccessDeserializer, StrDeserializer},
@@ -125,18 +125,23 @@ fn read_partition<T: DeserializeOwned>(
         });
     }
     let view = DataFrame::from_sexp(frame).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    let column_names: std::rc::Rc<[String]> = view.names().map_err(RSerdeError::not_text)?.into();
+    // Refuse a frame with a name that is not text, which `Frame` reads lossily.
+    view.names().map_err(RSerdeError::not_text)?;
+    // SAFETY: a conversion runs on R's main thread, and the scope drops before
+    // the partition's root in the caller.
+    let scope = unsafe { ProtectScope::new() };
+    let frame = Frame::new(view, EnumReadConfig::default(), &scope);
     if let Some(column) = column
-        && !view.contains_column(column)
+        && frame.column(column).is_none()
     {
         return Err(RSerdeError::Message(format!(
             "missing tag column {column:?}"
         )));
     }
-    let cfg = EnumReadConfig::default();
-    read_rows(view.nrow(), rows, |row| {
+    read_rows(frame.nrow, rows, |i| {
+        let row = Row::new(&frame, i);
         if let Some(column) = column {
-            let tag = read_tag_variant(view, row, column)?;
+            let tag = read_tag_variant(&row, column)?;
             if let Some(expected) = &name {
                 if *expected != tag {
                     return Err(RSerdeError::Message(format!(
@@ -144,15 +149,12 @@ fn read_partition<T: DeserializeOwned>(
                     )));
                 }
             } else {
-                name = Some(tag);
+                name = Some(tag.to_owned());
             }
         }
         T::deserialize(EnumAccessDeserializer::new(DfEnumAccess {
-            view: &view,
-            row,
-            column_names: column_names.clone(),
-            cfg: cfg.clone(),
-            variant: name.clone().expect("a partition has a name or a tag"),
+            row: &row,
+            variant: name.as_deref().expect("a partition has a name or a tag"),
             payload_prefix: String::new(),
         }))
     })
@@ -193,9 +195,12 @@ fn read_result_partition<T: DeserializeOwned, U>(
         return Ok(());
     }
     let view = DataFrame::from_sexp(frame).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    let cfg = EnumReadConfig::default();
-    read_rows(view.nrow(), rows, |row| {
-        T::deserialize(RowDeserializer::new(&view, row, cfg.clone())).map(&wrap)
+    // SAFETY: as in `read_partition`.
+    let scope = unsafe { ProtectScope::new() };
+    let frame = Frame::new(view, EnumReadConfig::default(), &scope);
+    read_rows(frame.nrow, rows, |i| {
+        let row = Row::new(&frame, i);
+        T::deserialize(RowDeserializer { row: &row }).map(&wrap)
     })
 }
 

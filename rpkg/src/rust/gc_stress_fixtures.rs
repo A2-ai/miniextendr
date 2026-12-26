@@ -3699,6 +3699,63 @@ pub fn gc_stress_scalar_numeric() {
     }
 }
 
+/// Hold borrowed strings of an ALTREP character column and of ALTREP factor
+/// levels while the other cells of a serde row are read.
+///
+/// The frame's columns and levels are rooted once per conversion, the strings
+/// its ALTREP vectors return once per row (`ChildRoots`). Collecting between
+/// reading the strings and comparing them shows a row that lost one.
+///
+/// No arguments: suitable for the fast gctorture no-arg sweep.
+#[cfg(feature = "serde")]
+#[miniextendr(noexport)]
+pub fn gc_stress_serde_lazy_strings() -> i32 {
+    use crate::serde::{Deserialize, Deserializer};
+    use miniextendr_api::gc_protect::ProtectScope;
+    use miniextendr_api::prelude::{IntoR, SEXP, SexpExt};
+    use miniextendr_api::serde::dataframe_to_vec;
+
+    struct Row;
+    impl<'de> Deserialize<'de> for Row {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            #[derive(Deserialize)]
+            #[serde(crate = "crate::serde")]
+            struct Cells<'a> {
+                text: &'a str,
+                label: &'a str,
+                id: i32,
+            }
+            let row = Cells::deserialize(deserializer)?;
+            unsafe { miniextendr_api::sys::R_gc() };
+            assert_eq!(row.text, format!("text-{}", row.id));
+            assert_eq!(row.label, format!("label-{}", row.id));
+            Ok(Row)
+        }
+    }
+
+    let strings = |kind: &str| -> Vec<String> { (1..=8).map(|i| format!("{kind}-{i}")).collect() };
+    // SAFETY: an R wrapper calls this on R's main thread, and the scope drops
+    // after everything it roots.
+    unsafe {
+        let scope = ProtectScope::new();
+        let text = scope.protect_raw(strings("text").into_sexp_altrep());
+        let levels = scope.protect_raw(strings("label").into_sexp_altrep());
+        let label = scope.protect_raw((1..=8).collect::<Vec<i32>>().into_sexp_altrep());
+        label.set_levels(levels);
+        label.set_class(scope.protect_raw("factor".into_sexp()));
+        let id = scope.protect_raw((1..=8).collect::<Vec<i32>>().into_sexp());
+        let frame = scope.protect_raw(SEXP::alloc_list(3));
+        for (i, column) in (0..).zip([text, label, id]) {
+            frame.set_vector_elt(i, column);
+        }
+        frame.set_names(scope.protect_raw(vec!["text", "label", "id"].into_sexp()));
+        frame.set_row_names(scope.protect_raw(vec![i32::MIN, -8].into_sexp()));
+        frame.set_class(scope.protect_raw("data.frame".into_sexp()));
+        let rows: Vec<Row> = dataframe_to_vec(frame).expect("the frame has the row's columns");
+        i32::try_from(rows.len()).expect("eight rows")
+    }
+}
+
 /// Exercise the factor-label path through `dataframe_to_vec` under GC
 /// pressure.
 ///
