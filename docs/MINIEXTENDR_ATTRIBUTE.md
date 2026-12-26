@@ -1920,7 +1920,7 @@ Each has a trait that writes the same R method from an impl of its own:
 #[miniextendr]
 impl RCoerceDataFrame for Person {
     /// One row.
-    fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> { /* ... */ }
+    fn as_data_frame(&self) -> Result<DataFrame, RCoerceError> { /* ... */ }
 }
 ```
 
