@@ -264,6 +264,7 @@ impl List {
     /// ```no_run
     /// use miniextendr_api::{List, from_r::SexpError, miniextendr};
     /// # miniextendr_api::miniextendr_init!(entry_example);
+    /// # fn main() {}
     ///
     /// #[miniextendr]
     /// pub fn dose(rule: List) -> Result<f64, SexpError> {
