@@ -1299,7 +1299,7 @@ pub fn gc_stress_sidecar_fields() {
         assert_eq!(SidecarSlotR6::keys(handle), expected);
         let cache = SidecarSlotR6::cache(handle).expect("cache was set");
         assert_eq!(cache.len(), 16);
-        assert_eq!(cache.get_index::<i32>(0), Some(i));
+        assert_eq!(cache.get_index::<i32>(0).unwrap(), Some(i));
     }
 
     // Clone: the slot values are shared; a write replaces one side's slot.
@@ -1350,7 +1350,8 @@ pub fn gc_stress_sidecar_fields() {
     assert_eq!(
         SidecarSlotR6::cache(&back)
             .expect("cache travels")
-            .get_index::<i32>(0),
+            .get_index::<i32>(0)
+            .unwrap(),
         Some(7)
     );
 
@@ -1373,7 +1374,8 @@ pub fn gc_stress_sidecar_fields() {
     assert_eq!(
         SidecarSlotR6::cache(&keep)
             .expect("the write-back flushed the cache")
-            .get_index::<i32>(0),
+            .get_index::<i32>(0)
+            .unwrap(),
         Some(9)
     );
     drop(keep);

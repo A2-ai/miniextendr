@@ -3373,7 +3373,9 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the
 ///   struct could keep only one of the values; other names, repeated or not,
-///   are ignored.
+///   are ignored. An absent field is an error too, unless its type is written
+///   `Option<T>` or `Nullable<T>`, which give `None`. The error of a value that
+///   the field's type refuses names the field.
 /// - Tuple structs: extract by position (0, 1, 2, ...), counting only the
 ///   fields that are read
 /// - Fields annotated `#[list(skip)]` or `#[list(skip_read)]` are not read and

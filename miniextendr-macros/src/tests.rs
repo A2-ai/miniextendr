@@ -3364,7 +3364,34 @@ fn derive_try_from_list_does_not_pin_error_type() {
     // Convertibility bound is present for the numeric-vector field.
     assert!(s.contains("SexpError:::core::convert::From<<Vec<f64>as"));
     // Conversion happens at extraction time.
-    assert!(s.contains("map_err(::miniextendr_api::from_r::SexpError::from)"));
+    assert!(s.contains("Box::new(::miniextendr_api::from_r::SexpError::from(__e))"));
+}
+
+/// An absent field reads as `NULL` when its type is written as an optional
+/// one, and is a `MissingField` error otherwise.
+#[test]
+fn derive_try_from_list_reads_absent_optional_fields_as_null() {
+    let input: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo {
+            a: f64,
+            b: Option<f64>,
+            c: miniextendr_api::Nullable<String>,
+        }
+    })
+    .unwrap();
+    let s = normalize_tokens(crate::list_derive::derive_try_from_list(input).unwrap());
+
+    assert_eq!(s.matches("MissingField").count(), 1, "{s}");
+    assert!(
+        s.contains(r#"MissingField(::std::string::String::from("a"))"#),
+        "{s}"
+    );
+    assert_eq!(
+        s.matches(".unwrap_or(::miniextendr_api::SEXP::nil())")
+            .count(),
+        2,
+        "{s}"
+    );
 }
 
 #[test]
@@ -3394,9 +3421,9 @@ fn derive_try_from_list_defaults_skipped_tuple_fields() {
     let s = normalize_tokens(expanded);
 
     assert!(s.contains("expected:2"));
-    assert!(s.contains("get(0"));
-    assert!(s.contains("get(1"));
-    assert!(!s.contains("get(2"));
+    assert!(s.contains("get_index::<i32>(0isize)"));
+    assert!(s.contains("get_index::<i32>(1isize)"));
+    assert!(!s.contains("(2isize)"));
     assert!(s.contains("Self(_field0,::core::default::Default::default(),_field2)"));
 }
 
@@ -3447,7 +3474,7 @@ fn list_skip_directions_are_independent() {
     for (field, ty, position) in [(0, "A", 0), (2, "C", 1), (4, "E", 2)] {
         assert!(
             s.contains(&format!(
-                "let_field{field}:{ty}={{let__elem=__mx_list.get({position}isize)"
+                "let_field{field}:{ty}=__mx_list.get_index::<{ty}>({position}isize)"
             )),
             "{s}"
         );

@@ -49,7 +49,7 @@ pub struct NamedList {
 /// use miniextendr_api::NamedList;
 /// let list: NamedList = [("a", 1), ("a", 2)].into_iter().collect();
 /// assert_eq!(list.len(), 2);
-/// assert_eq!(list.get::<i32>("a"), Some(1));
+/// assert_eq!(list.get::<i32>("a").unwrap(), Some(1));
 /// ```
 impl<P: NamedPair<Value: IntoR>> FromIterator<P> for NamedList {
     fn from_iter<I: IntoIterator<Item = P>>(pairs: I) -> Self {
@@ -121,15 +121,28 @@ impl NamedList {
 
     /// Get an element by name with O(1) lookup, converting to type `T`.
     ///
-    /// Returns `None` if the name is not found or conversion fails. The
-    /// conversion error is discarded, so `T`'s `TryFromSexp::Error` is
-    /// unconstrained; use [`get_raw`](Self::get_raw) when you need the error.
+    /// `Ok(None)` means that no element has the name.
+    ///
+    /// # Errors
+    ///
+    /// As [`List::get_named`]: [`SexpError::Entry`] if `T` refuses the
+    /// element.
     #[inline]
-    pub fn get<T>(&self, name: &str) -> Option<T>
+    pub fn get<T>(&self, name: &str) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
-        T::try_from_sexp(self.get_raw(name)?).ok()
+        let Some(elem) = self.get_raw(name) else {
+            return Ok(None);
+        };
+        match T::try_from_sexp(elem) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => Err(SexpError::Entry {
+                name: name.to_owned(),
+                error: Box::new(e.into()),
+            }),
+        }
     }
 
     /// Get a raw SEXP element by name with O(1) lookup.
@@ -143,10 +156,15 @@ impl NamedList {
     /// Get element at 0-based index and convert to type `T`.
     ///
     /// Falls through to [`List::get_index`] — no name lookup involved.
+    ///
+    /// # Errors
+    ///
+    /// As [`List::get_index`].
     #[inline]
-    pub fn get_index<T>(&self, idx: isize) -> Option<T>
+    pub fn get_index<T>(&self, idx: isize) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
         self.list.get_index(idx)
     }

@@ -78,8 +78,10 @@ A wrapper catches Rust panics. A protected R operation also catches an R jump at
 
 ### Automatic Error Conversion
 
-Return `Result<T, E>` for automatic error conversion. The R message is `E`'s
-`Debug` text, so a `String` error arrives quoted. With the `serde` feature on,
+Return `Result<T, E>` for automatic error conversion. A conversion error, such
+as the `SexpError` of `list.get_named::<f64>("dose")?`, has its own words for R:
+`entry 'dose': expected numeric, got character`. For any other type the R message
+is `E`'s `Debug` text, so a `String` error arrives quoted. With the `serde` feature on,
 an `E: Serialize + Display` (`String` included) uses its `Display` text
 instead:
 

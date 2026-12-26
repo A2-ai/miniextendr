@@ -2313,7 +2313,7 @@ pub struct ErrParts {
 ///
 /// The generated code calls `(&e).__mx_classed_parts()` with both first-stage
 /// traits in scope. Method resolution tries the receiver type `&E` by value
-/// first, which only this impl (on `E`, taking `&self`) satisfies; the
+/// first, which only the impls on `E`, taking `&self`, satisfy; the
 /// [`ErrPartsUnclassed`] arm on `&E` needs one more auto-ref and is only
 /// reached when `E` does not implement [`RConditionData`]. Only that arm
 /// passes `&E` to the second stage ([`ErrPartsSerde`] / [`ErrPartsDebug`]).
@@ -2336,6 +2336,30 @@ impl<E: RConditionData> ErrPartsClassed for E {
         Ok(into_r_err_parts(self))
     }
 }
+
+/// The errors of `TryFromSexp` conversions, which have no [`RConditionData`]
+/// impl, are worded for R when a function returns them, as they are when an
+/// argument fails to convert: `entry 'dose': expected numeric, got character`.
+/// A check's refusal keeps its classes and fields.
+macro_rules! conversion_error_parts {
+    ($($error:ty),+ $(,)?) => {$(
+        impl ErrPartsClassed for $error {
+            #[track_caller]
+            fn __mx_classed_parts(&self) -> Result<ErrParts, &std::convert::Infallible> {
+                Ok(ConversionErrBuiltin::__mx_conversion_parts(self, false))
+            }
+        }
+    )+};
+}
+
+conversion_error_parts!(
+    crate::from_r::SexpError,
+    crate::from_r::SexpTypeError,
+    crate::from_r::SexpClassError,
+    crate::from_r::SexpLengthError,
+    crate::from_r::SexpNaError,
+    crate::match_arg::MatchArgError,
+);
 
 /// First stage, fallback arm: no [`RConditionData`] impl.
 #[doc(hidden)]

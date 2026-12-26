@@ -1488,13 +1488,16 @@ fn hand_written_r_files(
                 format!("{}/{name}", std::env::consts::FAMILY)
             };
             let bindings = parsed.map(|p| {
-                p.get::<Vec<String>>(&relative).unwrap_or_else(|| {
-                    panic!(
-                        "tools/write-wrappers.R passed no binding names for R/{relative}. If the \
-                         file was added during this install, install again. Otherwise compare \
-                         tools/write-wrappers.R with the template of this miniextendr version"
-                    )
-                })
+                p.get::<Vec<String>>(&relative)
+                    .unwrap_or_else(|e| panic!("binding names of tools/write-wrappers.R: {e}"))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "tools/write-wrappers.R passed no binding names for R/{relative}. If \
+                             the file was added during this install, install again. Otherwise \
+                             compare tools/write-wrappers.R with the template of this miniextendr \
+                             version"
+                        )
+                    })
             });
             let bytes = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
