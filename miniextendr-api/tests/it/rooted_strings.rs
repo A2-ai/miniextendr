@@ -4,6 +4,7 @@ use crate::r_test_utils;
 use miniextendr_api::altrep_traits::{AltString, AltVec, Altrep};
 use miniextendr_api::{IntoR, ProtectScope, ProtectedStrVec, R_xlen_t, SEXP, StrVec, TryFromRoot};
 use std::borrow::Cow;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(miniextendr_api::AltrepString)]
@@ -198,6 +199,8 @@ fn indexed_string_failures_are_batched_for_borrowed_and_owned_reads() {
         let root = unsafe { scope.protect(x.as_sexp()) };
         for err in [
             Vec::<String>::try_from_sexp(root.get()).unwrap_err(),
+            HashSet::<String>::try_from_sexp(root.get()).unwrap_err(),
+            BTreeSet::<String>::try_from_sexp(root.get()).unwrap_err(),
             Vec::<Option<String>>::try_from_sexp(root.get()).unwrap_err(),
             Vec::<&str>::try_from_root(root).unwrap_err(),
             Vec::<Option<Cow<str>>>::try_from_root(root).unwrap_err(),
@@ -209,6 +212,32 @@ fn indexed_string_failures_are_batched_for_borrowed_and_owned_reads() {
             assert_eq!(error.r_reason(false), "unavailable (elements 2, 4)");
         }
         assert_eq!(x.get(4).unwrap(), "value 4");
+    });
+}
+
+#[test]
+fn string_sets_match_vector_semantics_for_plain_and_indexed_inputs() {
+    use miniextendr_api::{RVector, TryFromSexp};
+    r_test_utils::with_r_thread(|| {
+        let values = [Some("é"), None, Some(""), Some("東京"), Some("é")];
+        let indexed = RVector::<Option<String>>::indexed_fn(values.len(), move |i| {
+            values[i].map(str::to_owned)
+        })
+        .unwrap();
+        let scope = unsafe { ProtectScope::new() };
+        let plain = unsafe { scope.protect(values.to_vec().into_sexp()) };
+        for input in [plain.get(), indexed.as_sexp()] {
+            let strings = Vec::<String>::try_from_sexp(input).unwrap();
+            assert_eq!(strings, ["é", "", "", "東京", "é"]);
+            assert_eq!(
+                HashSet::<String>::try_from_sexp(input).unwrap(),
+                strings.iter().cloned().collect()
+            );
+            assert_eq!(
+                BTreeSet::<String>::try_from_sexp(input).unwrap(),
+                strings.into_iter().collect()
+            );
+        }
     });
 }
 
@@ -235,5 +264,35 @@ fn deferred_text_is_read_across_blocks() {
         let x = OwnedProtect::new(r_eval_str("as.character(c(0.5, 1:999))", global).unwrap());
         let err = miniextendr_api::AsIntegerVec::try_from_sexp(x.get()).unwrap_err();
         assert!(err.to_string().contains("\"0.5\" (element 1)"), "{err}");
+    });
+}
+
+/// Repeats are skipped by pointer: more distinct strings than the table has
+/// slots, runs and far repeats, and a refused string that repeats.
+#[test]
+fn string_sets_skip_repeats_and_report_every_refused_position() {
+    use miniextendr_api::expression::r_eval_str;
+    use miniextendr_api::{OwnedProtect, SexpError, TryFromSexp};
+    r_test_utils::with_r_thread(|| unsafe {
+        let eval =
+            |code| OwnedProtect::new(r_eval_str(code, miniextendr_api::sys::R_GlobalEnv).unwrap());
+        for code in [
+            "sprintf('n%d', rep(1:1000, 3))",
+            "rep(sprintf('n%d', 1:1000), each = 3)",
+            "c('b', NA, 'a', 'b', NA, '', enc2utf8('\\u00e9'), iconv('\\u00e9', 'UTF-8', 'latin1'))",
+        ] {
+            let x = eval(code);
+            let strings = Vec::<String>::try_from_sexp(x.get()).unwrap();
+            let sorted: BTreeSet<String> = strings.iter().cloned().collect();
+            assert_eq!(BTreeSet::<String>::try_from_sexp(x.get()).unwrap(), sorted);
+            let hashed = HashSet::<String>::try_from_sexp(x.get()).unwrap();
+            assert_eq!(hashed.into_iter().collect::<BTreeSet<_>>(), sorted);
+        }
+        let x = eval("rep(c('a', rawToChar(as.raw(255)), 'a', 'b'), 3)");
+        let err = HashSet::<String>::try_from_sexp(x.get()).unwrap_err();
+        let SexpError::Elements { index, .. } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [2, 6, 10]);
     });
 }

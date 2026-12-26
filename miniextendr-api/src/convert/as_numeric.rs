@@ -489,7 +489,7 @@ fn read_numeric_with<T: ReadNumber, U>(
     check_type::<T>(actual)?;
     let mut rejected = Rejected::default();
     let values = match actual {
-        SEXPTYPE::REALSXP => read_native(sexp, |values: &[f64], out| {
+        SEXPTYPE::REALSXP => read_native(sexp, |values: &[f64], out, _| {
             let start = out.len();
             out.extend(
                 values
@@ -504,20 +504,22 @@ fn read_numeric_with<T: ReadNumber, U>(
             use std::collections::hash_map::{Entry, HashMap};
 
             let levels = factor_levels(sexp)?;
-            // Ordinary levels are cheap to scan and index directly. ALTSTRING
-            // can run user code even for a label that no row ever references.
-            let dense = if levels.is_altrep() {
-                None
-            } else {
-                Some(map_strsxp_with(levels, |ch, _| Ok(parse_charsxp::<T>(ch)))?)
-            };
-            let n = match &dense {
-                Some(parsed) => parsed.len(),
+            let lazy = levels.is_altrep();
+            let n = if lazy {
                 // SAFETY: the input factor traces its levels through the callback.
-                None => unsafe { crate::unwind_protect::call_r_callback(|| levels.len())? },
+                unsafe { crate::unwind_protect::call_r_callback(|| levels.len())? }
+            } else {
+                levels.len()
             };
+            let mut dense = None;
             let mut sparse = HashMap::new();
-            read_native(sexp, |codes: &[i32], out| {
+            read_native(sexp, |codes: &[i32], out, rows| {
+                // Only build a table if it can save parses over reading one
+                // ordinary label per row. Compare with the whole input, not
+                // this block. Lazy levels can run R code: cache by code only.
+                if !lazy && n < rows && dense.is_none() {
+                    dense = Some(map_strsxp_with(levels, |ch, _| Ok(parse_charsxp::<T>(ch)))?);
+                }
                 for &code in codes {
                     let i = out.len();
                     let value = if code.is_na() {
@@ -534,6 +536,12 @@ fn read_numeric_with<T: ReadNumber, U>(
                                 });
                                 None
                             })
+                        } else if !lazy {
+                            read_text(
+                                levels.string_elt(isize::try_from(k).unwrap()),
+                                i,
+                                &mut rejected,
+                            )
                         } else {
                             let cached = match sparse.entry(code) {
                                 Entry::Occupied(entry) => entry.into_mut(),
@@ -574,11 +582,11 @@ fn read_numeric_with<T: ReadNumber, U>(
                 Ok(())
             })?
         }
-        SEXPTYPE::INTSXP => read_native(sexp, |values: &[i32], out| {
+        SEXPTYPE::INTSXP => read_native(sexp, |values: &[i32], out, _| {
             out.extend(values.iter().map(|&v| store(read_integer(v))));
             Ok(())
         })?,
-        SEXPTYPE::LGLSXP => read_native(sexp, |values: &[RLogical], out| {
+        SEXPTYPE::LGLSXP => read_native(sexp, |values: &[RLogical], out, _| {
             out.extend(values.iter().map(|v| store(read_integer(v.to_i32()))));
             Ok(())
         })?,
@@ -613,7 +621,7 @@ fn read_numeric_with<T: ReadNumber, U>(
 /// its Rust owner unwinds before R resumes the error.
 fn read_native<T: crate::RNativeType, U>(
     sexp: SEXP,
-    mut append: impl FnMut(&[T], &mut Vec<U>) -> Result<(), SexpError>,
+    mut append: impl FnMut(&[T], &mut Vec<U>, usize) -> Result<(), SexpError>,
 ) -> Result<Vec<U>, SexpError> {
     assert_eq!(sexp.type_of(), T::SEXP_TYPE);
     if !sexp.is_altrep() {
@@ -621,7 +629,7 @@ fn read_native<T: crate::RNativeType, U>(
         // ordinary vector stays rooted for the conversion.
         let values = unsafe { sexp.as_slice::<T>() };
         let mut out = Vec::with_capacity(values.len());
-        append(values, &mut out)?;
+        append(values, &mut out, values.len())?;
         return Ok(out);
     }
 
@@ -646,7 +654,7 @@ fn read_native<T: crate::RNativeType, U>(
                 "ALTREP numeric reader returned {got} values for a request of {wanted}"
             )));
         }
-        append(&scratch[..got.unsigned_abs()], &mut out)?;
+        append(&scratch[..got.unsigned_abs()], &mut out, n.unsigned_abs())?;
         start += got;
     }
     Ok(out)

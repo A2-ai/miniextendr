@@ -127,6 +127,43 @@ fn factors_read_their_labels() {
 }
 
 #[test]
+fn ordinary_factor_tables_are_optional_across_code_regions() {
+    use miniextendr_api::{AsIntegerVec, RVector};
+    r_test_utils::with_r_thread(|| {
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let levels = unsafe { OwnedProtect::new(r_str!("sprintf('%d', 1:1026)").unwrap()) };
+        assert!(!levels.get().is_altrep());
+        for rows in [0, 1, 1025, 1026, 1027] {
+            let codes = RVector::<i32>::indexed_fn(rows, |i| match i % 3 {
+                0 => 1026,
+                1 => i32::MIN,
+                _ => 1,
+            })
+            .unwrap();
+            let x = codes.as_sexp();
+            x.set_levels(levels.get());
+            x.set_class(class.get());
+            let expected: Vec<_> = [Some(1026), None, Some(1)]
+                .into_iter()
+                .cycle()
+                .take(rows)
+                .collect();
+            assert_eq!(AsIntegerVec::try_from_sexp(x).unwrap().0, expected);
+            let doubles: Vec<_> = expected.into_iter().map(|x| x.map(f64::from)).collect();
+            assert_eq!(AsNumericVec::try_from_sexp(x).unwrap().0, doubles);
+        }
+        let err = vec_of(
+            r#"structure(c(2L, 1L, 2L), levels = c("42", "bad", "x", "y"), class = "factor")"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            invalid_message(err),
+            r#"non-numeric value(s): "bad", "bad" (elements 1, 3)"#
+        );
+    });
+}
+
+#[test]
 fn only_referenced_altrep_levels_are_read() {
     use miniextendr_api::{AsDenseNumericVec, AsIntegerVec, RVector};
     use std::{cell::Cell, rc::Rc};
