@@ -1255,6 +1255,10 @@ total(list(1))
 | factor | each label (`levels(x)[x]`) parsed as character; code `NA` → `None` |
 | raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
 
+When a factor has lazy ALTREP levels, the numeric and integer readers fetch
+only labels used by nonmissing codes. Repeated codes reuse the parsed result.
+An unused level cannot trigger a label lookup, even for an empty factor.
+
 Every value that is not a number is reported in one error, with 1-based element
 numbers and at most 10 values listed (the rest counted as `and N more`).
 The condition's [`index` field](CONDITIONS.md) lists all the failing
