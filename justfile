@@ -1069,6 +1069,19 @@ devtools-test-stress FILTER="": _assert-no-vendor-leak devtools-document
     export MINIEXTENDR_STRESS=true
     bash scripts/test-report.sh rpkg Rscript scripts/r-test.R rpkg "{{FILTER}}"
 
+# Test this worktree's installed rpkg with GC stress, without rebuilding it
+[script("bash")]
+[positional-arguments]
+test-installed-stress FILTER="":
+    set -euo pipefail
+    lib=$(Rscript -e 'cat(.libPaths()[1L])')
+    if [[ "$lib" != "$PWD"/rv/library/* || ! -f "$lib/miniextendr/DESCRIPTION" ]]; then
+        echo "Install miniextendr in this worktree with just build-rpkg first" >&2
+        exit 1
+    fi
+    export MINIEXTENDR_STRESS=true
+    bash scripts/test-report.sh rpkg Rscript scripts/r-test.R rpkg "$1" "$lib"
+
 # Load rpkg with devtools::load_all
 alias devtools-load_all := devtools-load
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]

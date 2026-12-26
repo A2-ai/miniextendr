@@ -202,7 +202,8 @@ The gctorture-heavy testthat blocks are **opt-in**. They run only when
 `MINIEXTENDR_STRESS` is true (`true`/`TRUE`/`T` as parsed by `as.logical()`,
 so `1` leaves them off, see `rpkg/tests/testthat/helper-gc-stress.R`).
 `just devtools-test` skips them. `just devtools-test-stress [FILTER]` turns
-them on. In CI only the sharded `r-stress-tests` job and the manual full
+them on. After `just build-rpkg`, `just test-installed-stress [FILTER]` runs
+against this worktree's installed package without rebuilding it. In CI only the sharded `r-stress-tests` job and the manual full
 sweep set the variable. **Label any PR that adds SEXP storage `gc-stress`.**
 All six shards run on the weekly schedule, `v*` tags, manual dispatch and
 matching R changes on PRs labeled `gc-stress`. Ordinary pushes to `main`
