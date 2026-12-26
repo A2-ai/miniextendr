@@ -435,3 +435,91 @@ fn factor_payload_and_levels_survive_gc_during_direct_encoding() {
         assert_eq!(y.get().get_levels().string_elt_str(2), Some("unused"));
     });
 }
+
+#[test]
+fn choice_readers_keep_original_levels_during_a_code_callback() {
+    use miniextendr_api::{RVector, match_arg, sys};
+    use std::{
+        cell::Cell,
+        rc::{Rc, Weak},
+    };
+
+    r_test_utils::with_r_thread(|| {
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        for path in ["scalar", "vector", "array", "indexed"] {
+            let owner = Rc::new("Fast");
+            let alive = Rc::downgrade(&owner);
+            let levels = RVector::<String>::indexed_fn(1, move |_| owner.to_string()).unwrap();
+            let codes = Rc::new_cyclic(|this: &Weak<RVector<i32>>| {
+                let factor = this.clone();
+                let original = alive.clone();
+                let replaced = Cell::new(false);
+                RVector::indexed_fn(1, move |_| {
+                    if !replaced.replace(true) {
+                        let replacement = unsafe { OwnedProtect::new("Safe".into_sexp()) };
+                        factor
+                            .upgrade()
+                            .unwrap()
+                            .as_sexp()
+                            .set_levels(replacement.get());
+                        unsafe { sys::R_gc() };
+                        // Fail without dereferencing a stale level if its root regresses.
+                        if original.upgrade().is_none() {
+                            return i32::MIN;
+                        }
+                    }
+                    1
+                })
+                .unwrap()
+            });
+            let x = codes.as_sexp();
+            x.set_levels(levels.as_sexp());
+            x.set_class(class.get());
+            drop(levels);
+            match path {
+                "scalar" => assert_eq!(Mode::try_from_sexp(x).unwrap(), Mode::Fast),
+                "vector" => assert_eq!(
+                    match_arg::match_arg_vec_from_sexp::<Mode>(x).unwrap(),
+                    [Mode::Fast]
+                ),
+                "array" => assert_eq!(
+                    match_arg::match_arg_array_from_sexp::<Mode, 1>(x).unwrap(),
+                    [Mode::Fast]
+                ),
+                _ => {
+                    let view = RVector::<Option<Mode>>::try_from_sexp(x).unwrap();
+                    assert_eq!(view.get(0).unwrap(), Some(Mode::Fast));
+                    assert_eq!(view.get(0).unwrap(), Some(Mode::Safe));
+                }
+            }
+            unsafe { sys::R_gc() };
+            assert!(alive.upgrade().is_none(), "{path} retained detached levels");
+        }
+    });
+}
+
+#[test]
+fn factor_validation_keeps_the_level_table_during_label_callbacks() {
+    use miniextendr_api::{RVector, sys};
+    use std::rc::Rc;
+
+    r_test_utils::with_r_thread(|| {
+        let codes = Rc::new(RVector::<i32>::indexed_fn(1, |_| 2).unwrap());
+        let factor = Rc::downgrade(&codes);
+        let levels = RVector::<String>::indexed_fn(3, move |i| {
+            if i == 0 {
+                factor.upgrade().unwrap().as_sexp().set_levels(SEXP::nil());
+                unsafe { sys::R_gc() };
+            }
+            Color::CHOICES[i].to_owned()
+        })
+        .unwrap();
+        let x = codes.as_sexp();
+        x.set_levels(levels.as_sexp());
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        x.set_class(class.get());
+        drop(levels);
+        assert_eq!(Color::try_from_sexp(x).unwrap(), Color::Green);
+        assert!(x.get_levels().is_nil());
+    });
+}

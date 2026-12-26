@@ -171,7 +171,8 @@ pub(crate) fn validate_factor_levels(sexp: SEXP, expected: &[&str]) -> Result<()
         return Err(SexpError::InvalidValue("expected a factor".into()));
     }
 
-    let levels = sexp.get_levels();
+    // An ALTREP label callback can detach the levels it is reading.
+    let levels = unsafe { OwnedProtect::new(sexp.get_levels()) };
     if levels.type_of() != SEXPTYPE::STRSXP {
         return Err(SexpError::InvalidValue("levels is not STRSXP".into()));
     }
@@ -185,8 +186,10 @@ pub(crate) fn validate_factor_levels(sexp: SEXP, expected: &[&str]) -> Result<()
         )));
     }
 
+    let lazy = levels.is_altrep();
     for (i, exp) in expected.iter().enumerate() {
         let charsxp = levels.string_elt(isize::try_from(i).expect("index below XLENGTH"));
+        let _child = lazy.then(|| unsafe { OwnedProtect::new(charsxp) });
         let actual = unsafe { charsxp_to_cow_lossy(charsxp) };
         if actual != *exp {
             return Err(SexpError::InvalidValue(format!(
