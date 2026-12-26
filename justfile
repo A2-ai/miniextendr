@@ -351,6 +351,17 @@ clippy-unwraps *cargo_flags:
     cargo clippy --workspace --lib --bins --locked {{cargo_flags}} -- -W clippy::unwrap_used -W clippy::expect_used
     cargo clippy --manifest-path cargo-revendor/Cargo.toml --bins --locked -- -W clippy::unwrap_used -W clippy::expect_used
 
+# Run the three root workspace Clippy configurations from CI
+[script("bash")]
+clippy-ci:
+    set -euo pipefail
+    features=$(awk '$1 == "INTEGRATION_FEATURES:" {print $2; exit}' .github/workflows/ci.yml)
+    : "${features:?missing INTEGRATION_FEATURES in ci.yml}"
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    for codegen in full-codegen full-codegen-s7; do
+        cargo clippy --workspace --all-targets --locked --features "$codegen,$features" -- -D warnings
+    done
+
 # Run clippy on all crates
 alias cargo-clippy := clippy
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
@@ -513,6 +524,16 @@ test-standard:
 [doc("Add all six stress shards, cross-package tests, Docker webR and the full GC sweep")]
 test-exhaustive:
     @bash scripts/test-report.sh exhaustive bash scripts/test-lane.sh exhaustive
+
+# Test miniextendr-api only (e.g. just test-api --test it -- filter)
+[positional-arguments]
+test-api *cargo_flags:
+    cargo test --locked --no-fail-fast -p miniextendr-api "$@"
+
+# Run proc-macro unit tests only (use just test-ui for compiler snapshots)
+[positional-arguments]
+test-macros *cargo_flags:
+    cargo test --locked -p miniextendr-macros --lib "$@"
 
 # Run tests: every cargo leg plus the trybuild UI suites; failures are summarized at the end
 #

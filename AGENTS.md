@@ -36,7 +36,13 @@ Rust-R interoperability framework for building R packages with Rust backends.
 
 ### `just` vs raw `cargo`
 
-Always use `just check/clippy/test/fmt/vendor/lint` — the recipes iterate every manifest in the multi-crate workspace (root, `rpkg/src/rust`, `tests/cross-package/*`, `examples/pigworld/src/rust`) with the correct `[patch.crates-io]` overrides. Raw `cargo --workspace` only sees the top-level manifest. If a recipe doesn't exist, say so and fall back — don't invent shortcuts.
+Always use `just check/clippy/test/fmt/vendor/lint` — the recipes iterate every manifest in the multi-crate workspace (root, `rpkg/src/rust`, `tests/cross-package/*`, `examples/pigworld/src/rust`) with the correct `[patch.crates-io]` overrides. Raw `cargo --workspace` only sees the top-level manifest.
+If a maintainer task needs a missing recipe, add it to the justfile and use
+it rather than falling back to a one-off command.
+
+For focused iteration, use `just test-api` for the runtime or `just test-macros`
+for proc-macro unit tests. Both forward Cargo arguments and test filters.
+Use `just test-ui` for compiler snapshots and `just test` for the full suite.
 
 Development recipes that can rewrite `rpkg/src/rust/Cargo.lock` use
 `[script("bash", "scripts/with-rpkg-lock.sh", "bash")]` to restore their exact
@@ -226,7 +232,8 @@ run that skipped everything never replaces real results in the check list.
 
 ### Reproducing CI clippy before PR
 
-`just clippy` ≠ CI. Three CI clippy steps must all pass `-D warnings`:
+Run `just clippy-ci` before pushing. Unlike `just clippy`, it runs all three
+root workspace CI configurations with `-D warnings`:
 
 - `clippy_default`: `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - `clippy_all`: same + `full-codegen` and a curated integration feature list — read the list from `INTEGRATION_FEATURES` in the top-level `env:` of `.github/workflows/ci.yml`; hard-coding it here drifts (it already has). The Rust tests job runs `miniextendr-api`'s tests with the same list plus `nonapi,connections,indicatif,arrow,log` (#2394)
