@@ -333,11 +333,14 @@ impl Forced {
             return Some(unsafe { self.value.xlength_unchecked() });
         }
         // SAFETY: caller contract.
-        let answer = unsafe { base_call(c"length", self.formal, self.frame) };
-        (answer.type_of() == SEXPTYPE::INTSXP && answer.xlength() == 1)
-            .then(|| answer.integer_elt(0))
-            .filter(|length| !length.is_na())
-            .and_then(|length| R_xlen_t::try_from(length).ok())
+        unsafe {
+            base_call(c"length", self.formal, self.frame, |answer| {
+                (answer.type_of() == SEXPTYPE::INTSXP && answer.xlength() == 1)
+                    .then(|| answer.integer_elt(0))
+                    .filter(|length| !length.is_na())
+                    .and_then(|length| R_xlen_t::try_from(length).ok())
+            })
+        }
     }
 
     /// Whether base R's `function(<formal>)` is a single `TRUE`.
@@ -347,15 +350,21 @@ impl Forced {
     /// As [`base_call`].
     unsafe fn is_true(&self, function: &CStr) -> bool {
         // SAFETY: caller contract.
-        let answer = unsafe { base_call(function, self.formal, self.frame) };
-        answer.type_of() == SEXPTYPE::LGLSXP && answer.xlength() == 1 && answer.logical_elt(0) == 1
+        unsafe {
+            base_call(function, self.formal, self.frame, |answer| {
+                answer.type_of() == SEXPTYPE::LGLSXP
+                    && answer.xlength() == 1
+                    && answer.logical_elt(0) == 1
+            })
+        }
     }
 }
 
-/// Base R's `function(<formal>)`, evaluated in `frame`: the class's method is
-/// found from the package's code, as a call written in the R wrapper would
-/// find it, and no binding named like the function takes its place. The
-/// result is not protected: read it before anything allocates.
+/// What `read` makes of base R's `function(<formal>)`, evaluated in `frame`:
+/// the class's method is found from the package's code, as a call written in
+/// the R wrapper would find it, and no binding named like the function takes
+/// its place. The answer is protected while `read` runs, since a method can
+/// return an ALTREP vector, whose own methods may allocate.
 ///
 /// # Safety
 ///
@@ -363,15 +372,20 @@ impl Forced {
 /// and can leave by an R jump over the caller's Rust frames, which must hold
 /// nothing to drop and every value they still need protected.
 #[cold]
-unsafe fn base_call(function: &CStr, formal: SEXP, frame: SEXP) -> SEXP {
+unsafe fn base_call<T: Copy>(
+    function: &CStr,
+    formal: SEXP,
+    frame: SEXP,
+    read: impl FnOnce(SEXP) -> T,
+) -> T {
     use sys::{R_BaseEnv, Rf_eval, Rf_install, Rf_lang2, Rf_protect, Rf_unprotect};
 
     // SAFETY: caller contract. The function is base's own, which R keeps.
     unsafe {
         let function = Rf_eval(Rf_install(function.as_ptr()), R_BaseEnv);
         let call = Rf_protect(Rf_lang2(function, formal));
-        let answer = Rf_eval(call, frame);
-        Rf_unprotect(1);
+        let answer = read(Rf_protect(Rf_eval(call, frame)));
+        Rf_unprotect(2);
         answer
     }
 }
