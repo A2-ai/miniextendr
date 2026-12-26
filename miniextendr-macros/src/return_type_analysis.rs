@@ -4,8 +4,7 @@
 //!   invisibly, read from the return type's shape.
 //! - [`output_is_result`]: the shallow `Result` check behind `unwrap_in_r`.
 //! - Strict mode's checked conversions for lossy integer types, of a return
-//!   value ([`strict_conversion_for_type`]) and of an argument
-//!   ([`strict_input_conversion_for_type`]).
+//!   value ([`strict_conversion_for_type`]).
 //!
 //! The return value's conversion itself is
 //! [`crate::c_wrapper_builder::detect_return_handling`]'s.
@@ -231,63 +230,6 @@ pub(crate) fn strict_conversion_for_type(
                     quote::format_ident!("checked_vec_option_{}_into_sexp", option_inner_name);
                 return Some(quote::quote! {
                     ::miniextendr_api::strict::#helper(#result_ident)
-                });
-            }
-        }
-    }
-
-    None
-}
-
-/// Try to generate a strict conversion expression for a lossy input parameter type.
-///
-/// Returns `Some(TokenStream)` if the type is a lossy scalar, `Vec<lossy>`,
-/// or `Vec<Option<lossy>>`, otherwise `None` (falls through to standard
-/// `TryFromSexp`). The expression is a `Result<_, SexpError>`: the caller
-/// binds it like any other conversion, so a rejected input is the argument
-/// error (`kind = "conversion"`, `e$param`, `e$rust_type`), not a panic.
-///
-/// # Parameters
-/// - `ty`: The Rust parameter type to check
-/// - `sexp_ident`: Identifier for the SEXP variable holding the R value
-pub(crate) fn strict_input_conversion_for_type(
-    ty: &syn::Type,
-    sexp_ident: &syn::Ident,
-) -> Option<proc_macro2::TokenStream> {
-    let type_name = last_segment_ident(ty)?;
-    let name = type_name.to_string();
-
-    // Check for scalar lossy types: i64, u64, isize, usize
-    if LOSSY_SCALARS.contains(&name.as_str()) {
-        let helper = quote::format_ident!("checked_try_from_sexp_{}", name);
-        return Some(quote::quote! {
-            ::miniextendr_api::strict::#helper(#sexp_ident)
-        });
-    }
-
-    // Check for Vec<lossy> or Vec<Option<lossy>>
-    if name == "Vec"
-        && let Some(inner) = first_type_arg_from_type(ty)
-    {
-        let inner_name = last_segment_ident(inner)?.to_string();
-        if LOSSY_SCALARS.contains(&inner_name.as_str()) {
-            let helper = quote::format_ident!("checked_vec_try_from_sexp_{}", inner_name);
-            return Some(quote::quote! {
-                ::miniextendr_api::strict::#helper(#sexp_ident)
-            });
-        }
-        // Check for Vec<Option<lossy>> — must apply the same input-SEXP-type
-        // gate as Vec<lossy> (reject LGLSXP/RAWSXP), not fall through to the
-        // coercing TryFromSexp path. NA elements still become `None`.
-        if inner_name == "Option"
-            && let Some(option_inner) = first_type_arg_from_type(inner)
-        {
-            let option_inner_name = last_segment_ident(option_inner)?.to_string();
-            if LOSSY_SCALARS.contains(&option_inner_name.as_str()) {
-                let helper =
-                    quote::format_ident!("checked_vec_option_try_from_sexp_{}", option_inner_name);
-                return Some(quote::quote! {
-                    ::miniextendr_api::strict::#helper(#sexp_ident)
                 });
             }
         }

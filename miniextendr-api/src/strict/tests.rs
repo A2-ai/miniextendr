@@ -12,6 +12,8 @@ fn direct_marker_shapes_are_fallible_in_both_directions() {
         ($t:ty) => {
             both::<Strict<$t>>();
             both::<Strict<Option<$t>>>();
+            both::<Strict<Vec<$t>>>();
+            both::<Strict<Vec<Option<$t>>>>();
             both::<Vec<Strict<$t>>>();
             both::<Vec<Strict<Option<$t>>>>();
         };

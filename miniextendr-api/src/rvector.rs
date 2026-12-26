@@ -1535,9 +1535,19 @@ pub(crate) fn decode_blocks<S: RNativeType, T>(
     }
     let mut values = Vec::with_capacity(range.len());
     let mut errors = ElementErrors::default();
-    let mut block = [S::Storage::R_NA; BLOCK];
-    for start in range.clone().step_by(BLOCK) {
-        let slots = &mut block[..BLOCK.min(range.end - start)];
+    // Each read enters R's error handling once. A long vector shares that
+    // between 16 blocks; the provider still gets requests of one block.
+    let mut short = [S::Storage::R_NA; BLOCK];
+    let mut long = Vec::new();
+    let buffer = if range.len() <= BLOCK {
+        &mut short[..]
+    } else {
+        long.resize(range.len().min(16 * BLOCK), S::Storage::R_NA);
+        &mut long[..]
+    };
+    let size = buffer.len();
+    for start in range.clone().step_by(size) {
+        let slots = &mut buffer[..size.min(range.end - start)];
         // SAFETY: the caller checked type and range and roots x throughout.
         let mut failed = unsafe { map::Rejected::read::<S>(x, start, slots)? };
         for (i, &slot) in slots.iter().enumerate() {

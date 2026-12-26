@@ -318,31 +318,29 @@ fn test_several_ok_array_length_is_an_argument_error() {
 #[test]
 fn test_strict_input_rejection_is_an_argument_error() {
     let builder = RustConversionBuilder::new().with_strict();
-    for (src, helper, prefix) in [
-        (
-            "n: i64",
-            "checked_try_from_sexp_i64",
-            "'n' must be a single whole number",
-        ),
+    for (src, ty, prefix) in [
+        ("n: i64", "i64", "'n' must be a single whole number"),
         (
             "n: usize",
-            "checked_try_from_sexp_usize",
+            "usize",
             "'n' must be a single non-negative whole number",
         ),
         (
             "xs: Vec<u64>",
-            "checked_vec_try_from_sexp_u64",
+            "Vec < u64 >",
             "'xs' must be non-negative integer or whole-number numeric",
         ),
         (
             "xs: Vec<Option<isize>>",
-            "checked_vec_option_try_from_sexp_isize",
+            "Vec < Option < isize > >",
             "'xs' must be integer or whole-number numeric",
         ),
     ] {
         let s = conversion_text(&builder, src);
         assert!(
-            s.contains(&format!("strict :: {helper} (arg_0)")),
+            s.contains(&format!(
+                "Strict < {ty} > as :: core :: convert :: TryFrom < _ >> :: try_from (arg_0)"
+            )),
             "{src}: {s}"
         );
         assert!(s.contains(&format!("\"{prefix}\"")), "{src}: {s}");

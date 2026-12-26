@@ -10,6 +10,7 @@
 
 use miniextendr_api::IntoR;
 use miniextendr_api::SEXP;
+use miniextendr_api::Strict;
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::strict;
 
@@ -113,7 +114,7 @@ mod scalar_input {
     #[divan::bench]
     fn strict_intsxp_to_i64() {
         let sexp = make_intsxp(1);
-        let val = strict::checked_try_from_sexp_i64(sexp).unwrap();
+        let Strict(val) = Strict::<i64>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 
@@ -129,7 +130,7 @@ mod scalar_input {
     #[divan::bench]
     fn strict_realsxp_to_i64() {
         let sexp = make_realsxp(1);
-        let val = strict::checked_try_from_sexp_i64(sexp).unwrap();
+        let Strict(val) = Strict::<i64>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 
@@ -145,7 +146,7 @@ mod scalar_input {
     #[divan::bench]
     fn strict_intsxp_to_u64() {
         let sexp = make_intsxp(1);
-        let val = strict::checked_try_from_sexp_u64(sexp).unwrap();
+        let Strict(val) = Strict::<u64>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 }
@@ -231,7 +232,7 @@ mod vec_input {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_intsxp_to_vec_i64(len: usize) {
         let sexp = make_intsxp(len);
-        let val = strict::checked_vec_try_from_sexp_i64(sexp).unwrap();
+        let Strict(val) = Strict::<Vec<i64>>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 
@@ -247,7 +248,7 @@ mod vec_input {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_realsxp_to_vec_i64(len: usize) {
         let sexp = make_realsxp(len);
-        let val = strict::checked_vec_try_from_sexp_i64(sexp).unwrap();
+        let Strict(val) = Strict::<Vec<i64>>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 
@@ -263,7 +264,7 @@ mod vec_input {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_intsxp_to_vec_u64(len: usize) {
         let sexp = make_intsxp(len);
-        let val = strict::checked_vec_try_from_sexp_u64(sexp).unwrap();
+        let Strict(val) = Strict::<Vec<u64>>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 
@@ -279,7 +280,7 @@ mod vec_input {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_intsxp_to_vec_isize(len: usize) {
         let sexp = make_intsxp(len);
-        let val = strict::checked_vec_try_from_sexp_isize(sexp).unwrap();
+        let Strict(val) = Strict::<Vec<isize>>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 
@@ -295,7 +296,7 @@ mod vec_input {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_intsxp_to_vec_usize(len: usize) {
         let sexp = make_intsxp(len);
-        let val = strict::checked_vec_try_from_sexp_usize(sexp).unwrap();
+        let Strict(val) = Strict::<Vec<usize>>::try_from(sexp).unwrap();
         divan::black_box(val);
     }
 }
