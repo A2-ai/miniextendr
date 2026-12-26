@@ -555,18 +555,21 @@ fn fn_r_wrapper(attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream) 
     r_wrapper_text(expanded.clone()).unwrap_or_else(|| panic!("no R wrapper in\n{expanded}"))
 }
 
+/// Where the guards stay in R (here `call = none`, which passes the arguments),
+/// a lone integer vector's whole-number scan is left to the conversion, and
+/// only there.
 #[test]
 fn integer_vector_scan_stays_before_other_work() {
     use quote::quote;
 
     let one = quote! { pub fn f(x: Vec<i64>) {} };
-    let wrapper = fn_r_wrapper(quote!(preconditions), one.clone());
+    let wrapper = fn_r_wrapper(quote!(call = none, preconditions), one.clone());
     assert!(
         wrapper.contains("!is.object(x) || all(is.na(x) | x == trunc(x))"),
         "{wrapper}"
     );
     let shadowed = fn_r_wrapper(
-        quote!(preconditions, coerce),
+        quote!(call = none, preconditions, coerce),
         quote! { pub fn f(#[miniextendr(r_name = "is.object")] x: Vec<i32>) {} },
     );
     assert!(
@@ -576,28 +579,31 @@ fn integer_vector_scan_stays_before_other_work() {
 
     for (attrs, item) in [
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(x: Vec<i64>, y: i32) {} },
         ),
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(y: i32, x: Vec<i64>) {} },
         ),
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(#[miniextendr(no_na)] x: Vec<i64>) {} },
         ),
-        (quote!(preconditions), quote! { pub fn f(x: Vec<u16>) {} }),
         (
-            quote!(preconditions, coerce),
+            quote!(call = none, preconditions),
+            quote! { pub fn f(x: Vec<u16>) {} },
+        ),
+        (
+            quote!(call = none, preconditions, coerce),
             quote! { pub fn f(x: i32) {} },
         ),
         (
-            quote!(preconditions, r_post_checks = "stop('later')"),
+            quote!(call = none, preconditions, r_post_checks = "stop('later')"),
             one.clone(),
         ),
-        (quote!(preconditions, rng), one.clone()),
-        (quote!(preconditions, check_interrupt), one),
+        (quote!(call = none, preconditions, rng), one.clone()),
+        (quote!(call = none, preconditions, check_interrupt), one),
     ] {
         let wrapper = fn_r_wrapper(attrs, item);
         assert!(

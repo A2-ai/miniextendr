@@ -38,9 +38,8 @@ test_that("coerced native i32 and f64 widen from the other numeric sources", {
   for (x in list(3L, 3, as.raw(3))) expect_identical(int_scalar(x), 3L, info = typeof(x))
   expect_identical(int_scalar(TRUE), 1L)
   expect_identical(int_scalar(-2), -2L)
-  # The R gate names the widened domain and rejects what Rust would reject.
   err <- expect_error(int_scalar(3.5))
-  expect_match(conditionMessage(err), "must be integer or whole-number numeric", fixed = TRUE)
+  expect_identical(conditionMessage(err), "'x' must be a single whole number: precision loss")
   # A scalar i32 cannot carry NA, so every NA stays an error, as without coerce.
   for (x in list(NA_integer_, NA_real_, NA, 2^31, Inf, "3", c(1, 2))) expect_error(int_scalar(x))
 
@@ -85,8 +84,6 @@ test_that("coerced native i32 and f64 widen from the other numeric sources", {
   expect_identical(conditionCall(err), quote(int_vector(x)))
   expect_identical(direct$error, conditionMessage(err))
   expect_identical(direct$kind, err$kind)
-  unchecked <- expect_error(miniextendr:::coerce_input_no_preconditions_i32(x))
-  expect_identical(conditionMessage(unchecked), conditionMessage(err))
   expect_identical(
     conditionMessage(err),
     paste0(
@@ -127,22 +124,14 @@ test_that("coerced Option<i32> widens and reads NULL and every NA as None", {
   for (x in list(3L, 3, as.raw(3))) expect_identical(fun(x), 3L, info = typeof(x))
   expect_identical(fun(TRUE), 1L)
   for (x in list(NULL, NA_integer_, NA_real_, NA)) expect_identical(fun(x), NA_integer_)
-  # The R gate is the scalar's widened check behind is.null().
+  expect_identical(fun(-2), -2L)
   err <- expect_error(fun(3.5))
   expect_identical(
     conditionMessage(err),
-    "'x' must be NULL or integer or whole-number numeric"
+    "'x' must be NULL or a single whole number: precision loss"
   )
-  for (x in list("3", c(1L, 2L), integer(), 2^31, Inf, NaN)) expect_error(fun(x))
-  # Without the gate, the Rust conversion refuses the same values.
-  raw_fun <- miniextendr:::coerce_input_no_preconditions_optional_scalar_i32
-  expect_identical(raw_fun(NA_real_), NA_integer_)
-  expect_identical(raw_fun(NULL), NA_integer_)
-  expect_identical(raw_fun(-2), -2L)
-  err <- expect_error(raw_fun(3.5))
-  expect_match(conditionMessage(err), "precision loss", fixed = TRUE)
   expect_identical(err$rust_type, "Option<i32>")
-  expect_error(raw_fun(NaN))
+  for (x in list("3", c(1L, 2L), integer(), 2^31, Inf, NaN)) expect_error(fun(x))
 })
 
 test_that("coerced Option<f64> widens and reads NULL and every NA as None", {
@@ -155,7 +144,7 @@ test_that("coerced Option<f64> widens and reads NULL and every NA as None", {
   expect_false(is_none(NaN))
   expect_identical(fun(NaN), NaN)
   err <- expect_error(fun("2"))
-  expect_identical(conditionMessage(err), "'x' must be NULL or numeric, logical, or raw")
+  expect_identical(conditionMessage(err), "'x' must be NULL or a single number: got character")
   for (x in list(c(1, 2), numeric())) expect_error(fun(x))
 })
 
@@ -165,7 +154,7 @@ test_that("coerced Option<bool> widens to integer zero and one", {
   for (x in list(FALSE, 0L)) expect_false(fun(x))
   for (x in list(NULL, NA, NA_integer_)) expect_identical(fun(x), NA)
   err <- expect_error(fun(1))
-  expect_identical(conditionMessage(err), "'x' must be NULL or logical or integer")
+  expect_identical(conditionMessage(err), "'x' must be NULL or a single logical or integer: got numeric")
   for (x in list(2L, -1L, as.raw(1), c(TRUE, FALSE))) expect_error(fun(x))
 })
 
@@ -200,13 +189,13 @@ test_that("coerced Vec<Option<T>> widens element-wise and reads NA as None", {
   }
   expect_identical(bool_vector(integer()), logical())
   err <- expect_error(bool_vector(c(1, 0)))
-  expect_identical(conditionMessage(err), "'x' must be logical or integer")
+  expect_identical(conditionMessage(err), "'x' must be logical or integer: got numeric")
   expect_error(bool_vector(NULL))
 })
 
 test_that("coerced Vec<Option<T>> batches every failing element", {
   err <- expect_error(
-    miniextendr:::coerce_input_no_preconditions_optional_i32(c(1, 2.5, NA, NaN, 2^31, 3.5))
+    miniextendr:::coerce_input_optional_vector_i32(c(1, 2.5, NA, NaN, 2^31, 3.5))
   )
   expect_identical(
     conditionMessage(err),
@@ -217,11 +206,11 @@ test_that("coerced Vec<Option<T>> batches every failing element", {
   )
   expect_identical(err$rust_type, "Vec<Option<i32>>")
   expect_identical(
-    miniextendr:::coerce_input_no_preconditions_optional_i32(c(1, NA, 2)),
+    miniextendr:::coerce_input_optional_vector_i32(c(1, NA, 2)),
     c(1L, NA, 2L)
   )
 
-  bool_fun <- miniextendr:::coerce_input_no_preconditions_optional_bool
+  bool_fun <- miniextendr:::coerce_input_optional_vector_bool
   expect_identical(bool_fun(c(1L, NA, 0L)), c(TRUE, NA, FALSE))
   err <- expect_error(bool_fun(c(1L, 2L, NA, -1L)))
   expect_identical(
@@ -240,7 +229,7 @@ test_that("per-argument coercion widens an optional double, not its neighbor", {
   expect_identical(fun(NULL, NULL), c(NA_real_, NA_real_))
   expect_identical(fun(NA, NA_real_), c(NA_real_, NA_real_))
   err <- expect_error(fun(1, 2L))
-  expect_identical(conditionMessage(err), "'y' must be NULL or double")
+  expect_identical(conditionMessage(err), "'y' must be NULL or a single double: got integer")
 })
 
 # `no_na` on a coerced parameter: the R guard refuses an NA, and so does the C
@@ -304,18 +293,24 @@ test_that("coerced Missing<T> reads an absent argument and coerces a supplied on
   expect_match(conditionMessage(err), "2 is neither 0 nor 1 (element 2)", fixed = TRUE)
 })
 
-test_that("an unsigned vector refuses a negative element in R, as its scalar does (#2290)", {
+test_that("an unsigned vector refuses a negative element, as its scalar does (#2290)", {
   for (ty in c("u16", "u32", "u64", "usize")) {
     scalar_fn <- getFromNamespace(paste0("coerce_input_scalar_", ty), "miniextendr")
     vec_fn <- getFromNamespace(paste0("coerce_input_vector_", ty), "miniextendr")
-    expect_identical(conditionMessage(expect_error(scalar_fn(-1))), "'x' must be non-negative")
+    expect_identical(
+      conditionMessage(expect_error(scalar_fn(-1))),
+      "'x' must be a single non-negative number: value out of range"
+    )
     err <- expect_error(vec_fn(c(1, -1)))
-    expect_identical(conditionMessage(err), "'x' must be non-negative", label = ty)
+    expect_identical(
+      conditionMessage(err),
+      "'x' must be non-negative integer or whole-number numeric: value out of range (element 2)",
+      label = ty
+    )
     expect_identical(err$param, "x", label = ty)
     # Raw has no sign to check; zero is non-negative.
     expect_equal(as.numeric(vec_fn(as.raw(c(0, 255)))), c(0, 255), label = ty)
     expect_equal(as.numeric(vec_fn(c(0L, 2L))), c(0, 2), label = ty)
-    # An NA element is the conversion's to refuse, not the sign check's.
     expect_match(
       conditionMessage(expect_error(vec_fn(c(1, NA)))),
       "'x' must be non-negative integer or whole-number numeric: NA is not allowed (element 2)",
@@ -326,7 +321,7 @@ test_that("an unsigned vector refuses a negative element in R, as its scalar doe
 })
 
 test_that("newly accepted vectors retain batched conversion diagnostics", {
-  err <- expect_error(miniextendr:::coerce_input_no_preconditions(c(-1, 5, 70000, 1.5, NaN)))
+  err <- expect_error(miniextendr:::coerce_input_vector_u16(c(-1, 5, 70000, 1.5, NaN)))
   msg <- conditionMessage(err)
   expect_s3_class(err, "rust_error")
   # Each reason once, with the 1-based positions that failed with it; the Rust
@@ -359,35 +354,44 @@ test_that("strict retains precedence over coerce", {
   }
 })
 
-test_that("a fractional first argument refuses before forcing another expression", {
+test_that("a wrong type refuses before another argument is read, a fraction after", {
   f <- miniextendr:::test_per_arg_coerce_vec
   ran <- FALSE
-  err <- tryCatch(f(c(1, 2.5), {
-    ran <- TRUE
+  later <- function() {
+    ran <<- TRUE
     stop("later")
-  }), error = identity)
+  }
+  err <- tryCatch(f("a", later()), error = identity)
   expect_false(ran)
   expect_identical(err$param, "x")
-  expect_identical(conditionMessage(err), "'x' must be integer or whole-number numeric")
-  # Integrality still precedes the unsigned sign check and the scalar length check.
-  expect_identical(conditionMessage(expect_error(f(c(2.5, -1), 1L))), conditionMessage(err))
+  expect_match(conditionMessage(err), "whole-number numeric: got character", fixed = TRUE)
+  # Whether the elements are whole numbers, and their sign, is the
+  # conversion's to say, which reports every one of them.
+  expect_identical(conditionMessage(expect_error(f(c(1, 2.5), later()))), "later")
+  expect_true(ran)
+  err <- expect_error(f(c(2.5, -1), 1L))
+  expect_identical(err$param, "x")
+  expect_match(conditionMessage(err), "precision loss (element 1); value out of range (element 2)", fixed = TRUE)
+  # The length comes before the value.
   scalar <- coerce_input_fixture("scalar", "i32")
-  expect_identical(conditionMessage(expect_error(scalar(c(1.5, 2)))), conditionMessage(err))
+  expect_match(conditionMessage(expect_error(scalar(c(1.5, 2)))), "got length 2", fixed = TRUE)
 })
 
-test_that("wide integer vectors keep R methods for classed input", {
+test_that("a classed double is read when R calls it numeric, by its stored values", {
   f <- coerce_input_fixture("vector", "i32")
-  expect_error(f(as.Date("1970-01-02")), "whole-number numeric", fixed = TRUE)
+  expect_error(f(as.Date("1970-01-02")), "got an object of class \"Date\"", fixed = TRUE)
+  # Integer storage is read whatever the class.
   expect_identical(f(structure(1L, class = "Date")), 1L)
   methods <- new.env(parent = environment(f))
+  methods$is.numeric.mx_no_number <- function(x) FALSE
   methods$trunc.mx_fraction <- function(x, ...) stop("class trunc")
   methods$Ops.mx_unequal <- function(e1, e2) FALSE
   environment(f) <- methods
-  expect_error(f(structure(1, class = "mx_fraction")), "class trunc", fixed = TRUE)
-  expect_error(f(structure(1, class = "mx_unequal")), "whole-number numeric", fixed = TRUE)
-  # Plain inputs skip the allocating R scan. Rust reports both bad positions.
-  methods$trunc <- function(x) stop("unexpected scan")
-  expect_identical(f(c(1, 2)), 1:2)
-  err <- expect_error(f(c(1.5, 2, 3.5)))
+  # The method is found from the wrapper's own environment.
+  expect_error(f(structure(1, class = "mx_no_number")), "got an object of class \"mx_no_number\"", fixed = TRUE)
+  # The conversion tests the numbers stored, not the class's trunc() or `==`.
+  expect_identical(f(structure(1, class = "mx_fraction")), 1L)
+  expect_identical(f(structure(1, class = "mx_unequal")), 1L)
+  err <- expect_error(f(structure(c(1.5, 2, 3.5), class = "mx_fraction")))
   expect_identical(err$index, c(1L, 3L))
 })

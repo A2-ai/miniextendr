@@ -44,7 +44,7 @@ fn legacy_add(a: i64, b: i64) -> i64 { a + b }
 |---------|--------|-------|-----------------|
 | `strict-default` | Strict checked conversions for lossy types (i64, u64, isize, usize) | fns + impl blocks | `no_strict` |
 | `coerce-default` | Widen native `i32`/`f64` (and `Vec`) to the other numeric sources; preserve non-native numeric inputs; also accept integer `0`/`1` for `bool` and `Vec<bool>` | fns + methods | `no_coerce` |
-| `no-preconditions-default` | Drop the R-side type checks | fns + impl blocks (below the crate's `preconditions` key) | `preconditions`, `Checked<T>` |
+| `no-preconditions-default` | Drop the type guards that run in R | fns + impl blocks (below the crate's `preconditions` key) | `preconditions`, `Checked<T>` |
 | `r6-default` | R6 class system for impl blocks (instead of env) | impl blocks | `env`, `s7`, etc. |
 | `s7-default` | S7 class system for impl blocks (instead of env) | impl blocks | `env`, `r6`, etc. |
 
@@ -105,11 +105,11 @@ features section). The forwarding is automatic.
 `coerce` and `coerce-default` preserve normal input types. Non-native numeric
 scalars and vectors already accept integer, double, logical, and raw inputs;
 coercion keeps those checked conversions. The native `i32` / `Vec<i32>` and
-`f64` / `Vec<f64>` accept one `SEXPTYPE` without coerce, and the R precondition
-says so (`f(3)` fails for `x: i32` with "'x' must be integer", `f(1L)` for
-`x: f64` with "'x' must be double"); with coerce they widen to the same four
-sources, `i32` from whole-number doubles only, and the R precondition names the
-widened domain. NA propagates where the declared type can carry it (`f64`,
+`f64` / `Vec<f64>` accept one `SEXPTYPE` without coerce, and the argument's
+type check says so (`f(3)` fails for `x: i32` with "'x' must be a single
+integer: got numeric", `f(1L)` for `x: f64` with "'x' must be a single double:
+got integer"); with coerce they widen to the same four sources, `i32` from
+whole-number doubles only, and the message names the widened domain. NA propagates where the declared type can carry it (`f64`,
 `Vec<f64>`, `Vec<i32>`), as `as.numeric()` / `as.integer()` would; a scalar
 `i32` keeps rejecting NA. Boolean scalars and vectors retain logical inputs and
 additionally accept integer `0`/`1` (other integers and NA are errors).
@@ -180,7 +180,11 @@ impl MyType {
 
 The `no-preconditions-default` feature applies `no_preconditions` to every
 `#[miniextendr]` function and impl block that says nothing else: the
-generated wrappers drop their R-side type checks. It is the lowest spelling
+generated wrappers drop the type guards they run in R. Those are the guards of
+methods, trait methods and the functions
+[listed here](ARGUMENT_CHECKS.md#guards-that-stay-in-r). Any other standalone
+function has its types checked in Rust while its arguments are forced, and the
+feature changes nothing for it. The feature is the lowest spelling
 that decides: a parameter's own
 (`Checked<T>` / `Unchecked<T>`, the per-parameter or method-list
 `preconditions` / `no_preconditions`), then the function's or method's, the
@@ -188,8 +192,9 @@ impl block's, and the crate's `[package.metadata.miniextendr] preconditions =
 true | false` all come first
 ([MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#r-side-preconditions-markers-and-defaults)). Type errors still
 propagate from Rust's `TryFromSexp`, as the same argument-error condition
-(#1591), but worded by the conversion (`'x' must be a single integer: got
-character`) rather than by the R check (`'x' must be integer`). Checks named
+(#1591), but after every argument is evaluated, and worded by the conversion
+(`'x' must be a single integer: got character`) rather than by the R guard
+(`'x' must be integer`). Checks named
 per parameter (`inherits`, `not_inherits`, `no_na`) are kept: the Rust conversion does not
 repeat them. `no_na` on the reading markers (`AsNumeric*`, `AsInteger*`, `AsCharacter*`)
 also checks the converted value, and that check stays too.
@@ -203,23 +208,27 @@ name the call as written either way
 
 Base storage predicates such as `is.integer(x)` return a single nonmissing
 logical. A wrapper tests them directly. Checks such as `length(x) == 1L`
-keep `isTRUE()` because a method can return `NA`. The cost of the checks
-can be measured with the `fast_i32_default` / `fast_i32_no_preconditions`
-and `fast_sum3_default` / `fast_sum3_no_preconditions` fixture pairs.
+keep `isTRUE()` because a method can return `NA`. The cost of the guards
+can be measured with the fixture classes `FastCounter` and
+`FastCounterNoPreconditions`.
 
 ```rust
 // With the no-preconditions-default feature enabled:
 
-#[miniextendr]                   // checks dropped
+#[miniextendr(noexport, call = caller)]                  // guards dropped
 fn hot_fn(x: i32) -> i32 { x }
 
-// Keep the checks for a function where R-side type errors need the full UX:
-#[miniextendr(preconditions)]    // checks kept
-fn user_facing_fn(x: i32) -> i32 { x }
+// Keep the guards where a refusal must come before a later argument is
+// evaluated:
+#[miniextendr(noexport, call = caller, preconditions)]   // guards kept
+fn user_facing_fn(x: i32, y: f64) -> f64 { f64::from(x) * y }
 
 // Or for one parameter only:
-#[miniextendr]                   // `n` keeps its checks, `x` does not
+#[miniextendr(noexport, call = caller)]                  // `n` keeps its guards, `x` does not
 fn mixed_fn(n: Checked<i32>, x: f64) -> f64 { f64::from(*n) * x }
+
+#[miniextendr]                                           // no R guards to begin with
+fn plain_fn(x: i32) -> i32 { x }
 ```
 
 On a function the pair also takes `= true` / `= false`

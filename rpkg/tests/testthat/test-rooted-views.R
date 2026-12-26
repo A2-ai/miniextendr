@@ -38,9 +38,9 @@ test_that("an optional Cow keeps missing and empty strings apart", {
   }
   expect_identical(echo("caf\u00e9", FALSE), "caf\u00e9")
   expect_identical(echo("caf\u00e9", TRUE), "CAF\u00c9")
-  expect_error(echo(c("a", "b"), FALSE), "must be NULL or have length 1")
-  expect_error(echo(character(), FALSE), "must be NULL or have length 1")
-  expect_error(echo(1L, FALSE), "must be NULL or character")
+  expect_error(echo(c("a", "b"), FALSE), "must be NULL or a single string: got length 2")
+  expect_error(echo(character(), FALSE), "must be NULL or a single string: got length 0")
+  expect_error(echo(1L, FALSE), "must be NULL or a single string: got integer")
 })
 
 test_that("inherent methods bind borrowed views to their call", {

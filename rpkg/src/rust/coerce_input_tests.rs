@@ -156,13 +156,6 @@ pub fn coerce_input_vector_f64(x: Vec<f64>) -> Vec<f64> {
     x
 }
 
-/// `no_preconditions` wrapper for the widened native vector: the Rust side batches failures.
-/// @param x Doubles, possibly fractional, NaN, or out of range.
-#[miniextendr(coerce, no_preconditions, noexport)]
-pub fn coerce_input_no_preconditions_i32(x: Vec<i32>) -> Vec<i32> {
-    x
-}
-
 /// Without coerce, a native i32 parameter keeps its INTSXP-only conversion.
 /// @param x Integer scalar.
 #[miniextendr(no_coerce, noexport)]
@@ -253,27 +246,6 @@ pub fn coerce_input_optional_per_arg(
     vec![x, y]
 }
 
-/// `no_preconditions` wrapper for an optional integer vector: the Rust side batches failures.
-/// @param x Doubles, possibly NA, fractional, NaN, or out of range.
-#[miniextendr(coerce, no_preconditions, noexport)]
-pub fn coerce_input_no_preconditions_optional_i32(x: Vec<Option<i32>>) -> Vec<Option<i32>> {
-    x
-}
-
-/// `no_preconditions` wrapper for an optional logical vector read from integers.
-/// @param x Integers, possibly NA or other than zero and one.
-#[miniextendr(coerce, no_preconditions, noexport)]
-pub fn coerce_input_no_preconditions_optional_bool(x: Vec<Option<bool>>) -> Vec<Option<bool>> {
-    x
-}
-
-/// `no_preconditions` wrapper for an optional integer scalar.
-/// @param x A scalar, possibly NA, fractional, or NaN.
-#[miniextendr(coerce, no_preconditions, noexport)]
-pub fn coerce_input_no_preconditions_optional_scalar_i32(x: Option<i32>) -> Option<i32> {
-    x
-}
-
 /// A coerced integer under `no_na`: the C wrapper refuses an NA before conversion.
 /// @param x An integer-like scalar, not NA.
 #[miniextendr(noexport)]
@@ -322,13 +294,6 @@ pub fn coerce_input_missing_optional_f64(#[miniextendr(coerce)] x: Missing<Optio
 #[miniextendr(noexport)]
 pub fn coerce_input_missing_vector_bool(#[miniextendr(coerce)] x: Missing<Vec<bool>>) -> Vec<bool> {
     x.unwrap_or_default()
-}
-
-/// `no_preconditions` wrappers reach the coercion checker without an R precondition.
-/// @param x Integer-like values, possibly invalid.
-#[miniextendr(coerce, no_preconditions, noexport)]
-pub fn coerce_input_no_preconditions(x: Vec<u16>) -> Vec<u16> {
-    x
 }
 
 /// Strict conversion takes precedence over coercion.
