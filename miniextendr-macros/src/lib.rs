@@ -666,6 +666,12 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
 /// | `vctrs(kind = "vctr", base = "double", abbr = "pct")` | Build a vctrs class. A static method marked `vctrs(format)` supplies its `format` method. |
 ///
+/// `impl RSubclass for Circle { type Parent = Base; }`, with
+/// `miniextendr_api::RSubclass`, names the parent by its Rust type in place of
+/// `inherit = "Base"` or `parent = "Base"`, once for every impl block of the
+/// type. The string is for a class that is no Rust type of the package, such as
+/// `"pkg::Base"`.
+///
 /// ## R6 Active Bindings
 ///
 /// For R6 classes, use `#[miniextendr(r6(active))]` on methods to create
@@ -841,8 +847,9 @@ pub(crate) fn build_dots_validation_stmt(
 /// c2 <- S7::convert(f, Celsius)    # Uses convert_to
 /// ```
 ///
-/// **Note:** Classes must be defined before they can be referenced in convert methods.
-/// Define the "from" class before the "to" class to avoid forward reference issues.
+/// The two classes can be defined in any order and in different files, and can
+/// convert to each other. The return types `ConvertFrom<Self>` and
+/// `ConvertTo<Celsius>` say the same as the two attributes.
 ///
 /// # Traits (ABI)
 ///
