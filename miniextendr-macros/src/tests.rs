@@ -1,5 +1,6 @@
 mod frame_wrappers;
 mod generated_std_names;
+mod return_markers;
 
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
 /// `_: ...` (rustc's fix for a bare `...`, #1743) and a bare `...` (which
@@ -474,38 +475,37 @@ fn lazy_dots_parameter_checks() {
     }
 }
 
-/// The RNG guard (#2002): `&RngGuard` needs `rng`, appears at most once,
+/// The RNG guard (#2002): `&RngGuard` turns `rng` on, appears at most once,
 /// takes no per-parameter option, and no other shape names the guard; trait
 /// methods take none.
 #[test]
 fn rng_guard_parameter_checks() {
-    use crate::miniextendr_fn::{check_rng_guard_params, refuse_rng_guard_in_trait_method};
-    let check = |sig: &str, rng: bool, with_options: &[&str]| {
-        check_rng_guard_params(&inputs_of(sig), rng, |name| with_options.contains(&name))
+    use crate::miniextendr_fn::{manages_rng, refuse_rng_guard_in_trait_method};
+    let check = |sig: &str, rng: Option<bool>, with_options: &[&str]| {
+        manages_rng(&inputs_of(sig), rng, |name| with_options.contains(&name))
             .map_err(|err| err.to_string())
     };
     for sig in [
         "rng: &RngGuard, n: i32",
         "n: i32, rng: &'a miniextendr_api::RngGuard, x: f64",
         "&self, rng: &::miniextendr_api::rng::RngGuard",
-        "n: i32",
     ] {
-        assert_eq!(check(sig, true, &[]), Ok(()), "{sig}");
+        assert_eq!(check(sig, None, &[]), Ok(true), "{sig}");
+        assert_eq!(check(sig, Some(true), &[]), Ok(true), "{sig}");
+        let msg = check(sig, Some(false), &[]).expect_err(sig);
+        assert!(msg.contains("`rng = false` says not to"), "{msg}");
     }
-    assert_eq!(check("n: i32", false, &[]), Ok(()));
-    assert_eq!(check("n: i32, rng: &RngGuard", true, &["n"]), Ok(()));
+    assert_eq!(check("n: i32", None, &[]), Ok(false));
+    assert_eq!(check("n: i32", Some(false), &[]), Ok(false));
+    assert_eq!(check("n: i32", Some(true), &[]), Ok(true));
+    assert_eq!(check("n: i32, rng: &RngGuard", None, &["n"]), Ok(true));
 
-    let msg = check("n: i32, rng: &RngGuard", false, &[]).expect_err("no rng");
-    assert!(
-        msg.starts_with("a `&RngGuard` parameter needs `#[miniextendr(rng)]`"),
-        "{msg}"
-    );
-    let msg = check("a: &RngGuard, b: &RngGuard", true, &[]).expect_err("two guards");
+    let msg = check("a: &RngGuard, b: &RngGuard", None, &[]).expect_err("two guards");
     assert!(
         msg.starts_with("a `#[miniextendr]` function takes at most one `&RngGuard` parameter"),
         "{msg}"
     );
-    let msg = check("n: i32, rng: &RngGuard", true, &["rng"]).expect_err("an option");
+    let msg = check("n: i32, rng: &RngGuard", None, &["rng"]).expect_err("an option");
     assert!(
         msg.contains("do not apply to the `&RngGuard` parameter `rng`: it is no R argument"),
         "{msg}"
@@ -515,7 +515,7 @@ fn rng_guard_parameter_checks() {
         "rng: RngGuard",
         "rng: Option<&RngGuard>",
     ] {
-        let msg = check(sig, true, &[]).expect_err(sig);
+        let msg = check(sig, None, &[]).expect_err(sig);
         assert!(
             msg.starts_with("take the RNG guard as `&RngGuard`"),
             "{sig}: {msg}"
@@ -533,6 +533,25 @@ fn rng_guard_parameter_checks() {
             "{msg}"
         );
     }
+}
+
+/// A function that takes the guard has the wrapper `rng` gives it, in C and in
+/// R: the state is loaded, passed, and saved after a panic too.
+#[test]
+fn rng_guard_parameter_is_the_rng_option() {
+    use quote::quote;
+    let item = quote!(
+        pub fn draw(n: i32, rng: &RngGuard) -> f64 {
+            rng.unif_rand()
+        }
+    );
+    let expand = |attr| {
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item.clone());
+        normalize_tokens(expanded)
+    };
+    let tokens = expand(quote!());
+    assert_eq!(tokens, expand(quote!(rng)));
+    assert!(tokens.contains("PutRNGstate"), "{tokens}");
 }
 
 // region: rng(seed = ..) (#2198)
@@ -558,18 +577,21 @@ fn fn_r_wrapper(attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream) 
     r_wrapper_text(expanded.clone()).unwrap_or_else(|| panic!("no R wrapper in\n{expanded}"))
 }
 
+/// Where the guards stay in R (here `call = none`, which passes the arguments),
+/// a lone integer vector's whole-number scan is left to the conversion, and
+/// only there.
 #[test]
 fn integer_vector_scan_stays_before_other_work() {
     use quote::quote;
 
     let one = quote! { pub fn f(x: Vec<i64>) {} };
-    let wrapper = fn_r_wrapper(quote!(preconditions), one.clone());
+    let wrapper = fn_r_wrapper(quote!(call = none, preconditions), one.clone());
     assert!(
         wrapper.contains("!is.object(x) || all(is.na(x) | x == trunc(x))"),
         "{wrapper}"
     );
     let shadowed = fn_r_wrapper(
-        quote!(preconditions, coerce),
+        quote!(call = none, preconditions, coerce),
         quote! { pub fn f(#[miniextendr(r_name = "is.object")] x: Vec<i32>) {} },
     );
     assert!(
@@ -579,28 +601,31 @@ fn integer_vector_scan_stays_before_other_work() {
 
     for (attrs, item) in [
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(x: Vec<i64>, y: i32) {} },
         ),
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(y: i32, x: Vec<i64>) {} },
         ),
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(#[miniextendr(no_na)] x: Vec<i64>) {} },
         ),
-        (quote!(preconditions), quote! { pub fn f(x: Vec<u16>) {} }),
         (
-            quote!(preconditions, coerce),
+            quote!(call = none, preconditions),
+            quote! { pub fn f(x: Vec<u16>) {} },
+        ),
+        (
+            quote!(call = none, preconditions, coerce),
             quote! { pub fn f(x: i32) {} },
         ),
         (
-            quote!(preconditions, r_post_checks = "stop('later')"),
+            quote!(call = none, preconditions, r_post_checks = "stop('later')"),
             one.clone(),
         ),
-        (quote!(preconditions, rng), one.clone()),
-        (quote!(preconditions, check_interrupt), one),
+        (quote!(call = none, preconditions, rng), one.clone()),
+        (quote!(call = none, preconditions, check_interrupt), one),
     ] {
         let wrapper = fn_r_wrapper(attrs, item);
         assert!(
@@ -829,7 +854,7 @@ fn rng_seed_refusals() {
     }
     let attrs: MiniextendrFnAttrs =
         syn::parse2(quote::quote!(rng(seed = seed), rng = false)).expect("parses");
-    assert!(attrs.rng, "`rng(seed = ..)` implies `rng`");
+    assert_eq!(attrs.rng, Some(true), "`rng(seed = ..)` implies `rng`");
 }
 
 // endregion
@@ -3339,7 +3364,34 @@ fn derive_try_from_list_does_not_pin_error_type() {
     // Convertibility bound is present for the numeric-vector field.
     assert!(s.contains("SexpError:::core::convert::From<<Vec<f64>as"));
     // Conversion happens at extraction time.
-    assert!(s.contains("map_err(::miniextendr_api::from_r::SexpError::from)"));
+    assert!(s.contains("Box::new(::miniextendr_api::from_r::SexpError::from(__e))"));
+}
+
+/// An absent field reads as `NULL` when its type is written as an optional
+/// one, and is a `MissingField` error otherwise.
+#[test]
+fn derive_try_from_list_reads_absent_optional_fields_as_null() {
+    let input: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo {
+            a: f64,
+            b: Option<f64>,
+            c: miniextendr_api::Nullable<String>,
+        }
+    })
+    .unwrap();
+    let s = normalize_tokens(crate::list_derive::derive_try_from_list(input).unwrap());
+
+    assert_eq!(s.matches("MissingField").count(), 1, "{s}");
+    assert!(
+        s.contains(r#"MissingField(::std::string::String::from("a"))"#),
+        "{s}"
+    );
+    assert_eq!(
+        s.matches(".unwrap_or(::miniextendr_api::SEXP::nil())")
+            .count(),
+        2,
+        "{s}"
+    );
 }
 
 #[test]
@@ -3369,9 +3421,9 @@ fn derive_try_from_list_defaults_skipped_tuple_fields() {
     let s = normalize_tokens(expanded);
 
     assert!(s.contains("expected:2"));
-    assert!(s.contains("get(0"));
-    assert!(s.contains("get(1"));
-    assert!(!s.contains("get(2"));
+    assert!(s.contains("get_index::<i32>(0isize)"));
+    assert!(s.contains("get_index::<i32>(1isize)"));
+    assert!(!s.contains("(2isize)"));
     assert!(s.contains("Self(_field0,::core::default::Default::default(),_field2)"));
 }
 
@@ -3422,7 +3474,7 @@ fn list_skip_directions_are_independent() {
     for (field, ty, position) in [(0, "A", 0), (2, "C", 1), (4, "E", 2)] {
         assert!(
             s.contains(&format!(
-                "let_field{field}:{ty}={{let__elem=__mx_list.get({position}isize)"
+                "let_field{field}:{ty}=__mx_list.get_index::<{ty}>({position}isize)"
             )),
             "{s}"
         );

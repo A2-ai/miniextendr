@@ -87,8 +87,11 @@ pub use arrow_schema::{self, DataType, Field, Schema};
 
 use arrow_array::types::{self, ArrowPrimitiveType};
 use arrow_array::{
-    Int64Array, RecordBatchReader, StructArray, builder::PrimitiveBuilder, cast::AsArray,
+    Int64Array, RecordBatchIterator, RecordBatchReader, StructArray,
+    builder::PrimitiveBuilder,
+    cast::AsArray,
     downcast_dictionary_array,
+    ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream},
 };
 use arrow_buffer::{ArrowNativeType, NullBuffer};
 use arrow_schema::{ArrowError, SchemaRef, TimeUnit};
@@ -788,8 +791,10 @@ impl TryFromSexp for StringDictionaryArray {
             ));
         }
 
-        let n = sexp.len();
-        let levels_sexp = sexp.get_levels();
+        // SAFETY: a conversion runs on R's main thread. Reading the levels or
+        // the codes can run ALTREP code that replaces the levels, so take the
+        // ones the factor has now. The array copies them.
+        let levels_sexp = unsafe { crate::OwnedProtect::new(sexp.get_levels()) };
         if levels_sexp.type_of() != SEXPTYPE::STRSXP {
             return Err(SexpError::InvalidValue(
                 "factor missing levels attribute".into(),
@@ -815,7 +820,7 @@ impl TryFromSexp for StringDictionaryArray {
 
         // Build the keys (1-based → 0-based, NA → null)
         let slice: &[i32] = unsafe { sexp.as_slice() };
-        let mut keys_builder = arrow_array::builder::Int32Builder::with_capacity(n);
+        let mut keys_builder = arrow_array::builder::Int32Builder::with_capacity(slice.len());
         for &v in slice {
             if v.is_na() {
                 keys_builder.append_null();
@@ -907,7 +912,10 @@ pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampMicrosecondArray, Sex
     }
 
     // Extract timezone if present
-    let tzone_sexp = sexp.get_attr(crate::cached_class::tzone_symbol());
+    // SAFETY: a conversion runs on R's main thread. Reading the length of an
+    // ALTREP attribute can run code that replaces it.
+    let tzone_sexp =
+        unsafe { crate::OwnedProtect::new(sexp.get_attr(crate::cached_class::tzone_symbol())) };
     let tz: Option<Arc<str>> = if tzone_sexp.type_of() == SEXPTYPE::STRSXP && tzone_sexp.len() > 0 {
         let charsxp = tzone_sexp.string_elt(0);
         let s = unsafe { crate::from_r::try_charsxp_to_str(charsxp) }?;
@@ -1151,9 +1159,11 @@ impl TryFromSexp for RecordBatch {
         let ncol = sexp.len();
 
         // Get column names
-        let names_sexp = sexp.get_names();
+        // SAFETY: a conversion runs on R's main thread. Reading ALTREP names
+        // can run code that replaces them.
+        let names_sexp = unsafe { crate::OwnedProtect::new(sexp.get_names()) };
         let names: Vec<String> = if names_sexp.type_of() == SEXPTYPE::STRSXP {
-            crate::from_r::map_strsxp_with(names_sexp, |charsxp, _| {
+            crate::from_r::map_strsxp_with(*names_sexp, |charsxp, _| {
                 unsafe { crate::from_r::try_charsxp_to_str(charsxp) }
                     .map(str::to_string)
                     .map_err(|e| SexpError::InvalidValue(format!("name {}", e.r_reason(false))))
@@ -1169,8 +1179,11 @@ impl TryFromSexp for RecordBatch {
         let mut refused: Vec<String> = Vec::new();
         let mut rows: Vec<usize> = Vec::new();
         for (i, name) in names.iter().enumerate() {
-            let col_sexp = sexp.vector_elt(i as R_xlen_t);
-            match ArrayRef::try_from_sexp(col_sexp) {
+            // SAFETY: as for the names. An ALTREP list need not keep a column it
+            // has returned, and a column's callbacks can take it off the list.
+            // An array that shares the column's memory roots it itself.
+            let col_sexp = unsafe { crate::OwnedProtect::new(sexp.vector_elt(i as R_xlen_t)) };
+            match ArrayRef::try_from_sexp(*col_sexp) {
                 Ok(array) => {
                     let nullable = array.logical_null_count() > 0;
                     fields.push(Field::new(name, array.data_type().clone(), nullable));
@@ -2059,6 +2072,45 @@ impl RecordBatches {
     /// The batches, in the order of their rows.
     pub fn batches(&self) -> &[RecordBatch] {
         &self.batches
+    }
+}
+
+/// One batch, with its own schema.
+impl From<RecordBatch> for RecordBatches {
+    fn from(batch: RecordBatch) -> Self {
+        Self {
+            schema: batch.schema(),
+            batches: vec![batch],
+        }
+    }
+}
+
+/// Lend the batches to a library with an Arrow C interface, as a stream that
+/// it reads and releases. No column is copied: the stream owns the arrays, and
+/// a column that borrows an R vector keeps the vector alive until the reader
+/// releases it, on any thread.
+impl From<RecordBatches> for FFI_ArrowArrayStream {
+    fn from(batches: RecordBatches) -> Self {
+        let RecordBatches { schema, batches } = batches;
+        Self::new(Box::new(RecordBatchIterator::new(
+            batches.into_iter().map(Ok),
+            schema,
+        )))
+    }
+}
+
+/// Read every batch of a stream that a library with an Arrow C interface gave,
+/// then release the stream. The arrays are the library's own memory, which each
+/// one releases when it is dropped.
+impl TryFrom<FFI_ArrowArrayStream> for RecordBatches {
+    type Error = ArrowError;
+
+    /// # Errors
+    ///
+    /// The stream's own error, or an error if it was released already, as
+    /// [`FFI_ArrowArrayStream::empty`] is.
+    fn try_from(stream: FFI_ArrowArrayStream) -> Result<Self, ArrowError> {
+        Self::try_from_reader(ArrowArrayStreamReader::try_new(stream)?)
     }
 }
 

@@ -12,4 +12,3 @@ experimental_feature(x)
 \description{
 \ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#experimental}{\figure{lifecycle-experimental.svg}{options: alt='[Experimental]'}}}{\strong{[Experimental]}} An experimental function that may change.
 }
-\keyword{internal}

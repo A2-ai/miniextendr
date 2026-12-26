@@ -235,8 +235,6 @@
 pub use linkme;
 
 // Procedural macros (re-exported from miniextendr-macros)
-#[doc(hidden)]
-pub use miniextendr_macros::__mx_trait_impl_expand;
 #[doc(inline)]
 pub use miniextendr_macros::AllEqual;
 #[doc(inline)]
@@ -261,6 +259,8 @@ pub use miniextendr_macros::register_external_snapshot;
 pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
 pub use miniextendr_macros::typed_list;
+#[doc(hidden)]
+pub use miniextendr_macros::{__mx_coercion_impl_expand, __mx_trait_impl_expand};
 #[doc(inline)]
 pub use miniextendr_macros::{IsNA, RNativeType};
 // Note: RFactor derive macro is re-exported - it shares the name with the RFactor trait
@@ -757,9 +757,11 @@ pub use coerce::{Coerce, CoerceError, Coerced, TryCoerce};
 pub mod r_coerce;
 pub use r_coerce::{
     // Core coercion traits (R's `as.<class>()` generics)
+    RCoerceArray,
     RCoerceCharacter,
     RCoerceComplex,
     RCoerceDataFrame,
+    RCoerceDataTable,
     RCoerceDate,
     RCoerceEnvironment,
     // Error type
@@ -772,6 +774,8 @@ pub use r_coerce::{
     RCoerceNumeric,
     RCoercePOSIXct,
     RCoerceRaw,
+    RCoerceTibble,
+    RCoerceTs,
     RCoerceVector,
     // Helpers
     SUPPORTED_AS_GENERICS,
@@ -787,9 +791,12 @@ mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;
+pub mod return_marker;
 /// Return-visibility markers (`Invisible<T>` / `Visible<T>`).
 pub mod visibility;
 pub use visibility::{Invisible, Visible};
+pub mod lifecycle;
+pub use lifecycle::{Defunct, Experimental, SoftDeprecated, Superseded};
 /// The `NULL`-on-`None` optional (`Nullable<T>`): a return, an `#[r_data]` field, or an
 /// argument read as `Option<T>`.
 pub mod nullable;
@@ -843,7 +850,7 @@ pub use convert::AsVctrs;
 pub use convert::{
     AsCharacter, AsCharacterVec, AsDataFrame, AsDenseNumericVec, AsDisplay, AsDisplayVec,
     AsExternalPtr, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsList, AsNumeric,
-    AsNumericVec, AsRNative, ColumnSource,
+    AsNumericVec, AsRNative, AsResult, ColumnSource,
 };
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
@@ -942,6 +949,9 @@ pub mod init;
 /// Provides C-callable loading and type conversion helpers for trait ABI support.
 pub mod trait_abi;
 
+pub mod vctrs_payload;
+pub use vctrs_payload::{VctrsBase, VctrsElement, VctrsPayload};
+
 /// vctrs class construction and trait support.
 ///
 /// Provides helpers for building vctrs-compatible R objects and traits
@@ -952,8 +962,7 @@ pub mod trait_abi;
 pub mod vctrs;
 #[cfg(feature = "vctrs")]
 pub use vctrs::{
-    IntoVctrs, VctrsBuildError, VctrsClass, VctrsKind, VctrsListOf, VctrsRecord, new_list_of,
-    new_rcrd, new_vctr,
+    IntoVctrs, VctrsBuildError, VctrsClass, VctrsKind, VctrsRecord, new_list_of, new_rcrd, new_vctr,
 };
 
 // Re-export key ABI types at crate root for convenience

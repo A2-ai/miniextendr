@@ -40,8 +40,22 @@ impl<S: Index<usize, Output = Option<i32>> + 'static> AltRealData for OptionalIn
         self.0[i].map_or(f64::R_NA, f64::from)
     }
 }
-crate::impl_altinteger_from_data_generic!({S} OptionalIntegers<false,S> { S: Index<usize, Output=Option<i32>> + 'static });
-crate::impl_altreal_from_data_generic!({S} OptionalIntegers<true,S> { S: Index<usize, Output=Option<i32>> + 'static });
+// Both widths expose only R's private cache, never an Option<i32> pointer.
+crate::altrep_impl::builtins::snapshot!(@base {const WIDE: bool, S: 'static} OptionalIntegers<WIDE, S>);
+macro_rules! optional_slots {
+    ($wide:literal, $slot:ty, $methods:ident, $infer:ident) => {
+        crate::__impl_altvec_materializing_dataptr!({S} OptionalIntegers<$wide, S> {S: Index<usize, Output=Option<i32>> + 'static}, $slot);
+        crate::$methods!({S} OptionalIntegers<$wide, S> {S: Index<usize, Output=Option<i32>> + 'static});
+        crate::$infer!({S} OptionalIntegers<$wide, S> {S: Index<usize, Output=Option<i32>> + 'static});
+    };
+}
+optional_slots!(
+    false,
+    i32,
+    __impl_altinteger_methods,
+    impl_inferbase_integer
+);
+optional_slots!(true, f64, __impl_altreal_methods, impl_inferbase_real);
 
 impl<const WIDE: bool, S: 'static> RegisterAltrep for OptionalIntegers<WIDE, S>
 where

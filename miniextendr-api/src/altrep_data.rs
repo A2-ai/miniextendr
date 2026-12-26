@@ -49,6 +49,7 @@ mod rows;
 #[doc(hidden)]
 pub use rows::RowField;
 mod slice;
+pub(crate) use slice::SharedSlice;
 mod stream;
 mod traits;
 

@@ -189,6 +189,9 @@ impl FieldSkip {
 /// Each written field's type must implement `IntoR` (enforced via where-clause bounds).
 /// `#[into_list(class = ...)]` on the struct sets the list's `class` attribute.
 ///
+/// A struct of two or more named fields is also a `VctrsPayload`: the record a
+/// `#[miniextendr(vctrs)]` constructor returns.
+///
 /// Returns `Err` if applied to a non-struct type or if an unknown attribute is found.
 pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let classes = struct_classes(&input)?;
@@ -241,6 +244,17 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
         where_clause.predicates.push(b);
     }
 
+    // Several named fields make a record of a vctrs class. A struct of one field
+    // may have `#[derive(IntoR)]`, whose newtypes have their field's payload.
+    let user_where_clause = &input.generics.where_clause;
+    let payload = (names.is_some() && struct_data.fields.len() > 1).then(|| {
+        quote! {
+            impl #impl_generics ::miniextendr_api::VctrsPayload for #name #ty_generics #user_where_clause {
+                const BASE: ::miniextendr_api::VctrsBase = ::miniextendr_api::VctrsBase::Record;
+            }
+        }
+    });
+
     let setup = quote! { let #row = self; };
     let list = crate::list_macro::fixed_list(setup, &values, names, classes.as_deref());
     Ok(quote! {
@@ -252,6 +266,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 #list
             }
         }
+        #payload
     })
 }
 
@@ -260,7 +275,10 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
 /// Generates an `impl TryFrom<List> for T` that extracts struct fields from an R list:
 /// - Named structs: extract by field name from a named R list. A field whose
 ///   name appears more than once in the list is a `SexpError::DuplicateName`
-///   error; other names, repeated or not, are ignored.
+///   error; other names, repeated or not, are ignored. An absent field is a
+///   `SexpError::MissingField` error, unless its type is written `Option<T>`
+///   or `Nullable<T>`, which read it as `NULL`. A refused value is a
+///   `SexpError::Entry` with the field's name.
 /// - Tuple structs: extract by position (index 0, 1, 2, ...), counting only
 ///   the fields that are read
 /// - Unit structs: accept any list (no extraction needed)
@@ -338,20 +356,31 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 read_fields.iter().map(|(_, _, n)| n.as_str()).collect();
             sorted_names.sort_unstable();
 
-            // Fetch the raw element, then convert — so a present-but-wrong-type
-            // field reports the real conversion error instead of being
-            // misreported as a missing field.
+            // Fetch the raw element, then convert, so a present field of the
+            // wrong type reports its own conversion error, with the field's
+            // name, and not a missing field. An absent `Option` / `Nullable`
+            // field reads `NULL`, which is what R gives for `x$field` there.
             let field_extractions = read_fields.iter().map(|(ident, ty, name_str)| {
                 let slot = sorted_names
                     .binary_search(&name_str.as_str())
                     .expect("the sorted list has every field name");
+                let absent = if crate::type_inspect::is_optional_type(ty) {
+                    quote! { .unwrap_or(::miniextendr_api::SEXP::nil()) }
+                } else {
+                    quote! {
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?
+                    }
+                };
                 quote! {
                     let #ident: #ty = {
                         let __elem = #positions_ident[#slot]
                             .and_then(|__i| #list.get(__i))
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?;
+                            #absent;
                         <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
+                            .map_err(|__e| ::miniextendr_api::from_r::SexpError::Entry {
+                                name: ::std::string::String::from(#name_str),
+                                error: ::std::boxed::Box::new(::miniextendr_api::from_r::SexpError::from(__e)),
+                            })?
                     };
                 }
             });
@@ -387,17 +416,13 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 let idx_isize =
                     isize::try_from(field_extractions.len()).expect("field index fits in isize");
                 field_extractions.push(quote! {
-                    let #ident: #ty = {
-                        let __elem = #list.get(#idx_isize)
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
-                                ::miniextendr_api::from_r::SexpLengthError {
-                                    expected: #input_fields,
-                                    actual: ::miniextendr_api::SexpExt::len(&#list.as_sexp()),
-                                }
-                            ))?;
-                        <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
-                    };
+                    let #ident: #ty = #list.get_index::<#ty>(#idx_isize)?
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
+                            ::miniextendr_api::from_r::SexpLengthError {
+                                expected: #input_fields,
+                                actual: ::miniextendr_api::SexpExt::len(&#list.as_sexp()),
+                            }
+                        ))?;
                 });
                 ctor_args.push(quote! { #ident });
             }

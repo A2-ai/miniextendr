@@ -222,7 +222,8 @@ tinyvec = ["dep:tinyvec"]
 borsh = ["dep:borsh"]
 ## Enable Apache Arrow integration. Provides zero-copy conversions between R vectors/data.frames
 ## and Arrow arrays/RecordBatch. Foundation for DataFusion and other Arrow-based tools.
-arrow = ["dep:arrow-array", "dep:arrow-buffer", "dep:arrow-schema"]
+## Its Arrow crates are re-exported by `arrow_impl`, the C data interface included.
+arrow = ["dep:arrow-array", "arrow-array/ffi", "dep:arrow-buffer", "dep:arrow-schema"]
 ## Enable DataFusion sessions and data frames. Add `datafusion-sql` for SQL queries.
 ## The DataFusion adapter always selects the current-thread scheduler. See datafusion_impl.rs.
 datafusion = ["arrow", "dep:arrow-select", "dep:datafusion", "dep:tokio"]
@@ -242,9 +243,9 @@ datafusion-default = ["datafusion-sql", "datafusion/default"]
 ## Enable log crate integration. Routes Rust log macros (info!, warn!, error!)
 ## to R's console output (Rprintf/REprintf). Automatically installed during package_init().
 log = ["dep:log"]
-## Enable vctrs integration. Provides access to vctrs' maturing C API (obj_is_vector,
-## short_vec_size, short_vec_recycle) via R_GetCCallable. Requires vctrs R package.
-## Also enables the #[derive(Vctrs)] proc-macro.
+## Enable vctrs integration: the functions that build vctrs objects (new_vctr, new_rcrd,
+## new_list_of), the class traits, and the #[derive(Vctrs)] proc-macro. The generated R
+## methods need the vctrs R package.
 vctrs = ["miniextendr-macros/vctrs"]
 ## Enable macro expansion coverage module. Used for `cargo expand` auditing.
 macro-coverage = []
@@ -253,7 +254,7 @@ strict-default = ["miniextendr-macros/strict-default"]
 coerce-default = ["miniextendr-macros/coerce-default"]
 r6-default = ["miniextendr-macros/r6-default"]
 s7-default = ["miniextendr-macros/s7-default"]
-## Drop the R-side type checks by default crate-wide. Forwards to
+## Drop the type guards that wrappers run in R by default crate-wide. Forwards to
 ## miniextendr-macros/no-preconditions-default.
 ## Orthogonal to strict-default and coerce-default (not a mutex pair).
 no-preconditions-default = ["miniextendr-macros/no-preconditions-default"]

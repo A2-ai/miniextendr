@@ -784,13 +784,43 @@ Without `grow_schema()`, the first row fixes the schema and a later row with a
 field it lacks, nested or not, is an error. With it, a new top-level field is
 appended as the last column and a new nested field joins its parent's columns.
 
-### Rows that borrow from the frame
+### Rows and the frame they come from
 
-A row type with `&str` fields can read a character column without copying it,
-as long as the frame stays reachable. `with_dataframe_rows(df, |rows| ...)`
-lends the rows to a closure. `dataframe_to_vec_borrowed(df)` returns them as
-`BorrowedRows<'_, Row>`, a `Vec<Row>` that keeps the frame rooted and that the
-rows can't outlive.
+Rows own their data: a `String` field copies its cell. `dataframe_to_vec(df)`
+returns the rows, `with_dataframe_rows(df, |rows| ...)` lends them to a closure,
+and `dataframe_to_vec_borrowed(df)` returns them as `BorrowedRows<'_, Row>`, a
+`Vec<Row>` that also keeps the frame rooted.
+
+A `Deserialize` impl that needs a string only while it reads the row can take a
+character cell or a factor label as `&str`, without a copy:
+
+```rust
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
+
+/// The dose of a code such as "A-10".
+struct Dose(f64);
+
+impl<'de> Deserialize<'de> for Dose {
+    fn deserialize<D: Deserializer<'de>>(row: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Cells<'a> {
+            code: &'a str,
+            scale: f64,
+        }
+        let Cells { code, scale } = Cells::deserialize(row)?;
+        let (_, dose) = code
+            .split_once('-')
+            .ok_or_else(|| D::Error::custom("no dose"))?;
+        let dose: f64 = dose.parse().map_err(D::Error::custom)?;
+        Ok(Dose(dose * scale))
+    }
+}
+```
+
+The string is valid until the row has been read, also when a later cell of the
+row runs an ALTREP callback that changes the frame. All rows are read from the
+columns and factor levels the frame had when the conversion began.
 
 ### Results and enum output shapes
 

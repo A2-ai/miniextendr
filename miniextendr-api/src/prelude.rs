@@ -76,16 +76,29 @@ pub use crate::{
 };
 // endregion
 
+// region: R's `as.<class>()` methods
+//
+// Each name is the trait and the hidden macro that `#[miniextendr]` on an impl
+// of it calls.
+pub use crate::{
+    RCoerceArray, RCoerceCharacter, RCoerceComplex, RCoerceDataFrame, RCoerceDataTable,
+    RCoerceDate, RCoerceEnvironment, RCoerceError, RCoerceFunction, RCoerceInteger, RCoerceList,
+    RCoerceLogical, RCoerceMatrix, RCoerceNumeric, RCoercePOSIXct, RCoerceRaw, RCoerceTibble,
+    RCoerceTs, RCoerceVector,
+};
+// endregion
+
 // region: Types
 #[cfg(r_4_6)]
 pub use crate::DotState;
 pub use crate::coerce::Coerced;
 pub use crate::{
-    BuiltList, Call, CallerCall, Checked, ExternalPtrMut, ExternalPtrRef, IntoLazy, IntoList,
-    Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut, Missing, NArgs, NamedList,
-    NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable, OwnedProtect, Preserved, Projection,
-    ProtectPool, ProtectScope, Protected, ProtectedStrVec, Quosure, Quoted, RCow, RFunction,
-    SliceView, StrVec, StrVecBuilder, Strict, Unchecked, Visible,
+    AsResult, BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut,
+    ExternalPtrRef, IntoLazy, IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut,
+    Missing, NArgs, NamedList, NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable,
+    OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope, Protected, ProtectedStrVec,
+    Quosure, Quoted, RCow, RFunction, SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict,
+    Superseded, Unchecked, Visible,
 };
 // endregion
 
@@ -375,6 +388,7 @@ pub use indicatif;
 // --- vctrs ---
 #[cfg(feature = "vctrs")]
 pub use crate::{IntoVctrs, VctrsClass};
+pub use crate::{VctrsBase, VctrsElement, VctrsPayload};
 // endregion
 
 // Explicit class-system return markers.

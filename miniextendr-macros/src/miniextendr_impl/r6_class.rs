@@ -658,7 +658,8 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // The generated assignment branch keeps its invisible default,
             // while explicit method markers/options control direct binding calls.
             let invisible = setter_method
-                .visibility_marker
+                .markers
+                .invisible
                 .or(setter_method.method_attrs.force_invisible)
                 .unwrap_or(true);
             lines.push(

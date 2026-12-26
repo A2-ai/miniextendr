@@ -741,38 +741,6 @@ fn is_formal(formal: &[&str], len: usize, label: impl Fn(isize) -> Option<Label>
             .all(|(choice, i)| label(i).as_deref() == Some(*choice))
 }
 
-/// The label of element `i` of a factor (`None` for a missing code or one
-/// outside the levels).
-fn factor_label(codes: SEXP, levels: SEXP, i: isize) -> Option<Label> {
-    let code = codes.integer_elt(i);
-    // R factor codes are 1-based; NA_integer_ is i32::MIN.
-    let level = isize::try_from(code).ok()?.checked_sub(1)?;
-    if level < 0 || level >= isize::try_from(levels.len()).ok()? {
-        return None;
-    }
-    let charsxp = levels.string_elt(level);
-    if charsxp.is_na_string() {
-        return None;
-    }
-    Some(choice_label(charsxp))
-}
-
-/// A factor as a choice: read as its labels, like `as.character()`.
-fn factor_to_choice<T: MatchArg>(sexp: SEXP, formal: &[&str]) -> Result<T, MatchArgError> {
-    let levels = sexp.get_levels();
-    let len = sexp.len();
-    if is_formal(formal, len, |i| factor_label(sexp, levels, i)) {
-        return first_choice::<T>(formal);
-    }
-    if len != 1 {
-        return Err(not_scalar::<T>(len, |i| factor_label(sexp, levels, i)));
-    }
-    match factor_label(sexp, levels, 0) {
-        Some(label) => match_choice::<T>(&label),
-        None => match_na::<T>(),
-    }
-}
-
 /// Match one choice argument with the semantics of the generated wrapper's
 /// `match_arg` check (`.miniextendr_match_arg`), which are those of
 /// `base::match.arg(arg, choices)`:
@@ -809,20 +777,12 @@ fn match_formal<T: MatchArg>(sexp: SEXP, formal: &[&str]) -> Result<T, MatchArgE
     if sexptype == SEXPTYPE::NILSXP {
         return first_choice::<T>(formal);
     }
-    if sexp.is_factor() {
-        return factor_to_choice::<T>(sexp, formal);
-    }
-    if sexptype != SEXPTYPE::STRSXP {
-        return Err(not_character::<T>(sexp));
-    }
+    let scope = unsafe { ProtectScope::new() };
+    let label = choice_labels::<T>(sexp, &scope)?;
     let len = sexp.len();
-    // `identical(arg, choices)` compares attributes too: a named vector of
-    // the choices is not the formal default.
-    let label = |i: isize| {
-        let charsxp = sexp.string_elt(i);
-        (!charsxp.is_na_string()).then(|| choice_label(charsxp))
-    };
-    if is_formal(formal, len, label) && !sexp.has_attributes() {
+    // Factors match as their labels. Only a character input retains its
+    // attributes for the `identical(arg, choices)` default check.
+    if is_formal(formal, len, &label) && (sexptype != SEXPTYPE::STRSXP || !sexp.has_attributes()) {
         return first_choice::<T>(formal);
     }
     if len != 1 {
@@ -1255,23 +1215,39 @@ impl<T: MatchArg> crate::newtype::IntoRVecElement for T {
     }
 }
 
-/// Read one label at a time so an ALTREP label is consumed before the next read.
+/// Consume each label before the next read, which reuses its protection slot.
 fn choice_labels<T: MatchArg>(
     sexp: SEXP,
-) -> Result<impl Fn(isize) -> Option<Label>, MatchArgError> {
-    let levels = if sexp.is_factor() {
-        Some(sexp.get_levels())
-    } else if sexp.type_of() == SEXPTYPE::STRSXP {
-        None
+    scope: &ProtectScope,
+) -> Result<impl Fn(isize) -> Option<Label> + '_, MatchArgError> {
+    let factor = sexp.is_factor();
+    let labels = if factor {
+        // Length and code callbacks can detach the original levels.
+        unsafe { scope.protect_raw(sexp.get_levels()) }
     } else {
-        return Err(not_character::<T>(sexp));
+        sexp
     };
-    Ok(move |i| match levels {
-        Some(levels) => factor_label(sexp, levels, i),
-        None => {
-            let charsxp = sexp.string_elt(i);
-            (!charsxp.is_na_string()).then(|| choice_label(charsxp))
+    if labels.type_of() != SEXPTYPE::STRSXP {
+        return Err(not_character::<T>(sexp));
+    }
+    let slot = labels
+        .is_altrep()
+        .then(|| unsafe { scope.protect_with_index(SEXP::nil()) });
+    Ok(move |i| {
+        let index = if factor {
+            let code = sexp.integer_elt(i);
+            if code < 1 || usize::try_from(code).ok()? > labels.len() {
+                return None;
+            }
+            isize::try_from(code - 1).ok()?
+        } else {
+            i
+        };
+        let ch = labels.string_elt(index);
+        if let Some(slot) = &slot {
+            unsafe { slot.set(ch) };
         }
+        (!ch.is_na_string()).then(|| choice_label(ch))
     })
 }
 
@@ -1308,17 +1284,23 @@ unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
         let ch = if x.type_of() == SEXPTYPE::STRSXP {
             unsafe { crate::rvector::child(x, i, batch)? }
         } else {
+            // Snapshot per read, before integer_elt can replace the levels.
+            let levels = unsafe { crate::OwnedProtect::new(x.get_levels()) };
             let code = x.integer_elt(i);
             if code == i32::MIN {
                 return Ok(None);
             }
-            let levels = x.get_levels();
-            if code < 1 || i64::from(code) > i64::try_from(levels.len()).unwrap() {
+            if levels.type_of() != SEXPTYPE::STRSXP
+                || code < 1
+                || usize::try_from(code).unwrap() > levels.len()
+            {
                 return Err(SexpError::InvalidValue(format!(
                     "code {code} is not a level of the factor"
                 )));
             }
-            unsafe { crate::rvector::child(levels, isize::try_from(code - 1).unwrap(), batch)? }
+            unsafe {
+                crate::rvector::child(levels.get(), isize::try_from(code - 1).unwrap(), batch)?
+            }
         };
         if ch.is_na_string() {
             return Ok(None);
@@ -1384,7 +1366,8 @@ unsafe impl<T: MatchArg> crate::RVectorElement for T {
 pub fn match_arg_array_from_sexp<T: MatchArg, const N: usize>(
     sexp: SEXP,
 ) -> Result<[T; N], SexpError> {
-    let label = choice_labels::<T>(sexp)?;
+    let scope = unsafe { ProtectScope::new() };
+    let label = choice_labels::<T>(sexp, &scope)?;
     let len = sexp.len();
     if len != N {
         return Err(crate::from_r::SexpLengthError {
@@ -1432,7 +1415,8 @@ pub fn match_arg_vec_from_sexp<T: MatchArg>(sexp: SEXP) -> Result<Vec<T>, MatchA
             .collect();
     }
 
-    let label = choice_labels::<T>(sexp)?;
+    let scope = unsafe { ProtectScope::new() };
+    let label = choice_labels::<T>(sexp, &scope)?;
     let len = sexp.xlength();
     if len == 0 {
         return Err(MatchArgError::Empty {

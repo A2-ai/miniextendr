@@ -7,6 +7,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         class_system,
         class_name: None,
         vctrs_attrs: VctrsAttrs::default(),
+        vctrs_written: Default::default(),
         r6_inherit: None,
         r6_portable: None,
         r6_cloneable: None,
@@ -581,21 +582,36 @@ fn rng_guard_method_param_is_no_formal_in_every_class_system() {
     );
 }
 
-/// A method's guard needs `rng`, and takes none of the method-level
-/// parameter options.
+/// A method's guard is the `rng` option: the C wrapper is the same with and
+/// without it.
+#[test]
+fn rng_guard_method_param_is_the_rng_option() {
+    let bare = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Sampler {
+                pub fn draw(&self, rng: &RngGuard) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    let option = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Sampler {
+                #[miniextendr(rng)]
+                pub fn draw(&self, rng: &RngGuard) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    let tokens = c_wrapper_tokens(&bare, "draw");
+    assert!(tokens.contains("PutRNGstate"), "{tokens}");
+    assert_eq!(tokens, c_wrapper_tokens(&option, "draw"));
+}
+
+/// A method's guard takes none of the method-level parameter options.
 #[test]
 fn rng_guard_method_param_errors() {
     for (item_impl, expected) in [
-        (
-            syn::parse_quote! {
-                impl Sampler {
-                    pub fn draw(&self, rng: &RngGuard) -> f64 {
-                        unimplemented!()
-                    }
-                }
-            },
-            "a `&RngGuard` parameter needs `#[miniextendr(rng)]`",
-        ),
         (
             syn::parse_quote! {
                 impl Sampler {
@@ -4600,9 +4616,9 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
     };
 
     // Parse-time facts: the marker is recorded and peeled.
-    assert_eq!(m("tick").visibility_marker, None);
+    assert_eq!(m("tick").markers.invisible, None);
     assert!(!m("tick").is_invisible());
-    assert_eq!(m("tick_quietly").visibility_marker, Some(true));
+    assert_eq!(m("tick_quietly").markers.invisible, Some(true));
     assert!(
         m("tick_quietly").returns_unit(),
         "marker peeled before returns_unit"
@@ -4617,7 +4633,7 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
         m("snapshot").returns_self(),
         "marker peeled before returns_self"
     );
-    assert_eq!(m("loud_unit").visibility_marker, Some(false));
+    assert_eq!(m("loud_unit").markers.invisible, Some(false));
     assert!(!m("loud_unit").is_invisible());
     assert!(m("agreeing").is_invisible());
     for name in ["tick", "tick_quietly", "tick_attr", "tick_attr_top", "add"] {
@@ -4658,14 +4674,17 @@ fn r6_visibility_markers_and_option_wrap_the_tail() {
     );
     assert_eq!(last("agreeing"), "invisible(.val)");
 
-    // The C wrapper unwraps the newtype before conversion (`.0`).
+    // The C wrapper unwraps the marker before conversion.
     let tokens = c_wrapper_tokens(&parsed, "peek");
     assert!(
-        tokens.contains(") . 0"),
+        tokens.contains("__mx_into_value"),
         "marker unwrapped in call glue: {tokens}"
     );
     let tokens = c_wrapper_tokens(&parsed, "tick");
-    assert!(!tokens.contains(") . 0"), "no marker, no unwrap: {tokens}");
+    assert!(
+        !tokens.contains("__mx_into_value"),
+        "no marker, no unwrap: {tokens}"
+    );
 }
 
 /// #1213: a marker that cannot be honoured is a parse error.
@@ -7332,10 +7351,15 @@ fn class_generators_noexport_suppresses_all_rd() {
         );
         // Env keeps `@export` ONLY for the `$.<Class>` / `[[.<Class>` dispatch
         // S3 methods (S3method() entries, required for the class to function);
-        // S3-class noexport drops even dispatch registration (see #431).
+        // S3-class noexport drops even dispatch registration (see #431), and
+        // tells roxygen2 so.
         if !matches!(class_system, ClassSystem::Env) {
             assert!(
-                !wrapper.contains("#' @export"),
+                wrapper
+                    .lines()
+                    .filter(|line| line.starts_with("#' @export"))
+                    .all(|line| *class_system == ClassSystem::S3
+                        && line == "#' @exportS3Method NULL"),
                 "{class_system:?}: noexport must not emit @export, got:\n{wrapper}"
             );
         }
@@ -8385,8 +8409,11 @@ fn as_coercion_respects_class_help_and_registration() {
     let mut parsed = parse_impl(ClassSystem::S3, code);
     parsed.noexport = true;
     let wrapper = generate_as_coercion_methods(&parsed);
-    assert!(wrapper.contains("as.list.Counter <- function(x, ...)"));
-    assert!(!wrapper.contains("#'"), "{wrapper}");
+    assert!(
+        wrapper.starts_with("#' @exportS3Method NULL\nas.list.Counter <- function(x, ...)"),
+        "{wrapper}"
+    );
+    assert_eq!(wrapper.matches("#'").count(), 1, "{wrapper}");
 
     parsed.noexport = false;
     parsed.internal = true;
@@ -8421,44 +8448,6 @@ fn as_coercion_applies_choice_formals_and_checks_before_calling_rust() {
         "{wrapper}"
     );
     assert!(wrapper[..call].contains("anyNA(separator)"), "{wrapper}");
-}
-
-/// The `RCoerce*` trait has a fixed signature. A method that returns another
-/// type, as `docs/R_COERCE.md` shows for `as = "character"`, gets its R method
-/// and no trait impl, which could not compile.
-#[test]
-fn as_coercion_trait_impl_needs_the_trait_signature() {
-    let parsed = parse_impl(
-        ClassSystem::S3,
-        syn::parse_quote! {
-            impl Counter {
-                #[miniextendr(as = "character")]
-                pub fn text(&self) -> Result<String, RCoerceError> { unimplemented!() }
-                #[miniextendr(as = "list")]
-                pub fn to_list(&self) -> List { unimplemented!() }
-                #[miniextendr(as = "integer")]
-                pub fn count(&self) -> Result<SEXP, String> { unimplemented!() }
-                #[miniextendr(as = "logical")]
-                pub fn any(&self) -> Result<miniextendr_api::SEXP, r_coerce::RCoerceError> {
-                    unimplemented!()
-                }
-                #[miniextendr(as = "data.frame")]
-                pub fn frame(&self) -> Result<List, RCoerceError> { unimplemented!() }
-            }
-        },
-    );
-    let impls = generate_as_coercion_trait_impls(&parsed).to_string();
-    assert_eq!(impls.matches("impl ::").count(), 2, "{impls}");
-    assert!(impls.contains("RCoerceLogical for Counter"), "{impls}");
-    assert!(impls.contains("RCoerceDataFrame for Counter"), "{impls}");
-
-    let wrapper = generate_as_coercion_methods(&parsed);
-    for generic in ["character", "list", "integer", "logical", "data.frame"] {
-        assert!(
-            wrapper.contains(&format!("as.{generic}.Counter <- function(x, ...)")),
-            "{wrapper}"
-        );
-    }
 }
 
 /// Without a user tag the coercion block still lands on the class page.
@@ -8966,7 +8955,8 @@ fn serialize_methods_bypass_class_and_result_wrapping_in_every_class_system() {
                 .iter()
                 .find(|m| m.ident == "quiet")
                 .unwrap()
-                .visibility_marker,
+                .markers
+                .invisible,
             Some(true)
         );
     }
@@ -13123,4 +13113,66 @@ fn literal_choice_labels_in_method_wrappers() {
     let choices = r#"c("12\"", "C:\\temp", "small")"#;
     assert!(wrapper.matches(choices).count() >= 2, "{wrapper}");
     assert!(wrapper.contains(r#"\verb{"C:\\\\temp"}"#), "{wrapper}");
+}
+
+/// A stage on a constructor, an instance method or a static one, by marker or
+/// by attribute, changes neither the exports of the class nor the keywords of
+/// its page.
+#[test]
+fn lifecycle_stages_keep_the_class_exports() {
+    let exports = |class_system: ClassSystem, item: syn::ItemImpl| -> Vec<String> {
+        generate_class_wrapper(&mut parse_impl(class_system, item))
+            .0
+            .render()
+            .lines()
+            .filter(|line| {
+                line.starts_with("#'") && (line.contains("export") || line.contains("@keywords"))
+            })
+            .map(str::to_string)
+            .collect()
+    };
+    for class_system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::S4,
+        ClassSystem::S7,
+    ] {
+        let plain = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    pub fn new() -> Self { unimplemented!() }
+                    pub fn count(&self) -> i32 { unimplemented!() }
+                    pub fn limit() -> i32 { unimplemented!() }
+                }
+            },
+        );
+        assert!(!plain.is_empty(), "{class_system:?}");
+        let marked = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    pub fn new() -> Experimental<Self> { unimplemented!() }
+                    pub fn count(&self) -> Experimental<i32> { unimplemented!() }
+                    pub fn limit() -> Experimental<i32> { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(marked, plain, "{class_system:?}");
+        let tagged = exports(
+            class_system,
+            syn::parse_quote! {
+                impl Tally {
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn new() -> Self { unimplemented!() }
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn count(&self) -> i32 { unimplemented!() }
+                    #[miniextendr(lifecycle = "experimental")]
+                    pub fn limit() -> i32 { unimplemented!() }
+                }
+            },
+        );
+        assert_eq!(tagged, plain, "{class_system:?}");
+    }
 }
