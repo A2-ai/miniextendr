@@ -16,8 +16,8 @@
 //!
 //! [`IntoR`] is the **lax** outbound path — it silently widens 64-bit integers
 //! to R's `REALSXP` when the value doesn't fit `INTSXP`. The strict alternative
-//! lives in [`crate::strict`] and is opted into via `#[miniextendr(strict)]`,
-//! which routes through [`crate::strict::checked_into_sexp_i64`] and friends.
+//! lives in [`crate::strict`] and is opted into via `#[miniextendr(strict)]`.
+//! Direct Rust callers can use `SEXP::try_from(Strict(value))`.
 //! Failure mode of staying on the default lax path when you care about exact
 //! representation: an `i64` value just above `i32::MAX` lands in R as an
 //! inexact `f64` (and IDs/counters larger than `2^53` start colliding).

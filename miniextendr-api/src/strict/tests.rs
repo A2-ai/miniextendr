@@ -41,6 +41,21 @@ fn direct_marker_errors_are_values_before_any_r_allocation() {
 }
 
 #[test]
+fn strict_rows_report_all_positions_without_panicking() {
+    let rows = vec![Some(vec![0, u64::MAX]), None, Some(vec![0, u64::MAX])];
+    let error = SEXP::try_from(Strict(rows)).unwrap_err();
+    let SexpError::Elements { error, index } = error else {
+        panic!("expected a batch")
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("at inner position 2 (elements 1, 3)")
+    );
+    assert_eq!(index.len(), 2);
+}
+
+#[test]
 fn i64_in_range_has_an_r_integer() {
     for value in [0, 42, -1, i64::from(i32::MAX)] {
         assert_eq!(value.to_r_int(), i32::try_from(value).ok());
@@ -49,13 +64,15 @@ fn i64_in_range_has_an_r_integer() {
 
 #[test]
 fn i64_out_of_range_panics() {
-    let result = std::panic::catch_unwind(|| checked_into_sexp_i64(i64::MAX));
+    let result = std::panic::catch_unwind(|| checked_scalar_into_sexp::<i64>(Some(i64::MAX)));
     assert!(result.is_err(), "should panic for i64::MAX");
 
-    let result = std::panic::catch_unwind(|| checked_into_sexp_i64(i32::MIN as i64));
+    let result =
+        std::panic::catch_unwind(|| checked_scalar_into_sexp::<i64>(Some(i64::from(i32::MIN))));
     assert!(result.is_err(), "should panic for i32::MIN (NA_integer_)");
 
-    let result = std::panic::catch_unwind(|| checked_into_sexp_i64(i32::MAX as i64 + 1));
+    let result =
+        std::panic::catch_unwind(|| checked_scalar_into_sexp::<i64>(Some(i64::from(i32::MAX) + 1)));
     assert!(result.is_err(), "should panic for i32::MAX + 1");
 }
 
@@ -69,7 +86,7 @@ fn u64_in_range_has_an_r_integer() {
 fn borrowed_and_boxed_rows_report_every_invalid_position() {
     let bad = [i64::MAX, 1, i64::MIN];
     let message = panic_message(
-        std::panic::catch_unwind(|| checked_slice_into_sexp("&[i64]", &bad)).unwrap_err(),
+        std::panic::catch_unwind(|| checked_slice_into_sexp::<i64>("&[i64]", &bad)).unwrap_err(),
     );
     assert!(message.contains("&[i64]"), "{message}");
     assert!(message.contains("element 1"), "{message}");
@@ -116,7 +133,8 @@ fn borrowed_and_boxed_rows_report_every_invalid_position() {
 
 #[test]
 fn u64_out_of_range_panics() {
-    let result = std::panic::catch_unwind(|| checked_into_sexp_u64(i32::MAX as u64 + 1));
+    let result =
+        std::panic::catch_unwind(|| checked_scalar_into_sexp::<u64>(Some(i32::MAX as u64 + 1)));
     assert!(result.is_err());
 }
 
@@ -130,8 +148,9 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 #[test]
 fn vec_i64_batches_multiple_out_of_range_indices() {
-    let result =
-        std::panic::catch_unwind(|| checked_vec_i64_into_sexp(vec![1, i64::MAX, 2, i64::MIN]));
+    let result = std::panic::catch_unwind(|| {
+        checked_slice_into_sexp::<i64>("Vec<i64>", &[1, i64::MAX, 2, i64::MIN])
+    });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(
         msg.starts_with("strict conversion failed for Vec<i64>: i64 value"),
@@ -153,7 +172,7 @@ fn vec_i64_batches_multiple_out_of_range_indices() {
 #[test]
 fn vec_i64_batches_caps_and_summarizes_remainder() {
     let vals: Vec<i64> = std::iter::repeat_n(i64::MAX, 15).collect();
-    let result = std::panic::catch_unwind(|| checked_vec_i64_into_sexp(vals));
+    let result = std::panic::catch_unwind(|| checked_slice_into_sexp::<i64>("Vec<i64>", &vals));
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(msg.contains("and 5 more"), "{msg}");
 }
@@ -161,7 +180,8 @@ fn vec_i64_batches_caps_and_summarizes_remainder() {
 #[test]
 fn vec_u64_batches_multiple_out_of_range_indices() {
     let bad = i32::MAX as u64 + 1;
-    let result = std::panic::catch_unwind(|| checked_vec_u64_into_sexp(vec![0, bad, 1, bad]));
+    let result =
+        std::panic::catch_unwind(|| checked_slice_into_sexp::<u64>("Vec<u64>", &[0, bad, 1, bad]));
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(
         msg.starts_with("strict conversion failed for Vec<u64>: u64 value"),
@@ -174,7 +194,10 @@ fn vec_u64_batches_multiple_out_of_range_indices() {
 #[test]
 fn vec_option_i64_batches_multiple_out_of_range_indices() {
     let result = std::panic::catch_unwind(|| {
-        checked_vec_option_i64_into_sexp(vec![Some(1), Some(i64::MAX), None, Some(i64::MIN)])
+        checked_slice_into_sexp::<i64>(
+            "Vec<Option<i64>>",
+            &[Some(1), Some(i64::MAX), None, Some(i64::MIN)],
+        )
     });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(
@@ -190,7 +213,7 @@ fn vec_option_i64_batches_multiple_out_of_range_indices() {
 fn vec_option_u64_batches_multiple_out_of_range_indices() {
     let bad = i32::MAX as u64 + 1;
     let result = std::panic::catch_unwind(|| {
-        checked_vec_option_u64_into_sexp(vec![Some(0), Some(bad), None, Some(bad)])
+        checked_slice_into_sexp::<u64>("Vec<Option<u64>>", &[Some(0), Some(bad), None, Some(bad)])
     });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(
@@ -205,7 +228,7 @@ fn vec_option_u64_batches_multiple_out_of_range_indices() {
 fn pointer_sized_helpers_name_their_own_type() {
     let big = 3_000_000_000usize;
     let msg = panic_message(
-        std::panic::catch_unwind(|| checked_vec_usize_into_sexp(vec![1, big]))
+        std::panic::catch_unwind(|| checked_slice_into_sexp::<usize>("Vec<usize>", &[1, big]))
             .expect_err("should panic for out-of-range elements"),
     );
     assert!(
@@ -213,7 +236,7 @@ fn pointer_sized_helpers_name_their_own_type() {
         "{msg}"
     );
     let msg = panic_message(
-        std::panic::catch_unwind(|| checked_into_sexp_usize(big))
+        std::panic::catch_unwind(|| checked_scalar_into_sexp::<usize>(Some(big)))
             .expect_err("should panic for an out-of-range value"),
     );
     assert!(
@@ -222,7 +245,7 @@ fn pointer_sized_helpers_name_their_own_type() {
     );
     let msg = panic_message(
         std::panic::catch_unwind(|| {
-            checked_vec_option_isize_into_sexp(vec![None, Some(isize::MIN)])
+            checked_slice_into_sexp::<isize>("Vec<Option<isize>>", &[None, Some(isize::MIN)])
         })
         .expect_err("should panic for out-of-range elements"),
     );
@@ -237,7 +260,12 @@ fn pointer_sized_helpers_name_their_own_type() {
 fn vec_vec_usize_batches_every_row_before_panicking() {
     let big = 3_000_000_000usize;
     let result = std::panic::catch_unwind(|| {
-        checked_vec_vec_usize_into_sexp(vec![vec![1, 2], vec![big, 3], vec![], vec![4, big]])
+        checked_rows_into_sexp::<usize, _>(
+            "Vec<Vec<usize>>",
+            vec![vec![1, 2], vec![big, 3], vec![], vec![4, big]]
+                .into_iter()
+                .map(Some),
+        )
     });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert_eq!(
@@ -252,7 +280,12 @@ fn vec_vec_usize_batches_every_row_before_panicking() {
 #[test]
 fn vec_vec_i64_names_its_type_and_groups_equal_reasons() {
     let result = std::panic::catch_unwind(|| {
-        checked_vec_vec_i64_into_sexp(vec![vec![i64::MAX], vec![0], vec![i64::MAX]])
+        checked_rows_into_sexp::<i64, _>(
+            "Vec<Vec<i64>>",
+            vec![vec![i64::MAX], vec![0], vec![i64::MAX]]
+                .into_iter()
+                .map(Some),
+        )
     });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(
@@ -265,8 +298,12 @@ fn vec_vec_i64_names_its_type_and_groups_equal_reasons() {
 
 #[test]
 fn vec_vec_isize_rejects_na_integer_sentinel() {
-    let result =
-        std::panic::catch_unwind(|| checked_vec_vec_isize_into_sexp(vec![vec![i32::MIN as isize]]));
+    let result = std::panic::catch_unwind(|| {
+        checked_rows_into_sexp::<isize, _>(
+            "Vec<Vec<isize>>",
+            vec![vec![i32::MIN as isize]].into_iter().map(Some),
+        )
+    });
     let msg = panic_message(result.expect_err("i32::MIN is NA_integer_"));
     assert!(
         msg.starts_with("strict conversion failed for Vec<Vec<isize>>: isize value"),
@@ -278,7 +315,10 @@ fn vec_vec_isize_rejects_na_integer_sentinel() {
 fn vec_option_vec_u64_skips_none_rows() {
     let bad = i32::MAX as u64 + 1;
     let result = std::panic::catch_unwind(|| {
-        checked_vec_option_vec_u64_into_sexp(vec![None, Some(vec![0, bad])])
+        checked_rows_into_sexp::<u64, _>(
+            "Vec<Option<Vec<u64>>>",
+            vec![None, Some(vec![0, bad])].into_iter(),
+        )
     });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(
@@ -291,7 +331,9 @@ fn vec_option_vec_u64_skips_none_rows() {
 #[test]
 fn vec_vec_caps_listed_failures() {
     let rows: Vec<Vec<u64>> = std::iter::repeat_n(vec![u64::MAX], 15).collect();
-    let result = std::panic::catch_unwind(|| checked_vec_vec_u64_into_sexp(rows));
+    let result = std::panic::catch_unwind(|| {
+        checked_rows_into_sexp::<u64, _>("Vec<Vec<u64>>", rows.into_iter().map(Some))
+    });
     let msg = panic_message(result.expect_err("should panic for out-of-range elements"));
     assert!(msg.contains("and 5 more"), "{msg}");
 }

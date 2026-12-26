@@ -12,7 +12,6 @@ use miniextendr_api::IntoR;
 use miniextendr_api::SEXP;
 use miniextendr_api::Strict;
 use miniextendr_api::from_r::TryFromSexp;
-use miniextendr_api::strict;
 
 const VEC_SIZES: &[usize] = &[1, 1_000, 10_000];
 
@@ -50,7 +49,7 @@ mod scalar_output {
     /// Strict i64 → R: fits in i32, same result but with range check.
     #[divan::bench]
     fn strict_i64_in_range() -> SEXP {
-        divan::black_box(strict::checked_into_sexp_i64(42))
+        divan::black_box(SEXP::try_from(Strict(42_i64)).unwrap())
     }
 
     /// Normal i64 → R: out of i32 range, falls back to REALSXP.
@@ -68,7 +67,7 @@ mod scalar_output {
     /// Strict u64 → R: fits in i32, with range check.
     #[divan::bench]
     fn strict_u64_in_range() -> SEXP {
-        divan::black_box(strict::checked_into_sexp_u64(42))
+        divan::black_box(SEXP::try_from(Strict(42_u64)).unwrap())
     }
 
     /// Normal isize → R: fits in i32.
@@ -80,7 +79,7 @@ mod scalar_output {
     /// Strict isize → R: fits in i32, with range check.
     #[divan::bench]
     fn strict_isize_in_range() -> SEXP {
-        divan::black_box(strict::checked_into_sexp_isize(42))
+        divan::black_box(SEXP::try_from(Strict(42_isize)).unwrap())
     }
 
     /// Normal usize → R: fits in i32.
@@ -92,7 +91,7 @@ mod scalar_output {
     /// Strict usize → R: fits in i32, with range check.
     #[divan::bench]
     fn strict_usize_in_range() -> SEXP {
-        divan::black_box(strict::checked_into_sexp_usize(42))
+        divan::black_box(SEXP::try_from(Strict(42_usize)).unwrap())
     }
 }
 // endregion
@@ -168,7 +167,7 @@ mod vec_output {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_vec_i64(len: usize) -> SEXP {
         let data: Vec<i64> = (0..len as i64).collect();
-        divan::black_box(strict::checked_vec_i64_into_sexp(data))
+        divan::black_box(SEXP::try_from(Strict(data)).unwrap())
     }
 
     /// Normal Vec<u64> → R.
@@ -182,7 +181,7 @@ mod vec_output {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_vec_u64(len: usize) -> SEXP {
         let data: Vec<u64> = (0..len as u64).collect();
-        divan::black_box(strict::checked_vec_u64_into_sexp(data))
+        divan::black_box(SEXP::try_from(Strict(data)).unwrap())
     }
 
     /// Normal Vec<isize> → R.
@@ -196,7 +195,7 @@ mod vec_output {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_vec_isize(len: usize) -> SEXP {
         let data: Vec<isize> = (0..len as isize).collect();
-        divan::black_box(strict::checked_vec_isize_into_sexp(data))
+        divan::black_box(SEXP::try_from(Strict(data)).unwrap())
     }
 
     /// Normal Vec<usize> → R.
@@ -210,7 +209,7 @@ mod vec_output {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_vec_usize(len: usize) -> SEXP {
         let data: Vec<usize> = (0..len).collect();
-        divan::black_box(strict::checked_vec_usize_into_sexp(data))
+        divan::black_box(SEXP::try_from(Strict(data)).unwrap())
     }
 }
 // endregion
@@ -316,7 +315,7 @@ mod option_output {
     /// Strict Option<i64> Some → R (range check).
     #[divan::bench]
     fn strict_option_i64_some() -> SEXP {
-        divan::black_box(strict::checked_option_i64_into_sexp(Some(42)))
+        divan::black_box(SEXP::try_from(Strict::<Option<i64>>(Some(42))).unwrap())
     }
 
     /// Normal Option<i64> None → R (produces NA_integer_).
@@ -328,7 +327,7 @@ mod option_output {
     /// Strict Option<i64> None → R (produces NA_integer_, no range check needed).
     #[divan::bench]
     fn strict_option_i64_none() -> SEXP {
-        divan::black_box(strict::checked_option_i64_into_sexp(None))
+        divan::black_box(SEXP::try_from(Strict::<Option<i64>>(None)).unwrap())
     }
 }
 // endregion
@@ -349,7 +348,7 @@ mod vec_option_output {
     #[divan::bench(args = VEC_SIZES)]
     fn strict_vec_option_i64(len: usize) -> SEXP {
         let data: Vec<Option<i64>> = (0..len as i64).map(Some).collect();
-        divan::black_box(strict::checked_vec_option_i64_into_sexp(data))
+        divan::black_box(SEXP::try_from(Strict(data)).unwrap())
     }
 
     /// Normal Vec<Option<i64>> → R (10% NA density).
@@ -367,7 +366,7 @@ mod vec_option_output {
         let data: Vec<Option<i64>> = (0..len as i64)
             .map(|i| if i % 10 == 0 { None } else { Some(i) })
             .collect();
-        divan::black_box(strict::checked_vec_option_i64_into_sexp(data))
+        divan::black_box(SEXP::try_from(Strict(data)).unwrap())
     }
 }
 // endregion

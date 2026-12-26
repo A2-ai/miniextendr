@@ -294,7 +294,7 @@ pub struct CWrapperContext {
     /// Override for the `call_method_def` constant name. If `None`, defaults to
     /// `call_method_def_{type}_{method}` (methods) or `call_method_def_{fn}` (standalone).
     pub call_method_def_ident: Option<syn::Ident>,
-    /// When `true`, uses `checked_into_sexp_*` for lossy return types (`i64`, `u64`,
+    /// When `true`, uses checked writers for lossy return types (`i64`, `u64`,
     /// `isize`, `usize` and their `Vec` variants) instead of the `IntoR` conversion.
     /// Set by `#[miniextendr(strict)]`.
     pub strict: bool,
@@ -807,7 +807,7 @@ impl CWrapperContext {
                 // For Option<T> where Option<T>: IntoR (e.g. Option<&T>, Option<Vec<T>>).
                 // Convert the whole Option — its IntoR impl handles None → NULL/NA.
                 // result_ident holds the full Option<T>, so the strict lookup must
-                // see the full type (checked_option_* helpers).
+                // see the full type (optional scalar writer).
                 let result_ident = format_ident!("__result");
                 let conversion = self.sexp_conversion_expr(&result_ident, false);
                 quote! {
@@ -915,7 +915,7 @@ impl CWrapperContext {
     /// `true` when the arm already unwrapped the declared `Option<T>` /
     /// `Result<T, E>` wrapper (so the strict lookup must see the inner `T`),
     /// `false` when `result_ident` holds the full declared return type (so
-    /// `Option<lossy>` must resolve to the `checked_option_*` helpers — passing
+    /// `Option<lossy>` must resolve to the optional scalar writer — passing
     /// the stripped inner type there emits a scalar helper call on an `Option`
     /// value, which does not compile; caught by the strict-default CI leg).
     fn sexp_conversion_expr(

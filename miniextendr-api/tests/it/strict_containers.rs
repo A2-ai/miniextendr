@@ -12,7 +12,7 @@ fn strict_containers_keep_integer_storage_empty_rows_and_null_rows() {
         let scope = ProtectScope::new();
         let values = [1_i64, 2];
         let sexp = scope
-            .protect(checked_slice_into_sexp("&[i64]", &values))
+            .protect(checked_slice_into_sexp::<i64>("&[i64]", &values))
             .get();
         assert_eq!(sexp.type_of(), SEXPTYPE::INTSXP);
         assert_eq!(Vec::<i32>::try_from_sexp(sexp).unwrap(), vec![1, 2]);
