@@ -3,6 +3,9 @@
 \name{s4_raise_error}
 \alias{s4_raise_error}
 \title{The \code{s4_raise_error()} generic}
+\usage{
+s4_raise_error(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

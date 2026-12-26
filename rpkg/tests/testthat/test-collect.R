@@ -21,6 +21,11 @@ test_that("collect handles Range<i32>", {
   expect_equal(result, 1L:10L)
 })
 
+test_that("collect reads an iterator that borrows an argument", {
+  expect_identical(miniextendr:::test_collect_borrowed(c(3L, -2L)), c(9, 4))
+  expect_identical(miniextendr:::test_collect_borrowed(integer()), numeric())
+})
+
 test_that("collect handles empty iterator", {
   result <- miniextendr:::test_collect_empty()
   expect_type(result, "double")

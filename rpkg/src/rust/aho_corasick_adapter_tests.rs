@@ -76,3 +76,29 @@ pub fn aho_test_replace_empty(patterns: Vec<String>, haystack: String) -> String
     let ac = aho_compile(&patterns).unwrap();
     aho_replace_all(&ac, &haystack, "")
 }
+
+/// Run every `RAhoCorasickOps` method on one string.
+/// @param patterns Character vector of patterns to search for.
+/// @param haystack Single string to search within.
+/// @param replacement Replacement string for each match.
+#[miniextendr]
+pub fn aho_ops_via_trait(
+    patterns: Vec<String>,
+    haystack: &str,
+    replacement: &str,
+) -> Result<miniextendr_api::NamedListBuilder, miniextendr_api::condition::RError> {
+    use miniextendr_api::aho_corasick_impl::RAhoCorasickOps;
+    let ac = aho_compile(&patterns)?;
+    let mut out = miniextendr_api::NamedListBuilder::new();
+    out.push("patterns", RAhoCorasickOps::patterns_len(&ac));
+    out.push("match", RAhoCorasickOps::is_match(&ac, haystack));
+    out.push("count", RAhoCorasickOps::count_matches(&ac, haystack));
+    out.push("bytes", RAhoCorasickOps::find_all_flat(&ac, haystack));
+    out.push("chars", RAhoCorasickOps::find_all_chars(&ac, haystack)?);
+    out.push("first", RAhoCorasickOps::find_first(&ac, haystack));
+    out.push(
+        "replaced",
+        RAhoCorasickOps::replace_all(&ac, haystack, replacement),
+    );
+    Ok(out)
+}

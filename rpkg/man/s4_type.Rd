@@ -3,6 +3,9 @@
 \name{s4_type}
 \alias{s4_type}
 \title{The \code{s4_type()} generic}
+\usage{
+s4_type(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

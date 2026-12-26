@@ -3,6 +3,9 @@
 \name{s7_value}
 \alias{s7_value}
 \title{The \code{s7_value()} generic}
+\usage{
+s7_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

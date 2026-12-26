@@ -35,7 +35,7 @@ pub mod rules;
 use std::env;
 use std::path::{Path, PathBuf};
 
-pub use crate_index::{CrateIndex, IndexError, LintItem, LintKind};
+pub use crate_index::{CrateIndex, IndexError};
 pub use crate_root::{CrateRoot, RootOrigin};
 pub use diagnostic::{Diagnostic, Severity};
 pub use lint_code::LintCode;
@@ -285,8 +285,6 @@ pub struct LintReport {
     pub files: Vec<PathBuf>,
     /// Structured diagnostics from all rules.
     pub diagnostics: Vec<Diagnostic>,
-    /// Legacy string errors (derived from diagnostics, for backward compatibility).
-    pub errors: Vec<String>,
 }
 
 /// Returns whether the lint should run based on the given env var.
@@ -317,15 +315,8 @@ pub fn run(manifest_dir: impl AsRef<Path>) -> Result<LintReport, IndexError> {
     let index = CrateIndex::build(manifest_dir.as_ref())?;
     let diagnostics = rules::run_all_rules(&index);
 
-    let errors = diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .map(|d| d.to_legacy_string())
-        .collect();
-
     Ok(LintReport {
         files: index.files,
         diagnostics,
-        errors,
     })
 }

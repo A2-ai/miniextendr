@@ -222,7 +222,7 @@
 //! environment it carries can't outlive that root.
 
 use std::cell::{Cell, OnceCell};
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 #[cfg(r_4_6)]
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
@@ -906,8 +906,7 @@ fn with_dots(call: RCall) -> RCall {
 ///
 /// R's main thread. Symbols are never collected.
 unsafe fn dot_symbol(i: usize) -> SEXP {
-    let name = CString::new(format!("..{}", i + 1)).expect("no NUL in `..k`");
-    unsafe { crate::sys::Rf_install(name.as_ptr()) }
+    unsafe { crate::expression::RSymbol::new(&format!("..{}", i + 1)) }.as_sexp()
 }
 
 /// An R vector index.

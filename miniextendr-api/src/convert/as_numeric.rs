@@ -222,6 +222,7 @@ fn refused_by_no_na(value: Option<f64>) -> bool {
 
 impl IntoR for AsNumeric {
     type Error = <Option<f64> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -242,6 +243,7 @@ impl IntoR for AsNumeric {
 
 impl IntoR for AsNumericVec {
     type Error = <Vec<Option<f64>> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -265,6 +267,7 @@ impl_option_into_r_null!(AsNumericVec);
 
 impl IntoR for AsDenseNumericVec {
     type Error = <Vec<f64> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -454,7 +457,7 @@ fn read_real<T: ReadNumber>(v: f64, i: usize, rejected: &mut Rejected) -> Option
             let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
             let exp: i32 = exp.parse().expect("`{:e}` writes an integer exponent");
             let digits = mantissa.bytes().filter(u8::is_ascii_digit).count();
-            let digits = i32::try_from(digits).expect("at most 15 digits");
+            let digits = i32::try_from(digits).expect("`{:.14e}` writes 15 digits");
             let decimals = usize::try_from(digits - 1 - exp).unwrap_or(0);
             let fixed = format!("{v:.decimals$}");
             let sign = if exp < 0 { '-' } else { '+' };
@@ -530,7 +533,10 @@ fn read_numeric_with<T: ReadNumber, U>(
                         if let Some(parsed) = &dense {
                             parsed[k].as_ref().copied().unwrap_or_else(|Refused| {
                                 rejected.push(i, || {
-                                    let ch = levels.string_elt(isize::try_from(k).unwrap());
+                                    let ch = levels.string_elt(
+                                        isize::try_from(k)
+                                            .expect("a level index is below an R length"),
+                                    );
                                     unsafe { charsxp_to_cow_lossy(ch) }.into_owned()
                                 });
                                 None
@@ -637,12 +643,11 @@ fn read_native<T: crate::RNativeType, U>(
     let _root = unsafe { crate::gc_protect::OwnedProtect::new(sexp) };
     let n = unsafe { crate::unwind_protect::call_r_callback(|| sexp.xlength())? };
     let mut out = Vec::with_capacity(n.unsigned_abs());
-    const BLOCK: usize = 1024;
-    let mut scratch = [T::R_NA; BLOCK];
-    let block_len = crate::R_xlen_t::try_from(BLOCK).expect("bounded block length");
+    const BLOCK: crate::R_xlen_t = 1024;
+    let mut scratch = [T::R_NA; BLOCK.unsigned_abs()];
     let mut start = 0;
     while start < n {
-        let wanted = (n - start).min(block_len);
+        let wanted = (n - start).min(BLOCK);
         let buf = scratch.as_mut_ptr();
         // SAFETY: the region fits the buffer and the receiver's type and
         // length are fixed for the duration of this read.

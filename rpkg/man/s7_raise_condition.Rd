@@ -3,6 +3,9 @@
 \name{s7_raise_condition}
 \alias{s7_raise_condition}
 \title{The \code{s7_raise_condition()} generic}
+\usage{
+s7_raise_condition(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -274,7 +274,7 @@ An S3 method takes `...` because its generic does, and R puts every argument the
 | `forward(allow = ["digits"])` | the listed names | passes them on to another R function |
 | `data` | anything (no check) | reads them |
 
-An argument the function reads is a parameter, not a name in `...`: R then matches it by name or by position, as for any function. A dotted R name such as `row.names` is a parameter that declares its R name with `formal` ([MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals-formal)): `#[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<String>` on a function, `formal(row_names = "row.names")` on an impl method. `dots = data` is for names the function can't know in advance.
+An argument the function reads is a parameter, not a name in `...`: R then matches it by name or by position, as for any function. A dotted R name such as `row.names` is a parameter that declares its R name with `r_name` ([MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals)): `#[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>` on a function, `r_name(row_names = "row.names")` on an impl method. `dots = data` is for names the function can't know in advance.
 
 ```rust
 /// @param x A `fit`.

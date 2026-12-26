@@ -28,6 +28,9 @@
 //! | [`collections`] | `HashMap`, `BTreeMap`, `HashSet`, `BTreeSet` |
 //! | [`cow_and_paths`] | `Cow<[T]>`, `PathBuf`, `OsString`, string sets |
 //!
+//! `i128` and `u128` have no R type to match: they read decimal text or whole
+//! numbers, see [`exact_numbers`](crate::exact_numbers).
+//!
 //! # Choosing the right inbound conversion
 //!
 //! [`TryFromSexp`] is the strict inbound path: it returns `Result<T, SexpError>`
@@ -588,6 +591,14 @@ pub enum SexpError {
         /// Every failing position in input order.
         index: Vec<usize>,
     },
+    /// An entry of a named list failed to convert. The message names the
+    /// entry: `entry 'rate': expected numeric, got character`.
+    Entry {
+        /// The entry's name in the list.
+        name: String,
+        /// Why its value was refused.
+        error: Box<SexpError>,
+    },
     /// A required field was missing from a named list.
     MissingField(String),
     /// A named list has duplicate non-empty names.
@@ -901,6 +912,7 @@ impl SexpError {
     /// | length | no | `expected length 1, got length 2` |
     /// | NA | either | `NA is not allowed` |
     /// | invalid value | either | the value's own text, without `invalid value: ` |
+    /// | list entry | either | `entry 'x': expected numeric, got character` |
     /// | missing field / duplicate name | either | `missing field 'x'` / `duplicate name 'x'` |
     /// | `match_arg` | yes | `got "zzz"`, `got numeric`, `got length 2`, `NA is not allowed` |
     /// | `match_arg` | no | `expected one of "a", "b", got "zzz"` |
@@ -929,6 +941,9 @@ impl SexpError {
             SexpError::Na(_) => "NA is not allowed".to_string(),
             SexpError::InvalidValue(msg) => msg.clone(),
             SexpError::Elements { error, .. } => error.r_reason(expected_known),
+            SexpError::Entry { name, error } => {
+                format!("entry '{name}': {}", error.r_reason(false))
+            }
             SexpError::MissingField(name) => format!("missing field '{name}'"),
             SexpError::DuplicateName(name) => format!("duplicate name '{name}'"),
             SexpError::MatchArg(e) => e.r_reason(expected_known),
@@ -955,6 +970,19 @@ impl SexpError {
                     if l == r { l } else { format!("{l}; {r}") }
                 }
             }
+        }
+    }
+
+    /// The refusal of an object whose class says it is no number (R's
+    /// `is.numeric()` is not `TRUE`): `got an object of class "Date"`. The
+    /// frame entry's check and the strict readers share it.
+    pub(crate) fn object_of_class(object: SEXP) -> Self {
+        match <Vec<String>>::try_from_sexp(object.get_class()) {
+            Ok(classes) => {
+                let classes: Vec<_> = classes.iter().map(|c| format!("\"{c}\"")).collect();
+                SexpError::InvalidValue(format!("got an object of class {}", classes.join(", ")))
+            }
+            Err(error) => error,
         }
     }
 
@@ -997,7 +1025,9 @@ impl SexpError {
     pub(crate) fn reported_conditions(&self) -> Vec<&crate::condition::RError> {
         match self {
             SexpError::Condition(e) => vec![e],
-            SexpError::Elements { error, .. } => error.reported_conditions(),
+            SexpError::Elements { error, .. } | SexpError::Entry { error, .. } => {
+                error.reported_conditions()
+            }
             #[cfg(feature = "either")]
             SexpError::EitherConversion {
                 left_error,
@@ -1040,6 +1070,9 @@ impl std::fmt::Display for SexpError {
             SexpError::Na(e) => write!(f, "{}", e),
             SexpError::Elements { error, .. } => write!(f, "{error}"),
             SexpError::InvalidValue(msg) => write!(f, "invalid value: {}", msg),
+            // R words for the reason: this is the error a function returns to
+            // R for a list it reads itself.
+            SexpError::Entry { .. } => f.write_str(&self.r_reason(false)),
             SexpError::MissingField(name) => write!(f, "missing field: {}", name),
             SexpError::DuplicateName(name) => write!(f, "duplicate name in list: {:?}", name),
             SexpError::MatchArg(e) => write!(f, "{}", e),
@@ -1059,20 +1092,13 @@ impl std::fmt::Display for SexpError {
 
 impl std::error::Error for SexpError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // `Display` already prints the whole error a variant holds. As a source
+        // it would print again, as a `caused by:` line, in an `RError` made
+        // from this error with `?`. What that error was caused by is new.
         match self {
-            SexpError::Type(e) => Some(e),
-            SexpError::Class(e) => Some(e),
-            SexpError::Length(e) => Some(e),
-            SexpError::Na(e) => Some(e),
-            SexpError::InvalidValue(_) => None,
-            SexpError::Elements { error, .. } => Some(error.as_ref()),
-            SexpError::MissingField(_) => None,
-            SexpError::DuplicateName(_) => None,
-            SexpError::MatchArg(e) => Some(e),
-            // `RError` does not implement `Error` (see its docs).
-            SexpError::Condition(_) => None,
-            #[cfg(feature = "either")]
-            SexpError::EitherConversion { .. } => None,
+            SexpError::Elements { error, .. } => error.source(),
+            SexpError::MatchArg(e) => e.source(),
+            _ => None,
         }
     }
 }
@@ -3161,6 +3187,27 @@ pub fn __mx_optional_external_arg<T: TypedExternal>(
     external_ptr_from_sexp(sexp).map(Some)
 }
 
+/// The handles a generated wrapper borrows for a `Vec<&T>`, `Vec<&mut T>` or
+/// `Vec` of views argument (#2104): an R list, each element converted as by
+/// [`__mx_external_arg`], with every failing element in one error.
+#[doc(hidden)]
+pub fn __mx_external_list_arg<T: TypedExternal>(
+    sexp: SEXP,
+) -> Result<Vec<ExternalPtr<T>>, SexpError> {
+    map_vecsxp_batched(sexp, external_ptr_from_sexp)
+}
+
+/// [`__mx_external_list_arg`] for an `Option` argument: `NULL` is `None`.
+#[doc(hidden)]
+pub fn __mx_optional_external_list_arg<T: TypedExternal>(
+    sexp: SEXP,
+) -> Result<Option<Vec<ExternalPtr<T>>>, SexpError> {
+    if sexp.type_of() == SEXPTYPE::NILSXP {
+        return Ok(None);
+    }
+    __mx_external_list_arg(sexp).map(Some)
+}
+
 /// Convert R EXTPTRSXP to `ExternalPtr<T>`.
 ///
 /// This enables using `ExternalPtr<T>` as parameter types in `#[miniextendr]`
@@ -3589,7 +3636,7 @@ impl BatchedErrors {
         self.position_message("element")
     }
 
-    fn position_message(&self, position: &str) -> String {
+    pub(crate) fn position_message(&self, position: &str) -> String {
         debug_assert!(!self.index.is_empty(), "batching zero conversion errors");
         let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
         for (index, reason) in self.index.iter().zip(&self.listed) {

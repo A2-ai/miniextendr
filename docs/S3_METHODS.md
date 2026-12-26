@@ -109,19 +109,19 @@ pub fn describe(&self, verbose: bool) -> String { ... }
 
 A parameter's formal is its Rust name, so a dotted argument of the generic
 (`summary(object, ...)` methods take `conf.int`, `as.data.frame()` passes
-`row.names` and `optional`) is declared with `formal(p = "...")`:
+`row.names` and `optional`) is declared with `r_name(p = "...")`:
 
 ```rust
 #[miniextendr(
-    s3(generic = "summary", receiver = "object"),
-    formal(conf_int = "conf.int", conf_level = "conf.level"),
+    s3(generic = "summary"),
+    r_name(conf_int = "conf.int", conf_level = "conf.level"),
     defaults(conf_int = "FALSE", conf_level = "0.95")
 )]
 pub fn summary(&self, conf_int: bool, conf_level: f64) -> Vec<f64> { ... }
 // → summary.Person <- function(object, conf.int = FALSE, conf.level = 0.95, ...) { ... }
 ```
 
-See [Declared R formals](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals-formal).
+See [Declared R formals](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals).
 
 A method for a replacement generic (`s3(generic = "[[<-")`, any name ending
 in `<-`) gets the `...` before its last parameter, which must be `value`:
@@ -506,13 +506,13 @@ What the macro does:
 2. Adds `#' @method format percent` to the roxygen block. `devtools::document()` picks that up and writes `S3method(format, percent)` into `NAMESPACE`. You do not call `.S3method()` yourself.
 3. Registers the underlying C entry point via `distributed_slice`, same as every other `#[miniextendr]` function.
 
-Your Rust function receives exactly the arguments R dispatches with. For most S3 generics that is `(x, ...)`, so the first param is typed (`SEXP`, or a concrete type with `TryFromSexp`) and the last is `_dots: ...` to absorb the R-level `...`. If the generic takes more positional arguments (`vec_cast(x, to, ...)`), list them in order. A dotted one takes its R name with `formal`, so the method keeps the generic's formals and their order, as `tools::checkS3methods()` expects:
+Your Rust function receives exactly the arguments R dispatches with. For most S3 generics that is `(x, ...)`, so the first param is typed (`SEXP`, or a concrete type with `TryFromSexp`) and the last is `_dots: ...` to absorb the R-level `...`. If the generic takes more positional arguments (`vec_cast(x, to, ...)`), list them in order. A dotted one takes its R name with `r_name`, so the method keeps the generic's formals and their order, as `tools::checkS3methods()` expects:
 
 ```rust
 #[miniextendr(s3(generic = "as.data.frame", class = "percent"))]
 pub fn as_data_frame_percent(
     x: SEXP,
-    #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<Vec<String>>,
+    #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<Vec<String>>,
     #[miniextendr(default = "FALSE")] optional: bool,
     _dots: ...
 ) -> DataFrame { /* ... */ }
@@ -639,8 +639,8 @@ string (`"f"`), so a `&str` or `String` parameter fits `$` and `$<-`.
 
 **`[[` and `[[<-` take `i: SEXP`.** `x[["f"]]` passes a string, `x[[2]]` a
 double and `lapply()` an integer. A `&str` parameter's generated check refuses
-the number before the method runs (`'<param>' must be character`, the error
-`$<-` gives for a number as its `name`), so take a `SEXP` and branch on its
+the number before the method runs (`'<param>' must be a single string: got
+numeric`, the error `$<-` gives for a number as its `name`), so take a `SEXP` and branch on its
 type, or use a type that converts from both.
 
 **`[<-` takes `&Dots` before `value`.** `x[i, j] <- v` passes `j` as a further
@@ -682,11 +682,10 @@ not generics: `attr(x, "a") <- v` and `class(x) <- v` never reach a method.
 so a `[[` method runs for them too and must accept positions. A `for` loop,
 `as.list()` and `unlist()` do not call it.
 
-**The generated checks apply.** Each parameter keeps its R-side check, which
-runs before the Rust function: `is.list(x)` for a `List` receiver
-(`'x' must be a list`), a length-1 character vector for `&str`
-(`'name' must be character`, `'name' must have length 1`). A `SEXP`
-parameter has none.
+**The generated checks apply.** Each parameter keeps its type check, which
+runs before the Rust function: a list for a `List` receiver
+(`'x' must be a list: got numeric`), a length-1 character vector for `&str`
+(`'name' must be a single string: got length 2`). A `SEXP` parameter has none.
 
 **The call a condition reports is the assignment.** R calls a replacement
 method with the temporary it assigns through and the whole new value,
@@ -697,7 +696,7 @@ hand-written method's `stop()` would name. A generated method reports
 `x$f$col <- big` is the evaluated inner value inlined. The same rewrite gives
 every generated S3 method the generic's call, `summary(x)` rather than
 `summary.thing(x)` and `x + 1` from an `Ops` method, for every condition it
-raises, the R-side checks above included; a method called directly by its
+raises, the checks above included; a method called directly by its
 name reports that call. See
 [CALL_ATTRIBUTION.md](CALL_ATTRIBUTION.md#s3-methods-the-generic-call)
 (#1851).

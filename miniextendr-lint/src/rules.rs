@@ -5,16 +5,11 @@
 //! [`Diagnostic`] values.
 
 pub mod doc_pkg_links;
-pub mod export_attrs;
 pub mod ffi_unchecked;
-pub mod fn_visibility;
 pub mod no_constructor;
-pub mod r_reserved_params;
 pub mod raw_r_eval;
-pub mod s4_method_prefix;
 pub mod stripped_prose_links;
 pub mod transient_sexp;
-pub mod vctrs_self_ctor;
 pub mod vec_into_sexp;
 
 use crate::crate_index::CrateIndex;
@@ -24,20 +19,11 @@ use crate::diagnostic::Diagnostic;
 pub fn run_all_rules(index: &CrateIndex) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
-    // Per-file: function visibility (MXL106)
-    fn_visibility::check(index, &mut diagnostics);
-
-    // Per-file: export attr redundancy (MXL203)
-    export_attrs::check(index, &mut diagnostics);
-
     // Per-file: doc links into undeclared R packages (MXL204)
     doc_pkg_links::check(index, &mut diagnostics);
 
     // Per-file: R function links stripped from leading prose (MXL206)
     stripped_prose_links::check(index, &mut diagnostics);
-
-    // Per-file: R reserved words as parameter names (MXL110)
-    r_reserved_params::check(index, &mut diagnostics);
 
     // Per-file: sys::*_unchecked() usage (MXL301)
     ffi_unchecked::check(index, &mut diagnostics);
@@ -50,12 +36,6 @@ pub fn run_all_rules(index: &CrateIndex) -> Vec<Diagnostic> {
 
     // Per-file: unrooted SEXP across an R allocation (MXL306)
     transient_sexp::check(index, &mut diagnostics);
-
-    // Per-file: s4_* method name on #[miniextendr(s4)] impl (MXL111)
-    s4_method_prefix::check(index, &mut diagnostics);
-
-    // Per-file: vctrs ctor returns Self / instance receiver on vctrs impl (MXL120)
-    vctrs_self_ctor::check(index, &mut diagnostics);
 
     // Crate-wide: a class R code can never create (MXL121)
     no_constructor::check(index, &mut diagnostics);

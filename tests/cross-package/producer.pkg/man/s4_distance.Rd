@@ -3,6 +3,9 @@
 \name{s4_distance}
 \alias{s4_distance}
 \title{The \code{s4_distance()} generic}
+\usage{
+s4_distance(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

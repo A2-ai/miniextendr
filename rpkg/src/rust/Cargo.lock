@@ -256,6 +256,7 @@ version = "58.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd1edbca9214bc91c150c064aeb19f1600f807bdf6a1f90202fc8ef2bff452a5"
 dependencies = [
+ "bitflags",
  "serde_core",
  "serde_json",
 ]
@@ -1997,6 +1998,7 @@ checksum = "f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79"
 name = "miniextendr"
 version = "0.1.0"
 dependencies = [
+ "borsh",
  "log",
  "miniextendr-api",
  "miniextendr-lint",
@@ -2035,6 +2037,7 @@ dependencies = [
  "num-bigint",
  "num-complex",
  "num-integer",
+ "num-rational",
  "num-traits",
  "ordered-float",
  "rand 0.10.1",

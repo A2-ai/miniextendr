@@ -149,6 +149,15 @@ test_that("character, match_arg and external-pointer vectors", {
   )
 })
 
+test_that("lists of borrowed objects", {
+  items <- lapply(seq_len(n), function(i) miniextendr:::ListedEnv$new(1L, "x"))
+  f <- function() NULL
+  expect_identical(fits_headroom(function() miniextendr:::borrowed_list_sum(items, f)), n)
+  expect_identical(fits_headroom(function() miniextendr:::borrowed_list_bump(items, f)), 2L * n)
+  objects <- fits_headroom(function() miniextendr:::borrowed_list_objects(items))
+  expect_length(objects, n)
+})
+
 test_that("list of list newtypes", {
   models <- rep(list(structure(list(a = 1), class = "mx_model")), n)
   expect_identical(
@@ -234,6 +243,38 @@ test_that("serde sequences of integers and of structs", {
   x <- seq_len(n)
   expect_identical(fits_headroom(function() serde_r_serialize_vec_i32(x)), x)
   expect_length(fits_headroom(function() serde_r_as_serialize_vec(n)), n)
+})
+
+test_that("Exact maps with n keys", {
+  skip_if_missing_feature("serde")
+  x <- structure(
+    list(
+      keys = lapply(seq_len(n), function(i) list(i %/% 256L, i %% 256L)),
+      values = structure(seq_len(n), serde = "seq")
+    ),
+    serde = "map"
+  )
+  expect_identical(fits_headroom(function() serde_exact_echo_counts(x)), x)
+})
+
+test_that("Arrow list, binary and dictionary columns of n rows", {
+  skip_if_missing_feature("arrow")
+  df <- fits_headroom(function() miniextendr:::protect_headroom_arrow_lists(n))
+  expect_identical(df$lists[[n]], c(n - 1L, n - 1L))
+  expect_identical(nlevels(df$levels), n)
+  expect_identical(rawToChar(df$bytes[[n]]), paste0("n", n - 1L))
+})
+
+test_that("Arrow batches with n columns, and n Arrow batches", {
+  skip_if_missing_feature("arrow")
+  wide <- fits_headroom(function() miniextendr:::protect_headroom_arrow_batches(n, 2L))
+  expect_identical(dim(wide), c(2L, n))
+  expect_identical(wide[[n]], list(0L, 1L))
+  expect_identical(wide[[n - 1L]], factor(c("b0", "b1")))
+  long <- fits_headroom(function() miniextendr:::protect_headroom_arrow_batches(2L, n))
+  levels <- paste0("b", seq_len(n) - 1L)
+  expect_identical(long$c0, factor(levels, levels = levels))
+  expect_identical(long$c1, as.list(seq_len(n) - 1L))
 })
 
 # endregion

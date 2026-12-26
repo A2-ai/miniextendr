@@ -1,0 +1,26 @@
+error[E0277]: `Person` has no `as.character()` conversion
+  --> tests/ui/coercion_foreign_trait_name.rs:17:27
+   |
+17 | impl RCoerceCharacter for Person {
+   |                           ^^^^^^ `RCoerceCharacter` is not implemented for `Person`
+   |
+help: the trait `miniextendr_api::RCoerceCharacter` is not implemented for `Person`
+  --> tests/ui/coercion_foreign_trait_name.rs:8:1
+   |
+ 8 | pub struct Person {
+   | ^^^^^^^^^^^^^^^^^
+   = note: `Person` implements similarly named trait `RCoerceCharacter`, but not `miniextendr_api::RCoerceCharacter`
+
+error[E0277]: `Person` has no `as.character()` conversion
+  --> tests/ui/coercion_foreign_trait_name.rs:16:1
+   |
+16 | #[miniextendr]
+   | ^^^^^^^^^^^^^^ `RCoerceCharacter` is not implemented for `Person`
+   |
+help: the trait `miniextendr_api::RCoerceCharacter` is not implemented for `Person`
+  --> tests/ui/coercion_foreign_trait_name.rs:8:1
+   |
+ 8 | pub struct Person {
+   | ^^^^^^^^^^^^^^^^^
+   = note: `Person` implements similarly named trait `RCoerceCharacter`, but not `miniextendr_api::RCoerceCharacter`
+   = note: this error originates in the macro `$crate::__mx_coercion_impl_expand` which comes from the expansion of the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

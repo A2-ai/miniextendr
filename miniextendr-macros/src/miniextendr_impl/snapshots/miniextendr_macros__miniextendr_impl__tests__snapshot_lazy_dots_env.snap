@@ -15,9 +15,8 @@ Bag$new <- function(values) {
   if (!is.double(values)) .miniextendr_arg_error("values", "must be double")
   .val <- .Call(C_miniextendr_macros_Bag__new, .call = sys.call(), values)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Bag"
-  self
+  class(.val) <- "Bag"
+  .val
 }
 
 # Bag::extra (<unspecified>:1:1)

@@ -258,9 +258,11 @@ pub trait AltrepDataptr<T> {
 
 /// Return the bridge's R vector cache, if materialization has started.
 ///
-/// A flat data2 has the ALTREP's type. A character vector may instead
-/// have sparse string pages, which this function does not expose. Both
-/// layouts can hold edits and C `NULL` gaps: use the string Elt callback.
+/// Only returns dense storage of the ALTREP's type. A sparse character
+/// cache is private to the bridge and does not provide contiguous storage.
+/// Once present, its values are the vector's: read them, not the Rust data.
+/// A string cache can be partial: slots not computed yet are C `NULL`, so
+/// read it through the string Elt callback, never directly.
 ///
 /// # Safety
 /// `x` must be a live ALTREP using the bridge's data2 convention, on R's thread.
@@ -271,6 +273,19 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 
     let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
     (!data2.is_null_ptr() && data2.type_of() == x.type_of()).then_some(data2)
+}
+
+/// Include the sparse character cache when tracking writes or duplicating.
+/// Same safety contract as `materialized_altrep_data2`.
+pub(crate) unsafe fn cached_altrep_data2(x: SEXP) -> Option<SEXP> {
+    use crate::SexpExt;
+    unsafe {
+        if x.is_character() {
+            return crate::altrep_impl::StringCache::current(x)
+                .map(crate::altrep_impl::StringCache::data2);
+        }
+        materialized_altrep_data2(x)
+    }
 }
 
 /// Whether R may have changed the vector's values since it was built.
@@ -288,15 +303,11 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 pub unsafe fn altrep_values_written(x: SEXP) -> bool {
     use crate::SexpExt;
 
-    if x.type_of() == crate::SEXPTYPE::STRSXP {
-        // Both a sparse page tree and a flat cache carry the write marker.
-        let root = unsafe { x.altrep_data2_raw() };
-        return !root.is_null_ptr()
-            && !root.is_nil()
-            && unsafe { crate::altrep_impl::altstring_cache_written(root) };
-    }
-    match unsafe { materialized_altrep_data2(x) } {
+    match unsafe { cached_altrep_data2(x) } {
         None => false,
+        Some(cache) if x.is_character() => unsafe {
+            crate::altrep_impl::altstring_cache_written(cache)
+        },
         Some(cache) if cache.type_of() == crate::SEXPTYPE::VECSXP => true,
         Some(cache) => unsafe {
             cache
@@ -357,9 +368,9 @@ pub unsafe fn materialized_altrep_region<T: Copy>(
 /// Materialize an ALTREP SEXP into a plain R vector in data2.
 ///
 /// Called by `__impl_altvec_dataptr` when the custom `dataptr()` returns `None`.
-/// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it from
-/// `T::elt()` (which goes through R's ALTREP Elt dispatch), stores in data2,
-/// and returns its pointer. A read-only request records that the new cache
+/// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it
+/// through R's `Get_region` dispatch (and `Elt` where a region reads nothing),
+/// stores in data2, and returns its pointer. A read-only request records that the new cache
 /// still mirrors the Rust values. Use [`cached_numeric_dataptr`] to service
 /// subsequent requests for the same cache.
 ///
@@ -377,11 +388,20 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
     let n = x.len();
     let (vec, dst) = unsafe { crate::into_r::alloc_r_vector_unchecked::<T>(n) };
     let cache = unsafe { crate::OwnedProtect::new(vec) };
-    for (i, slot) in dst.iter_mut().enumerate() {
-        slot.write(T::elt(
-            x,
-            isize::try_from(i).expect("ALTREP length fits isize"),
-        ));
+    // One dispatch for a run of elements: each is guarded against unwinding.
+    let mut filled = 0;
+    while filled < n {
+        let start = isize::try_from(filled).expect("ALTREP length fits isize");
+        let rest = isize::try_from(n - filled).expect("ALTREP length fits isize");
+        // SAFETY: `rest` slots follow `filled` in the buffer. It is not cached
+        // on `x` yet, so the read goes to the class's own methods.
+        let read = unsafe { T::get_region(x, start, rest, dst[filled..].as_mut_ptr().cast()) };
+        if let Ok(read @ 1..) = usize::try_from(read) {
+            filled += read;
+        } else {
+            dst[filled].write(T::elt(x, start));
+            filled += 1;
+        }
     }
 
     unsafe {

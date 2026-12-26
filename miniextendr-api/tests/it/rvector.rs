@@ -939,6 +939,29 @@ fn indexed_region_rejects_wrong_counts_and_allows_later_reads() {
 }
 
 #[test]
+fn a_panicking_position_does_not_end_the_reads_of_an_indexed_source() {
+    fn check<T: miniextendr_api::rvector::LazyElement>(make: impl Fn(usize) -> T + Copy + 'static) {
+        let x = RVector::indexed_fn(4, move |i| {
+            assert_ne!(i, 2, "no value here");
+            make(i)
+        })
+        .unwrap();
+        assert!(x.get(0).is_ok());
+        for _ in 0..2 {
+            let error = x.get(2).err().unwrap().to_string();
+            assert!(error.contains("no value here"), "{error}");
+        }
+        assert!(x.get(0).is_ok());
+        assert!(x.get(3).is_ok());
+    }
+    r_test_utils::with_r_thread(|| {
+        check(|i| f64::from(u32::try_from(i).unwrap()));
+        check(|i| i.to_string());
+        check(|i| RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp()).unwrap());
+    });
+}
+
+#[test]
 fn chained_maps_read_only_requested_elements_and_trace_their_sources() {
     r_test_utils::with_r_thread(|| unsafe {
         use std::{cell::Cell, rc::Rc};
@@ -4394,6 +4417,41 @@ fn update_detaches_lazy_values_and_keeps_column_major_order_when_widening() {
 }
 
 #[test]
+fn nullable_integer_updates_keep_double_storage_and_every_attribute() {
+    r_test_utils::with_r_thread(|| {
+        // The edit's values must not decide whether a `Date` stays one.
+        for (value, expected) in [
+            (Some(3), "3"),
+            (Some(i32::MIN), "-2147483648"),
+            (None, "NA"),
+        ] {
+            let x = r("structure(c(a = 1, b = NA, c = 20000), class = 'Date', note = 'kept')");
+            let expected = r(&format!(
+                "structure(c(a = {expected}, b = NA, c = 20000), class = 'Date', note = 'kept')"
+            ));
+            let mut days = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+            days.update(|day| if day == Some(1) { value } else { day })
+                .unwrap();
+            assert!(days.as_sexp().is_identical(expected.get()), "{value:?}");
+        }
+        // The same through lazy storage, which is always double here.
+        let mut lazy = RVector::<i32>::try_from_sexp(r("1:3").get())
+            .unwrap()
+            .map(Some);
+        lazy.update(|v| v).unwrap();
+        assert!(lazy.as_sexp().is_identical(r("c(1, 2, 3)").get()));
+        // Integers widen only for a present minimum.
+        let x = r("structure(c(1L, NA), class = 'Date')");
+        let mut days = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+        days.update(|day| day.map(|day| day + 1)).unwrap();
+        let expected = r("structure(c(2L, NA), class = 'Date')");
+        assert!(days.as_sexp().is_identical(expected.get()));
+        days.update(|day| day.map(|_| i32::MIN)).unwrap();
+        assert!(days.as_sexp().is_identical(r("c(-2147483648, NA)").get()));
+    });
+}
+
+#[test]
 fn updates_keep_declared_factor_levels_but_never_tag_character_labels_as_factors() {
     #[derive(Debug, PartialEq, miniextendr_api::RFactor)]
     enum Shade {
@@ -5633,6 +5691,43 @@ fn coerced_vectors_match_eager_numeric_and_logical_values() {
             assert!(RVector::<Option<f64>>::try_from_sexp_coerced(input.get()).is_err());
             assert!(RVector::<i32>::try_from_sexp_coerced(input.get()).is_err());
             assert!(RVector::<bool>::try_from_sexp_coerced(input.get()).is_err());
+        }
+    });
+}
+
+#[test]
+fn too_many_lazy_steps_are_an_error_not_a_crash() {
+    r_test_utils::with_r_thread(|| {
+        let ones = |n| (0..n).map(|_| 1.0_f64).collect::<RVector<_>>();
+        type Step<'a> = &'a dyn Fn(RVector<f64>) -> RVector<f64>;
+        let steps: [Step; 4] = [
+            &|v| v.map(|x| x),
+            &|v| v.chain(&ones(1)).unwrap(),
+            &|v| v.zip_map(&ones(1), |a, _| a).unwrap(),
+            // A change of slot type goes back through R at every step.
+            &|v| {
+                v.map(Some)
+                    .map(|x: Option<f64>| x.is_some())
+                    .map(|x| f64::from(u8::from(x)))
+            },
+        ];
+        for step in steps {
+            let mut v = ones(300);
+            for _ in 0..100 {
+                v = step(v);
+            }
+            let shallow = v.clone();
+            for _ in 100..6_000 {
+                v = step(v);
+            }
+            for error in [v.get(0).unwrap_err(), Vec::try_from(&v).unwrap_err()] {
+                let error = error.to_string();
+                assert!(error.contains("too many lazy steps"), "{error}");
+            }
+            // The refusal leaves nothing behind, and a copy starts over.
+            assert_eq!(shallow.get(0).unwrap(), 1.0);
+            let copy = shallow.try_copy_to_r(..).unwrap();
+            assert_eq!(step(copy).get(299).unwrap(), 1.0);
         }
     });
 }

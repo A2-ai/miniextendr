@@ -42,10 +42,6 @@ impl RConnectionImpl for MemoryBuffer {
         true
     }
 
-    fn close(&mut self) {
-        // Nothing to clean up
-    }
-
     fn read(&mut self, buf: &mut [u8]) -> usize {
         let available = self.data.len().saturating_sub(self.position);
         let to_read = buf.len().min(available);
@@ -397,7 +393,9 @@ pub fn rot13_connection(text: &str) -> SEXP {
 
 /// A stream that refuses every read, write, flush and seek.
 #[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
-struct RefusingStream;
+struct RefusingStream {
+    flush_os_error: Option<i32>,
+}
 
 #[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 fn refused(operation: &str) -> std::io::Error {
@@ -421,7 +419,10 @@ impl std::io::Write for RefusingStream {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        Err(refused("flush"))
+        Err(match self.flush_os_error {
+            Some(code) => std::io::Error::from_raw_os_error(code),
+            None => refused("flush"),
+        })
     }
 }
 
@@ -439,6 +440,7 @@ impl std::io::Seek for RefusingStream {
 /// the stream, which fails too: `close()` warns "Problem closing connection"
 /// and returns `-1L`.
 ///
+/// @param flush_os_error Optional OS error number for a failed flush.
 /// @return A read-write-seekable connection backed by a failing stream
 /// @examples
 /// \dontrun{
@@ -451,8 +453,8 @@ impl std::io::Seek for RefusingStream {
 /// }
 #[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 #[miniextendr(noexport)]
-pub fn failing_io_connection() -> SEXP {
-    RConnectionIo::new(RefusingStream)
+pub fn failing_io_connection(#[miniextendr(default = "NULL")] flush_os_error: Option<i32>) -> SEXP {
+    RConnectionIo::new(RefusingStream { flush_os_error })
         .description("failing stream")
         .build_read_write_seek()
 }

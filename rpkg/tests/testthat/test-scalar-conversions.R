@@ -60,22 +60,22 @@ test_that("strict Vec<i64> conversion errors for out-of-range values", {
 
 # Strict input validation - rejects RAWSXP and LGLSXP
 test_that("strict input rejects logical for i64", {
-  # The strict reader refuses every logical, so the R guard does, with the
-  # same argument error (#1594) and no Rust type.
+  # The strict reader refuses every logical, so the type check does, with the
+  # same argument error (#1594).
   e <- tryCatch(strict_echo_i64(TRUE), error = identity)
   expect_identical(class(e), c("rust_error", "simpleError", "error", "condition"))
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "x")
-  expect_null(e$rust_type)
-  expect_identical(conditionMessage(e), "'x' must be numeric")
-  # The reader refuses it without the guard.
+  expect_identical(e$rust_type, "i64")
+  expect_identical(conditionMessage(e), "'x' must be a single whole number: got logical")
+  # The reader refuses it in a direct `.Call()`.
   value <- .Call(miniextendr:::C_miniextendr_strict_echo_i64, quote(f()), TRUE)
   expect_identical(value$data$rust_type, "i64")
   expect_identical(value$error, "'x' must be a single whole number: got logical")
 })
 
 test_that("strict input rejects raw for i64", {
-  expect_error(strict_echo_i64(as.raw(1)), "'x' must be numeric", fixed = TRUE)
+  expect_error(strict_echo_i64(as.raw(1)), "'x' must be a single whole number: got raw", fixed = TRUE)
 })
 
 test_that("strict input accepts integer for i64", {
@@ -96,8 +96,8 @@ test_that("strict input rejects fractional double for i64", {
 
 test_that("strict input Vec rejects logical vector", {
   e <- tryCatch(strict_echo_vec_i64(c(TRUE, FALSE)), error = identity)
-  expect_null(e$rust_type)
-  expect_identical(conditionMessage(e), "'x' must be integer or whole-number numeric")
+  expect_identical(e$rust_type, "Vec<i64>")
+  expect_identical(conditionMessage(e), "'x' must be integer or whole-number numeric: got logical")
 })
 
 test_that("strict input Vec accepts integer vector", {
@@ -106,8 +106,8 @@ test_that("strict input Vec accepts integer vector", {
 
 test_that("strict input Vec accepts whole-number double vector", {
   # `c(1, 2, 3)` is a DOUBLE vector in R, but whole-number → lossless to integer.
-  # The R-side lossless precondition (issue #616) lets it through to the Rust
-  # strict checker, which accepts in-range whole doubles.
+  # The type check lets it through to the strict reader, which accepts in-range
+  # whole doubles (issue #616).
   expect_equal(strict_echo_vec_i64(c(1, 2, 3)), c(1L, 2L, 3L))
 })
 
@@ -165,7 +165,7 @@ test_that("strict Vec<Option<i64>> handles all-NA input", {
 test_that("strict Vec<Option<i64>> rejects logical input (audit A6)", {
   # Strict mode for Vec<Option<i64>> applies the same input-SEXP-type gate
   # as Vec<i64> (strict): only INTSXP/REALSXP are accepted, LGLSXP is
-  # rejected, by the R guard and by the reader.
+  # rejected, by the type check and by the reader.
   expect_error(
     strict_echo_vec_option_i64(c(TRUE, FALSE)),
     "'x' must be integer or whole-number numeric",

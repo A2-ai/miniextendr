@@ -169,11 +169,10 @@ test_that("R-side checks fall back to the wrapper's own call when called directl
   expect_equal(conditionCall(e), quote(miniextendr:::call_attr_checked_impl(n = 1.5)))
 })
 
-test_that("default attribution of R-side checks is unchanged", {
-  # `stopifnot()` reports the wrapper's frame, as before (#1548 touches only `call = caller`).
+test_that("by default an argument check reports the wrapper's own call", {
   e <- tryCatch(miniextendr:::call_attr_self_impl(x = 1.5), error = identity)
   expect_equal(conditionCall(e), quote(miniextendr:::call_attr_self_impl(x = 1.5)))
-  expect_equal(conditionMessage(e), "'x' must be integer")
+  expect_equal(conditionMessage(e), "'x' must be a single integer: got numeric")
 })
 
 # endregion
@@ -352,24 +351,31 @@ test_that("an `internal` `caller` wrapper documents `.call`", {
 
 # endregion
 
-# region: one form: the R-side checks and Rust report the same call
+# region: one form: every check of an argument reports the same call
 
-test_that("a positional call reports the same form from the R guard and from Rust", {
-  # R guard: `num` has length 2. Rust conversion: "BLQ" is not a number.
-  guard <- tryCatch(miniextendr:::arg_error_ratio(c(1, 2), 3), error = identity)
+test_that("a positional call reports the same form from every check", {
+  # Frame entry: `num` has length 2. Conversion: "BLQ" is not a number. R
+  # guard: an NA.
+  entry <- tryCatch(miniextendr:::arg_error_ratio(c(1, 2), 3), error = identity)
   rust <- tryCatch(miniextendr:::arg_error_peak(c("1", "BLQ")), error = identity)
-  expect_null(guard$rust_type)
+  guard <- tryCatch(miniextendr:::arg_error_no_na_peak(NA), error = identity)
+  expect_identical(entry$rust_type, "AsNumeric")
   expect_identical(rust$rust_type, "AsNumericVec")
-  expect_equal(conditionCall(guard), quote(miniextendr:::arg_error_ratio(c(1, 2), 3)))
+  expect_null(guard$rust_type)
+  expect_equal(conditionCall(entry), quote(miniextendr:::arg_error_ratio(c(1, 2), 3)))
   expect_equal(conditionCall(rust), quote(miniextendr:::arg_error_peak(c("1", "BLQ"))))
+  expect_equal(conditionCall(guard), quote(miniextendr:::arg_error_no_na_peak(NA)))
 })
 
-test_that("a `...` forwarder reports the same form from the R guard and from Rust", {
+test_that("a `...` forwarder reports the same form from every check", {
   via_ratio <- function(...) miniextendr:::arg_error_ratio(...)
   via_peak <- function(...) miniextendr:::arg_error_peak(...)
-  guard <- tryCatch(via_ratio(c(1, 2), den = 3), error = identity)
+  via_no_na <- function(...) miniextendr:::arg_error_no_na_peak(...)
+  entry <- tryCatch(via_ratio(c(1, 2), den = 3), error = identity)
   rust <- tryCatch(via_peak(dv = c("1", "BLQ")), error = identity)
-  expect_equal(conditionCall(guard), quote(miniextendr:::arg_error_ratio(...)))
+  guard <- tryCatch(via_no_na(obs = NA), error = identity)
+  expect_equal(conditionCall(guard), quote(miniextendr:::arg_error_no_na_peak(...)))
+  expect_equal(conditionCall(entry), quote(miniextendr:::arg_error_ratio(...)))
   expect_equal(conditionCall(rust), quote(miniextendr:::arg_error_peak(...)))
 })
 

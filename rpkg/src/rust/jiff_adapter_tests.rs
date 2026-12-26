@@ -161,7 +161,7 @@ pub fn jiff_date_day(date: JiffDate) -> i32 {
 // region: SignedDuration (difftime)
 
 /// Roundtrip a difftime through SignedDuration.
-/// @param dur difftime scalar from R (secs).
+/// @param dur difftime scalar from R, in any unit.
 #[miniextendr]
 pub fn jiff_roundtrip_duration(dur: SignedDuration) -> SignedDuration {
     dur

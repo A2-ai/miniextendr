@@ -34,8 +34,10 @@ pub mod coerce;
 pub mod computed_fields;
 pub mod connection;
 pub mod conversion_coverage;
+pub mod converted_shapes;
 pub mod either_borrow_preflight;
 pub mod environment_handles;
+pub mod external_slice;
 pub mod externalptr;
 pub mod externalptr_class_handle;
 pub mod externalptr_init_unwind;
@@ -47,6 +49,9 @@ pub mod gc_protect;
 pub mod indexmap;
 pub mod is_na;
 pub mod jiff;
+pub mod json_data_frames;
+pub mod json_object;
+pub mod json_whole_numbers;
 pub mod language_alloc;
 pub mod lbfgsb;
 pub mod list;
@@ -72,11 +77,14 @@ pub mod owner_projection;
 pub mod pairlist_quosure;
 pub mod prelude_methods;
 pub mod preserved;
+pub mod progress_bar;
 pub mod protect_pool;
 pub mod protected_strvec;
+pub mod r_backed_storage;
 pub mod r_eval;
 pub mod raw_conversions;
 pub mod rayon;
+pub mod rcall_bound_args;
 pub mod refcount_protect;
 pub mod regex;
 pub mod renv_bindings;
@@ -102,6 +110,7 @@ pub mod tinyvec;
 pub mod tuple_borrow_preflight;
 pub mod tuple_into_r;
 pub mod tuple_traits;
+pub mod unrepresentable_sizes;
 pub mod uuid;
 pub mod vctrs_attributes;
 pub mod vecdeque;
@@ -124,6 +133,11 @@ const SEPARATE: &[(&str, &str)] = &[
     (
         "blas_lapack",
         "runs alone under `--features blas-lapack`, which links R's BLAS and LAPACK",
+    ),
+    ("engine_options", "starts R itself, in interactive mode"),
+    (
+        "class_references",
+        "a package of its own: checks the wrapper writer's verdict on its registry",
     ),
     (
         "log_install",

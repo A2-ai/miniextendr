@@ -124,3 +124,16 @@ test_that("optional lazy returns distinguish an absent vector from an empty one"
   expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
   expect_identical(x, c(0L, 1L, 4L))
 })
+
+test_that("the Lazy<T> marker exports what prefer = \"lazy\" does", {
+  expect_identical(miniextendr:::test_lazy_marker_vec(4L), c(0L, 1L, 4L, 9L))
+  expect_identical(
+    miniextendr:::test_lazy_marker_vec(4L),
+    miniextendr:::test_lazy_vec_i32(4L)
+  )
+  expect_null(miniextendr:::test_lazy_marker_rows(-1L))
+  rows <- miniextendr:::test_lazy_marker_rows(3L)
+  expect_s3_class(rows, "data.frame", exact = TRUE)
+  expect_identical(rows$id, 0:2)
+  expect_identical(rows$label, c("r0", "r1", "r2"))
+})

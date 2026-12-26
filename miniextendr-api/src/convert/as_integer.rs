@@ -170,6 +170,7 @@ impl_option_try_from_sexp!(AsIntegerVec);
 
 impl IntoR for AsInteger {
     type Error = <Option<i32> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -190,6 +191,7 @@ impl IntoR for AsInteger {
 
 impl IntoR for AsIntegerVec {
     type Error = <Vec<Option<i32>> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()

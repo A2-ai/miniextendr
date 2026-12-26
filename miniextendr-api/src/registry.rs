@@ -370,6 +370,9 @@ pub enum RWrapperPriority {
     Sidecar,
     /// Class definitions (impl blocks: env/R6/S3/S4/S7).
     Class,
+    /// The `S7::convert()` registrations of the S7 classes, which each name two
+    /// class objects: after every class definition (#3023).
+    S7Conversion,
     /// Standalone `#[miniextendr]` functions.
     Function,
     /// Trait impl wrappers (`impl Trait for Type`).
@@ -410,7 +413,7 @@ pub struct ConversionErrorClassEntry {
 
 /// Entry for replacing match_arg placeholder defaults with actual choices.
 pub struct MatchArgChoicesEntry {
-    /// Placeholder string in the R formal default, e.g. `".__MX_MATCH_ARG_CHOICES_mode__"`.
+    /// Placeholder string in the R formal default, e.g. `".__MX_MATCH_ARG_CHOICES_C_pkg_run.mode."`.
     pub placeholder: &'static str,
     /// The parameter type's `MatchArg::CHOICES`, unescaped.
     pub choices: &'static [&'static str],
@@ -425,7 +428,7 @@ pub struct MatchArgChoicesEntry {
     /// Placeholder for the trailing `aliases =` (and `listed =`) arguments
     /// of the parameter's `.miniextendr_match_arg` /
     /// `.miniextendr_match_arg_several` call, e.g.
-    /// `".__MX_MATCH_ARG_ALIASES_run_mode__"`. The writer replaces `, ` and
+    /// `".__MX_MATCH_ARG_ALIASES_C_pkg_run.mode."`. The writer replaces `, ` and
     /// it with [`match_arg_aliases_arg`]: nothing for a type without aliases.
     pub aliases_placeholder: &'static str,
     /// The parameter type's `MatchArg::ALIASES`, unescaped.
@@ -436,7 +439,7 @@ pub struct MatchArgChoicesEntry {
 /// choice descriptions.
 pub struct MatchArgParamDocEntry {
     /// Placeholder string in the `@param` roxygen tag, e.g.
-    /// `".__MX_MATCH_ARG_PARAM_DOC_match_arg_set_mode_mode__"`.
+    /// `".__MX_MATCH_ARG_PARAM_DOC_C_pkg_run.mode."`.
     pub placeholder: &'static str,
     /// `true` for `several_ok` params (emits "One or more of …");
     /// `false` for plain `match_arg` (emits "One of …").
@@ -518,6 +521,31 @@ pub const CLASS_DEFAULT_PREFIX: &str = ".__MX_CLASS_DEFAULT__";
 /// Spelled the same as the proc-macro's `CLASS_MEMBER_DEFAULT_PREFIX`.
 pub const CLASS_MEMBER_DEFAULT_PREFIX: &str = ".__MX_CLASS_MEMBER_DEFAULT__";
 
+/// Stands for the R class name in a [`CoercionImplEntry`]'s method. Spelled
+/// the same as `miniextendr_macros`'s `coercion::CLASS`.
+pub const COERCION_CLASS_PLACEHOLDER: &str = ".__MX_COERCION_CLASS__";
+
+/// How a class writes its `as.<class>()` methods, from the `noexport` option
+/// and the `@noRd` tag of its impl blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoercionDocs {
+    /// On the class's help page, and registered with R.
+    Documented,
+    /// Registered with R, without help (`@noRd`).
+    Undocumented,
+    /// A function of the package's namespace only (`noexport`), which
+    /// `@exportS3Method NULL` tells roxygen2.
+    Local,
+}
+
+/// The end of a `.__MX_CLASS_REF_*` placeholder that names the class's parent
+/// ([`ClassBlockEntry::parent_type`]) in place of a Rust type: the name
+/// `__mx_parent` with its length, as [`placeholder_name`] reads one. The class
+/// macro knows only that the type has a parent, so the writer puts the parent's
+/// Rust name here. `miniextendr_macros`'s `PARENT_TYPE` is the name.
+#[cfg(not(target_arch = "wasm32"))]
+const PARENT_PLACEHOLDER: &str = "11.__mx_parent__";
+
 /// One `#[miniextendr]` impl block's share of its Rust type's R class (#1776).
 ///
 /// A type's methods may be split over several impl blocks. Each block
@@ -547,11 +575,20 @@ pub struct ClassBlockEntry {
     pub source_line: u32,
     /// Column of the impl's type, for the `# Generated from` header.
     pub source_column: u32,
-    /// The class-level settings, rendered: class system and its options,
-    /// `class = "..."`, `internal` / `noexport`, and the `@noRd` /
-    /// `@keywords internal` tags. They shape every block's members, so all
-    /// blocks of a type must have the same.
+    /// The class-level settings, rendered: class system and its options
+    /// (without the parent), `class = "..."`, `internal` / `noexport`, and the
+    /// `@noRd` / `@keywords internal` tags. They shape every block's members,
+    /// so all blocks of a type must have the same.
     pub settings: &'static str,
+    /// The parent class this block's attribute names (`r6(inherit = "...")`,
+    /// `s7(parent = "...")`), as written; `""` without one.
+    pub parent_name: &'static str,
+    /// The `core::any::type_name` of the type's
+    /// [`RSubclass::Parent`](crate::RSubclass::Parent), when it has one. A
+    /// block without a [`parent_name`](Self::parent_name) then names its
+    /// parent class by a placeholder, for which
+    /// [`collect_r_wrappers`] writes the type found here.
+    pub parent_type: Option<fn() -> &'static str>,
     /// The Rust name of the block's class constructor, `""` when it has
     /// none: the method marked `#[miniextendr(<system>(constructor))]`, else a
     /// receiver-less `new` returning `Self` or `ExternalPtr<Self>`, else
@@ -566,6 +603,12 @@ pub struct ClassBlockEntry {
     /// other than a declared constructor: the methods that could be the
     /// constructor of a type that declares none.
     pub constructor_candidates: &'static [&'static str],
+    /// The block's `#[miniextendr(as = "...")]` methods: the R generic and the
+    /// Rust method, for the check that a class has one method per generic.
+    pub coercions: &'static [(&'static str, &'static str)],
+    /// How the block writes them. A trait impl
+    /// ([`TraitImplEntry::coercion`]) of the type is written the same way.
+    pub coercion_docs: CoercionDocs,
     /// The block as it reads when another impl block of the type declares
     /// the constructor: present when the block infers one, which there stays
     /// a static method.
@@ -611,6 +654,11 @@ pub struct ClassBlockEntry {
     pub env: &'static str,
     /// What follows every block's members, such as R6's `$lock()`.
     pub tail: &'static str,
+    /// The block's `S7::convert()` registrations. R evaluates both classes of
+    /// one when the package loads, so they are written after every class
+    /// ([`RWrapperPriority::S7Conversion`], #3023), and two classes can convert
+    /// to each other. Their documentation is in the [`members`](Self::members).
+    pub conversions: &'static str,
 }
 
 // SAFETY: &'static str fields, a fn pointer, integers and a reference to
@@ -635,6 +683,25 @@ pub struct TraitImplEntry {
     pub default_topic: &'static str,
     /// Generated trait methods and constants with their source location.
     pub wrapper: &'static RWrapperEntry,
+    /// What an `RCoerce*` impl needs besides, `None` for any other trait.
+    pub coercion: Option<CoercionImplEntry>,
+}
+
+/// The `as.<class>()` method of `#[miniextendr] impl RCoerceCharacter for T`
+/// (#3016), the trait form of `#[miniextendr(as = "character")]`.
+///
+/// The impl doesn't see the class it belongs to, so it registers its method in
+/// the three renderings of [`CoercionDocs`], with
+/// [`COERCION_CLASS_PLACEHOLDER`] for the class name. The entry's
+/// [`wrapper`](TraitImplEntry::wrapper) is the documented one.
+/// [`collect_r_wrappers`] picks the one the class's own impl blocks ask for.
+pub struct CoercionImplEntry {
+    /// The R generic, e.g. `"as.character"`.
+    pub generic: &'static str,
+    /// [`CoercionDocs::Undocumented`].
+    pub undocumented: &'static str,
+    /// [`CoercionDocs::Local`].
+    pub local: &'static str,
 }
 
 /// Implemented by `#[miniextendr]` for each type with an impl block that
@@ -1038,14 +1105,10 @@ fn sidecar_accessor_fragments(
 /// The `all.equal()` methods of `#[derive(AllEqual)]` as fragments (#2149):
 /// each named `all.equal.<Class>` for the R class of the type's
 /// [`ClassNameEntry`], on its own page, and registered with
-/// `S3method(all.equal, <Class>)`, which an env, R6, S3 or S4 object
-/// dispatches on (S4 through R's S3 dispatch on the S4 class, which also
-/// reaches callers of `base::all.equal()` such as testthat, where an S4
-/// method would not). An S7 object's class attribute is `pkg::Class`, so an
-/// S7 class also registers the method on the base generic through S7.
-///
-/// The fragments are written with the trait impls, after every class
-/// definition, which the S7 registration names.
+/// `S3method(all.equal, <Class>)`. Every class system's objects dispatch on
+/// it: S4 through R's S3 dispatch on the S4 class, which also reaches callers
+/// of `base::all.equal()` such as testthat, where an S4 method would not, and
+/// S7 through the entry [`register_s3_methods_of_s7_classes`] adds.
 ///
 /// Every problem is collected into one message: a type no impl block gives
 /// an R class, and a vctrs class, whose objects are R vectors with no pointer
@@ -1102,7 +1165,7 @@ fn all_equal_method(entry: &AllEqualEntry, class: &ClassNameEntry) -> String {
     } else {
         format!("`{method}`")
     };
-    let mut out = format!(
+    format!(
         "# Generated from Rust derive `AllEqual` on `{}` ({}:{}:{})\n\
          #' Compare two `{class_name}` objects\n\
          #'\n\
@@ -1116,13 +1179,7 @@ fn all_equal_method(entry: &AllEqualEntry, class: &ClassNameEntry) -> String {
         entry.source_column,
         entry.docs.trim_matches('\n'),
         entry.method.trim_matches('\n'),
-    );
-    if class.class_system == "s7" {
-        out.push_str(&format!(
-            "\nS7::`method<-`(base::all.equal, {class_name}, value = {symbol})"
-        ));
-    }
-    out
+    )
 }
 
 // region: re-exports (#1910)
@@ -1432,7 +1489,15 @@ fn hand_written_r_files(
             };
             let bindings = parsed.map(|p| {
                 p.get::<Vec<String>>(&relative)
-                    .expect("parsed binding names")
+                    .unwrap_or_else(|e| panic!("binding names of tools/write-wrappers.R: {e}"))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "tools/write-wrappers.R passed no binding names for R/{relative}. If \
+                             the file was added during this install, install again. Otherwise \
+                             compare tools/write-wrappers.R with the template of this miniextendr \
+                             version"
+                        )
+                    })
             });
             let bytes = std::fs::read(&path)
                 .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
@@ -1513,7 +1578,11 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 /// - two Rust types claim one R class name: their class objects and methods
 ///   would overwrite each other when the package loads (#1677);
 /// - the blocks of a type disagree on the class settings
-///   ([`ClassBlockEntry::settings`]), which shape every block's members;
+///   ([`ClassBlockEntry::settings`]), which shape every block's members, or on
+///   the parent class their attributes name
+///   ([`ClassBlockEntry::parent_name`]);
+/// - a type's [`RSubclass::Parent`](crate::RSubclass::Parent) has no class of
+///   the same system in the package, or an attribute names another parent;
 /// - two blocks of a type each have something only the defining block may
 ///   have ([`ClassBlockEntry::defines`]);
 /// - the doc comments of a type's blocks give the class two titles, or a
@@ -1521,6 +1590,8 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 /// - two blocks of a type bind the same member name
 ///   ([`ClassBlockEntry::member_names`]), the later replacing the earlier;
 /// - a trait namespace would overwrite a member of the class object (#1677);
+/// - an `RCoerce*` impl is on a type without an R class, or with a vctrs one,
+///   or a class has two methods for one `as.<class>()` generic (#3016);
 /// - a type without a declared constructor has several methods that could be
 ///   one ([`resolve_class_constructor`], which first picks each block's
 ///   rendering).
@@ -1572,6 +1643,19 @@ fn merge_class_blocks(
         }
     }
 
+    // The methods of each type for each `as.<class>()` generic, by name.
+    let mut coercion_methods: std::collections::BTreeMap<_, Vec<String>> = Default::default();
+    for (path, type_blocks) in &types {
+        for block in type_blocks {
+            for &(generic, method) in block.coercions {
+                coercion_methods
+                    .entry((*path, generic))
+                    .or_default()
+                    .push(format!("`{method}` in {}", class_block_name(block)));
+            }
+        }
+    }
+
     let mut namespaces: HashMap<_, Vec<_>> = HashMap::new();
     let mut impls: Vec<_> = trait_impls.iter().collect();
     impls.sort_unstable_by_key(|entry| {
@@ -1585,6 +1669,35 @@ fn merge_class_blocks(
         let path = (entry.type_path)();
         if entry.binds_namespace {
             namespaces.entry(path).or_default().push(entry);
+        }
+        if let Some(coercion) = &entry.coercion {
+            let name = format!(
+                "`impl {} for {}` ({}:{})",
+                entry.trait_name,
+                entry.default_topic,
+                entry.wrapper.source_file,
+                entry.wrapper.source_line,
+            );
+            match type_index.get(path).map(|&i| types[i].1[0]) {
+                None => errors.push(format!(
+                    "miniextendr: {name} writes an `{}()` method, but no `#[miniextendr]` impl \
+                     block gives `{path}` an R class to write it for. Add one, such as \
+                     `#[miniextendr(s3)] impl {} {{}}`, or put the impl behind the same `#[cfg]` \
+                     as the one that is missing from this build.",
+                    coercion.generic, entry.default_topic,
+                )),
+                Some(block) if block.class_system == "vctrs" => errors.push(format!(
+                    "miniextendr: {name} takes `&self`, but {} makes `{}` a vctrs class, whose \
+                     objects are R vectors without a Rust value. Convert them with \
+                     `vctrs::vec_cast()` methods.",
+                    class_block_name(block),
+                    block.r_class_name,
+                )),
+                Some(_) => coercion_methods
+                    .entry((path, coercion.generic))
+                    .or_default()
+                    .push(name),
+            }
         }
         // S3 dispatch also works on objects created by other class systems.
         if entry.class_system != "s3"
@@ -1606,6 +1719,23 @@ fn merge_class_blocks(
                 ));
             }
         }
+    }
+
+    for ((path, generic), methods) in &coercion_methods {
+        if methods.len() < 2 {
+            continue;
+        }
+        let same_generic = if *generic == "as.double" {
+            " `as = \"numeric\"`, `as = \"double\"` and `RCoerceNumeric` all write this method."
+        } else {
+            ""
+        };
+        errors.push(format!(
+            "miniextendr: the R class of `{path}` has {} `{generic}()` methods: {}. R keeps one \
+             method per generic and class, so remove the others.{same_generic}",
+            methods.len(),
+            methods.join(", "),
+        ));
     }
 
     let mut fragments = Vec::with_capacity(types.len() + trait_impls.len());
@@ -1635,6 +1765,71 @@ fn merge_class_blocks(
                     block.settings,
                     class_block_name(block),
                 ));
+            }
+        }
+
+        // `RSubclass` names the parent once for the type, an attribute on each
+        // block. An attribute may use the parent's R name in place of its Rust
+        // name, which only the registry can tell from another class's.
+        let option = if first.class_system == "r6" {
+            "r6(inherit"
+        } else {
+            "s7(parent"
+        };
+        let parent_path = first.parent_type.map(|path| path());
+        let parent = parent_path
+            .and_then(|path| type_index.get(path))
+            .map(|&i| types[i].1[0]);
+        match (parent_path, parent) {
+            (None, _) => {
+                for block in &type_blocks[1..] {
+                    if block.parent_name == first.parent_name {
+                        continue;
+                    }
+                    let [a, b] = [first, block].map(|b| match b.parent_name {
+                        "" => format!("none on {}", class_block_name(b)),
+                        name => format!("`{option} = {name:?})` on {}", class_block_name(b)),
+                    });
+                    errors.push(format!(
+                        "miniextendr: the impl blocks of `{0}` disagree on the parent class: \
+                         {a}, {b}. The blocks are merged into one class (#1776): name the same \
+                         parent on each block, or once with `impl RSubclass for {0}`.",
+                        first.rust_type,
+                    ));
+                }
+            }
+            (Some(parent_path), None) => errors.push(format!(
+                "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent of \
+                 the class on {}, but `{parent_path}` has no `#[miniextendr({})]` impl block, so \
+                 it is no class. Add the block. A class that is not a Rust type of this package \
+                 is named by `{option} = \"...\")` instead.",
+                class_block_name(first),
+                first.class_system,
+            )),
+            (Some(parent_path), Some(parent)) if parent.class_system != first.class_system => {
+                errors.push(format!(
+                    "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent \
+                     of the class on {}, but the two use different class systems: `{}` there, \
+                     `{}` on {}.",
+                    class_block_name(first),
+                    first.class_system,
+                    parent.class_system,
+                    class_block_name(parent),
+                ));
+            }
+            (Some(parent_path), Some(parent)) => {
+                for block in &type_blocks {
+                    let name = block.parent_name;
+                    if !["", parent.rust_type, parent.r_class_name].contains(&name) {
+                        errors.push(format!(
+                            "miniextendr: `{}` has two parents: `{option} = {name:?})` on {}, \
+                             and `{parent_path}` in `impl RSubclass for {path}`. Keep one of \
+                             them.",
+                            first.rust_type,
+                            class_block_name(block),
+                        ));
+                    }
+                }
             }
         }
 
@@ -1716,28 +1911,55 @@ fn merge_class_blocks(
         if errors.len() > type_errors {
             continue;
         }
-        let (content, topic) =
+        let (mut content, topic) =
             merged_class_content(definer, &type_blocks, !trait_namespaces.is_empty());
-        topics.insert(*path, (definer.r_class_name, topic));
+        if let Some(parent) = parent {
+            let name = parent.rust_type;
+            content = content.replace(PARENT_PLACEHOLDER, &format!("{}.{name}__", name.len()));
+        }
+        topics.insert(*path, (definer, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,
             source_file: first.source_file,
             source_line: first.source_line,
             content: std::borrow::Cow::Owned(content),
         });
+        for block in &type_blocks {
+            let conversions = class_part(block.conversions);
+            if !conversions.is_empty() {
+                fragments.push(WrapperFragment {
+                    priority: RWrapperPriority::S7Conversion,
+                    source_file: block.source_file,
+                    source_line: block.source_line,
+                    content: std::borrow::Cow::Owned(format!(
+                        "# Generated from Rust impl `{}` ({}:{}:{})\n{conversions}",
+                        block.rust_type, block.source_file, block.source_line, block.source_column,
+                    )),
+                });
+            }
+        }
     }
 
     for entry in trait_impls {
-        let (class, topic) = topics.get((entry.type_path)()).map_or(
+        let class = topics.get((entry.type_path)());
+        let content = match (&entry.coercion, class) {
+            (Some(coercion), Some((definer, _))) => {
+                let content = match definer.coercion_docs {
+                    CoercionDocs::Documented => entry.wrapper.content,
+                    CoercionDocs::Undocumented => coercion.undocumented,
+                    CoercionDocs::Local => coercion.local,
+                };
+                content.replace(COERCION_CLASS_PLACEHOLDER, definer.r_class_name)
+            }
+            // Without a class the coercion is refused above.
+            _ => entry.wrapper.content.to_owned(),
+        };
+        let (class, topic) = class.map_or(
             (entry.default_topic, entry.default_topic),
-            |(class, topic)| (*class, topic.as_str()),
+            |(definer, topic)| (definer.r_class_name, topic.as_str()),
         );
         fragments.push(WrapperFragment {
-            content: std::borrow::Cow::Owned(resolve_class_member_docs(
-                entry.wrapper.content,
-                class,
-                topic,
-            )),
+            content: std::borrow::Cow::Owned(resolve_class_member_docs(&content, class, topic)),
             ..WrapperFragment::from(entry.wrapper)
         });
     }
@@ -1986,6 +2208,7 @@ fn resolve_class_constructor<'a>(
 /// A default page follows that impl's `@rdname`; explicit member pages do not.
 /// On an inherited author topic, its block supplies the title and parameter
 /// docs, so generated prose/parameters are removed and the member sorts last.
+/// A default `@order` stays only there.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String {
     fn unmark(line: &str) -> &str {
@@ -2000,11 +2223,8 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
             continue;
         }
         let mut block = vec![line];
-        while lines
-            .peek()
-            .is_some_and(|line| unmark(line).trim_start().starts_with("#'"))
-        {
-            block.push(lines.next().unwrap());
+        while let Some(line) = lines.next_if(|line| unmark(line).trim_start().starts_with("#'")) {
+            block.push(line);
         }
         let default_page = block.iter().find_map(|line| {
             line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)?
@@ -2028,6 +2248,12 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
             match line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX) {
                 Some(default) if default.starts_with("#' @rdname ") => {
                     result.push(format!("#' @rdname {topic}"));
+                }
+                // The method of an `RCoerce*` impl that names its own page.
+                Some(default) if default.starts_with("#' @order ") => {
+                    if joined {
+                        result.push(default.to_owned());
+                    }
                 }
                 // A renamed class still needs the method formals. Its own
                 // class block already supplies its introduction.
@@ -2166,8 +2392,9 @@ fn merged_class_content(
 /// problem found. The `reexport!` blocks are one more fragment
 /// (`reexport_fragment`). Entries are then ordered by `sort_wrapper_entries`: priority
 /// first, then source file, then source line. Within each priority group, S7
-/// class definitions are additionally topologically sorted so parents are
-/// defined before children (S7 `parent = X` requires X to exist).
+/// class definitions are additionally topologically sorted so a class is
+/// defined after its parent and the classes of its properties, which R looks up
+/// to define it. The `S7::convert()` registrations follow the last class.
 ///
 /// Host-only — wasm32 doesn't run wrapper-gen.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2234,8 +2461,8 @@ pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
         })
         .collect();
 
-    // Topological sort for S7 inheritance ordering
-    sort_s7_classes(&mut result);
+    // Topological sort for the classes an S7 class names
+    sort_s7_classes(&mut result, &build_class_name_index(MX_CLASS_NAMES.iter()));
 
     result
 }
@@ -2496,15 +2723,41 @@ fn source_file_stem(path: &str) -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Sort S7 class definitions so parents come before children.
+/// Sort S7 class definitions so that each comes after the classes R looks up
+/// while it evaluates it: the parent, and the class of each property.
 ///
-/// Detects `S7::new_class()` calls, extracts `parent = ClassName` relationships,
-/// and performs topological sort. Non-S7 entries keep their relative order.
-fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
+/// Detects `S7::new_class()` calls, with the `parent = ClassName` and the
+/// `.__MX_CLASS_REF_OR_ANY_*` placeholders of the properties. `class_index`
+/// gives a class named by its Rust type the R name its definition binds.
+///
+/// Only a class that names a later one moves, to right behind the last class it
+/// waits for. Every other entry keeps its order: which class of several systems
+/// creates a generic they share depends on it.
+///
+/// Classes whose properties refer to each other, or to the class itself, have
+/// no such order. The first of them in source order then gets `S7::class_any`
+/// for that property, as a property of an unregistered type does (#3023).
+fn sort_s7_classes(
+    entries: &mut Vec<std::borrow::Cow<'static, str>>,
+    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+) {
     use std::collections::HashMap;
 
-    // Parse S7 class definitions: find (index, name, parent)
-    let mut s7_info: Vec<(usize, String, Option<String>)> = Vec::new();
+    const PROPERTY_PREFIX: &str = ".__MX_CLASS_REF_OR_ANY_";
+
+    // The definition a placeholder refers to binds the class's R name, which
+    // `class = "..."` can make another than the Rust name it carries.
+    let r_name = |rust_name: &str| {
+        class_index
+            .get(rust_name)
+            .map_or(rust_name, |e| e.r_class_name)
+            .to_string()
+    };
+
+    // The S7 class definitions: the entry, the name it binds, and the classes it
+    // names, the parent first. A property comes with its placeholder.
+    type Named = (String, Option<String>);
+    let mut definitions: Vec<(usize, String, Vec<Named>)> = Vec::new();
 
     for (i, entry) in entries.iter().enumerate() {
         if let Some(nc_pos) = entry.find("S7::new_class(") {
@@ -2524,72 +2777,114 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
                 let rest = &after[p + "parent = ".len()..];
                 let end = rest.find([',', ')', '\n']).unwrap_or(rest.len());
                 let p = rest[..end].trim();
-                if p.is_empty() {
-                    None
-                } else {
-                    Some(p.to_string())
-                }
+                let p = p
+                    .strip_prefix(".__MX_CLASS_REF_")
+                    .and_then(placeholder_name)
+                    .map_or_else(|| p.to_string(), |(name, _)| r_name(name));
+                (!p.is_empty()).then_some((p, None))
             });
-
-            s7_info.push((i, name.to_string(), parent));
+            let properties = after.split(PROPERTY_PREFIX).skip(1).filter_map(|rest| {
+                let (rust_name, following) = placeholder_name(rest)?;
+                let written = &rest[..rest.len() - following.len()];
+                Some((
+                    r_name(rust_name),
+                    Some(format!("{PROPERTY_PREFIX}{written}")),
+                ))
+            });
+            let named = parent.into_iter().chain(properties).collect();
+            definitions.push((i, name.to_string(), named));
         }
     }
 
-    if s7_info.len() <= 1 {
-        return;
-    }
+    // What each definition waits for, by position in `definitions`. A class
+    // that no S7 definition here binds, such as one of another package, is there
+    // already.
+    let positions: HashMap<&str, usize> = definitions
+        .iter()
+        .enumerate()
+        .map(|(pos, (_, name, _))| (name.as_str(), pos))
+        .collect();
+    let mut waits: Vec<Vec<(usize, Option<&str>)>> = definitions
+        .iter()
+        .map(|(_, _, named)| {
+            named
+                .iter()
+                .filter_map(|(name, property)| {
+                    Some((*positions.get(name.as_str())?, property.as_deref()))
+                })
+                .collect()
+        })
+        .collect();
 
-    // Build name → position-in-s7_info map.
-    // Also map placeholder .__MX_CLASS_REF_<Name>__ to the same position, since
-    // the placeholder carries the Rust type name which equals the R class name
-    // (before any `class = "Override"` resolution — good enough for ordering).
-    let mut name_to_pos: HashMap<String, usize> = HashMap::new();
-    for (pos, (_, name, _)) in s7_info.iter().enumerate() {
-        name_to_pos.insert(name.clone(), pos);
-        // Also register the placeholder form so a child class that references
-        // `parent = .__MX_CLASS_REF_ParentName__` can still be sorted correctly.
-        name_to_pos.insert(format!(".__MX_CLASS_REF_{name}__"), pos);
-    }
-
-    // Topological sort: repeatedly emit classes whose parent is already placed
-    let n = s7_info.len();
-    let mut order: Vec<usize> = Vec::with_capacity(n);
-    let mut placed = vec![false; n];
-
-    for _ in 0..n {
-        for (pos, (_, _, parent)) in s7_info.iter().enumerate() {
-            if placed[pos] {
-                continue;
+    // Break the cycles. Take out the classes that wait for no other until none
+    // is left to take out. Each class left waits for another one left, so
+    // following the first such wait from any of them comes back to a class
+    // already seen.
+    loop {
+        let mut left: Vec<usize> = (0..definitions.len()).collect();
+        loop {
+            let waiting = left.iter().copied();
+            let still: Vec<usize> = waiting
+                .filter(|&at| waits[at].iter().any(|(on, _)| left.contains(on)))
+                .collect();
+            if still.len() == left.len() {
+                break;
             }
-            let ready = match parent {
-                None => true,
-                Some(pname) => match name_to_pos.get(pname.as_str()) {
-                    None => true, // external parent
-                    Some(&pp) => placed[pp],
-                },
-            };
-            if ready {
-                order.push(pos);
-                placed[pos] = true;
+            left = still;
+        }
+        let first_wait = |at: usize| {
+            let wait = waits[at].iter().find(|(on, _)| left.contains(on));
+            wait.copied().map(|(on, property)| (at, on, property))
+        };
+        let mut path: Vec<(usize, usize, Option<&str>)> = Vec::new();
+        let mut next = left.first().copied();
+        while let Some(wait) = next.and_then(first_wait) {
+            if let Some(start) = path.iter().position(|&(at, _, _)| at == wait.0) {
+                path.drain(..start);
+                break;
             }
+            next = Some(wait.1);
+            path.push(wait);
+        }
+        // A property gives way. A cycle of parents has none, so the first class
+        // keeps its place and R reports the parent it doesn't find.
+        path.sort_unstable_by_key(|&(at, _, property)| (property.is_none(), at));
+        let Some(&(at, on, property)) = path.first() else {
+            break;
+        };
+        waits[at].retain(|&(other, kind)| (other, kind) != (on, property));
+        if let Some(property) = property {
+            let entry = &mut entries[definitions[at].0];
+            *entry = std::borrow::Cow::Owned(entry.replace(property, "S7::class_any"));
         }
     }
 
-    // Fallback: add any remaining (cycles) in original order
-    for (pos, &is_placed) in placed.iter().enumerate().take(n) {
-        if !is_placed {
-            order.push(pos);
+    // Hold back each class that waits, and release it behind the last class it
+    // waits for.
+    let mut placed = vec![false; definitions.len()];
+    let mut held: Vec<(usize, std::borrow::Cow<'static, str>)> = Vec::new();
+    let mut sorted = Vec::with_capacity(entries.len());
+    let mut following = definitions
+        .iter()
+        .map(|&(i, _, _)| i)
+        .enumerate()
+        .peekable();
+    for (i, entry) in entries.drain(..).enumerate() {
+        let Some((at, _)) = following.next_if(|&(_, position)| position == i) else {
+            sorted.push(entry);
+            continue;
+        };
+        held.push((at, entry));
+        while let Some(ready) = held
+            .iter()
+            .position(|&(at, _)| waits[at].iter().all(|&(on, _)| placed[on]))
+        {
+            let (at, entry) = held.remove(ready);
+            placed[at] = true;
+            sorted.push(entry);
         }
     }
-
-    // Apply: place sorted S7 entries back at their original indices
-    let s7_indices: Vec<usize> = s7_info.iter().map(|(i, _, _)| *i).collect();
-    let original: Vec<std::borrow::Cow<'static, str>> =
-        s7_indices.iter().map(|&i| entries[i].clone()).collect();
-
-    for (slot, &src) in order.iter().enumerate() {
-        entries[s7_indices[slot]] = original[src].clone();
-    }
+    *entries = sorted;
 }
 // endregion
 
@@ -2801,7 +3096,8 @@ fn splice_match_arg_entry(content: &str, entry: &MatchArgChoicesEntry) -> String
 /// .__MX_GENERIC_DOC__(kind="S7", generic="get_value", class="MyClass",
 ///                     export=true, dispatch="x", no_dots=false)
 /// ```
-/// S4 markers omit `dispatch` and `no_dots` (always `"x"` / `false`).
+/// S3 and S4 markers omit `no_dots` (`false`), and an S4 one `dispatch` when
+/// it is `"x"`.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_generic_doc_marker(marker: &str) -> Option<(String, String, String, bool, String, bool)> {
     // Strip prefix and trailing ')'
@@ -2909,7 +3205,8 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
     // by generic name.  Preserve insertion order (first class encountered wins for kind/export).
     let mut by_generic: HashMap<String, (String, Vec<String>, bool, String, bool)> = HashMap::new();
 
-    let mut s3_classes = HashMap::<String, BTreeSet<String>>::new();
+    // The classes of each S3 generic, and the generic's first formal.
+    let mut s3_classes = HashMap::<String, (BTreeSet<String>, String)>::new();
     for line in content.lines() {
         let trimmed = line.trim();
         if !trimmed.starts_with(MARKER_PREFIX) {
@@ -2919,7 +3216,11 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
             parse_generic_doc_marker(trimmed)
         {
             if kind == "S3" {
-                s3_classes.entry(generic).or_default().insert(class);
+                s3_classes
+                    .entry(generic)
+                    .or_insert_with(|| (BTreeSet::new(), dispatch))
+                    .0
+                    .insert(class);
                 continue;
             }
             let entry = by_generic
@@ -2988,13 +3289,13 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
         }
         // A shared S4 or S7 generic already owns its page and its namespace
         // directive. Let its original marker emit both at the same location.
-        for (generic, classes) in s3_classes {
+        for (generic, (classes, dispatch)) in s3_classes {
             by_generic.entry(generic).or_insert_with(|| {
                 (
                     "S3".to_string(),
                     classes.into_iter().collect(),
                     false,
-                    "x".to_string(),
+                    dispatch,
                     false,
                 )
             });
@@ -3046,7 +3347,27 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
                     }
                 }
                 result.push_str("#' }\n");
-                for arg in dispatch.split(',').map(str::trim) {
+                // `R CMD check` reports `\arguments` without `\usage`, and
+                // roxygen2 can't derive the usage of a `NULL` block. In a usage
+                // section `%` starts a comment.
+                let quoted = |name: &str| {
+                    if is_syntactic_r_name(name) {
+                        name.to_owned()
+                    } else {
+                        format!("`{}`", name.replace('%', "\\%"))
+                    }
+                };
+                let formals = || dispatch.split(',').map(str::trim);
+                let mut usage: Vec<String> = formals().map(quoted).collect();
+                if !no_dots {
+                    usage.push("...".to_owned());
+                }
+                result.push_str(&format!(
+                    "#' @usage {}({})\n",
+                    quoted(&generic),
+                    usage.join(", ")
+                ));
+                for arg in formals() {
                     result.push_str(&format!("#' @param {arg} An object.\n"));
                 }
                 if !no_dots {
@@ -3237,6 +3558,20 @@ fn resolve_wrap_return_markers(
     result
 }
 
+/// Read a placeholder from behind its prefix: the Rust type name and what
+/// follows the closing `__`. `miniextendr-macros`'s `naming::placeholder_name`
+/// writes the name, with its length in front (`5.Grid_`) when it contains
+/// `__` or ends in `_`, so the first `__` does not cut it short (#1677).
+#[cfg(not(target_arch = "wasm32"))]
+fn placeholder_name(rest: &str) -> Option<(&str, &str)> {
+    if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return rest.split_once("__");
+    }
+    let (len, rest) = rest.split_once('.')?;
+    let (name, rest) = rest.split_at_checked(len.parse().ok()?)?;
+    Some((name, rest.strip_prefix("__")?))
+}
+
 /// What a `.__MX_CLASS_REF_*` placeholder writes when its Rust type has no
 /// [`ClassNameEntry`], and which registered classes it accepts.
 #[cfg(not(target_arch = "wasm32"))]
@@ -3262,6 +3597,132 @@ enum ClassRefForm {
     OrAny,
 }
 
+/// Make the S3 methods of S7 classes reach the objects of those classes
+/// (#3031).
+///
+/// The class attribute of an S7 object is `pkg::Class`, so R never finds a
+/// method that is registered for `Class`. Every S3 method the wrappers register
+/// for an S7 class of this package gets a second entry under that name:
+///
+/// ```r
+/// #' @evalNamespace if (base::exists("Person", inherits = FALSE)) base::paste0(...)
+/// # S3method(format, "pkg::Person", format.Person)
+/// ```
+///
+/// It is an `@evalNamespace` because only the class object knows the R package.
+/// The wrappers have such methods from `as = "..."` and the `RCoerce*` impls,
+/// `s3` trait impls, `s3(generic = ..., class = "Person")` functions and
+/// `#[derive(AllEqual)]`. A method of another package's generic keeps its lazy
+/// form (`S3method(tibble::as_tibble, ...)`). A method without a registration
+/// (`noexport`) stays without one, and so does one the author registers under
+/// the full name in an `@rawNamespace` or `@evalNamespace`, in Rust or in one of
+/// the `hand_written` R files.
+///
+/// An S3 method whose generic is an S7 generic is also registered with that
+/// generic, for the class object: the `S7::new_S3_class("Person")` that a
+/// trait impl writes for every class system matches no S7 object.
+///
+/// `content` has its class names resolved.
+#[cfg(not(target_arch = "wasm32"))]
+fn register_s3_methods_of_s7_classes(
+    content: &str,
+    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+    hand_written: &[&str],
+) -> String {
+    use std::collections::HashSet;
+
+    let s7_classes: HashSet<&str> = class_index
+        .values()
+        .filter(|entry| entry.class_system == "s7")
+        .map(|entry| entry.r_class_name)
+        .collect();
+    if s7_classes.is_empty() {
+        return content.to_owned();
+    }
+
+    // `S3method(<generic>, "<pkg>::<class>", ...)` directives in the author's
+    // own namespace tags, as generic (without its package) and class.
+    let mut by_hand: HashSet<(String, String)> = HashSet::new();
+    for text in std::iter::once(&content).chain(hand_written) {
+        let mut namespace_tag = false;
+        for line in text.lines().map(str::trim_start) {
+            let Some(line) = line.strip_prefix("#'") else {
+                namespace_tag = false;
+                continue;
+            };
+            if let Some(tag) = line.trim_start().strip_prefix('@') {
+                namespace_tag = tag.starts_with("rawNamespace") || tag.starts_with("evalNamespace");
+            }
+            if !namespace_tag {
+                continue;
+            }
+            for directive in line.split("S3method(").skip(1) {
+                let mut args = directive
+                    .split([',', ')'])
+                    .map(|arg| arg.trim().trim_matches(['"', '\'', '`', '\\']));
+                if let (Some(generic), Some(class)) = (args.next(), args.next())
+                    && let Some((_, class)) = class.rsplit_once("::")
+                {
+                    let generic = generic.rsplit_once("::").map_or(generic, |(_, name)| name);
+                    by_hand.insert((generic.to_owned(), class.to_owned()));
+                }
+            }
+        }
+    }
+
+    let mut result = String::with_capacity(content.len());
+    // The roxygen block being read: its `@method`, its `@exportS3Method`, and
+    // whether it has the bare `@export` that registers the former.
+    let mut method: Option<(&str, &str)> = None;
+    let mut lazy: Option<(&str, &str)> = None;
+    let mut exported = false;
+    for line in content.split_inclusive('\n') {
+        if let Some(tag) = line.strip_prefix("#' ") {
+            let mut words = tag.split_whitespace();
+            match (words.next(), words.next(), words.next()) {
+                (Some("@method"), Some(generic), Some(class)) => method = Some((generic, class)),
+                (Some("@exportS3Method"), Some(generic), Some(class)) => {
+                    lazy = Some((generic, class));
+                }
+                (Some("@export"), None, None) => exported = true,
+                _ => {}
+            }
+        } else if !line.starts_with("#'") {
+            let registered = lazy.take().or(method.filter(|_| exported));
+            (method, exported) = (None, false);
+            if let Some((generic, class)) = registered
+                && s7_classes.contains(class)
+            {
+                let (package, name) = match generic.split_once("::") {
+                    Some((package, name)) => (format!("{package}::"), name),
+                    None => (String::new(), generic),
+                };
+                if !by_hand.contains(&(name.to_owned(), class.to_owned())) {
+                    let generic = r_namespace_name(name);
+                    let function = r_namespace_name(&format!("{name}.{class}"));
+                    result.push_str(&format!(
+                        "#' @evalNamespace if (base::exists(\"{class}\", inherits = FALSE)) \
+                         base::paste0('S3method({package}{generic}, \"', {class}@package, '::', \
+                         {class}@name, '\", {function})') else base::character()\n"
+                    ));
+                }
+            }
+            if line.starts_with("  S7::`method<-`(")
+                && let Some((before, rest)) = line.split_once("S7::new_S3_class(\"")
+                && let Some((class, after)) = rest.split_once("\")")
+                && s7_classes.contains(class)
+            {
+                result.push_str(before);
+                result.push_str(class);
+                result.push_str(after);
+                continue;
+            }
+        }
+        result.push_str(line);
+    }
+    result
+}
+
 /// Replace every `.__MX_CLASS_REF_*<RustName>__` placeholder in `content`
 /// with the R class name `class_index` registers for `<RustName>` (the
 /// `class = "..."` override, else the Rust name), or the [`ClassRefForm`]'s
@@ -3278,7 +3739,6 @@ fn resolve_class_refs(
     class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
 ) -> (String, std::collections::BTreeSet<String>) {
     const PREFIX: &str = ".__MX_CLASS_REF_";
-    const SUFFIX: &str = "__";
     const CTOR_PREFIX: &str = ".__MX_CLASS_REF_CTOR.";
     const OR_ANY_PREFIX: &str = ".__MX_CLASS_REF_OR_ANY_";
     const OR_BARE_PREFIX: &str = ".__MX_CLASS_REF_OR_BARE_";
@@ -3299,13 +3759,12 @@ fn resolve_class_refs(
             (ClassRefForm::Loud, PREFIX.len())
         };
         remaining = &rest_from_prefix[header_len..];
-        let Some(end) = remaining.find(SUFFIX) else {
+        let Some((rust_name, rest)) = placeholder_name(remaining) else {
             // Malformed placeholder (no closing __): emit as-is and stop scanning.
             result.push_str(&rest_from_prefix[..header_len]);
             break;
         };
-        let rust_name = &remaining[..end];
-        remaining = &remaining[end + SUFFIX.len()..];
+        remaining = rest;
         match (class_index.get(rust_name), form) {
             // An S7 property takes an S7 class only: S7 can't use an R6 /
             // S3 / S4 / Env / vctrs class as a constraint.
@@ -3444,42 +3903,49 @@ const CALLER_CALL_HELPER: &str = r#"# Internal helper for resolving the call sup
 /// helper signals deferred conditions from the base namespace, where the
 /// preamble's binding is not visible.
 ///
-/// The frame is looked up among the live frames (`sys.frames()`), newest
-/// first, so the helper works from the method itself, from the raise helper
-/// the method calls, and from the deferred-condition path, which R runs from
-/// C while the method's `.Call()` is still on the stack (a `.Call` context
-/// is not a function frame, so the frame numbers line up). `.Generic` is
+/// The frame is looked up among the live frames (`sys.frames()`) from the one
+/// that called the helper outwards, so the helper works from the method
+/// itself, from the raise helper the method calls, and from the
+/// deferred-condition path, which R runs from C while the method's `.Call()`
+/// is still on the stack (a `.Call` context is not a function frame, so the
+/// frame numbers line up). `.Generic` is
 /// bound in the frame of a method R dispatched (`UseMethod()`, an internal
 /// generic such as `[[`, `NextMethod()`, a group generic such as `Ops`) and
 /// not in a method called by name, so a direct call keeps the method's name.
 /// For a replacement generic R's call is
 /// `` `$<-.cls`(`*tmp*`, name, value = <value>) ``: the result is the
 /// assignment as written, `x$name <- value`, which never deparses the value.
-/// `rbind()` and `cbind()` dispatch from C (`do_bind`) without binding
-/// `.Generic`, and call the method as `rbind(deparse.level, ...)`; when the
-/// method's caller is base's `rbind` / `cbind` closure, the result is that
-/// closure's call, the user's `rbind(x, y)` (#2162).
+/// `rbind()` and `cbind()` dispatch from C, and the method's own call is the
+/// one in their body: `rbind(deparse.level, ...)`, without `.Generic`, before
+/// R 4.7, and `rbind(...)`, with it, since. When the method's caller is base's
+/// `rbind` / `cbind` closure, the result is that closure's call, the user's
+/// `rbind(x, y)` (#2162).
 /// No comment inside: the text is inlined into another function. A macro,
 /// not a `const`, because `concat!` takes literals only.
 macro_rules! frame_call_helper_fn {
     () => {
         r#"function(env) {
   frames <- sys.frames()
-  i <- length(frames)
+  i <- length(frames) - 1L
   while (i > 0L && !identical(frames[[i]], env)) i <- i - 1L
   if (i == 0L) return(NULL)
   call <- sys.call(i)
   generic <- env[[".Generic"]]
-  if (is.null(generic) && length(call) == 3L && identical(call[[2L]], quote(deparse.level)) && identical(call[[3L]], quote(...))) {
-    bind <- if (identical(call[[1L]], quote(rbind))) base::rbind else if (identical(call[[1L]], quote(cbind))) base::cbind
+  bind <- if (is.null(generic)) {
+    if (length(call) != 3L || !identical(call[[2L]], quote(deparse.level))) return(call)
+    call[[1L]]
+  } else if (!is.character(generic) || length(generic) != 1L) {
+    return(call)
+  } else switch(generic, rbind = quote(rbind), cbind = quote(cbind))
+  if (!is.null(bind)) {
     p <- sys.parents()[[i]]
-    if (!is.null(bind) && p > 0L && identical(sys.function(p), bind)) {
+    if (p > 0L && is.name(bind) && identical(sys.function(p), baseenv()[[as.character(bind)]])) {
       user <- sys.call(p)
-      user[[1L]] <- call[[1L]]
+      user[[1L]] <- bind
       return(user)
     }
+    if (is.null(generic)) return(call)
   }
-  if (!is.character(generic) || length(generic) != 1L) return(call)
   if (length(call) > 1L && identical(call[[2L]], quote(`*tmp*`))) {
     call[[2L]] <- as.name(names(formals(sys.function(i)))[[1L]])
   }
@@ -4058,15 +4524,13 @@ fn write_r_wrappers_with_bindings(
         }
 
         const SIDECAR_PREFIX: &str = ".__MX_S7_SIDECAR_PROP_DOCS_";
-        const SIDECAR_SUFFIX: &str = "__";
         let mut result = String::with_capacity(content.len());
         let mut remaining = content.as_str();
         while let Some(start) = remaining.find(SIDECAR_PREFIX) {
             result.push_str(&remaining[..start]);
             remaining = &remaining[start + SIDECAR_PREFIX.len()..];
-            if let Some(end) = remaining.find(SIDECAR_SUFFIX) {
-                let rust_name = &remaining[..end];
-                remaining = &remaining[end + SIDECAR_SUFFIX.len()..];
+            if let Some((rust_name, rest)) = placeholder_name(remaining) {
+                remaining = rest;
                 // Emit @prop lines for each sidecar field registered for this type
                 if let Some(entries) = by_type.get(rust_name) {
                     let prop_lines: String = entries
@@ -4112,6 +4576,9 @@ fn write_r_wrappers_with_bindings(
         Some(r_dir)
             if !MX_REEXPORTS.is_empty()
                 || !unresolved_class_refs.is_empty()
+                || MX_CLASS_NAMES
+                    .iter()
+                    .any(|class| class.class_system == "s7")
                 || content.contains(r#".__MX_GENERIC_DOC__(kind="S3""#) =>
         {
             hand_written_r_files(
@@ -4122,6 +4589,16 @@ fn write_r_wrappers_with_bindings(
         }
         _ => Vec::new(),
     };
+
+    // An S3 method of an S7 class dispatches only under `pkg::Class` (#3031).
+    content = register_s3_methods_of_s7_classes(
+        &content,
+        &build_class_name_index(MX_CLASS_NAMES.iter()),
+        &hand_written
+            .iter()
+            .map(|file| file.text.as_str())
+            .collect::<Vec<_>>(),
+    );
 
     // Resolve .__MX_GENERIC_DOC__(...) markers into standalone Rd pages.
     //
@@ -4830,10 +5307,14 @@ fn parse_guarded_generic<'a>(line: &'a str, mut following: std::str::Lines<'a>) 
         !line.is_empty() && !line.starts_with('#')
     })?;
     let (name, rhs) = parse_top_level_assignment(body.strip_prefix("  ")?)?;
-    // The wrapper's shadowed-formal pass can qualify UseMethod with base::.
-    let s3 = rhs.strip_prefix("function(x, ...) ").is_some_and(|body| {
-        body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
-    });
+    // The first formal is the method's receiver. The wrapper's
+    // shadowed-formal pass can qualify UseMethod with base::.
+    let s3 = rhs
+        .strip_prefix("function(")
+        .and_then(|rest| rest.split_once(", ...) "))
+        .is_some_and(|(_, body)| {
+            body.strip_prefix("base::").unwrap_or(body) == format!("UseMethod(\"{name}\")")
+        });
     (s3 || rhs.starts_with("S7::new_generic(")).then_some(name)
 }
 
@@ -4934,8 +5415,9 @@ pub unsafe extern "C" fn miniextendr_write_wrappers(path_sexp: crate::SEXP) -> c
             let bindings = path_sexp
                 .get_attr_opt(crate::sys::Rf_install(c"miniextendr_bindings".as_ptr()))
                 .map(|value| {
-                    crate::list::NamedList::try_from_sexp(value)
-                        .expect("named list of parsed R bindings")
+                    crate::list::NamedList::try_from_sexp(value).unwrap_or_else(|e| {
+                        panic!("the `miniextendr_bindings` attribute is no named list: {e}")
+                    })
                 });
             write_r_wrappers_with_bindings(path, r_dir, bindings.as_ref()).into_sexp()
         },

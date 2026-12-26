@@ -14,6 +14,7 @@ This guide documents how miniextendr converts between R and Rust types, includin
 | `character` (length 1) | `String`, `&str` | NA → `""` (lossy); use `Option` to preserve NA |
 | `raw` (length 1) | `u8` | No NA in raw |
 | `complex` (length 1) | `Rcomplex` | Has real/imag NA |
+| `difftime` (length 1) | `std::time::Duration` | Read in its `units`, returned in seconds. NA and negative values → error; use `Option` for NA |
 
 A plain `i32` parameter accepts `7L`. It rejects `TRUE`, `NA_integer_` and a factor, ordered factors included. Every native scalar (`i32`, `f64`, `bool` / `RLogical`, `u8`, `Rcomplex`) reads its one value through R's element accessor (`INTEGER_ELT`, `REAL_ELT`, ...), so an ALTREP class that supplies elements but no data pointer converts too.
 
@@ -26,14 +27,14 @@ A plain `i32` parameter accepts `7L`. It rejects `TRUE`, `NA_integer_` and a fac
 | `logical` | `Vec<bool>` | NA → error; use `Vec<Option<bool>>` to preserve it |
 | `character` | `Vec<String>` | NA → `""` (lossy); use `Vec<Option<String>>` to preserve it |
 | `raw` | `Vec<u8>`, `&[u8]` | No NA |
+| `difftime` | `Vec<std::time::Duration>` | NA → error; use `Vec<Option<Duration>>` to preserve it |
 | `list` | Various | See Lists and Collections sections |
 
 No integer conversion reads a factor, whose values are level codes. `i32`,
 `Option<i32>`, `&[i32]`, `Vec<i32>` and the containers read through it,
 `Vec<Option<i32>>`, `RArray<i32, N>`, and the integer input of the wider
 numeric types (`i64`, `Vec<i64>`, `Option<u32>`, ...) refuse it with
-`got a factor`, also when the R-side check is off (`no_preconditions`, a
-direct `.Call`). Take the codes with `as.integer(f)` in R, or a numeric label
+`got a factor`, also in a direct `.Call`. Take the codes with `as.integer(f)` in R, or a numeric label
 such as `"42"` with [AsNumeric](#numbers-from-text-factors-or-numbers-asnumeric)
 or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
 
@@ -42,11 +43,71 @@ The exporting crate can [transfer large native buffers by size](ALTREP.md#native
 with `altrep_min_bytes`. This setting does not affect input conversion.
 
 For Rust-to-R returns, `[T; N]` uses the same conversion as `&[T]`, without
-an intermediate Rust allocation. This includes native values, smart integers
-(`i64`, `u64`, `isize`, `usize`, `u32`), coerced numbers, `String`, `&str`,
-`bool` and `Rboolean`. Arrays produce a vector, including typed empty vectors
+an intermediate `Vec<T>`. This includes native values, smart integers
+(`i64`, `u64`, `isize`, `usize`, `u32`), 128-bit integers, coerced numbers,
+`String`, `&str`, `bool` and `Rboolean`. Arrays produce a vector, including typed empty vectors
 for `N = 0`; they do not add a `dim` attribute. Direct `IntoR` conversion of
 `Option<[T; N]>` maps `None` to `NULL` and `Some` through the array conversion.
+
+### Durations
+
+A `difftime` stores a number and its unit. `std::time::Duration` converts to
+and from it without a Cargo feature, in every shape: `Duration`,
+`Option<Duration>`, `Vec<Duration>`, `Vec<Option<Duration>>`, `Box<[Duration]>`
+and `[Duration; N]`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+use std::time::Duration;
+
+#[miniextendr]
+pub fn time_left(budget: Duration, used: Vec<Duration>) -> Option<Duration> {
+    budget.checked_sub(used.iter().sum())
+}
+```
+
+```r
+time_left(as.difftime(1, units = "hours"), as.difftime(c(10, 20), units = "mins"))
+#> Time difference of 1800 secs
+time_left(as.difftime(5, units = "mins"), as.difftime(1, units = "hours"))
+#> Time difference of NA secs
+time_left(as.difftime(-5, units = "mins"), 0)
+#> Error: 'budget' must be a single difftime or number: difftime must not be negative, got -300 seconds
+```
+
+A number without a class counts seconds, and an object of another class (a
+`Date`, say) is refused. `time::Duration` and `jiff::SignedDuration` convert the
+same way under their features and hold negative values too. See
+[Durations](CONVERSION_MATRIX.md#durations-difftime) in the conversion matrix.
+
+### 128-Bit Integers
+
+`i128` and `u128` convert as decimal text, since no R type holds them. A
+returned value is always `character`, even one an R integer could hold.
+An argument takes that text, or whole numbers in an integer or double vector:
+
+```rust
+#[miniextendr]
+pub fn next_id(id: u128) -> u128 { id + 1 }
+```
+
+```r
+next_id("18446744073709551615")
+#> [1] "18446744073709551616"
+next_id(41)
+#> [1] "42"
+next_id("-1")
+# Error: 'id' must be a single non-negative whole number or integer string:
+#   invalid non-negative integer: invalid digit found in string
+```
+
+`Option<T>`, `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>` and `[T; N]` work both ways,
+with `None` as `NA_character_`. A fraction, a value outside the type's range,
+empty or other text, and logical or raw input are errors; a vector's error
+lists every failing element. A number above 2^53 may already have been rounded
+when R read it, so write it as text. `#[derive(DataFrameRow)]` stores such a
+field as a character column.
 
 ### Nested Collection Types
 
@@ -81,6 +142,8 @@ Use `Option<T>` to handle NA safely on both input and output.
 | `logical` | `Option<bool>` | `None` | `None` | `NA` (logical) |
 | `character` | `Option<String>` | `None` | `None` | `NA_character_` |
 | `character` | `Option<&str>` | `None` | `None` | `NA_character_` |
+| `character` | `Option<Cow<str>>` | `None` | `None` | `NA_character_` |
+| `difftime` | `Option<std::time::Duration>` | `None` | `None` | `NA`, a `difftime` in seconds |
 
 Note: `i32` rejects `NA_integer_` (= `i32::MIN`) on input; you must use `Option<i32>` to receive integer NA.
 Note: `bool` rejects logical NA on input; use `Option<bool>` to receive logical NA.
@@ -459,6 +522,11 @@ the join reads just the overlapping part of each input. A one-pass source
 can still generate a prefix within the requested input. As in `map`,
 `Option<i32>` output uses doubles and attributes are not copied.
 
+A read passes through every `map`, `zip_map` and `chain` step below it, and
+each step needs some of the C stack. When you build a vector in a loop, copy
+it with `try_copy_to_r(..)` every few hundred steps. Reading a vector of a
+thousand or more steps is an error.
+
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{RVector, SexpError};
@@ -577,9 +645,10 @@ to transfer the Rust allocation instead, collect into a `Vec` and return
 Collection and array generators use the element type for encoding. A `bool` becomes a logical,
 `Option<String>` uses `NA_character_` for `None`, and `RObject` builds a list.
 `MatchArg` writes canonical labels and `RFactor` writes codes with **all**
-declared levels, including for an empty iterator. As for lazy maps,
-`Option<i32>` always writes doubles: distinguishing `Some(i32::MIN)` from
-`None` never needs a prescan. Other non-native integers must fit non-missing
+declared levels, including for an empty iterator. `Option<i32>` writes integers,
+like `Vec<Option<i32>>`, and doubles only when a present `Some(i32::MIN)` has to
+stay distinct from `None`. A lazy map can't know that in advance, so it always
+declares doubles. Other non-native integers must fit non-missing
 R integer slots so the same reader can read them back. Use `f64` explicitly
 for wider numeric storage. Native slots keep their R sentinels. An ordinary
 NaN is not `NA_real_`.
@@ -672,8 +741,9 @@ list children. Use class-specific operations for data frames and S4 objects.
 When the R storage type stays the same, all attributes carry over, including
 unused levels and ordering for `RFactor`. The caller must maintain any
 class-specific constraints. When storage changes, only names, dimensions
-and dimension labels carry over: `Option<i32>` writes doubles even for an
-integer input, and `MatchArg` writes character labels even for a factor.
+and dimension labels carry over: `MatchArg` writes character labels even for a
+factor, and `Option<i32>` turns an integer input into doubles when an edit
+returns `Some(i32::MIN)`. A double input stays double, whatever the values.
 
 Use `map` instead for a lazy, replayable computation on supported types,
 or `RVector::from_results` to build a new vector without source attributes.
@@ -1164,6 +1234,7 @@ Coerced numeric types also support `Vec<Option<T>>` (accepts INTSXP, REALSXP, RA
 | `Vec<Option<i64>>` | INTSXP, REALSXP, RAWSXP, LGLSXP | `NA_integer_`/`NA_real_` → `None` |
 | `Vec<Option<u64>>` | INTSXP, REALSXP, RAWSXP, LGLSXP | `NA_integer_`/`NA_real_` → `None` |
 | `Vec<Option<i8>>`, `Vec<Option<i16>>`, etc. | INTSXP, REALSXP, RAWSXP, LGLSXP | NA → `None` |
+| `Vec<Option<i128>>`, `Vec<Option<u128>>` | STRSXP, INTSXP, REALSXP | NA of any of them → `None` |
 
 **Output (Rust → R):**
 
@@ -1173,6 +1244,7 @@ Coerced numeric types also support `Vec<Option<T>>` (accepts INTSXP, REALSXP, RA
 | `Vec<Option<f64>>` | REALSXP | `NA_real_` |
 | `Vec<Option<bool>>` | LGLSXP | `NA` (logical) |
 | `Vec<Option<String>>` | STRSXP | `NA_character_` |
+| `Vec<Option<i128>>`, `Vec<Option<u128>>` | STRSXP | `NA_character_` |
 
 ### Reading Vectors with NA
 
@@ -1244,7 +1316,7 @@ total(c("", "NA", NA))             # 0      blank, "NA" and NA are NA
 total(c("1", "n/a", "3", "<0.1"))
 #> Error: ... non-numeric value(s): "n/a", "<0.1" (elements 2, 4)
 total(list(1))
-#> Error: 'x' must be numeric, logical, character, or factor
+#> Error: 'x' must be numeric: got list
 ```
 
 | Input | Result |
@@ -1253,7 +1325,7 @@ total(list(1))
 | integer, logical | widened to `f64`; `NA` → `None` |
 | character | R's `R_strtod` on each value, the rest must be blank (surrounding spaces, `Inf`, `-inf`, `NaN`, `1e3`, hex such as `0x1A` all accepted); `NA_character_`, blank strings and the token `"NA"` → `None` |
 | factor | each label (`levels(x)[x]`) parsed as character; code `NA` → `None` |
-| raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
+| raw, complex, list, … | refused by the type check, and by the conversion (`SexpError::Type`) |
 
 When a factor has lazy ALTREP levels, the numeric and integer readers fetch
 only labels used by nonmissing codes. Repeated codes reuse the parsed result.
@@ -1317,7 +1389,7 @@ total(c(1, 2.5, -2^31))
 | double | a whole number in R's integer range as is; `NA` and `NaN` → `None` (`as.integer(NaN)` is `NA`) |
 | character | parsed as for `AsNumericVec`, then read as a double |
 | factor | each label (`levels(x)[x]`) read as character; code `NA` → `None` |
-| raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
+| raw, complex, list, … | refused by the type check, and by the conversion (`SexpError::Type`) |
 
 R's integer range is `-2147483647` to `2147483647`: `-2147483648` is
 `NA_integer_`'s bit pattern, so it is refused as out of range. Every refused
@@ -1357,7 +1429,7 @@ n_subjects(c(101L, 102L, 101L))        # 2
 n_subjects(factor(c("S1", "S2", NA)))  # 2  factor labels, not codes
 n_subjects(c(0.1 + 0.2, 0.3))          # 1  both read as "0.3"
 n_subjects(list(1))
-#> Error: 'ids' must be atomic
+#> Error: 'ids' must be coercible to character: got list
 ```
 
 | Input | Result |
@@ -1367,7 +1439,7 @@ n_subjects(list(1))
 | logical | `"TRUE"` / `"FALSE"`; `NA` → `None` |
 | complex, raw | `"1+2i"`, `"ff"` (as `as.character()`) |
 | classed vector (factor, `Date`, `POSIXct`, …) | its `as.character()` method: factor labels, `"2024-01-15"` for a `Date` |
-| list, data frame, `NULL`, … | refused (R precondition `is.atomic(x)`, then `SexpError::Type`) |
+| list, data frame, `NULL`, … | refused by the type check, as `is.atomic(x)` would, and by the conversion (`SexpError::Type`) |
 
 The text always comes from R, never from Rust formatting (`format!("{}", 0.1 +
 0.2)` is `"0.30000000000000004"`). A plain vector goes through R's
@@ -1511,7 +1583,10 @@ the R side.
 
 R lets a name appear more than once (`list(a = 1, a = 2)`), and so does
 `List`; `get_named` returns the first element with the name, as `x[["a"]]`
-does. A function that needs unique names checks for them itself, with its own
+does. It gives `Ok(None)` when no element has the name, and an error that names
+the entry when its value has the wrong type (`entry 'a': expected numeric, got
+character`), so `x.get_named::<f64>("a")?.unwrap_or(1.0)` reads an optional
+entry with a default. A function that needs unique names checks for them itself, with its own
 message:
 
 ```rust
@@ -1688,10 +1763,10 @@ A value that fails its Rust-side conversion raises an R error with
 `'<p>' must be <expected>: <reason>` (`invalid '<p>' argument: <reason>` for an
 opaque custom type without an R-facing expectation). A vector reports every
 failing element at once, by reason and 1-based position
-(`NA is not allowed (elements 2, 4)`). Most built-in types are checked by an
-R-side precondition first, which raises the same condition with its own
-message (`'x' must have length 1`); the examples below use `no_preconditions`
-(or, per argument, `Unchecked<T>`) so the value reaches Rust. An argument type whose error implements
+(`NA is not allowed (elements 2, 4)`). Some wrappers check the type and length
+with R guards first, which raise the same condition with their own message
+(`'x' must have length 1`): methods, and the functions
+[listed here](ARGUMENT_CHECKS.md#guards-that-stay-in-r). An argument type whose error implements
 `RConditionData` contributes its own classes and fields; see
 [ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors) for the wording
 table and [classed conversion errors](ERROR_HANDLING.md#classed-conversion-errors).
@@ -1701,7 +1776,7 @@ table and [classed conversion errors](ERROR_HANDLING.md#classed-conversion-error
 When R type doesn't match expected Rust type:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_integer(x: i32) -> i32 { x }
 ```
 
@@ -1715,7 +1790,7 @@ needs_integer(1.5)
 When NA is passed to non-Option parameter:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_value(x: i32) -> i32 { x }
 ```
 
@@ -1747,9 +1822,11 @@ Many additional types are available via Cargo features:
 | Feature | Types |
 |---------|-------|
 | `num-bigint` | `BigInt`, `BigUint` |
+| `num-rational` | `Ratio<i32>`, `Ratio<i64>`; `BigRational` with `num-bigint` |
 | `rust_decimal` | `Decimal` |
 | `uuid` | `Uuid` |
-| `time` | `Date`, `Time`, `OffsetDateTime` |
+| `time` | `Date`, `OffsetDateTime`, `Duration` |
+| `jiff` | `Timestamp`, `Zoned`, `civil::Date`, `SignedDuration` |
 | `ndarray` | `Array1`, `Array2`, etc. |
 | `nalgebra` | `Matrix`, `Vector`, etc. |
 | `indexmap` | `IndexMap`, `IndexSet` |
@@ -1800,20 +1877,20 @@ miniextendr-api = { version = "0.1", features = ["uuid", "time"] }
 R lists with names can be accessed via `NamedList`, which builds a `HashMap` index for O(1) lookup:
 
 ```rust
-use miniextendr_api::NamedList;
+use miniextendr_api::{NamedList, from_r::SexpError, miniextendr};
 
 #[miniextendr]
-pub fn get_option(config: NamedList) -> Option<String> {
+pub fn get_option(config: NamedList) -> Result<Option<String>, SexpError> {
     config.get::<String>("name")
 }
 ```
 
 | Method | Description |
 |--------|-------------|
-| `get::<T>(name)` | O(1) lookup by name, converting to type `T` |
+| `get::<T>(name)` | O(1) lookup by name, converting to type `T`: `Ok(None)` when absent, an error that names the entry when `T` refuses it |
 | `get_raw(name)` | O(1) lookup returning raw SEXP |
 | `contains(name)` | Check if a name exists |
-| `get_index::<T>(i)` | Positional access (no name lookup) |
+| `get_index::<T>(i)` | Positional access (no name lookup), with the same rules |
 | `len()` / `is_empty()` | Size queries |
 
 **When to use**: `List::get_named()` is fine for a single lookup. Use `NamedList` when you need multiple lookups on the same list (O(n) build + O(1) per lookup vs O(n) per lookup).
@@ -1916,6 +1993,10 @@ vector: a map has one value per name, in its own order (sorted for a
 `BTreeMap`, unspecified for a `HashMap`), and reading a vector with a
 repeated name into one is an error.
 
+A package type can be the value too: implement `AtomicElement`
+(`miniextendr_api::named_vector`), which says how a `Vec` of it becomes an R
+atomic vector and back.
+
 List constructors check the requested length against R's vector limit before
 allocating. A direct constructor raises an R error for an impossible length.
 A fallible map conversion returns `IntoRError::LengthOverflow`.
@@ -1925,6 +2006,42 @@ Use `let values: Vec<i32> = list.try_into()?;` to read a `List` of integers.
 `BTreeMap<String, _>`. All five report failed element conversions together,
 using one-based R positions.
 The rules for duplicate map keys still apply.
+
+---
+
+## Choosing the R Form at the Return
+
+A type can have several R forms. A wrapper in the return type picks one for that
+function, whatever the type's own `IntoR` does:
+
+| Return type | R value |
+|---|---|
+| `AsList<T>` | list, through `IntoList` |
+| `AsExternalPtr<T>` | external pointer |
+| `AsRNative<T>` | length-one vector of the native type |
+| `AsDataFrame<T>` | data frame, through `IntoDataFrame` |
+| `AsVctrs<T>` (feature `vctrs`) | vctrs vector, through `IntoVctrs` |
+
+Each wrapper also has `From<T>`, so `value.into()` works at the end of a chain.
+`#[miniextendr(prefer = "...")]` picks the form without a wrapper in the type.
+
+### Returning an iterator
+
+Collect an iterator into an [`RVector`](ALTREP.md) to write it straight into a
+new R vector, without a `Vec` in between:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, miniextendr};
+
+#[miniextendr]
+pub fn squares(x: &[i32]) -> RVector<f64> {
+    x.iter().map(|&x| f64::from(x).powi(2)).collect()
+}
+```
+
+The item type picks the R type. `Option` items write `None` as `NA`, and the
+iterator doesn't need to know its length.
 
 ---
 
@@ -2078,7 +2195,7 @@ a reference to R storage, including an optional value or a nested
 container.
 
 A `#[miniextendr]` parameter of one of these types (bare or path-qualified;
-`Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>` too) is bound to the C
+`Option<Cow<'_, str>>`, `Vec<Cow<'_, str>>` and `Vec<Option<Cow<'_, str>>>` too) is bound to the C
 wrapper's argument slot through a `ProtectScope` that lasts until the result
 is converted, so it and every string or slice read from it cannot outlive the
 call. Functions with a view or `Cow` parameter run on R's main thread. Shared

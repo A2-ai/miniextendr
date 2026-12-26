@@ -48,7 +48,6 @@
 //!
 //! impl RConnectionImpl for MyConnection {
 //!     fn open(&mut self) -> bool { true }
-//!     fn close(&mut self) {}
 //!     fn read(&mut self, buf: &mut [u8]) -> usize {
 //!         let available = self.data.len() - self.position;
 //!         let to_read = buf.len().min(available);
@@ -536,10 +535,13 @@ pub trait RConnectionImpl: Sized + 'static {
     ///
     /// This is called when `close()` is called on the R connection
     /// or when it's auto-closed after being opened. Flush buffered output here,
-    /// not in `Drop`, whose errors cannot be reported. A panic is contained and
-    /// sets a negative close status; R issues its usual close warning after this
-    /// callback returns, including when it is called by R's finalizer.
-    fn close(&mut self) {}
+    /// not in `Drop`, whose errors cannot be reported. Return the I/O error
+    /// to give R its OS error text. Both an error and a contained panic set
+    /// a negative close status. R delivers the warning after this callback
+    /// returns, including when it runs from R's finalizer.
+    fn close(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 
     /// Called when the connection is being destroyed.
     ///
@@ -693,18 +695,65 @@ unsafe extern "C-unwind" fn open_trampoline<T: RConnectionImpl>(conn: *mut Rconn
 /// Close callback trampoline.
 unsafe extern "C-unwind" fn close_trampoline<T: RConnectionImpl>(conn: *mut Rconn) {
     // R also calls close from its connection finalizer, without caller handlers.
-    let _conditions = crate::deferred_condition::Suppress::new();
-    let closed = catch_connection_panic(false, || {
-        let state = unsafe { get_state::<T>(conn) };
-        state.close();
-        true
-    });
-    unsafe {
-        // R owns warning delivery (checkClose), including from its finalizer.
-        // A failed flush must not leave the connection marked open.
-        (*conn).isopen = Rboolean::FALSE;
-        if !closed {
-            (*conn).status = -1;
+    let result = {
+        let _conditions = crate::deferred_condition::Suppress::new();
+        catch_connection_panic(Err(None), || {
+            unsafe { get_state::<T>(conn) }.close().map_err(Some)
+        })
+    };
+    unsafe { (*conn).isopen = Rboolean::FALSE };
+    if let Err(error) = result {
+        unsafe { (*conn).status = -1 };
+        // R's checkClose reads the C runtime's errno immediately on return.
+        // Take the number out first, which releases the error, and set errno
+        // last. The `errno` and `libc` crates would do this too, but they bring
+        // `windows-sys` into the lockfile and the vendored sources of every
+        // package that declares the `connections` feature, enabled or not.
+        #[cfg(unix)]
+        {
+            let code = error.and_then(|e| e.raw_os_error()).unwrap_or(0);
+            unsafe extern "C" {
+                #[cfg_attr(
+                    any(target_vendor = "apple", target_os = "freebsd"),
+                    link_name = "__error"
+                )]
+                #[cfg_attr(
+                    any(target_os = "openbsd", target_os = "netbsd"),
+                    link_name = "__errno"
+                )]
+                #[cfg_attr(
+                    any(target_os = "solaris", target_os = "illumos"),
+                    link_name = "___errno"
+                )]
+                fn __errno_location() -> *mut std::ffi::c_int;
+            }
+            unsafe { *__errno_location() = code };
+        }
+        #[cfg(windows)]
+        {
+            use std::io::ErrorKind;
+            // Windows std::io reports Win32 codes. R's strerror expects UCRT
+            // errno instead. Only map OS failures with a known CRT equivalent.
+            let code = match error.and_then(|e| e.raw_os_error().map(|_| e.kind())) {
+                Some(ErrorKind::NotFound) => 2,            // ENOENT
+                Some(ErrorKind::OutOfMemory) => 12,        // ENOMEM
+                Some(ErrorKind::PermissionDenied) => 13,   // EACCES
+                Some(ErrorKind::AlreadyExists) => 17,      // EEXIST
+                Some(ErrorKind::InvalidInput) => 22,       // EINVAL
+                Some(ErrorKind::FileTooLarge) => 27,       // EFBIG
+                Some(ErrorKind::StorageFull) => 28,        // ENOSPC
+                Some(ErrorKind::ReadOnlyFilesystem) => 30, // EROFS
+                Some(ErrorKind::BrokenPipe) => 32,         // EPIPE
+                Some(ErrorKind::TimedOut) => 138,          // ETIMEDOUT
+                _ => 0,
+            };
+            // R on Windows uses UCRT, including when a Rust import library
+            // would otherwise resolve this name to the legacy MSVCRT.
+            #[link(name = "ucrtbase", kind = "raw-dylib")]
+            unsafe extern "C" {
+                fn _set_errno(value: std::ffi::c_int) -> std::ffi::c_int;
+            }
+            unsafe { _set_errno(code) };
         }
     }
 }
@@ -1675,7 +1724,8 @@ impl RNullConnection {
     ///
     /// # Panics
     ///
-    /// Panics if R cannot open the null device (highly unlikely).
+    /// Raises R's error when R can't open the null device, such as with every
+    /// connection in use, with R's condition as `e$parent`.
     ///
     /// # Safety (caller)
     ///
@@ -1690,7 +1740,7 @@ impl RNullConnection {
             let null_path = OwnedProtect::new(
                 RCall::new("nullfile")
                     .eval_base()
-                    .unwrap_or_else(|_| panic!("nullfile() failed")),
+                    .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise()),
             );
 
             // file(null_path, open = "w")
@@ -1698,7 +1748,7 @@ impl RNullConnection {
                 .arg(null_path.get())
                 .named_arg("open", crate::sys::Rf_mkString(c"w".as_ptr()))
                 .eval_base()
-                .unwrap_or_else(|_| panic!("file(nullfile(), open=\"w\") failed"));
+                .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise());
 
             RNullConnection {
                 root: Some(Preserved::new(sexp)),
@@ -1711,7 +1761,10 @@ impl RNullConnection {
     /// The underlying R connection SEXP.
     #[inline]
     pub fn sexp(&self) -> SEXP {
-        self.root.as_ref().expect("live connection").as_sexp()
+        self.root
+            .as_ref()
+            .expect("only consuming the handle takes the root")
+            .as_sexp()
     }
 
     /// Borrow the caller's validated, writable connection.
@@ -1725,7 +1778,9 @@ impl RNullConnection {
 
     /// Hand the connection back to R without closing it.
     pub(crate) fn into_root(mut self) -> Preserved {
-        self.root.take().expect("live connection")
+        self.root
+            .take()
+            .expect("only consuming the handle takes the root")
     }
 
     /// Stop writing through this handle.

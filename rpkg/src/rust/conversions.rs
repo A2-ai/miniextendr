@@ -1590,10 +1590,10 @@ use miniextendr_api::NamedList;
 /// Test `NamedList` O(1) lookup: retrieves "width" and "height" and returns their product.
 /// @param config Input named list with "width" and "height" entries.
 #[miniextendr]
-pub fn conv_named_list_get(config: NamedList) -> i32 {
-    let width: i32 = config.get("width").unwrap_or(0);
-    let height: i32 = config.get("height").unwrap_or(0);
-    width * height
+pub fn conv_named_list_get(config: NamedList) -> Result<i32, miniextendr_api::from_r::SexpError> {
+    let width: i32 = config.get("width")?.unwrap_or(0);
+    let height: i32 = config.get("height")?.unwrap_or(0);
+    Ok(width * height)
 }
 
 /// Test `NamedList::contains`: checks existence of "a", "b", and "missing".
@@ -1723,10 +1723,13 @@ pub fn conv_list_names_report(lst: miniextendr_api::list::List) -> ListNamesRepo
 }
 
 /// Test `List::get_named`: the element named `a` as a double (`NA` when
-/// absent). With a repeated `a`, R's `x[["a"]]` gives the first; so does this.
+/// absent, an error when it is not a number). With a repeated `a`, R's
+/// `x[["a"]]` gives the first; so does this.
 /// @param lst A list; its names may repeat.
 #[miniextendr]
-pub fn conv_list_get_named_a(lst: miniextendr_api::list::List) -> Option<f64> {
+pub fn conv_list_get_named_a(
+    lst: miniextendr_api::list::List,
+) -> Result<Option<f64>, miniextendr_api::from_r::SexpError> {
     lst.get_named::<f64>("a")
 }
 
@@ -1789,6 +1792,56 @@ pub fn conv_classed_fit() -> ClassedFit {
 #[miniextendr]
 pub fn conv_classed_pair() -> miniextendr_api::convert::AsList<ClassedPair> {
     miniextendr_api::convert::AsList(ClassedPair(7, "b".to_string()))
+}
+// endregion
+
+// region: Skipped list fields (`#[list(skip)]`, `skip_read`, `skip_write`, #2832)
+
+/// A list-mode struct with one field per `#[list(...)]` option.
+#[miniextendr(list)]
+pub struct SkipFit {
+    coefficients: Vec<f64>,
+    #[list(skip)]
+    temporary: Vec<f64>,
+    #[list(skip_read)]
+    converged: bool,
+    #[list(skip_write)]
+    starting_values: Vec<f64>,
+}
+
+/// Every field of a `SkipFit`, the ones its own list omits included.
+#[derive(miniextendr_api::IntoList, miniextendr_api::PreferList)]
+pub struct SkipFitFields {
+    coefficients: Vec<f64>,
+    temporary: Vec<f64>,
+    converged: bool,
+    starting_values: Vec<f64>,
+}
+
+/// Test writing with `#[list(...)]` skip options: every field of the struct is
+/// set, and the list holds `coefficients` and `converged`.
+#[miniextendr]
+pub fn conv_list_skip_write() -> SkipFit {
+    SkipFit {
+        coefficients: vec![1.0, 2.0],
+        temporary: vec![3.0],
+        converged: true,
+        starting_values: vec![4.0],
+    }
+}
+
+/// Test reading with `#[list(...)]` skip options: reads `coefficients` and
+/// `starting_values` from `input` and reports all four fields.
+/// @param input A list with `coefficients` and `starting_values`.
+#[miniextendr]
+pub fn conv_list_skip_read(input: miniextendr_api::list::List) -> Result<SkipFitFields, String> {
+    let fit = SkipFit::try_from(input).map_err(|e| e.to_string())?;
+    Ok(SkipFitFields {
+        coefficients: fit.coefficients,
+        temporary: fit.temporary,
+        converged: fit.converged,
+        starting_values: fit.starting_values,
+    })
 }
 // endregion
 

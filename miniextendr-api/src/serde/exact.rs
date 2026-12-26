@@ -7,7 +7,8 @@
 //! (untagged and internally tagged enums, `#[serde(flatten)]`), which only
 //! sees what `deserialize_any` visits. [`to_r`](super::to_r) and
 //! [`from_r`](super::from_r) keep their mapping, which reads better in R and
-//! is not exact (#1417, #1419).
+//! is not exact (#1417, #1419). [`Exact`](super::Exact) is the public marker
+//! for this encoding in an argument or a return value (#2848).
 //!
 //! The encoding is a readable R list. Where the general mapping would be
 //! ambiguous, a value carries the attribute `serde`, one string naming its

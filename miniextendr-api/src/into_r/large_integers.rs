@@ -550,16 +550,23 @@ impl<T: crate::externalptr::IntoExternalPtr> IntoR for T {
 /// UTF-8 conversion inside an existing R-thread boundary.
 #[inline]
 pub(crate) unsafe fn str_to_charsxp_unchecked(s: &str) -> crate::SEXP {
-    unsafe {
-        if s.is_empty() {
-            crate::SEXP::blank_string()
-        } else {
-            let len: i32 = s.len().try_into().expect("string exceeds i32::MAX bytes");
-            #[cfg(test)]
-            super::tests::STRING_LOOKUPS.with(|count| count.set(count.get() + 1));
-            crate::sys::Rf_mkCharLenCE_unchecked(s.as_ptr().cast(), len, crate::sexp_types::CE_UTF8)
-        }
+    unsafe { try_str_to_charsxp_unchecked(s) }.unwrap_or_else(|e| e.raise())
+}
+
+/// [`str_to_charsxp_unchecked`] for a caller that returns a `Result`.
+#[inline]
+unsafe fn try_str_to_charsxp_unchecked(
+    s: &str,
+) -> Result<crate::SEXP, crate::into_r_error::IntoRError> {
+    if s.is_empty() {
+        return Ok(crate::SEXP::blank_string());
     }
+    let len = crate::into_r_error::r_string_length(s.len())?;
+    #[cfg(test)]
+    super::tests::STRING_LOOKUPS.with(|count| count.set(count.get() + 1));
+    Ok(unsafe {
+        crate::sys::Rf_mkCharLenCE_unchecked(s.as_ptr().cast(), len, crate::sexp_types::CE_UTF8)
+    })
 }
 
 impl IntoR for String {
@@ -571,7 +578,7 @@ impl IntoR for String {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        unsafe { self.as_str().try_into_sexp_unchecked() }
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -594,7 +601,7 @@ impl IntoR for Box<str> {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        unsafe { String::from(self).try_into_sexp_unchecked() }
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -636,13 +643,13 @@ impl IntoR for &str {
     type Error = crate::into_r_error::IntoRError;
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        let _len = i32::try_from(self.len())
-            .map_err(|_| crate::into_r_error::IntoRError::StringTooLong { len: self.len() })?;
+        crate::into_r_error::r_string_length(self.len())?;
         Ok(crate::SEXP::scalar_string_from_str(self))
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        let charsxp = unsafe { try_str_to_charsxp_unchecked(self) }?;
+        Ok(unsafe { crate::SEXP::scalar_string_unchecked(charsxp) })
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -673,7 +680,11 @@ impl IntoR for Option<&str> {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        let charsxp = match self {
+            Some(s) => unsafe { try_str_to_charsxp_unchecked(s) }?,
+            None => crate::SEXP::na_string(),
+        };
+        Ok(unsafe { crate::SEXP::scalar_string_unchecked(charsxp) })
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -704,7 +715,7 @@ impl IntoR for Option<String> {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        unsafe { self.as_deref().try_into_sexp_unchecked() }
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {

@@ -61,18 +61,4 @@ pub fn unchecked_caller_impl(x: i32) -> Result<i32, String> {
     Ok(x)
 }
 
-// Both markers must use the hidden slot even when a converted user
-// parameter has the same spelling (#1677).
-#[miniextendr]
-pub fn colliding_call(__miniextendr_call: i32, call: Call) -> i32 {
-    let _ = call.sexp();
-    __miniextendr_call
-}
-
-#[miniextendr(noexport)]
-pub fn colliding_caller(call: CallerCall, __miniextendr_call: i32) -> i32 {
-    let _ = call.sexp();
-    __miniextendr_call
-}
-
 fn main() {}

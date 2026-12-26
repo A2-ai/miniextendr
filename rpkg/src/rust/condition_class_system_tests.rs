@@ -282,7 +282,7 @@ impl EnvRaiser {
 
 // region: Vctrs — static methods + S3 protocol override, vector-payload constructor
 //
-// vctrs codegen forbids `&self` receivers (MXL120) because a vctrs object is an
+// vctrs codegen forbids `&self` receivers because a vctrs object is an
 // S3-classed base vector — there is no Rust `Self` stored in the SEXP. All
 // methods are therefore static; the vctrs payload (`Vec<f64>`) is passed
 // explicitly.

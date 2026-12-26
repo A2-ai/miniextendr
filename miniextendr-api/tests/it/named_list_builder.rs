@@ -119,12 +119,21 @@ fn built_list_reads_through_its_list_view_and_is_handed_to_r() {
             // Reads go through `Deref<Target = List>`.
             assert_eq!(built.len(), 3);
             assert!(!built.is_empty());
-            assert_eq!(built.get_named::<Vec<i32>>("id"), Some(vec![1, 2, 3]));
-            assert_eq!(built.get_named::<String>("label").as_deref(), Some("three"));
-            assert_eq!(built.get_named::<Option<f64>>("missing"), Some(None));
-            assert_eq!(built.get_named::<i32>("absent"), None);
-            assert_eq!(built.get_index::<Vec<i32>>(0), Some(vec![1, 2, 3]));
-            assert_eq!(built.get_index::<Vec<i32>>(3), None);
+            assert_eq!(
+                built.get_named::<Vec<i32>>("id").unwrap(),
+                Some(vec![1, 2, 3])
+            );
+            assert_eq!(
+                built.get_named::<String>("label").unwrap().as_deref(),
+                Some("three")
+            );
+            assert_eq!(
+                built.get_named::<Option<f64>>("missing").unwrap(),
+                Some(None)
+            );
+            assert_eq!(built.get_named::<i32>("absent").unwrap(), None);
+            assert_eq!(built.get_index::<Vec<i32>>(0).unwrap(), Some(vec![1, 2, 3]));
+            assert_eq!(built.get_index::<Vec<i32>>(3).unwrap(), None);
 
             // Handed to R in the middle of a chain: the handle keeps the list
             // alive while R evaluates a call on it, and while the class and the
@@ -163,8 +172,8 @@ fn empty_built_list_keeps_empty_names_and_takes_attributes() {
             allocation_burst();
             assert_eq!(format!("{built:?}"), "BuiltList { len: 0 }");
             assert!(built.is_empty());
-            assert_eq!(built.get_index::<i32>(0), None);
-            assert_eq!(built.get_named::<i32>(""), None);
+            assert_eq!(built.get_index::<i32>(0).unwrap(), None);
+            assert_eq!(built.get_named::<i32>("").unwrap(), None);
             let names = built.names().expect("an empty finish has names");
             assert_eq!(names.type_of(), SEXPTYPE::STRSXP);
             assert_eq!(names.xlength(), 0);
@@ -555,12 +564,12 @@ fn fifty_thousand_pushes_do_not_consume_the_protect_stack() {
 struct Named<T> {
     id: i32,
     value: T,
-    #[into_list(ignore)]
-    ignored: (),
+    #[list(skip)]
+    skipped: (),
 }
 
 #[derive(IntoList)]
-struct Tuple(i32, String, #[into_list(ignore)] ());
+struct Tuple(i32, String, #[list(skip)] ());
 
 #[derive(IntoList)]
 struct Unit;
@@ -575,9 +584,9 @@ fn into_list_derive_preserves_named_tuple_and_unit_shapes() {
             let named = Named {
                 id: 1,
                 value: "hello".to_string(),
-                ignored: (),
+                skipped: (),
             };
-            let () = named.ignored;
+            let () = named.skipped;
             let list = Preserved::new(named.into_list());
             assert_r_identical(list.as_sexp(), "list(id = 1L, value = 'hello')");
             let list = Preserved::new(Tuple(2, "tuple".into(), ()).into_list());

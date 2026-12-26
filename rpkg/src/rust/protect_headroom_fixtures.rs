@@ -95,4 +95,66 @@ pub fn protect_headroom_tuple_rows(n: i32) -> Vec<(i32, String)> {
     (0..n).map(|i| (i, i.to_string())).collect()
 }
 
+/// An Arrow batch of `n` rows with a list column, a binary column and a
+/// dictionary of `n` levels, returned as a data frame.
+/// @param n Number of rows.
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn protect_headroom_arrow_lists(n: i32) -> miniextendr_api::arrow_impl::RecordBatch {
+    use miniextendr_api::arrow_impl::arrow_array::{BinaryArray, ListArray, types::Int32Type};
+    use miniextendr_api::arrow_impl::{ArrayRef, RecordBatch, StringDictionaryArray};
+    use std::sync::Arc;
+
+    let names: Vec<String> = (0..n).map(|i| format!("n{i}")).collect();
+    let lists =
+        ListArray::from_iter_primitive::<Int32Type, _, _>((0..n).map(|i| Some([Some(i), Some(i)])));
+    let levels: StringDictionaryArray = names.iter().map(String::as_str).collect();
+    let bytes = BinaryArray::from_iter_values(&names);
+    RecordBatch::try_from_iter([
+        ("lists", Arc::new(lists) as ArrayRef),
+        ("levels", Arc::new(levels) as ArrayRef),
+        ("bytes", Arc::new(bytes) as ArrayRef),
+    ])
+    .expect("columns of n rows")
+}
+
+/// Arrow batches of one row, returned as one data frame. Every second column is
+/// a list, the others are dictionaries with a string of their own per batch.
+/// @param columns Number of columns.
+/// @param batches Number of batches.
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn protect_headroom_arrow_batches(
+    columns: i32,
+    batches: i32,
+) -> miniextendr_api::arrow_impl::RecordBatches {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        ListArray, RecordBatchIterator, types::Int32Type,
+    };
+    use miniextendr_api::arrow_impl::{
+        ArrayRef, RecordBatch, RecordBatches, StringDictionaryArray,
+    };
+    use std::sync::Arc;
+
+    let mut read = (0..batches)
+        .map(|batch| {
+            let level: StringDictionaryArray = [format!("b{batch}").as_str()].into_iter().collect();
+            let level: ArrayRef = Arc::new(level);
+            let list: ArrayRef = Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>([
+                Some([Some(batch)]),
+            ]));
+            RecordBatch::try_from_iter((0..columns).map(|column| {
+                let array = if column % 2 == 0 { &level } else { &list };
+                (format!("c{column}"), Arc::clone(array))
+            }))
+        })
+        .peekable();
+    let schema = match read.peek() {
+        Some(Ok(batch)) => batch.schema(),
+        _ => panic!("at least one batch and one column"),
+    };
+    RecordBatches::try_from_reader(RecordBatchIterator::new(read, schema))
+        .expect("batches of one schema")
+}
+
 // endregion

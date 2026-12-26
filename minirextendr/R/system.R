@@ -123,16 +123,17 @@ check_result <- function(result, context) {
 
 #' Run a command and capture output
 #'
-#' Internal helper that runs a command via system2 and returns the combined
-#' stdout+stderr as a character vector, with the exit status as an attribute.
+#' Internal helper that runs a command via system2 and returns its output as a
+#' character vector, with the exit status as an attribute.
 #'
 #' @param command Command to execute
 #' @param args Character vector of arguments
 #' @param wd Working directory (NULL for current)
+#' @param stderr `TRUE` to return stderr with stdout, `FALSE` to drop it
 #' @return Character vector of output lines. The exit status is stored as
 #'   the \code{"status"} attribute (NULL when 0, matching system2 convention).
 #' @keywords internal
-run_command <- function(command, args = character(), wd = NULL) {
+run_command <- function(command, args = character(), wd = NULL, stderr = TRUE) {
   if (!is.null(wd)) {
     old_wd <- setwd(wd)
     on.exit(setwd(old_wd), add = TRUE)
@@ -140,5 +141,5 @@ run_command <- function(command, args = character(), wd = NULL) {
   # Callers inspect attr(result, "status") to detect failure (a non-zero exit is
   # an expected, handled outcome -- e.g. probing `git rev-parse` outside a repo).
   # Suppress base R's redundant "running command ... had status N" warning. (#798)
-  suppressWarnings(system2(command, args = args, stdout = TRUE, stderr = TRUE))
+  suppressWarnings(system2(command, args = args, stdout = TRUE, stderr = stderr))
 }

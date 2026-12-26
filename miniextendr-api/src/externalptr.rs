@@ -131,9 +131,11 @@
 //! shared for `&self` methods, `&T` arguments, [`ExternalPtrRef`] receivers
 //! and arguments, and field getters; exclusive for `&mut self` and `self`
 //! methods, `&mut T` arguments, [`ExternalPtrMut`] receivers and arguments,
-//! and field setters. The body gets plain references, which Rust's borrow
+//! and field setters. A `Vec` of these arguments borrows every element of an
+//! R list. The body gets plain references, which Rust's borrow
 //! checker covers from there. A second borrow during the call, from the same
-//! object passed twice with a `&mut T`, or from R code the body calls back
+//! object passed twice with a `&mut T` (or held twice by the list of a
+//! `Vec<&mut T>`), or from R code the body calls back
 //! into (an R function argument, `RCall`) reaching the object again, raises
 //! an R error of class `miniextendr_borrow_conflict` instead of making a
 //! second reference. A borrow taken through a trait view lives in the
@@ -183,6 +185,7 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::mem::{self, ManuallyDrop, MaybeUninit};
 use std::ptr::{self, NonNull};
+use std::sync::OnceLock;
 
 use crate::RValue;
 use crate::condition::{ConditionKind, ConditionParent, RCondition};
@@ -219,6 +222,47 @@ fn is_type_erased<T: 'static>() -> bool {
     TypeId::of::<T>() == TypeId::of::<()>()
 }
 
+/// The interned symbols of one [`TypedExternal`] impl: its `TYPE_NAME_CSTR`
+/// and its `TYPE_ID_CSTR`, each looked up on first use.
+///
+/// Generated impls hold one in a `static`
+/// ([`TypedExternal::__mx_type_symbols`]). R never collects a symbol, so a
+/// stored one stays valid for the life of the process.
+#[doc(hidden)]
+pub struct TypeSymbols {
+    name: OnceLock<SEXP>,
+    id: OnceLock<SEXP>,
+}
+
+impl TypeSymbols {
+    /// Both symbols still to be looked up.
+    #[doc(hidden)]
+    pub const fn new() -> Self {
+        TypeSymbols {
+            name: OnceLock::new(),
+            id: OnceLock::new(),
+        }
+    }
+
+    /// The symbol in `cell`, else the one `install` looks up, which `cell`
+    /// then keeps. An impl without symbols of its own has no `cell` and looks
+    /// its symbol up each time.
+    #[inline]
+    fn get(cell: Option<&OnceLock<SEXP>>, install: impl FnOnce() -> SEXP) -> SEXP {
+        if let Some(&symbol) = cell.and_then(OnceLock::get) {
+            return symbol;
+        }
+        // Outside the cell's initialisation: `Rf_install` can raise, and no
+        // guard may be live across that.
+        let symbol = install();
+        if let Some(cell) = cell {
+            // Already set only by a nested lookup of the same symbol.
+            let _ = cell.set(symbol);
+        }
+        symbol
+    }
+}
+
 /// Get the interned R symbol for a type's name.
 ///
 /// R interns symbols via `Rf_install`, so the same string always returns the
@@ -230,7 +274,9 @@ fn is_type_erased<T: 'static>() -> bool {
 /// Must be called from R's main thread.
 #[inline]
 unsafe fn type_symbol<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install(T::TYPE_NAME_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.name), || unsafe {
+        Rf_install(T::TYPE_NAME_CSTR.as_ptr().cast())
+    })
 }
 
 /// Unchecked version of [`type_symbol`] - no thread safety checks.
@@ -240,7 +286,9 @@ unsafe fn type_symbol<T: TypedExternal>() -> SEXP {
 /// Must be called from R's main thread. No debug assertions.
 #[inline]
 unsafe fn type_symbol_unchecked<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install_unchecked(T::TYPE_NAME_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.name), || unsafe {
+        Rf_install_unchecked(T::TYPE_NAME_CSTR.as_ptr().cast())
+    })
 }
 
 /// Get the namespaced type ID symbol used in diagnostics.
@@ -253,7 +301,9 @@ unsafe fn type_symbol_unchecked<T: TypedExternal>() -> SEXP {
 /// Must be called from R's main thread.
 #[inline]
 unsafe fn type_id_symbol<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install(T::TYPE_ID_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.id), || unsafe {
+        Rf_install(T::TYPE_ID_CSTR.as_ptr().cast())
+    })
 }
 
 /// Unchecked version of [`type_id_symbol`].
@@ -263,7 +313,9 @@ unsafe fn type_id_symbol<T: TypedExternal>() -> SEXP {
 /// Must be called from R's main thread. No debug assertions.
 #[inline]
 unsafe fn type_id_symbol_unchecked<T: TypedExternal>() -> SEXP {
-    unsafe { Rf_install_unchecked(T::TYPE_ID_CSTR.as_ptr().cast()) }
+    TypeSymbols::get(T::__mx_type_symbols().map(|s| &s.id), || unsafe {
+        Rf_install_unchecked(T::TYPE_ID_CSTR.as_ptr().cast())
+    })
 }
 
 /// Get the type name from a stored symbol SEXP.
@@ -779,7 +831,7 @@ pub unsafe fn rewrite_saved_slot_name_for_tests(sexp: SEXP, from: &str, to: &str
     message = "`{Self}` is not a type an `ExternalPtr` stores",
     label = "`{Self}` does not implement `TypedExternal`",
     note = "`#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `{Self}` through an external pointer, as the object of a `#[miniextendr]` impl or a `&{Self}` / `&mut {Self}` parameter",
-    note = "a parameter whose `&{Self}` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(convert)]` (`#[miniextendr(convert(param))]` on an impl or trait method)"
+    note = "a parameter whose `&{Self}` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(coerce)]` (`#[miniextendr(coerce(param))]` on an impl or trait method)"
 )]
 pub trait TypedExternal: 'static {
     /// The type name as a static string (for debugging and display)
@@ -874,6 +926,19 @@ pub trait TypedExternal: 'static {
     #[doc(hidden)]
     #[inline]
     fn __mx_visit_sidecars(&self, _visit: &mut dyn FnMut(usize, &'static str, &dyn SidecarField)) {}
+
+    /// The impl's interned type name and type ID, so creating a pointer looks
+    /// neither up again (#2333).
+    ///
+    /// The derive and `impl_typed_external!` return a `static` of the impl. A
+    /// generic impl's instantiations share it, as they share the two
+    /// constants. A hand-written impl keeps the default, `None`: its
+    /// constants may depend on a type parameter, which a `static` can't.
+    #[doc(hidden)]
+    #[inline]
+    fn __mx_type_symbols() -> Option<&'static TypeSymbols> {
+        None
+    }
 
     /// How a value of this type goes into a save and comes back after
     /// `readRDS()` (#2186): `Some` for a type that is `Serialize +
@@ -1237,6 +1302,65 @@ pub fn __mx_exclusive<'a, T: TypedExternal>(view: &'a mut ExternalPtrMut<'_, T>)
     view
 }
 
+/// Borrow every element of a generated wrapper's list argument shared
+/// (#2104). A conflict names the element's position.
+#[doc(hidden)]
+pub fn __mx_borrow_list<T: TypedExternal>(ptrs: &[ExternalPtr<T>]) -> Vec<ExternalPtrRef<'_, T>> {
+    ptrs.iter()
+        .enumerate()
+        .map(|(index, ptr)| {
+            let guard = ptr.value_cell().value.try_borrow();
+            let guard = guard.unwrap_or_else(|_| element_borrow_conflict::<T>(index));
+            ExternalPtrRef::from_guard(&ptr.sexp, guard)
+        })
+        .collect()
+}
+
+/// Borrow every element of a generated wrapper's list argument exclusively
+/// (#2104). One object twice in the list is a conflict at its second
+/// position.
+#[doc(hidden)]
+pub fn __mx_borrow_mut_list<T: TypedExternal>(
+    ptrs: &mut [ExternalPtr<T>],
+) -> Vec<ExternalPtrMut<'_, T>> {
+    ptrs.iter_mut()
+        .enumerate()
+        .map(|(index, ptr)| {
+            let cell = ptr.value_cell();
+            if cell.value.try_borrow_mut().is_err() {
+                element_borrow_conflict::<T>(index);
+            }
+            // The cell's own borrow also detaches the value's `SliceView`s.
+            ExternalPtrMut::from_guard(&ptr.sexp, cell.borrow_mut())
+        })
+        .collect()
+}
+
+/// The `Vec<&T>` a generated wrapper hands a `Vec<&T>` parameter.
+#[doc(hidden)]
+pub fn __mx_shared_list<'a, T: TypedExternal>(views: &'a [ExternalPtrRef<'_, T>]) -> Vec<&'a T> {
+    views.iter().map(|view| &**view).collect()
+}
+
+/// The `Vec<&mut T>` a generated wrapper hands a `Vec<&mut T>` parameter.
+#[doc(hidden)]
+pub fn __mx_exclusive_list<'a, T: TypedExternal>(
+    views: &'a mut [ExternalPtrMut<'_, T>],
+) -> Vec<&'a mut T> {
+    views.iter_mut().map(|view| &mut **view).collect()
+}
+
+/// [`borrow_conflict`] for the element at 0-based `index` of a list argument.
+#[cold]
+fn element_borrow_conflict<T>(index: usize) -> ! {
+    crate::error!(
+        class = "miniextendr_borrow_conflict",
+        "this `{}` object{} is in use by a call that is still running",
+        core::any::type_name::<T>(),
+        crate::from_r::element_position(index)
+    )
+}
+
 #[cold]
 fn borrow_conflict<T>() -> ! {
     crate::error!(
@@ -1378,6 +1502,8 @@ pub(crate) fn unroot_owned(key: ProtectKey) {
 /// roots taken in any other order release in quadratic time. The pool
 /// releases in O(1) whatever the order.
 ///
+/// A clone shares the slot. The slot is released with the last handle.
+///
 /// Raw-pointer marker: `!Send` and `!Sync`, so it is dropped on the thread
 /// that took it.
 pub(crate) struct PoolRoot {
@@ -1406,11 +1532,37 @@ impl PoolRoot {
     }
 }
 
+thread_local! {
+    /// Per pool slot, how many [`PoolRoot`]s share it beyond the first. Only
+    /// `clone` adds to it, so a root that is never cloned costs one lookup.
+    static SHARES: RefCell<ManuallyDrop<Vec<u32>>> =
+        const { RefCell::new(ManuallyDrop::new(Vec::new())) };
+}
+
+impl Clone for PoolRoot {
+    fn clone(&self) -> Self {
+        let slot = self.key.slot();
+        SHARES.with_borrow_mut(|shares| {
+            if shares.len() <= slot {
+                shares.resize(slot + 1, 0);
+            }
+            shares[slot] = shares[slot].checked_add(1).expect("too many handles");
+        });
+        Self { ..*self }
+    }
+}
+
 impl Drop for PoolRoot {
     fn drop(&mut self) {
+        let shared = SHARES.with_borrow_mut(|shares| {
+            let extra = shares.get_mut(self.key.slot()).filter(|n| **n != 0);
+            extra.map(|n| *n -= 1).is_some()
+        });
         // Releasing a slot neither allocates nor runs finalizers, so this is
         // sound inside a finalizer too.
-        unroot_owned(self.key);
+        if !shared {
+            unroot_owned(self.key);
+        }
     }
 }
 // endregion

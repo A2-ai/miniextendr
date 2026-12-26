@@ -46,7 +46,7 @@
 
 pub use tabled::builder::Builder;
 pub use tabled::settings::object::Columns;
-pub use tabled::settings::{Alignment, Modify, Style, Width};
+pub use tabled::settings::{Alignment, Concat, Modify, Span, Style, Width};
 pub use tabled::{Table, Tabled};
 
 use crate::SEXP;
@@ -195,6 +195,7 @@ pub fn table_to_string_styled<T: Tabled>(rows: &[T], style: &str) -> String {
 
 impl IntoR for Table {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }

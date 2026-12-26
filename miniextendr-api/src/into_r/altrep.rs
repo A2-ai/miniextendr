@@ -105,7 +105,33 @@ use crate::into_r::{IntoR, IntoRAltrep};
 #[repr(transparent)]
 pub struct Altrep<T: ?Sized>(pub T);
 
-/// Choose the representation used by `#[miniextendr(prefer = "lazy")]`.
+/// Return marker: the type form of `#[miniextendr(prefer = "lazy")]`.
+///
+/// `-> Lazy<T>` exports `T` through [`IntoLazy`]: a vector owner becomes an
+/// ALTREP vector, and rows whose `DataFrameRow` can be projected become a data
+/// frame with lazy columns. It can stand inside one `Option` or `Result`. The
+/// attribute does the same and leaves the Rust signature as it is.
+///
+/// The macro recognizes the marker by its last path segment, on functions and
+/// inherent methods. It has no `IntoR` impl: for a lazy vector inside another
+/// value use [`Altrep`].
+///
+/// ```no_run
+/// use miniextendr_api::{DataFrameRow, Lazy, miniextendr};
+/// #[derive(DataFrameRow)]
+/// pub struct Reading { id: i32, value: f64 }
+///
+/// #[miniextendr(noexport)]
+/// pub fn readings(n: i32) -> Lazy<Vec<Reading>> {
+///     Lazy((0..n).map(|id| Reading { id, value: f64::from(id) }).collect())
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(transparent)]
+pub struct Lazy<T>(pub T);
+
+/// Choose the representation used by [`Lazy<T>`](Lazy) and
+/// `#[miniextendr(prefer = "lazy")]`.
 ///
 /// A vector becomes [`Altrep<Self>`](Altrep). Projectable `DataFrameRow`
 /// values become a rooted [`DataFrame`](crate::DataFrame) whose columns share

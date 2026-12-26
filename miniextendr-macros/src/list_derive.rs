@@ -31,8 +31,13 @@
 //!
 //! ## Field Attributes
 //!
-//! - `#[into_list(ignore)]` -- skip this field during IntoList/TryFromList conversion.
-//!   For `TryFromList`, ignored fields are filled with `Default::default()`.
+//! Reading is R to Rust (`TryFromList`), writing is Rust to R (`IntoList`).
+//!
+//! - `#[list(skip)]` -- neither read nor write this field.
+//! - `#[list(skip_read)]` -- write this field, but don't read it.
+//! - `#[list(skip_write)]` -- read this field, but don't write it.
+//!
+//! A field that is not read is filled with `Default::default()`.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -48,16 +53,21 @@ fn struct_classes(input: &DeriveInput) -> syn::Result<Option<Vec<LitStr>>> {
     let mut classes: Option<Vec<LitStr>> = None;
 
     for attr in &input.attrs {
+        if attr.path().is_ident("list") {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "#[list(...)] goes on a field; a struct takes #[into_list(class = ...)]",
+            ));
+        }
         if !attr.path().is_ident("into_list") {
             continue;
         }
 
         attr.parse_nested_meta(|meta| {
             if !meta.path.is_ident("class") {
-                return Err(meta.error(
-                    "unknown #[into_list(...)] option on a struct; supported: class \
-                     (`ignore` goes on a field)",
-                ));
+                return Err(
+                    meta.error("unknown #[into_list(...)] option on a struct; supported: class")
+                );
             }
             if classes.is_some() {
                 return Err(meta.error("duplicate `class` option"));
@@ -100,34 +110,72 @@ fn struct_classes(input: &DeriveInput) -> syn::Result<Option<Vec<LitStr>>> {
     Ok(classes)
 }
 
-/// Check whether a struct field has the `#[into_list(ignore)]` attribute.
-///
-/// Returns `Ok(true)` if the field should be excluded from list conversion,
-/// or `Err` if an unknown option is found inside `#[into_list(...)]`.
-fn field_is_ignored(field: &syn::Field) -> syn::Result<bool> {
-    let mut ignored = false;
+/// The directions a field's `#[list(...)]` options omit it from.
+#[derive(Default)]
+struct FieldSkip {
+    /// `skip` or `skip_read`: `TryFromList` fills the field with
+    /// `Default::default()` instead of reading it.
+    read: bool,
+    /// `skip` or `skip_write`: `IntoList` leaves the field out of the list.
+    write: bool,
+}
 
-    for attr in &field.attrs {
-        if !attr.path().is_ident("into_list") {
-            continue;
+impl FieldSkip {
+    /// Read the options of `field`. `skip_read` and `skip_write` together are
+    /// `skip`.
+    ///
+    /// Refuses an unknown option, an option for a direction the field already
+    /// skips, and any `#[into_list(...)]` option, since those go on the struct.
+    fn of(field: &syn::Field) -> syn::Result<Self> {
+        let mut skip = Self::default();
+
+        for attr in &field.attrs {
+            if attr.path().is_ident("into_list") {
+                attr.parse_nested_meta(|meta| {
+                    Err(meta.error(if meta.path.is_ident("class") {
+                        "`class` is a struct option: put #[into_list(class = ...)] on the struct"
+                    } else {
+                        "unknown #[into_list(...)] option on a field; a field takes \
+                         #[list(skip)], #[list(skip_read)] or #[list(skip_write)]"
+                    }))
+                })?;
+            }
+            if !attr.path().is_ident("list") {
+                continue;
+            }
+
+            attr.parse_nested_meta(|meta| {
+                let (read, write) = if meta.path.is_ident("skip") {
+                    (true, true)
+                } else if meta.path.is_ident("skip_read") {
+                    (true, false)
+                } else if meta.path.is_ident("skip_write") {
+                    (false, true)
+                } else {
+                    return Err(meta.error(
+                        "unknown #[list(...)] option; supported: skip, skip_read, skip_write",
+                    ));
+                };
+                if read && skip.read {
+                    return Err(meta.error(
+                        "duplicate #[list(...)] option: this field is already skipped when \
+                         reading a list",
+                    ));
+                }
+                if write && skip.write {
+                    return Err(meta.error(
+                        "duplicate #[list(...)] option: this field is already skipped when \
+                         writing a list",
+                    ));
+                }
+                skip.read |= read;
+                skip.write |= write;
+                Ok(())
+            })?;
         }
 
-        attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("ignore") {
-                ignored = true;
-                return Ok(());
-            }
-            if meta.path.is_ident("class") {
-                return Err(meta.error(
-                    "`class` is a struct option: put #[into_list(class = ...)] on the struct",
-                ));
-            }
-
-            Err(meta.error("unknown #[into_list(...)] option; supported: ignore"))
-        })?;
+        Ok(skip)
     }
-
-    Ok(ignored)
 }
 
 /// Derive `IntoList` for structs (Rust -> R).
@@ -137,9 +185,12 @@ fn field_is_ignored(field: &syn::Field) -> syn::Result<bool> {
 /// - Tuple structs (`struct Foo(i32, i32)`) produce an unnamed R list: `list(1L, 2L)`
 /// - Unit structs (`struct Foo`) produce an empty R list: `list()`
 ///
-/// Fields marked with `#[into_list(ignore)]` are excluded from the list.
-/// Each non-ignored field's type must implement `IntoR` (enforced via where-clause bounds).
+/// Fields marked with `#[list(skip)]` or `#[list(skip_write)]` are excluded from the list.
+/// Each written field's type must implement `IntoR` (enforced via where-clause bounds).
 /// `#[into_list(class = ...)]` on the struct sets the list's `class` attribute.
+///
+/// A struct of two or more named fields is also a `VctrsPayload`: the record a
+/// `#[miniextendr(vctrs)]` constructor returns.
 ///
 /// Returns `Err` if applied to a non-struct type or if an unknown attribute is found.
 pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
@@ -159,7 +210,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
 
     let mut bounds: Vec<syn::WherePredicate> = Vec::new();
 
-    // The local holding self drops ignored fields while the finished
+    // The local holding self drops skipped fields while the finished
     // list is still rooted. Project by member to avoid introducing a
     // binding per field into the caller's scope.
     let row = syn::Ident::new("__mx_row", proc_macro2::Span::mixed_site());
@@ -167,7 +218,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut values = Vec::new();
     let mut types = Vec::new();
     for (index, field) in struct_data.fields.iter().enumerate() {
-        if field_is_ignored(field)? {
+        if FieldSkip::of(field)?.write {
             continue;
         }
         let ty = &field.ty;
@@ -193,6 +244,17 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
         where_clause.predicates.push(b);
     }
 
+    // Several named fields make a record of a vctrs class. A struct of one field
+    // may have `#[derive(IntoR)]`, whose newtypes have their field's payload.
+    let user_where_clause = &input.generics.where_clause;
+    let payload = (names.is_some() && struct_data.fields.len() > 1).then(|| {
+        quote! {
+            impl #impl_generics ::miniextendr_api::VctrsPayload for #name #ty_generics #user_where_clause {
+                const BASE: ::miniextendr_api::VctrsBase = ::miniextendr_api::VctrsBase::Record;
+            }
+        }
+    });
+
     let setup = quote! { let #row = self; };
     let list = crate::list_macro::fixed_list(setup, &values, names, classes.as_deref());
     Ok(quote! {
@@ -204,6 +266,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 #list
             }
         }
+        #payload
     })
 }
 
@@ -212,12 +275,17 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
 /// Generates an `impl TryFrom<List> for T` that extracts struct fields from an R list:
 /// - Named structs: extract by field name from a named R list. A field whose
 ///   name appears more than once in the list is a `SexpError::DuplicateName`
-///   error; other names, repeated or not, are ignored.
-/// - Tuple structs: extract by position (index 0, 1, 2, ...)
+///   error; other names, repeated or not, are ignored. An absent field is a
+///   `SexpError::MissingField` error, unless its type is written `Option<T>`
+///   or `Nullable<T>`, which read it as `NULL`. A refused value is a
+///   `SexpError::Entry` with the field's name.
+/// - Tuple structs: extract by position (index 0, 1, 2, ...), counting only
+///   the fields that are read
 /// - Unit structs: accept any list (no extraction needed)
 ///
-/// Fields marked with `#[into_list(ignore)]` are filled with `Default::default()`.
-/// Each non-ignored field must implement `TryFromSexp` with raw-readable access.
+/// Fields marked with `#[list(skip)]` or `#[list(skip_read)]` are filled with
+/// `Default::default()`. Each read field must implement `TryFromSexp` with
+/// raw-readable access.
 /// The list's class is not checked: `#[into_list(class = ...)]` is validated,
 /// then only `IntoList` uses it.
 ///
@@ -241,16 +309,16 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut fields = Vec::with_capacity(struct_data.fields.len());
     for field in &struct_data.fields {
         let ty = &field.ty;
-        let ignored = field_is_ignored(field)?;
+        let skipped = FieldSkip::of(field)?.read;
         let bounds = &mut generics.make_where_clause().predicates;
-        if ignored {
+        if skipped {
             bounds.push(syn::parse_quote_spanned! {ty.span()=> #ty: ::core::default::Default });
         } else {
             bounds.push(parse_quote!(#ty: ::miniextendr_api::TryFromSexp<Access: ::miniextendr_api::from_r::access::RawReadable>));
             // A field such as Vec<f64> returns SexpTypeError, not SexpError (#861).
             bounds.push(parse_quote!(::miniextendr_api::from_r::SexpError: ::core::convert::From<<#ty as ::miniextendr_api::TryFromSexp>::Error>));
         }
-        fields.push((field, ignored));
+        fields.push((field, skipped));
     }
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
@@ -264,11 +332,11 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
             let mut read_fields: Vec<(syn::Ident, &syn::Type, String)> = Vec::new();
             let mut field_inits: Vec<proc_macro2::TokenStream> = Vec::new();
 
-            for (f, ignored) in fields {
-                let ident = f.ident.as_ref().unwrap().clone();
+            for (f, skipped) in fields {
+                let ident = f.ident.clone().expect("a named field has a name");
                 let ty = &f.ty;
 
-                if ignored {
+                if skipped {
                     field_inits.push(quote! { #ident: ::core::default::Default::default() });
                     continue;
                 }
@@ -288,20 +356,31 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 read_fields.iter().map(|(_, _, n)| n.as_str()).collect();
             sorted_names.sort_unstable();
 
-            // Fetch the raw element, then convert — so a present-but-wrong-type
-            // field reports the real conversion error instead of being
-            // misreported as a missing field.
+            // Fetch the raw element, then convert, so a present field of the
+            // wrong type reports its own conversion error, with the field's
+            // name, and not a missing field. An absent `Option` / `Nullable`
+            // field reads `NULL`, which is what R gives for `x$field` there.
             let field_extractions = read_fields.iter().map(|(ident, ty, name_str)| {
                 let slot = sorted_names
                     .binary_search(&name_str.as_str())
-                    .expect("field name is in the sorted list");
+                    .expect("the sorted list has every field name");
+                let absent = if crate::type_inspect::is_optional_type(ty) {
+                    quote! { .unwrap_or(::miniextendr_api::SEXP::nil()) }
+                } else {
+                    quote! {
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?
+                    }
+                };
                 quote! {
                     let #ident: #ty = {
                         let __elem = #positions_ident[#slot]
                             .and_then(|__i| #list.get(__i))
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?;
+                            #absent;
                         <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
+                            .map_err(|__e| ::miniextendr_api::from_r::SexpError::Entry {
+                                name: ::std::string::String::from(#name_str),
+                                error: ::std::boxed::Box::new(::miniextendr_api::from_r::SexpError::from(__e)),
+                            })?
                     };
                 }
             });
@@ -325,10 +404,10 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
         Fields::Unnamed(_) => {
             let mut field_extractions = Vec::new();
             let mut ctor_args = Vec::new();
-            let input_fields = fields.iter().filter(|(_, ignored)| !ignored).count();
-            for (idx, (f, ignored)) in fields.into_iter().enumerate() {
+            let input_fields = fields.iter().filter(|(_, skipped)| !skipped).count();
+            for (idx, (f, skipped)) in fields.into_iter().enumerate() {
                 let ty = &f.ty;
-                if ignored {
+                if skipped {
                     ctor_args.push(quote! { ::core::default::Default::default() });
                     continue;
                 }
@@ -337,17 +416,13 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 let idx_isize =
                     isize::try_from(field_extractions.len()).expect("field index fits in isize");
                 field_extractions.push(quote! {
-                    let #ident: #ty = {
-                        let __elem = #list.get(#idx_isize)
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
-                                ::miniextendr_api::from_r::SexpLengthError {
-                                    expected: #input_fields,
-                                    actual: ::miniextendr_api::SexpExt::len(&#list.as_sexp()),
-                                }
-                            ))?;
-                        <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
-                    };
+                    let #ident: #ty = #list.get_index::<#ty>(#idx_isize)?
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
+                            ::miniextendr_api::from_r::SexpLengthError {
+                                expected: #input_fields,
+                                actual: ::miniextendr_api::SexpExt::len(&#list.as_sexp()),
+                            }
+                        ))?;
                 });
                 ctor_args.push(quote! { #ident });
             }

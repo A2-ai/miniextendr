@@ -220,7 +220,7 @@ All S7 features are implemented:
 | Generic dispatch control (`no_dots`, `fallback`) | Implemented |
 | `convert_from` / `convert_to` (type coercion) | Implemented |
 | Abstract classes (`s7(abstract)`) | Implemented |
-| Single inheritance (`s7(parent = "...")`) | Implemented |
+| Single inheritance (`RSubclass`, `s7(parent = "...")`) | Implemented |
 | Multi-level inheritance (3+ level chains) | Implemented |
 | Property validation (`s7(validate)`) | Implemented |
 
@@ -407,7 +407,6 @@ See [FEATURES.md](FEATURES.md#connections) for the `connections` feature flag.
 - `extends = "parent"` attribute for vctrs inheritance (class-vector + coercion chain)
 - `vec_proxy`, `vec_restore`, `format` protocol methods
 - Advanced features: `proxy_equal`, `proxy_compare`, `proxy_order`, `arith`, `math`
-- C API wrappers: `init_vctrs()`, `obj_is_vector()`, `short_vec_size()`, etc.
 - Construction helpers: `new_vctr()`, `new_rcrd()`, `new_list_of()`
 
 **Cross-package vctrs type export — RESOLVED:**

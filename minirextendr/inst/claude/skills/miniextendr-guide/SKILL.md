@@ -175,6 +175,19 @@ pub fn sum_sq(x: &[f64]) -> f64 {
    keeps its indent.
 4. Rebuild: `minirextendr::miniextendr_build()`.
 
+R's distribution and special functions need no crate and no Cargo feature:
+`miniextendr_api::rmath` has `pnorm`, `qgamma`, `pnchisq`, `lgammafn`,
+`choose`, `bessel_j` and the rest of `Rmath.h`, with the arguments of the R
+functions. Random draws are methods of the guard a `&RngGuard` parameter
+receives (no argument in R; the wrapper loads and saves the RNG state):
+
+```rust
+#[miniextendr]
+pub fn noisy(mean: Vec<f64>, sd: f64, rng: &miniextendr_api::RngGuard) -> Vec<f64> {
+    mean.into_iter().map(|m| rng.rnorm(m, sd)).collect()
+}
+```
+
 For quick experiments without a package rebuild, compile inline:
 
 ```r

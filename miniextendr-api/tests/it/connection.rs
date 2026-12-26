@@ -480,7 +480,9 @@ fn every_io_adapter_preserves_failures() {
             let mut adapter = $adapter::new(BrokenIo);
             expect_io_error("write", || adapter.write(&[0]));
             expect_io_error("flush", || adapter.flush());
-            expect_io_error("flush", || adapter.close());
+            let error = adapter.close().unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::Other);
+            assert_eq!(error.to_string(), "flush refused");
         )*};
     }
     write_failure!(IoWrite, IoReadWrite, IoWriteSeek, IoReadWriteSeek);
@@ -849,9 +851,21 @@ fn close_failures_warn_and_still_destroy_the_rust_owner() {
     use miniextendr_api::connection::RConnectionImpl;
     use miniextendr_api::expression::r_eval_str_global;
 
+    struct MissingFileOnFlush;
+    impl Write for MissingFileOnFlush {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            // ENOENT on Unix, ERROR_FILE_NOT_FOUND on Windows.
+            Err(std::io::Error::from_raw_os_error(2))
+        }
+    }
+
     struct PanickingClose(Rc<Cell<usize>>);
     impl RConnectionImpl for PanickingClose {
-        fn close(&mut self) {
+        fn close(&mut self) -> std::io::Result<()> {
             panic!("close refused");
         }
     }
@@ -885,6 +899,7 @@ fn close_failures_warn_and_still_destroy_the_rust_owner() {
             let (status, message) = <(i32, String)>::try_from_sexp(result.get()).unwrap();
             assert_eq!(status, -1);
             assert!(message.contains("Problem closing connection"), "{message}");
+            message
         };
         let drops = Rc::new(Cell::new(0));
         let conn = OwnedProtect::new(
@@ -899,8 +914,48 @@ fn close_failures_warn_and_still_destroy_the_rust_owner() {
         let conn = OwnedProtect::new(RCustomConnection::new().build(PanickingClose(drops.clone())));
         check(conn.get());
         assert_eq!(drops.get(), 2);
-        RCall::new("gc").eval_base().unwrap();
-        assert_eq!(drops.get(), 2);
+        let conn = OwnedProtect::new(RConnectionIo::new(MissingFileOnFlush).build_write());
+        let message = check(conn.get());
+        assert!(message.contains("No such file or directory"), "{message}");
+
+        // The returned SEXP has no R owner. R's finalizer must release this
+        // writer even though its final flush fails.
+        RConnectionIo::new(Tracked {
+            inner: MissingFileOnFlush,
+            drops: drops.clone(),
+        })
+        .build_write();
+        r_eval_str_global("suppressWarnings(gc())").unwrap();
+        assert_eq!(drops.get(), 3);
     });
 }
 // endregion
+
+/// R's own reason reaches the caller, such as a full connection table (#2455).
+#[test]
+fn a_null_connection_that_cannot_open_raises_rs_message() {
+    use miniextendr_api::condition::catch_condition;
+    use miniextendr_api::connection::RNullConnection;
+    use miniextendr_api::expression::r_eval_str_global;
+
+    r_test_utils::with_r_thread(|| {
+        let fill = "local({
+            open <- list()
+            repeat {
+                con <- tryCatch(rawConnection(raw(), 'w'), error = function(e) NULL)
+                if (is.null(con)) break
+                open <- c(open, list(con))
+            }
+            open
+        })";
+        let open = unsafe { OwnedProtect::new(r_eval_str_global(fill).unwrap()) };
+        let rs = "tryCatch(rawConnection(raw(), 'w'), error = conditionMessage)";
+        let rs = String::try_from_sexp(unsafe { r_eval_str_global(rs) }.unwrap()).unwrap();
+        let refused = catch_condition(RNullConnection::new);
+        for i in 0..open.xlength() {
+            unsafe { RCall::new("close").arg(open.vector_elt(i)).eval_base() }.unwrap();
+        }
+        assert_eq!(refused.err().unwrap().message, rs);
+        drop(RNullConnection::new());
+    });
+}

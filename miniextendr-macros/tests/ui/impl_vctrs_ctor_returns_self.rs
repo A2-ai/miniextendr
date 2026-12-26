@@ -1,4 +1,4 @@
-//! Test: MXL120 — vctrs constructor returning Self is rejected.
+//! Test: vctrs constructor returning Self is rejected.
 //!
 //! The generated R wrapper passes the constructor result to `vctrs::new_vctr()`,
 //! which requires a plain vector payload, not an ExternalPtr (Self).

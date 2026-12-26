@@ -169,8 +169,8 @@ macro_rules! impl_vec_map_try_from_sexp {
                 let mut rows = Vec::new();
                 let status = vecsxp_len(root.get()).and_then(|len| {
                     rows.reserve_exact(len);
-                    for i in 0..len {
-                        let elem = root.get().vector_elt(crate::R_xlen_t::try_from(i).unwrap());
+                    for i in 0..root.get().xlength() {
+                        let elem = root.get().vector_elt(i);
                         rows.push(elements.read::<$map_ty<String, V>>(root, elem)?);
                     }
                     Ok(())

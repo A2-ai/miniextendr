@@ -33,12 +33,12 @@ fn dotted_forms_are_read() {
 }
 
 #[test]
-fn unrelated_tables_and_keys_are_ignored() {
+fn unrelated_tables_are_ignored() {
     let text = r#"
 [package.metadata.docs.rs]
 noexport_postfix = "not-ours"
 
-[package.metadata.miniextendr]
+[package.metadata.miniextendr.other-tool]
 other_key = "ignored"
 
 [[bin]]
@@ -48,6 +48,28 @@ noexport_postfix = "also not ours"
     assert_eq!(postfix(text), Ok(None));
     assert_eq!(postfix(""), Ok(None));
     assert_eq!(postfix("[package]\nname = \"demo\"\n"), Ok(None));
+}
+
+#[test]
+fn unknown_keys_are_errors() {
+    for text in [
+        "[package.metadata.miniextendr]\nsource_tag = true\n",
+        "[package.metadata]\nminiextendr.source_tag = true\n",
+        "[package]\nmetadata.miniextendr.source_tag = true\n",
+        "[package.metadata.miniextendr]\nsource_tags = true\n\"source_tag\" = true\n",
+    ] {
+        assert_eq!(
+            parse_crate_config(text).unwrap_err(),
+            "unknown key `source_tag`; the keys are `noexport_postfix`, `source_tags`, \
+             `call_attribution`, `conversion_error_class`, `preconditions`, `roxygen_prose_links`"
+        );
+    }
+    // The list names every key the parser reads, and only those.
+    for key in KEYS {
+        let name = &key[TABLE_KEY.len() + 1..];
+        let error = parse_crate_config(&format!("[{TABLE_KEY}]\n{name} = {{}}\n")).unwrap_err();
+        assert!(error.starts_with(&format!("`{name}` must be")), "{error}");
+    }
 }
 
 #[test]

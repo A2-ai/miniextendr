@@ -423,22 +423,24 @@ pub fn gc_stress_altrep_handle() -> miniextendr_api::AltrepSexp {
 /// through `Set_elt`, then fills the rest through `Dataptr`. Every CHARSXP the
 /// cache hands out must stay reachable from the vector across the allocations
 /// in between. Returns the vector: `"written"`, `NA`, then `cache-<i>` for
-/// `i` in `2..24`, with `NA` where `i % 5 == 0`.
+/// `i` in `2..256`, with `NA` where `i % 5 == 0`.
 #[miniextendr(noexport)]
 pub fn gc_stress_altrep_string_cache() -> SEXP {
     use miniextendr_api::altrep_traits::{AltString, AltVec};
     type Data = Vec<Option<String>>;
 
-    let values: Data = (0..24)
+    let values: Data = (0..256)
         .map(|i| (i % 5 != 0).then(|| format!("cache-{i}")))
         .collect();
     let x = unsafe { OwnedProtect::new(miniextendr_api::Altrep(values).into_sexp()) };
-    for i in (0..24).step_by(3) {
-        let _ = <Data as AltString>::elt(x.get(), i);
-    }
+    let _ = <Data as AltString>::elt(x.get(), 0);
     let written = unsafe { OwnedProtect::new(SEXP::charsxp("written")) };
     <Data as AltString>::set_elt(x.get(), 0, written.get());
     <Data as AltString>::set_elt(x.get(), 1, SEXP::na_string());
+    // Rehash the edits while sparse, then request the contiguous buffer.
+    for i in (2..256).step_by(17) {
+        let _ = <Data as AltString>::elt(x.get(), i);
+    }
     let _ = <Data as AltVec>::dataptr(x.get(), false);
     x.get()
 }
@@ -1006,8 +1008,16 @@ fn expect_point_cells(col: SEXP, cells: &[Option<f64>], what: &str) {
         };
         // SAFETY: `cell` is a VECSXP element of a rooted list-column.
         let cell = unsafe { miniextendr_api::list::List::from_raw(cell) };
-        assert_eq!(cell.get_named::<f64>("x"), Some(v), "{what}[{i}]$x");
-        assert_eq!(cell.get_named::<f64>("y"), Some(v + 0.5), "{what}[{i}]$y");
+        assert_eq!(
+            cell.get_named::<f64>("x").unwrap(),
+            Some(v),
+            "{what}[{i}]$x"
+        );
+        assert_eq!(
+            cell.get_named::<f64>("y").unwrap(),
+            Some(v + 0.5),
+            "{what}[{i}]$y"
+        );
     }
 }
 
@@ -1416,9 +1426,9 @@ pub fn gc_stress_vctrs_constructors() -> SEXP {
             &format!("{what} class"),
         );
         expect_ints(
-            int_lists.get_attr(SEXP::symbol("size")),
-            &[4],
-            &format!("{what} size"),
+            int_lists.get_attr(SEXP::symbol("ptype")),
+            &[],
+            &format!("{what} ptype"),
         );
         assert_eq!(int_lists.xlength(), 4, "{what} has the wrong length");
         for (i, expected) in lists.iter().enumerate() {
@@ -4370,7 +4380,7 @@ pub fn gc_stress_arrow_worker_release() -> Result<(), miniextendr_api::condition
 }
 
 /// Materialize a `RecordBatch` whose columns are *sliced views* of R-backed
-/// Arrow buffers, exercising `RecordBatch::into_sexp` → `arrow_array_to_sexp`
+/// Arrow buffers, exercising `RecordBatch::into_sexp` → `arrow_chunks_to_sexp`
 /// → the per-array zero-copy SEXP-recovery path under GC pressure.
 ///
 /// Regression fixture for #867. The subquery fixture (now folded into
@@ -4521,6 +4531,164 @@ pub fn gc_stress_datafusion_global_aggregate() {
     assert_eq!(out.vector_elt(0).real_elt(0), 60.0);
     assert_eq!(out.vector_elt(1).real_elt(0), 20.0);
     assert_eq!(out.vector_elt(2).integer_elt(0), 3);
+}
+
+/// Convert a batch whose columns become nested R objects: a list of character
+/// vectors, a data frame of a factor and a `POSIXct`, and a list of raw
+/// vectors. Each element is allocated while the list or data frame it goes
+/// into and the batch's own data frame are held, so those must be protected.
+///
+/// No arguments — picked up by the fast `gctorture(TRUE)` no-arg sweep (#430).
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn gc_stress_arrow_nested_columns() {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        BinaryArray, StructArray,
+        builder::{LargeListBuilder, StringBuilder},
+        types::Int8Type,
+    };
+    use miniextendr_api::arrow_impl::arrow_buffer::NullBuffer;
+    use miniextendr_api::arrow_impl::{
+        ArrayRef, DictionaryArray, RecordBatch, TimestampMicrosecondArray,
+    };
+    use miniextendr_api::expression::{RCall, r_eval_str_global};
+    use std::sync::Arc;
+
+    let words: ArrayRef = {
+        let mut lists = LargeListBuilder::new(StringBuilder::new());
+        lists.append_value([Some("one"), None, Some("three")]);
+        lists.append_null();
+        lists.append_value([Some("four")]);
+        Arc::new(lists.finish())
+    };
+    let visit: ArrayRef = {
+        let arm: DictionaryArray<Int8Type> = ["b", "a", "b"].into_iter().collect();
+        let at = TimestampMicrosecondArray::from(vec![1_500_000, 2_000_000, 0]);
+        let columns = StructArray::try_from(vec![
+            ("arm", Arc::new(arm) as ArrayRef),
+            ("at", Arc::new(at.with_timezone("Asia/Tokyo")) as ArrayRef),
+        ])
+        .expect("two columns of three rows");
+        let (fields, columns, _) = columns.into_parts();
+        let nulls = NullBuffer::from(vec![true, true, false]);
+        Arc::new(StructArray::new(fields, columns, Some(nulls)))
+    };
+    let blob: ArrayRef = Arc::new(BinaryArray::from(vec![
+        Some(&b"\x01\x02"[..]),
+        None,
+        Some(b""),
+    ]));
+
+    let out = RecordBatch::try_from_iter_with_nullable([
+        ("words", words, true),
+        ("visit", visit, true),
+        ("blob", blob, true),
+    ])
+    .expect("columns of three rows")
+    .into_sexp();
+    let out = unsafe { OwnedProtect::new(out) };
+    let expected = unsafe {
+        r_eval_str_global(
+            r#"structure(
+                list(
+                    words = list(c("one", NA, "three"), NULL, "four"),
+                    visit = data.frame(
+                        arm = factor(c("b", "a", NA), levels = c("b", "a")),
+                        at = .POSIXct(c(1.5, 2, NA), tz = "Asia/Tokyo")
+                    ),
+                    blob = list(as.raw(1:2), NULL, raw())
+                ),
+                class = "data.frame", row.names = 1:3
+            )"#,
+        )
+    };
+    let expected = unsafe { OwnedProtect::new(expected.expect("a valid expression")) };
+    let shown = unsafe { RCall::new("deparse").arg(out.get()).eval_base() };
+    let shown = unsafe { OwnedProtect::new(shown.expect("deparse() runs")) };
+    assert!(
+        out.get().is_identical(expected.get()),
+        "got {:?}",
+        <Vec<String> as miniextendr_api::TryFromSexp>::try_from_sexp(shown.get())
+    );
+}
+
+/// Fill the columns of one data frame from three batches: strings, a factor
+/// whose dictionaries differ, a list of character vectors, and a data frame of
+/// a factor and a `POSIXct`. Every column is allocated once and filled while
+/// the data frame and the earlier columns are held.
+///
+/// No arguments, so the fast `gctorture(TRUE)` sweep runs it (#430).
+#[cfg(feature = "arrow")]
+#[miniextendr(noexport)]
+pub fn gc_stress_arrow_batches() {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        Array, ListArray, StringArray, StructArray,
+        builder::{ListBuilder, StringBuilder},
+    };
+    use miniextendr_api::arrow_impl::{
+        ArrayRef, Field, RecordBatch, RecordBatches, StringDictionaryArray,
+        TimestampMicrosecondArray,
+    };
+    use miniextendr_api::expression::r_eval_str_global;
+    use std::sync::Arc;
+
+    let batch = |names: Vec<Option<&str>>, seconds: i64| {
+        let factor: StringDictionaryArray = names.iter().copied().collect();
+        let words: ListArray = {
+            let mut lists = ListBuilder::new(StringBuilder::new());
+            for name in &names {
+                lists.append_option(name.map(|name| [Some(name), None]));
+            }
+            lists.finish()
+        };
+        let at = TimestampMicrosecondArray::from(vec![seconds * 1_000_000; names.len()]);
+        // `StructArray::try_from` would declare a field nullable only in the
+        // batches where it holds a null, so the types would differ.
+        let at = at.with_timezone("Asia/Tokyo");
+        let fields = vec![
+            Field::new("arm", factor.data_type().clone(), true),
+            Field::new("at", at.data_type().clone(), true),
+        ];
+        let columns: Vec<ArrayRef> = vec![Arc::new(factor.clone()), Arc::new(at)];
+        let visit = StructArray::new(fields.into(), columns, None);
+        RecordBatch::try_from_iter_with_nullable([
+            ("name", Arc::new(StringArray::from(names)) as ArrayRef, true),
+            ("arm", Arc::new(factor) as ArrayRef, true),
+            ("words", Arc::new(words) as ArrayRef, true),
+            ("visit", Arc::new(visit) as ArrayRef, true),
+        ])
+        .expect("columns of one length")
+    };
+    let first = batch(vec![Some("b"), None], 1);
+    let out = RecordBatches::try_new(
+        first.schema(),
+        [
+            first,
+            batch(vec![], 2),
+            batch(vec![Some("a"), Some("b")], 3),
+        ],
+    )
+    .expect("batches of one schema")
+    .into_sexp();
+    let out = unsafe { OwnedProtect::new(out) };
+    let expected = unsafe {
+        r_eval_str_global(
+            r#"local({
+                arm <- factor(c("b", NA, "a", "b"), levels = c("b", "a"))
+                structure(
+                    list(
+                        name = c("b", NA, "a", "b"),
+                        arm = arm,
+                        words = list(c("b", NA), NULL, c("a", NA), c("b", NA)),
+                        visit = data.frame(arm = arm, at = .POSIXct(c(1, 1, 3, 3), tz = "Asia/Tokyo"))
+                    ),
+                    class = "data.frame", row.names = 1:4
+                )
+            })"#,
+        )
+    };
+    let expected = unsafe { OwnedProtect::new(expected.expect("a valid expression")) };
+    assert!(out.get().is_identical(expected.get()));
 }
 
 /// An R-backed values buffer under a new null mask comes back as a copy with
@@ -5437,6 +5605,47 @@ pub fn gc_stress_expression_call() -> Result<SEXP, miniextendr_api::REvalError> 
         let extended = call.named_arg("sep", SEXP::scalar_string_from_str("-"));
         assert_eq!(original.get().args().count(), 2);
         extended.eval_base()
+    }
+}
+
+/// Keep the inline values of bound `RCall` arguments alive until each
+/// evaluation binds them in its own environment. Returns `match.call()`
+/// deparsed, the pasted values, and an R error's call and message.
+#[miniextendr(noexport)]
+pub fn gc_stress_bound_args() -> Result<Vec<String>, miniextendr_api::REvalError> {
+    use miniextendr_api::expression::{RCall, r_eval_str};
+
+    unsafe {
+        let env = OwnedProtect::new(r_eval_str(
+            r#"local({
+                show <- function(a, b, sep) c(deparse(match.call()), paste(a, b, sep = sep))
+                fail <- function(a, b) stop("held")
+                environment()
+            }, new.env(parent = baseenv()))"#,
+            miniextendr_api::sys::R_BaseEnv,
+        )?);
+        let call = RCall::new("show")
+            .bound_arg("x", SEXP::scalar_string_from_str("alpha"))
+            .bound_arg("y", SEXP::scalar_string_from_str("beta"))
+            .named_bound_arg("sep", "s", SEXP::scalar_string_from_str("-"));
+        let mut out: Vec<String> = call.eval_as(env.get())?;
+        // A second evaluation binds the same values again.
+        let again = OwnedProtect::new(call.eval_with_handlers(env.get()));
+        out.push(again.get().string_elt_str(1).unwrap_or_default().to_owned());
+
+        let error = RCall::new("fail")
+            .bound_arg("x", SEXP::scalar_string_from_str("alpha"))
+            .bound_arg("y", SEXP::scalar_string_from_str("beta"))
+            .try_eval_with_handlers(env.get())
+            .expect_err("fail() raises");
+        let error_call = error.call().expect("the error has a call");
+        out.push(
+            RCall::new("deparse")
+                .quoted_arg(error_call)
+                .eval_base_as::<String>()?,
+        );
+        out.push(error.message().to_owned());
+        Ok(out)
     }
 }
 
@@ -6820,6 +7029,7 @@ pub fn gc_stress_uncached_string_borrows() {
         <&str>::try_from_root(root).unwrap(),
         Option::<&str>::try_from_root(root).unwrap(),
         Cow::<str>::try_from_root(root).unwrap(),
+        Option::<Cow<str>>::try_from_root(root).unwrap(),
         StrVec::try_from_root(root).unwrap(),
         unsafe { ProtectedStrVec::new(root.get()) },
     ));
@@ -6981,7 +7191,7 @@ pub fn gc_stress_sidecar_pending() {
 
 // region: explicit borrowed conversions (#2110)
 
-/// Drive `#[miniextendr(convert)]` parameters through their generated C entry
+/// Drive `#[miniextendr(coerce)]` parameters through their generated C entry
 /// points: shared references rooted for the call (across a collection in
 /// `converted_refs_strings`), a mutable one updated in place, and the alias
 /// check refusing one vector passed as both.

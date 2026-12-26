@@ -3,10 +3,10 @@
 //!
 //! Env methods, Env/R6 trait namespace functions and S7 fast-path shortcuts
 //! bind their receiver as `.mx_self`, so a parameter may be named `self`, `x`,
-//! `private` or `obj` (`_self` / `_private` in Rust). S3 and S4 methods on a
-//! generic another package defines take the receiver formal that generic
-//! names (`receiver = "..."`) and attach to that generic instead of defining
-//! one.
+//! `private` or `obj` (`_self` / `_private` in Rust). S3, S4 and S7 methods on
+//! a generic another package defines take that generic's first formal as the
+//! receiver (known for R's own generics, else `receiver = "..."`) and attach
+//! to that generic instead of defining one.
 //! Each `_self` beside `&self` allows clippy's `duplicate_underscore_argument`.
 
 use miniextendr_api::{Invisible, miniextendr};
@@ -262,6 +262,110 @@ impl FormalReport for FormalsS4Trait {
     fn report(&mut self) -> i32 {
         self.reports += 1;
         self.reports
+    }
+}
+
+/// S3 class whose methods attach to base's generics by their own name, so they
+/// take `object`, `con`, `a` and `_data` as the receiver, and `x` is free.
+#[derive(miniextendr_api::ExternalPtr)]
+pub struct BaseGenericsS3 {
+    scale: f64,
+    closed: bool,
+}
+
+#[miniextendr(s3, internal)]
+impl BaseGenericsS3 {
+    /// Create an open object that scales by `scale`.
+    /// @param scale The factor.
+    pub fn new(scale: f64) -> Self {
+        Self {
+            scale,
+            closed: false,
+        }
+    }
+
+    /// The factor, then `digits`.
+    /// @param digits Returned after the factor.
+    pub fn summary(&self, digits: f64) -> Vec<f64> {
+        vec![self.scale, digits]
+    }
+
+    /// Close the object. Returns it.
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+
+    /// Whether the object is closed, from a method with its own generic.
+    pub fn is_closed_s3(&self) -> bool {
+        self.closed
+    }
+
+    /// Divide `b` by the factor.
+    /// @param b The right-hand side.
+    pub fn solve(&self, b: f64) -> f64 {
+        b / self.scale
+    }
+
+    /// Multiply `x` by the factor.
+    /// @param x The values to scale.
+    pub fn transform(&self, x: Vec<f64>) -> Vec<f64> {
+        x.into_iter().map(|value| value * self.scale).collect()
+    }
+
+    /// The factor times `x`, through stats' `predict(object, ...)`.
+    /// @param x The value to scale.
+    #[miniextendr(s3(generic = "stats::predict"))]
+    pub fn forecast(&self, x: f64) -> f64 {
+        x * self.scale
+    }
+}
+
+/// S4 class whose `show()` method needs no `receiver`.
+#[derive(miniextendr_api::ExternalPtr, Default)]
+pub struct BaseGenericsS4 {
+    shown: i32,
+}
+
+#[miniextendr(s4, internal)]
+impl BaseGenericsS4 {
+    /// Create an object that has not been shown.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Count a `show()` call.
+    #[miniextendr(s4(generic = "show", no_dots))]
+    pub fn display(&mut self) -> Invisible<()> {
+        self.shown += 1;
+        Invisible(())
+    }
+
+    /// The number of `show()` calls, through `labels(object, ...)`. The method
+    /// makes an S4 generic of base's function in the package, which S7 methods
+    /// on the same function can't attach to, so not `summary()`.
+    #[miniextendr(s4(generic = "labels"))]
+    pub fn count(&self) -> i32 {
+        self.shown
+    }
+}
+
+/// S7 class with a method for base's `summary(object, ...)`.
+#[derive(miniextendr_api::ExternalPtr)]
+pub struct BaseGenericsS7 {
+    value: i32,
+}
+
+#[miniextendr(s7, internal)]
+impl BaseGenericsS7 {
+    /// Create an object holding `value`.
+    /// @param value The value.
+    pub fn new(value: i32) -> Self {
+        Self { value }
+    }
+
+    /// The value.
+    pub fn summary(&self) -> i32 {
+        self.value
     }
 }
 

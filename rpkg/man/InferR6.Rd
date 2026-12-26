@@ -5,17 +5,16 @@
 \alias{InferR6$from_value}
 \alias{InferR6$parse}
 \title{InferR6 R6 Class}
-\arguments{
-\item{value}{Starting value.}
-
-\item{text}{An integer, as text.}
-}
 \description{
 R6 class with an inferred constructor.
 
-\code{InferR6$from_value()} is another name for the constructor \code{InferR6$new()}.
+\code{InferR6$from_value()}: \code{InferR6$from_value()} is another name for the constructor \code{InferR6$new()}.
 
-Parse an object from text.
+\code{InferR6$parse()}: Parse an object from text.
+
+\describe{
+\item{\code{text}}{An integer, as text.}
+}
 }
 \section{Methods}{
 \subsection{Public methods}{

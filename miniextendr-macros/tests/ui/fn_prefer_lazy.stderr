@@ -16,10 +16,16 @@ error: duplicate `prefer`
 16 | #[miniextendr(prefer = "lazy", prefer = "auto")]
    |                                ^^^^^^^^^^^^^^^
 
-error: `prefer = "lazy"` requires a vector owner or projectable rows, optionally inside Option or Result
-  --> tests/ui/fn_prefer_lazy.rs:26:19
+error: `Lazy<T>` selects the lazy conversion and `prefer` another one: remove one of them
+  --> tests/ui/fn_prefer_lazy.rs:22:42
    |
-26 |     #[miniextendr(prefer = "lazy")]
+22 | fn two_conversions() -> miniextendr_api::Lazy<Vec<i32>> {
+   |                                          ^^^^^^^^^^^^^^
+
+error: `prefer = "lazy"` requires a vector owner or projectable rows, optionally inside Option or Result
+  --> tests/ui/fn_prefer_lazy.rs:31:19
+   |
+31 |     #[miniextendr(prefer = "lazy")]
    |                   ^^^^^^
 
 error[E0277]: `i32` has no lazy R conversion

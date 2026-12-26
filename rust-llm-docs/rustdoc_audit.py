@@ -1,4 +1,8 @@
-"""Compare named, locked dependencies with the public miniextendr-api surface."""
+"""Compare named, locked dependencies with the public miniextendr-api surface.
+
+Run it from the root of a miniextendr checkout, after sourcing rustdoc-json.sh.
+Output goes to generated/audit/<dependency>/ beside this script.
+"""
 
 import argparse
 import json
@@ -114,7 +118,7 @@ def main():
     for name in selected:
         source = doc / (name.replace("-", "_") + ".json")
         dep = json.loads(source.read_text())
-        out = Path("rust-llm-docs/generated/audit") / name
+        out = Path(__file__).resolve().parent / "generated/audit" / name
         out.mkdir(parents=True, exist_ok=True)
         (out / "api.md").write_text(generate_megadoc(dep))
         (out / "impls.md").write_text(inventory(dep, f"target/doc/{source.name}"))

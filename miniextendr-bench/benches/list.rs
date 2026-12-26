@@ -25,7 +25,7 @@ const END_KEYS: [&str; 3] = ["k15", "k255", "k4095"];
 fn list_get_named_first_i32(size_idx: usize) {
     let sexp = fixtures().named_list_i32(size_idx);
     let list = unsafe { List::from_raw(sexp) };
-    let val: i32 = list.get_named("k0").unwrap();
+    let val: i32 = list.get_named("k0").unwrap().unwrap();
     divan::black_box(val);
 }
 
@@ -33,7 +33,7 @@ fn list_get_named_first_i32(size_idx: usize) {
 fn list_get_named_last_i32(size_idx: usize) {
     let sexp = fixtures().named_list_i32(size_idx);
     let list = unsafe { List::from_raw(sexp) };
-    let val: i32 = list.get_named(END_KEYS[size_idx]).unwrap();
+    let val: i32 = list.get_named(END_KEYS[size_idx]).unwrap().unwrap();
     divan::black_box(val);
 }
 
@@ -41,7 +41,7 @@ fn list_get_named_last_i32(size_idx: usize) {
 fn list_get_index_first_i32(size_idx: usize) {
     let sexp = fixtures().named_list_i32(size_idx);
     let list = unsafe { List::from_raw(sexp) };
-    let val: i32 = list.get_index(0).unwrap();
+    let val: i32 = list.get_index(0).unwrap().unwrap();
     divan::black_box(val);
 }
 
@@ -50,7 +50,7 @@ fn list_get_index_last_i32(size_idx: usize) {
     let sexp = fixtures().named_list_i32(size_idx);
     let list = unsafe { List::from_raw(sexp) };
     let last = (miniextendr_bench::NAMED_LIST_SIZES[size_idx] - 1) as isize;
-    let val: i32 = list.get_index(last).unwrap();
+    let val: i32 = list.get_index(last).unwrap().unwrap();
     divan::black_box(val);
 }
 
@@ -61,13 +61,13 @@ struct Named4 {
     a: i32,
     b: f64,
     c: bool,
-    #[into_list(ignore)]
+    #[list(skip)]
     _d: i32,
 }
 
 #[derive(miniextendr_api::IntoList, miniextendr_api::TryFromList)]
-#[allow(dead_code)] // Tuple field 1 is ignored by derive but needed for struct layout
-struct Tuple3(i32, #[into_list(ignore)] i32, i32);
+#[allow(dead_code)] // Tuple field 1 is skipped by derive but needed for struct layout
+struct Tuple3(i32, #[list(skip)] i32, i32);
 
 #[divan::bench]
 fn derive_into_list_named() {

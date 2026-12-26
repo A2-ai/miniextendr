@@ -9,9 +9,9 @@ variable. `GetRNGstate()` loads the state and `PutRNGstate()` saves it back.
 An `RngGuard` proves that the state is loaded on R's main thread. Every draw
 is a safe method on the guard, named after R's C function.
 
-There are two ways to get a guard: the `#[miniextendr(rng)]` attribute
-(recommended for functions R calls) and `with_rng` / `RngGuard::new` for
-everything else.
+There are two ways to get a guard: a `&RngGuard` parameter on a
+`#[miniextendr]` function (recommended for functions R calls) and `with_rng` /
+`RngGuard::new` for everything else.
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ everything else.
 ```rust
 use miniextendr_api::{RngGuard, miniextendr};
 
-#[miniextendr(rng)]
+#[miniextendr]
 pub fn random_sample(n: i32, rng: &RngGuard) -> Vec<f64> {
     (0..n).map(|_| rng.unif_rand()).collect()
 }
@@ -55,8 +55,18 @@ on impl methods in every class system (env, R6, S3, S4, S7, vctrs).
 The wrapper loads the state before the call and saves it after. A parameter of
 type `&RngGuard`, at any position, receives the guard the wrapper holds. It is no R
 argument: it is not in the R function's formals, its usage line or its `@param`
-list. A `&RngGuard` parameter on a function without `rng` is a compile error,
-since nothing has loaded the state for it.
+list.
+
+There are two ways to ask for that wrapper, and they generate the same code:
+
+| | Spelling | Use it when |
+|---|---|---|
+| Type | a `&RngGuard` parameter | the Rust body draws |
+| Attribute | `rng` | the draws happen elsewhere, in C code for example, so the body needs no guard |
+
+Writing both is fine. `rng = false` next to a `&RngGuard` parameter is a compile
+error. `rng(seed = ..)` is an attribute only, see
+[Seeded Simulation](#seeded-simulation-rng-seed).
 
 ### Standalone Functions
 
@@ -175,8 +185,8 @@ attr(x, "seed")                  # 42, with attribute kind = as.list(RNGkind())
 
 The draws are what `set.seed(42); rnorm(3)` gives. `<param>` names the seed
 parameter by its Rust name, and the wrapper uses its formal (`_seed` is
-`seed`; a declared `formal = "seed.value"` is `seed.value`, see
-[MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals-formal)).
+`seed`; a declared `r_name = "seed.value"` is `seed.value`, see
+[MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#declared-r-formals)).
 The option implies `rng`.
 
 A package that uses `rng(seed = ..)` lists `stats` in `Imports:`, because the
@@ -280,14 +290,15 @@ fn generate_random() -> f64 {
 
 `RngGuard::new()` is `unsafe` because only the caller can prove it is running on
 R's main thread. `with_rng` performs that check at runtime. Both forms still rely
-on Rust destructors, so neither is a replacement for `#[miniextendr(rng)]` at an
-R-facing boundary.
+on Rust destructors, so neither is a replacement for a `&RngGuard` parameter or
+`#[miniextendr(rng)]` at an R-facing boundary.
 
-### When to Use Manual vs Attribute
+### When to Use Which
 
 | Scenario | Use |
 |----------|-----|
-| Function exposed to R | `#[miniextendr(rng)]` with a `&RngGuard` parameter |
+| Function exposed to R | a `&RngGuard` parameter |
+| Function exposed to R that draws through C code | `#[miniextendr(rng)]` |
 | Internal helper (not `#[miniextendr]`) | `with_rng` or `RngGuard` |
 | Scoped RNG within a larger function | `RngGuard` |
 
@@ -322,7 +333,46 @@ After `set.seed(1)`, `rng_demo()` returns
 `c(runif(1), rnorm(1), rexp(1), sample.int(100, 1) - 1)` as drawn after the same
 `set.seed(1)`.
 
-The raw functions are still in `miniextendr_api::sys` (`unsafe`, and they assume
+### Draws from a distribution
+
+The guard also has R's random functions, one draw at a time and under their R
+names: `runif`, `rnorm`, `rgamma`, `rbeta`, `rlnorm`, `rchisq`, `rnchisq`, `rf`,
+`rt`, `rbinom`, `rcauchy`, `rexp`, `rgeom`, `rhyper`, `rnbinom`, `rnbinom_mu`,
+`rpois`, `rweibull`, `rlogis`, `rwilcox`, `rsignrank` and `rmultinom`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RngGuard, miniextendr};
+
+/// Waiting times: a Poisson number of gamma draws, summed.
+#[miniextendr(rng)]
+pub fn total_wait(lambda: f64, shape: f64, scale: f64, rng: &RngGuard) -> f64 {
+    let mut total = 0.0;
+    let mut left = rng.rpois(lambda);
+    while left > 0.0 {
+        total += rng.rgamma(shape, scale);
+        left -= 1.0;
+    }
+    total
+}
+```
+
+They call the C routines behind the `stats` functions, so `n` calls after
+`set.seed()` give the values of one R call with that `n`. The arguments are
+those of the R function without its first one, with these differences:
+
+- `rgamma` and `rexp` take `scale`, not `rate`.
+- `rnchisq(df, ncp)` is `rchisq()` with `ncp`, and `rnbinom_mu(size, mu)` is
+  `rnbinom()` with `mu`.
+- `rmultinom(size, prob, counts)` stores its counts in a `&mut [i32]`. `prob`
+  must sum to 1: R raises an error otherwise.
+
+Counts are whole numbers in an `f64`. An invalid parameter gives NaN without R's
+"NAs produced" warning. The densities, probabilities and quantiles of the same
+distributions are in `miniextendr_api::rmath` and need no guard (see
+[Distribution and Special Functions](LINKING.md#distribution-and-special-functions-rmath)).
+
+The raw functions are in `miniextendr_api::sys` (`unsafe`, and they assume
 the state is loaded); the guard methods make them safe.
 
 ## `rand` integration (`feature = "rand"`)

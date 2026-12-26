@@ -33,7 +33,7 @@
 //! Free functions, class methods and trait methods capture without
 //! forcing the argument. `Quoted` skips extra S4 and S7 dispatch frames
 //! to reach the caller. A trait View forwards the capture as is.
-//! Use `formal` to rename the parameter where supported, or `default`
+//! Use `r_name` to rename the parameter where supported, or `default`
 //! to write an optional `Missing<..>` formal. Options that would force
 //! the argument, such as `coerce` and `match_arg`, are compile errors.
 //! The Rust body runs on R's main thread.
@@ -335,8 +335,7 @@ unsafe fn data_mask(data: SEXP, enclos: SEXP) -> SEXP {
         let env = crate::expression::REnv::from_sexp(mask.get());
         let names = data.get_names();
         if names.type_of() == SEXPTYPE::STRSXP {
-            for i in (0..n).rev() {
-                let i = isize::try_from(i).expect("list index fits in isize");
+            for i in (0..data.xlength()).rev() {
                 let name = names.string_elt(i);
                 if name.is_na_string() || name.len() == 0 {
                     continue;

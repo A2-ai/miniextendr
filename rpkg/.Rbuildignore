@@ -8,7 +8,7 @@
 ^vendor/r-efi.*/Makefile$
 
 # Build artifacts and generated files
-^src/rust/target$
+(^|/)target/
 ^src/rust/ra_target$
 ^rust-target$
 ^ra-target$
@@ -17,6 +17,7 @@
 ^src/.*\.o$
 ^src/.*\.so$
 ^src/.*\.dll$
+^src/[^/]+-win\.def$
 ^config\.log$
 ^config\.status$
 ^configure~$
@@ -29,6 +30,8 @@
 ^bootstrap\.R$
 ^\.gitignore$
 ^\.DS_Store$
+^\.Rproj\.user$
+^[^/]+\.Rproj$
 ^CLAUDE\.md$
 ^AGENTS\.md$
 

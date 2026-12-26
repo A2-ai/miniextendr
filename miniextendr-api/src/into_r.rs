@@ -25,6 +25,9 @@
 //! For storage-directed conversions (e.g. force `Vec<i64>` into `INTSXP`
 //! when values fit), reach for [`crate::into_r_as::IntoRAs`] instead.
 //!
+//! `i128` and `u128` are always exact: they return as decimal text, see
+//! [`exact_numbers`](crate::exact_numbers).
+//!
 //! The inbound counterpart is [`crate::from_r::TryFromSexp`] (strict by
 //! construction — returns `Result`); the inbound looser path is
 //! [`crate::coerce::Coerce`] / [`crate::coerce::TryCoerce`]. There is
@@ -593,7 +596,7 @@ where
 pub(crate) unsafe fn alloc_r_vector<T: crate::RNativeType>(
     n: usize,
 ) -> (crate::SEXP, &'static mut [std::mem::MaybeUninit<T>]) {
-    let len = crate::R_xlen_t::try_from(n).expect("vector length exceeds R_xlen_t");
+    let len = crate::into_r_error::r_length(n).unwrap_or_else(|e| e.raise());
     unsafe {
         let sexp = crate::sys::Rf_allocVector(T::SEXP_TYPE, len);
         // An empty vector's pointer is aligned and dangling (`dataptr_mut`).
@@ -611,7 +614,7 @@ pub(crate) unsafe fn alloc_r_vector<T: crate::RNativeType>(
 pub(crate) unsafe fn alloc_r_vector_unchecked<T: crate::RNativeType>(
     n: usize,
 ) -> (crate::SEXP, &'static mut [std::mem::MaybeUninit<T>]) {
-    let len = crate::R_xlen_t::try_from(n).expect("vector length exceeds R_xlen_t");
+    let len = crate::into_r_error::r_length(n).unwrap_or_else(|e| e.raise());
     unsafe {
         let sexp = crate::sys::Rf_allocVector_unchecked(T::SEXP_TYPE, len);
         let slots = std::slice::from_raw_parts_mut(T::dataptr_mut(sexp).cast(), n);
@@ -933,7 +936,7 @@ impl IntoR for Cow<'_, str> {
     }
     #[inline]
     unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
+        unsafe { self.as_ref().try_into_sexp_unchecked() }
     }
     #[inline]
     fn into_sexp(self) -> crate::SEXP {
@@ -942,6 +945,28 @@ impl IntoR for Cow<'_, str> {
     #[inline]
     unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
         unsafe { self.as_ref().into_sexp_unchecked() }
+    }
+}
+
+/// Convert `Option<Cow<'_, str>>` to R: `Some(s)` is a character scalar and
+/// `None` is `NA_character_`, as for `Option<&str>`.
+impl IntoR for Option<Cow<'_, str>> {
+    type Error = crate::into_r_error::IntoRError;
+    #[inline]
+    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
+        self.as_deref().try_into_sexp()
+    }
+    #[inline]
+    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
+        unsafe { self.as_deref().try_into_sexp_unchecked() }
+    }
+    #[inline]
+    fn into_sexp(self) -> crate::SEXP {
+        self.as_deref().into_sexp()
+    }
+    #[inline]
+    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
+        unsafe { self.as_deref().into_sexp_unchecked() }
     }
 }
 // endregion
@@ -984,7 +1009,7 @@ macro_rules! impl_lossy_string_into_r {
             }
             #[inline]
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                unsafe { self.to_string_lossy().into_owned().try_into_sexp_unchecked() }
             }
             #[inline]
             fn into_sexp(self) -> crate::SEXP {
@@ -1005,7 +1030,7 @@ macro_rules! impl_lossy_string_into_r {
             }
             #[inline]
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                unsafe { self.to_string_lossy().into_owned().try_into_sexp_unchecked() }
             }
             #[inline]
             fn into_sexp(self) -> crate::SEXP {
@@ -1027,7 +1052,8 @@ macro_rules! impl_lossy_string_into_r {
             }
             #[inline]
             unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-                Ok(unsafe { self.into_sexp_unchecked() })
+                let text = self.map(|v| v.to_string_lossy().into_owned());
+                unsafe { text.try_into_sexp_unchecked() }
             }
             #[inline]
             fn into_sexp(self) -> crate::SEXP {

@@ -1,0 +1,11 @@
+error: parameter `dots_typed` has the name `dots = typed_list!(...)` gives the validated dots in the body. Rename the parameter.
+ --> tests/ui/param_dots_typed.rs:8:13
+  |
+8 | pub fn free(dots_typed: i32, _: ...) -> i32 {
+  |             ^^^^^^^^^^
+
+error: parameter `dots_typed` has the name `dots = typed_list!(...)` gives the validated dots in the body. Rename the parameter.
+  --> tests/ui/param_dots_typed.rs:17:24
+   |
+17 |     pub fn read(&self, dots_typed: i32, _: ...) -> i32 {
+   |                        ^^^^^^^^^^

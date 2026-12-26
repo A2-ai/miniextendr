@@ -59,8 +59,13 @@ error[E0277]: `&'static str` is not a datetime column type here
    |               ^^^^ a column of this type needs miniextendr-api's `jiff` or `time` feature
    |
    = help: the trait `DataFrameDateTime` is not implemented for `&'static str`
-   = note: enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for `time::OffsetDateTime` and `time::Date`
+   = note: enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for `time::OffsetDateTime`, `time::Date` and `time::Duration`; `std::time::Duration` needs no feature
    = note: a local module named `jiff` or `time` hides the crate: spell a local type `self::time::Date` (or `crate::…`) to flatten it as a struct
+help: the trait `DataFrameDateTime` is implemented for `Duration`
+  --> $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | impl DataFrameDateTime for std::time::Duration {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `_::_assert_datetime_column`
   --> tests/ui/derive_dataframe_datetime_borrow.rs:7:10
    |
@@ -75,8 +80,13 @@ error[E0277]: `&'static [i32]` is not a datetime column type here
    |                 ^^^^^^ a column of this type needs miniextendr-api's `jiff` or `time` feature
    |
    = help: the trait `DataFrameDateTime` is not implemented for `&'static [i32]`
-   = note: enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for `time::OffsetDateTime` and `time::Date`
+   = note: enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for `time::OffsetDateTime`, `time::Date` and `time::Duration`; `std::time::Duration` needs no feature
    = note: a local module named `jiff` or `time` hides the crate: spell a local type `self::time::Date` (or `crate::…`) to flatten it as a struct
+help: the trait `DataFrameDateTime` is implemented for `Duration`
+  --> $WORKSPACE/miniextendr-api/src/markers.rs
+   |
+   | impl DataFrameDateTime for std::time::Duration {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 note: required by a bound in `_::_assert_datetime_column`
   --> tests/ui/derive_dataframe_datetime_borrow.rs:7:10
    |

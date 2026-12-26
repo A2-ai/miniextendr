@@ -252,7 +252,13 @@ test_that("close() flushes a buffered writer before dropping it (#2043)", {
 test_that("a failed final flush warns and returns a negative close status (#2043)", {
   skip_if_no_custom_connections()
   con <- failing_io_connection()
-  expect_warning(status <- close(con), "Problem closing connection")
+  expect_warning(status <- close(con), "^Problem closing connection$")
+  expect_identical(status, -1L)
+
+  # POSIX ENOSPC and Win32 ERROR_DISK_FULL have different numbers.
+  code <- if (.Platform$OS.type == "windows") 112L else 28L
+  con <- failing_io_connection(code)
+  expect_warning(status <- close(con), "No space left on device", fixed = TRUE)
   expect_identical(status, -1L)
 })
 
@@ -461,6 +467,13 @@ test_that("rust_run_progress emits a style-3 progress bar", {
   expect_true(any(grepl("\\|.+\\|.+%", out)))
   # set() advances the bar past its initial 0% draw (#1917).
   expect_true(any(grepl("100%", out, fixed = TRUE)))
+})
+
+test_that("a progress bar over an empty input raises R's own error (#2455)", {
+  own <- tryCatch(utils::txtProgressBar(0, 0), error = conditionMessage)
+  err <- expect_error(rust_run_progress(0L), class = "rust_error")
+  expect_identical(conditionMessage(err), own)
+  expect_identical(conditionMessage(err$parent), own)
 })
 
 test_that("rust_run_progress_to_stderr captures via sink(message)", {

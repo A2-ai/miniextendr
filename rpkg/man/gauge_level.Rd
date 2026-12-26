@@ -3,6 +3,9 @@
 \name{gauge_level}
 \alias{gauge_level}
 \title{The \code{gauge_level()} generic}
+\usage{
+gauge_level(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

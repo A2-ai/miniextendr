@@ -56,7 +56,9 @@ of the value is checked (#2106): the handle has no `Deref`, and `borrow()` /
 `miniextendr_borrow_conflict` on a conflict. The generated wrappers borrow at
 the entry point, through `borrow_value` / `borrow_value_mut`, for receivers and
 for `&T` / `&mut T` / view arguments (exclusive for `&mut T` / `ExternalPtrMut`,
-shared otherwise), and hand the body plain references. An `ExternalPtr<T>`
+shared otherwise), and hand the body plain references. A `Vec` of one of those
+forms borrows every element of an R list for the call (#2104): one object twice
+in a mutable list is a `miniextendr_borrow_conflict` naming the element. An `ExternalPtr<T>`
 argument takes no borrow: it's a handle the body keeps, consumes or reads with
 `borrow()`. ALTREP reads and writes take the same checked borrows for the duration of
 the callback (#2103).

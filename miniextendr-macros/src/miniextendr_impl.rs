@@ -209,7 +209,7 @@ fn rewrite_external_ptr_receivers(mut item_impl: syn::ItemImpl) -> syn::ItemImpl
 ///
 /// Called before re-emitting the original impl block so that proc-macro attributes
 /// do not appear in the compiler output. Returns the cleaned impl block.
-fn strip_miniextendr_attrs_from_impl(mut item_impl: syn::ItemImpl) -> syn::ItemImpl {
+pub(crate) fn strip_miniextendr_attrs_from_impl(mut item_impl: syn::ItemImpl) -> syn::ItemImpl {
     item_impl.attrs = crate::roxygen::strip_roxygen_from_attrs(&item_impl.attrs);
     item_impl
         .attrs
@@ -609,11 +609,10 @@ impl ReceiverKind {
 /// Defaults cannot be specified for `self` parameters (compile error).
 #[derive(Debug)]
 pub struct ParsedMethod {
-    /// Return-type visibility marker (#1213): `Some(true)` for
-    /// `-> Invisible<T>`, `Some(false)` for `-> Visible<T>`. The marker is
-    /// peeled from [`Self::sig`] at parse time, so every return-shape
-    /// predicate sees `T`; the C wrapper unwraps the newtype before conversion.
-    pub visibility_marker: Option<bool>,
+    /// The return-type markers (`-> Invisible<T>`, #1213, and its siblings).
+    /// They are peeled from [`Self::sig`] at parse time, so every return-shape
+    /// predicate sees `T`; the C wrapper unwraps the value before conversion.
+    pub(crate) markers: crate::type_inspect::ReturnMarkers,
     /// Explicit target class wrapping, shared by marker and attribute spellings.
     pub return_wrap: Option<crate::return_wrap::ReturnWrap>,
     /// The method's name (e.g., `new`, `get`, `set_value`).
@@ -651,6 +650,10 @@ pub struct ParsedMethod {
     /// [`Self::sig`], which no longer holds it: it is no R formal, and the C
     /// wrapper passes the `rng` wrapper's guard at that position.
     pub rng_guard: Option<usize>,
+    /// The `RCoerce*` trait whose impl has this method (#3016): the C wrapper
+    /// calls it through the trait and is named after it, as the type may have
+    /// an ordinary method of the same name.
+    pub coercion_trait: Option<syn::Ident>,
 }
 
 /// R6-specific per-method markers, separated from [`MethodAttrs`] so the
@@ -756,12 +759,10 @@ pub struct MethodAttrs {
     /// }
     /// ```
     ///
-    /// Valid values: data.frame, list, character, numeric, double, integer,
-    /// logical, matrix, vector, factor, Date, POSIXct, complex, raw,
-    /// environment, function
-    pub as_coercion: Option<String>,
-    /// Span of `as = "..."` for error reporting.
-    pub as_coercion_span: Option<proc_macro2::Span>,
+    /// The values are the names of [`coercion::TARGETS`](crate::coercion::TARGETS).
+    pub as_coercion: Option<&'static crate::coercion::CoercionTarget>,
+    /// Spans of the option's name and value, for error reporting.
+    pub as_coercion_span: Option<(proc_macro2::Span, proc_macro2::Span)>,
     /// Override generic name for S3/S4/S7 methods.
     ///
     /// Use this to implement methods for existing generics (like `print`, `format`, `length`)
@@ -858,7 +859,7 @@ pub struct MethodAttrs {
     /// `#[miniextendr(match_arg_several_ok(p))]`,
     /// `#[miniextendr(choices(p = "a, b"))]`,
     /// `#[miniextendr(no_default(p))]` and
-    /// `#[miniextendr(formal(p = "p.name"))]` (#1842) on the method attribute.
+    /// `#[miniextendr(r_name(p = "p.name"))]` (#1842) on the method attribute.
     ///
     /// Uses the shared [`ParamAttrs`](crate::miniextendr_fn::ParamAttrs)
     /// struct. Method defaults are collected separately.
@@ -954,6 +955,9 @@ pub struct ParsedImpl {
     pub cfg_attrs: Vec<syn::Attribute>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     /// R6 parent class name for inheritance (e.g., `"ParentClass"`).
     /// Propagated from [`ImplAttrs::r6_inherit`].
     pub r6_inherit: Option<String>,
@@ -973,7 +977,7 @@ pub struct ParsedImpl {
     /// Propagated from [`ImplAttrs::s7_parent`].
     pub s7_parent: Option<String>,
     /// Explicit R arguments to the S7 parent constructor, if supplied.
-    pub s7_parent_args: Option<String>,
+    pub s7_parent_args: Option<syn::LitStr>,
     /// When true, marks this as an abstract S7 class that cannot be instantiated.
     /// Propagated from [`ImplAttrs::s7_abstract`].
     pub s7_abstract: bool,
@@ -986,6 +990,9 @@ pub struct ParsedImpl {
     /// `s3(r_data_accessors, lookup = "list")`: how the S3 readers look a
     /// field up (see [`FieldLookup`]).
     pub field_lookup: FieldLookup,
+    /// `s3(r_data_accessors, lookup = "list", list_methods)`: also generate
+    /// `length`, `[`, `c`, `unlist` and `with` on `as.list(x)` (#2896).
+    pub list_methods: bool,
     /// `fallback = "Self::f"` (and `fallback_names`) on an S3, S4 or env
     /// class with `r_data_accessors`: what the readers call for a name no
     /// field has (see [`FieldFallback`], #2150).
@@ -1031,6 +1038,9 @@ pub struct ImplAttrs {
     pub class_name: Option<String>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     // endregion
     // region: R6-specific configuration
     /// R6 parent class for inheritance.
@@ -1050,7 +1060,7 @@ pub struct ImplAttrs {
     /// Use `#[miniextendr(s7(parent = "ParentClass"))]` to specify the parent.
     pub s7_parent: Option<String>,
     /// R call arguments evaluated with the new object's external pointer as `.ptr`.
-    pub s7_parent_args: Option<String>,
+    pub s7_parent_args: Option<syn::LitStr>,
     /// S7 abstract class flag. Abstract classes cannot be instantiated.
     pub s7_abstract: bool,
     // endregion
@@ -1063,6 +1073,9 @@ pub struct ImplAttrs {
     pub r_data_accessors: RDataAccessors,
     /// How the S3 readers look a field up (`lookup = "list"`, #1921).
     pub field_lookup: FieldLookup,
+    /// Whether the S3 class also gets `length`, `[`, `c`, `unlist` and
+    /// `with` (`list_methods`, #2896).
+    pub list_methods: bool,
     /// What the S3, S4 and env readers call for a name no field has
     /// (`fallback = "Self::f"`, #2150).
     pub field_fallback: Option<FieldFallback>,
@@ -1131,6 +1144,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut class_system_span: Option<(&str, proc_macro2::Span)> = None;
         let mut class_name = None;
         let mut vctrs_attrs = VctrsAttrs::default();
+        let mut vctrs_written = crate::vctrs_payload::Written::default();
         let mut r6_inherit = None;
         let mut r6_portable = None;
         let mut r6_cloneable = None;
@@ -1141,13 +1155,14 @@ impl syn::parse::Parse for ImplAttrs {
         let mut s7_abstract = false;
         let mut r_data_accessors = RDataAccessors::Off;
         let mut field_lookup: Option<(FieldLookup, proc_macro2::Span)> = None;
+        let mut list_methods: Option<proc_macro2::Span> = None;
         let mut fallback: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut fallback_names: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut strict: Option<bool> = None;
         let mut preconditions: Option<bool> = None;
         let mut no_call = false;
         let mut internal = false;
-        let mut noexport = false;
+        let mut noexport: Option<proc_macro2::Span> = None;
         let mut blanket = false;
 
         // Parse attributes. The first identifier can be either:
@@ -1241,10 +1256,12 @@ impl syn::parse::Parse for ImplAttrs {
                                     .value()
                                     .parse()
                                     .map_err(|e| syn::Error::new(value.span(), e))?;
+                                vctrs_written.kind = Some((vctrs_attrs.kind, "kind", value));
                             }
                             "base" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.base = Some(value.value());
+                                vctrs_written.base = Some(value);
                             }
                             "inherit_base_type" => {
                                 let value: syn::LitBool = content.parse()?;
@@ -1253,6 +1270,7 @@ impl syn::parse::Parse for ImplAttrs {
                             "ptype" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.ptype = Some(value.value());
+                                vctrs_written.ptype = Some(value);
                             }
                             "abbr" => {
                                 let value: syn::LitStr = content.parse()?;
@@ -1458,7 +1476,7 @@ impl syn::parse::Parse for ImplAttrs {
             } else if ident_str == "internal" {
                 internal = true;
             } else if ident_str == "noexport" {
-                noexport = true;
+                noexport = Some(ident.span());
             } else {
                 // A class system identifier, or no option at all.
                 let parsed_system: ClassSystem = ident_str.parse().map_err(|_| {
@@ -1520,6 +1538,14 @@ impl syn::parse::Parse for ImplAttrs {
                                 }
                             };
                             field_lookup = Some((lookup, key.span()));
+                        } else if key == "list_methods" && parsed_system == ClassSystem::S3 {
+                            if list_methods.is_some() {
+                                return Err(syn::Error::new(
+                                    key.span(),
+                                    "`list_methods` is given twice",
+                                ));
+                            }
+                            list_methods = Some(key.span());
                         } else if key == "r_data_accessors" {
                             r_data_accessors =
                                 parse_r_data_accessors_value(&content, &key, parsed_system)?;
@@ -1538,7 +1564,7 @@ impl syn::parse::Parse for ImplAttrs {
                             *slot = Some((parse_fallback_value(&content, &key)?, key.span()));
                         } else {
                             let lookup = if parsed_system == ClassSystem::S3 {
-                                ", lookup = \"list\""
+                                ", lookup = \"list\", list_methods"
                             } else {
                                 ""
                             };
@@ -1555,6 +1581,25 @@ impl syn::parse::Parse for ImplAttrs {
                         }
                         if content.peek(syn::Token![,]) {
                             let _: syn::Token![,] = content.parse()?;
+                        }
+                    }
+                    if let Some(span) = list_methods {
+                        if !r_data_accessors.enabled() {
+                            return Err(syn::Error::new(
+                                span,
+                                "`list_methods` adds `length`, `[`, `c`, `unlist` and `with` to \
+                                 the readers of `s3(r_data_accessors, lookup = \"list\")`; add \
+                                 `r_data_accessors` (or `r_data_accessors = \"get\"`) and \
+                                 `lookup = \"list\"`",
+                            ));
+                        }
+                        if !matches!(field_lookup, Some((FieldLookup::List, _))) {
+                            return Err(syn::Error::new(
+                                span,
+                                "`list_methods` adds `length`, `[`, `c`, `unlist` and `with` to \
+                                 a class whose readers look a field up as a list's do; add \
+                                 `lookup = \"list\"`",
+                            ));
                         }
                     }
                     if let Some((_, span)) = field_lookup
@@ -1596,12 +1641,10 @@ impl syn::parse::Parse for ImplAttrs {
             }
         }
 
-        if let Some(args) = &s7_parent_args
-            && s7_parent.is_none()
-        {
-            return Err(syn::Error::new_spanned(
-                args,
-                "s7 parent_args requires a parent",
+        if internal && let Some(span) = noexport {
+            return Err(syn::Error::new(
+                span,
+                crate::miniextendr_fn::INTERNAL_WITH_NOEXPORT,
             ));
         }
 
@@ -1609,16 +1652,18 @@ impl syn::parse::Parse for ImplAttrs {
             class_system,
             class_name,
             vctrs_attrs,
+            vctrs_written,
             r6_inherit,
             r6_portable,
             r6_cloneable,
             r6_lock_objects,
             r6_lock_class,
             s7_parent,
-            s7_parent_args: s7_parent_args.map(|args| args.value()),
+            s7_parent_args,
             s7_abstract,
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
+            list_methods: list_methods.is_some(),
             field_fallback: fallback.map(|(get, _)| FieldFallback {
                 get,
                 names: fallback_names.map(|(names, _)| names),
@@ -1628,7 +1673,7 @@ impl syn::parse::Parse for ImplAttrs {
             preconditions,
             no_call,
             internal,
-            noexport,
+            noexport: noexport.is_some(),
             blanket,
         })
     }
@@ -1997,9 +2042,6 @@ impl ParsedMethod {
                     } else {
                         method_attrs.preconditions = Some(keep);
                     }
-                } else if meta.path.is_ident("convert") {
-                    method_attrs.match_arg_span.get_or_insert(meta.path.span());
-                    crate::miniextendr_fn::parse_method_convert(&meta, &mut method_attrs.per_param)?;
                 } else if meta.path.is_ident("no_na") {
                     // `no_na(p, q(message = "..."))` — R-side `!anyNA(p)` checks.
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
@@ -2051,9 +2093,9 @@ impl ParsedMethod {
                         &meta,
                         &mut method_attrs.per_param,
                     )?;
-                } else if meta.path.is_ident("formal") {
-                    // `formal(conf_int = "conf.int", ...)` — the R formal of each
-                    // named parameter (#1842).
+                } else if meta.path.is_ident("r_name") && meta.input.peek(syn::token::Paren) {
+                    // `r_name(conf_int = "conf.int", ...)` — the R formal of each
+                    // named parameter (#1842). `r_name = "..."` names the method.
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
                     crate::miniextendr_fn::parse_method_formal(&meta, &mut method_attrs.per_param)?;
                 } else if meta.path.is_ident("choices") {
@@ -2121,88 +2163,13 @@ impl ParsedMethod {
                         Some(crate::miniextendr_fn::parse_serde_error_nested(&meta)?);
                 } else if meta.path.is_ident("as") {
                     // Parse as = "data.frame", as = "list", etc.
-                    method_attrs.as_coercion_span = Some(meta.path.span());
                     let _: syn::Token![=] = meta.input.parse()?;
                     let value: syn::LitStr = meta.input.parse()?;
-                    let coercion_type = value.value();
-
-                    // Validate the coercion type
-                    const SUPPORTED_AS_TYPES: &[&str] = &[
-                        "data.frame",
-                        "list",
-                        "character",
-                        "numeric",
-                        "double",
-                        "integer",
-                        "logical",
-                        "matrix",
-                        "vector",
-                        "factor",
-                        "Date",
-                        "POSIXct",
-                        "complex",
-                        "raw",
-                        "environment",
-                        "function",
-                        "tibble",
-                        "data.table",
-                        "array",
-                        "ts",
-                    ];
-
-                    if !SUPPORTED_AS_TYPES.contains(&coercion_type.as_str()) {
-                        return Err(syn::Error::new(
-                            value.span(),
-                            format!(
-                                "unsupported `as` type: \"{}\". Supported types: {}",
-                                coercion_type,
-                                SUPPORTED_AS_TYPES.join(", ")
-                            ),
-                        ));
-                    }
-
-                    method_attrs.as_coercion = Some(coercion_type);
+                    method_attrs.as_coercion = Some(crate::coercion::parse_target(&value)?);
+                    method_attrs.as_coercion_span = Some((meta.path.span(), value.span()));
                 } else if meta.path.is_ident("lifecycle") {
-                    // lifecycle = "stage" or lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    if meta.input.peek(syn::Token![=]) {
-                        // lifecycle = "stage"
-                        let _: syn::Token![=] = meta.input.parse()?;
-                        let value: syn::LitStr = meta.input.parse()?;
-                        let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                            .ok_or_else(|| {
-                                syn::Error::new(
-                                    value.span(),
-                                    "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                                )
-                            })?;
-                        method_attrs.lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                    } else {
-                        // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                        let mut spec = crate::lifecycle::LifecycleSpec::default();
-                        meta.parse_nested_meta(|inner| {
-                            let key = inner.path.get_ident()
-                                .ok_or_else(|| inner.error("expected identifier"))?
-                                .to_string();
-                            let _: syn::Token![=] = inner.input.parse()?;
-                            let value: syn::LitStr = inner.input.parse()?;
-                            match key.as_str() {
-                                "stage" => {
-                                    spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                        .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                                }
-                                "when" => spec.when = Some(value.value()),
-                                "what" => spec.what = Some(value.value()),
-                                "with" => spec.with = Some(value.value()),
-                                "details" => spec.details = Some(value.value()),
-                                "id" => spec.id = Some(value.value()),
-                                _ => return Err(inner.error(
-                                    "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                                )),
-                            }
-                            Ok(())
-                        })?;
-                        method_attrs.lifecycle = Some(spec);
-                    }
+                    method_attrs.lifecycle =
+                        Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
                 } else if meta.path.is_ident("vctrs") {
                     // vctrs protocol method: vctrs(format), vctrs(vec_proxy), etc.
                     meta.parse_nested_meta(|inner| {
@@ -2331,7 +2298,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, convert, formal, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -2509,7 +2476,7 @@ impl ParsedMethod {
             {
                 return Err(err);
             }
-            let stmt = crate::build_dots_validation_stmt(dots_ident, spec);
+            let stmt = crate::build_dots_validation_stmt(&item.sig.inputs, dots_ident, spec)?;
             item.block.stmts.insert(0, stmt);
         }
 
@@ -2588,13 +2555,20 @@ impl ParsedMethod {
             }
         }
 
-        // Extract lifecycle from #[deprecated] attribute if not already set via #[miniextendr(lifecycle = ...)]
-        if method_attrs.lifecycle.is_none() {
-            method_attrs.lifecycle = item
-                .attrs
-                .iter()
-                .find_map(crate::lifecycle::parse_rust_deprecated);
-        }
+        // Return markers (#1213): validated and recorded here, stripped from the
+        // signature the codegen sees below.
+        let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
+        let other_result_option = method_attrs
+            .serialize
+            .then_some("serialize")
+            .or(method_attrs.serde_error.is_some().then_some("serde_error"));
+        method_attrs.unwrap_in_r =
+            markers.unwrap_in_r(method_attrs.unwrap_in_r, other_result_option)?;
+        method_attrs.lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+            markers.lifecycle,
+            method_attrs.lifecycle.take(),
+            &item.attrs,
+        )?;
 
         // Auto-convert regular doc comments to @description for all class systems
         let mut doc_tags =
@@ -2628,11 +2602,11 @@ impl ParsedMethod {
                 .unwrap_or_else(|| item.sig.ident.span()),
         )?;
 
-        // The RNG guard (#2002): a `&RngGuard` parameter needs `rng` and takes
-        // no option, which the method-level forms would name.
-        crate::miniextendr_fn::check_rng_guard_params(
+        // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on and
+        // takes no option, which the method-level forms would name.
+        method_attrs.rng = crate::miniextendr_fn::manages_rng(
             &peeled_sig.inputs,
-            method_attrs.rng,
+            method_attrs.rng.then_some(true),
             |name| method_attrs.per_param.contains_key(name) || param_defaults.contains_key(name),
         )?;
 
@@ -2668,8 +2642,6 @@ impl ParsedMethod {
             }
         }
 
-        // Return-visibility marker (#1213): validate, record, and strip it from
-        // the signature the codegen sees (whose parameters are already peeled).
         let mut sig = Self::sig_without_env(&peeled_sig);
         // The RNG guard leaves the signature every R-side consumer and the
         // argument conversion see; the C wrapper puts the guard back in the
@@ -2686,19 +2658,8 @@ impl ParsedMethod {
                 })
                 .collect();
         }
-        let visibility_marker = match &item.sig.output {
-            syn::ReturnType::Type(_, ty) => {
-                if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return") {
-                    return Err(err);
-                }
-                let (marker, peeled) =
-                    crate::type_inspect::peel_return_visibility(&item.sig.output);
-                sig.output = peeled;
-                marker
-            }
-            syn::ReturnType::Default => None,
-        };
-        if let (Some(marker), Some(attr)) = (visibility_marker, method_attrs.force_invisible)
+        sig.output = peeled_output;
+        if let (Some(marker), Some(attr)) = (markers.invisible, method_attrs.force_invisible)
             && marker != attr
         {
             return Err(syn::Error::new_spanned(
@@ -2717,7 +2678,7 @@ impl ParsedMethod {
         }
         sig.output = crate::type_inspect::serialize_return_type(&output, method_attrs.serialize);
         Ok(ParsedMethod {
-            visibility_marker,
+            markers,
             return_wrap,
             ident: item.sig.ident.clone(),
             env,
@@ -2729,6 +2690,7 @@ impl ParsedMethod {
             param_defaults,
             has_dots,
             rng_guard,
+            coercion_trait: None,
         })
     }
 
@@ -2795,17 +2757,42 @@ impl ParsedMethod {
         }
     }
 
+    /// The R name of an instance method's receiver, as an S3, S4 or S7 method:
+    /// the declared `receiver = "..."`, else the first formal of the generic
+    /// the method attaches to
+    /// ([`generic_receiver`](crate::naming::generic_receiver)). An S4 method
+    /// attaches to another package's generic only with an explicit `generic`
+    /// and without `own`. Not always a syntactic name (`transform()`'s
+    /// `_data`): write it into R code through
+    /// [`r_def_name`](crate::naming::r_def_name).
+    pub(crate) fn receiver(&self, class_system: ClassSystem) -> std::borrow::Cow<'_, str> {
+        let attrs = &self.method_attrs;
+        if let Some(receiver) = &attrs.receiver {
+            return receiver.into();
+        }
+        match (&attrs.generic, class_system) {
+            (generic, ClassSystem::S4) if attrs.owns_s4_generic || generic.is_none() => "x".into(),
+            (Some(generic), _) => crate::naming::generic_receiver(generic).into(),
+            (None, _) => crate::naming::generic_receiver(&self.r_method_name()).into(),
+        }
+    }
+
     /// C wrapper identifier for this method.
     ///
     /// Format: `C_{crate}_{Type}__{method}` — crate-prefixed for webR
     /// cross-package symbol uniqueness (#1273). Unique per type: two impl
     /// blocks of one type can't both define a method (E0592).
     pub fn c_wrapper_ident(&self, type_ident: &syn::Ident) -> syn::Ident {
-        crate::naming::impl_method_c_wrapper_ident(type_ident, &self.ident)
+        match &self.coercion_trait {
+            Some(name) => {
+                crate::naming::trait_member_c_wrapper_ident(type_ident, name, &self.ident)
+            }
+            None => crate::naming::impl_method_c_wrapper_ident(type_ident, &self.ident),
+        }
     }
 
     /// The R formal of each parameter (#1842), from the method's
-    /// `formal(p = "...")`.
+    /// `r_name(p = "...")`.
     pub fn formals(&self) -> crate::r_wrapper_builder::Formals {
         crate::r_wrapper_builder::Formals::from_param_attrs(&self.method_attrs.per_param)
     }
@@ -3078,7 +3065,8 @@ impl ParsedMethod {
     /// option. Methods are visible by default, including the receiver-returning
     /// chainable tails.
     pub fn is_invisible(&self) -> bool {
-        self.visibility_marker
+        self.markers
+            .invisible
             .or(self.method_attrs.force_invisible)
             .unwrap_or(false)
     }
@@ -3219,7 +3207,7 @@ impl ParsedImpl {
                     fn_item.sig.ident.span(),
                 )?;
                 if method.method_attrs.serde_error.is_some()
-                    && !crate::return_type_analysis::output_is_result(&fn_item.sig.output)
+                    && !crate::return_type_analysis::output_is_result(&method.sig.output)
                 {
                     return Err(syn::Error::new(
                         fn_item.sig.ident.span(),
@@ -3231,7 +3219,7 @@ impl ParsedImpl {
             }
         }
 
-        // MXL120: For vctrs impls, reject constructors that return a pointer,
+        // For vctrs impls, reject constructors that return a pointer,
         // and reject all instance-method receivers (&self, &mut self, self, self: ExternalPtr<Self>).
         //
         // The generated R wrapper passes the constructor result to vctrs::new_vctr() (or
@@ -3256,7 +3244,7 @@ impl ParsedImpl {
                     return Err(syn::Error::new_spanned(
                         &method.sig.output,
                         format!(
-                            "[MXL120] vctrs constructor `{}` cannot return `Self`, `{}` or an `ExternalPtr`.\n\
+                            "vctrs constructor `{}` cannot return `Self`, `{}` or an `ExternalPtr`.\n\
                              \n\
                              The generated R wrapper passes the constructor result to \
                              `vctrs::new_vctr()` (or `new_rcrd`/`new_list_of`), which requires a \
@@ -3284,7 +3272,7 @@ impl ParsedImpl {
                     return Err(syn::Error::new_spanned(
                         &method.ident,
                         format!(
-                            "[MXL120] vctrs impl method `{}` uses a `{}` receiver, which is not \
+                            "vctrs impl method `{}` uses a `{}` receiver, which is not \
                              supported on `#[miniextendr(vctrs(...))]` impls.\n\
                              \n\
                              A vctrs object is an S3-classed base vector (REALSXP, INTSXP, etc.). \
@@ -3349,6 +3337,7 @@ impl ParsedImpl {
             )),
             cfg_attrs,
             vctrs_attrs: attrs.vctrs_attrs,
+            vctrs_written: attrs.vctrs_written,
             r6_inherit: attrs.r6_inherit,
             r6_portable: attrs.r6_portable,
             r6_cloneable: attrs.r6_cloneable,
@@ -3359,6 +3348,7 @@ impl ParsedImpl {
             s7_abstract: attrs.s7_abstract,
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
+            list_methods: attrs.list_methods,
             field_fallback: attrs.field_fallback,
             preconditions: attrs.preconditions,
             internal: attrs.internal,
@@ -3467,8 +3457,10 @@ impl ParsedImpl {
     /// block of a type must spell the same (#1776): the class system with its
     /// options, `class = "..."`, `internal` / `noexport`, and the `@noRd` /
     /// `@keywords internal` tags. They shape the members each block
-    /// generates, so the wrapper writer refuses blocks that differ. The
-    /// per-method defaults (`strict`, `preconditions`) may differ. A field
+    /// generates, so the wrapper writer refuses blocks that differ. The parent
+    /// class is left out: `RSubclass` can name it for the blocks that don't, so
+    /// the writer compares it by itself ([`parent_name_mut`](Self::parent_name_mut)).
+    /// The per-method defaults (`strict`, `preconditions`) may differ. A field
     /// fallback (`fallback = "..."`, #2150) is no setting: one block has it,
     /// as one has the constructor ([`class_definitions`](Self::class_definitions)).
     pub fn class_settings(&self) -> String {
@@ -3496,9 +3488,6 @@ impl ParsedImpl {
                 }
             }
             ClassSystem::R6 => {
-                if let Some(inherit) = &self.r6_inherit {
-                    options.push(format!("inherit = {inherit:?}"));
-                }
                 for (name, value) in [
                     ("portable", self.r6_portable),
                     ("cloneable", self.r6_cloneable),
@@ -3511,11 +3500,8 @@ impl ParsedImpl {
                 }
             }
             ClassSystem::S7 => {
-                if let Some(parent) = &self.s7_parent {
-                    options.push(format!("parent = {parent:?}"));
-                }
                 if let Some(args) = &self.s7_parent_args {
-                    options.push(format!("parent_args = {args:?}"));
+                    options.push(format!("parent_args = {:?}", args.value()));
                 }
                 if self.s7_abstract {
                     options.push("abstract".to_string());
@@ -3533,6 +3519,9 @@ impl ParsedImpl {
         }
         if self.field_lookup == FieldLookup::List {
             options.push("lookup = \"list\"".to_string());
+        }
+        if self.list_methods {
+            options.push("list_methods".to_string());
         }
 
         let system = self.class_system.to_ident().to_string();
@@ -3556,6 +3545,16 @@ impl ParsedImpl {
             }
         }
         settings.join(", ")
+    }
+
+    /// The field that holds the parent class the attribute names, for a class
+    /// system that has one (`r6(inherit = "...")`, `s7(parent = "...")`).
+    pub fn parent_name_mut(&mut self) -> Option<&mut Option<String>> {
+        match self.class_system {
+            ClassSystem::R6 => Some(&mut self.r6_inherit),
+            ClassSystem::S7 => Some(&mut self.s7_parent),
+            ClassSystem::Env | ClassSystem::S3 | ClassSystem::S4 | ClassSystem::Vctrs => None,
+        }
     }
 
     /// What this impl block has that only one block of a type may: the
@@ -3836,10 +3835,10 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     let method_ident = &method.ident;
     let c_ident = method.c_wrapper_ident(type_ident);
     let self_sexp = crate::naming::self_sexp_ident();
-    let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
-    let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
-    let self_slot = syn::Ident::new("self_slot", proc_macro2::Span::mixed_site());
-    let external_ptr = syn::Ident::new("__self_ptr", proc_macro2::Span::mixed_site());
+    let self_ptr = syn::Ident::new("__mx_self_ptr", proc_macro2::Span::mixed_site());
+    let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
+    let self_slot = syn::Ident::new("__mx_self_slot", proc_macro2::Span::mixed_site());
+    let external_ptr = syn::Ident::new("__mx_handle", proc_macro2::Span::mixed_site());
     let taken = syn::Ident::new("__mx_taken", proc_macro2::Span::mixed_site());
 
     // Build rust arguments from the signature, with the `rng` wrapper's guard
@@ -3936,7 +3935,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
                     },
                     quote! {
                         let #taken = match ::miniextendr_api::externalptr::ErasedExternalPtr::take_for_consuming::<#type_ident>(&mut #self_ptr) {
-                            ::core::option::Option::Some(v) => v,
+                            ::core::option::Option::Some(__mx_some) => __mx_some,
                             ::core::option::Option::None => ::miniextendr_api::externalptr::handle_downcast_failed::<#type_ident>(&#self_ptr),
                         };
                     },
@@ -3979,14 +3978,13 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         && !matches!(method.env, ReceiverKind::Value)
         && (method.returns_result_self_ref() || method.returns_option_self_ref());
 
-    // Generate call expression. A visibility marker (`Invisible<T>` /
-    // `Visible<T>`, #1213) is a transparent newtype around the real return:
-    // unwrap it (`.0`) before the conversion, which was analysed on the inner
+    // Generate call expression. The return markers (`Invisible<T>`, #1213) come
+    // off the value before the conversion, which was analysed on the inner
     // type (`method.sig.output` is already peeled).
     let unwrap_marker = |call: TokenStream| -> TokenStream {
         let call = crate::type_inspect::prepare_return_value(
             crate::miniextendr_fn::resolve_call(&method.sig, call),
-            method.visibility_marker,
+            &method.markers,
             method.method_attrs.serialize,
         );
         match &method.return_wrap {
@@ -3999,9 +3997,12 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
             let call = unwrap_marker(quote! { #self_ref.#method_ident(#(#rust_args),*) });
             quote! { #call.map(|_| ()) }
         }
-        ReceiverKind::Ref | ReceiverKind::RefMut => {
-            unwrap_marker(quote! { #self_ref.#method_ident(#(#rust_args),*) })
-        }
+        ReceiverKind::Ref | ReceiverKind::RefMut => unwrap_marker(match &method.coercion_trait {
+            Some(name) => quote! {
+                <#type_ident as ::miniextendr_api::r_coerce::#name>::#method_ident(#self_ref)
+            },
+            None => quote! { #self_ref.#method_ident(#(#rust_args),*) },
+        }),
         ReceiverKind::Value => match value_mode {
             ValueMode::WriteBack => {
                 let call =
@@ -4069,10 +4070,17 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     };
 
     let attrs = &method.method_attrs;
+    let (return_pref, return_pref_span) = match attrs
+        .return_pref
+        .with_marker(attrs.return_pref_span, &method.sig.output)
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error(),
+    };
     let return_handling = match crate::apply_return_pref(
         return_handling,
-        attrs.return_pref,
-        attrs.return_pref_span,
+        return_pref,
+        return_pref_span,
         attrs.serialize || attrs.unwrap_in_r || method.return_wrap.is_some(),
     ) {
         Ok(handling) => handling,
@@ -4088,7 +4096,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         .post_conversion(post_conversion)
         .call_expr(call_expr)
         .return_handling(return_handling)
-        .return_pref(attrs.return_pref)
+        .return_pref(return_pref)
         .err_parts(crate::c_wrapper_builder::ErrPartsMode::from_spec(
             method
                 .method_attrs
@@ -4197,55 +4205,22 @@ fn generate_method_match_arg_entries(
         let several_ok = attrs.several_ok;
         let choices_ty = crate::match_arg_choices_ty(param_ty, several_ok).clone();
 
-        let key = crate::match_arg_keys::param_key(rust_name);
-
-        // Placeholder that the write-time substitution pass replaces with the
-        // literal `c("a", "b", ...)` default. Shape matches the standalone-fn convention.
-        let placeholder = crate::r_class_formatter::match_arg_placeholder(&c_ident_str, &key);
-        let entry_ident = syn::Ident::new(
-            &format!(
-                "match_arg_choices_entry_{}",
-                crate::match_arg_keys::placeholder_ident_suffix(&placeholder)
-            ),
-            proc_macro2::Span::call_site(),
-        );
-        let doc_placeholder =
-            crate::r_class_formatter::match_arg_param_doc_placeholder(&c_ident_str, &key);
-        let doc_entry_ident = syn::Ident::new(
-            &format!(
-                "match_arg_param_doc_entry_{}",
-                crate::match_arg_keys::placeholder_ident_suffix(&doc_placeholder)
-            ),
-            proc_macro2::Span::call_site(),
-        );
-
         let preferred_default = attrs
             .default
             .as_deref()
             .map(crate::match_arg_keys::extract_match_arg_default)
             .unwrap_or_default();
-        let aliases_placeholder = crate::match_arg_keys::aliases_placeholder(&c_ident_str, &key);
-        let choices_entry_tokens = crate::match_arg_keys::choices_entry_tokens(
+        out.extend(crate::match_arg_keys::choice_entries(
             cfg_attrs,
-            &entry_ident,
-            &placeholder,
-            &aliases_placeholder,
+            &c_ident_str,
+            rust_name,
             &choices_ty,
             &preferred_default,
-        );
-        let param_doc_entry_tokens = crate::match_arg_keys::param_doc_entry_tokens(
-            cfg_attrs,
-            &doc_entry_ident,
-            &doc_placeholder,
-            several_ok,
-            &attrs.choice_doc_suffix(),
-            &entry_ident,
-        );
-
-        out.extend(quote! {
-            #choices_entry_tokens
-            #param_doc_entry_tokens
-        });
+            Some(crate::match_arg_keys::ChoiceDoc {
+                several_ok,
+                suffix: attrs.choice_doc_suffix(),
+            }),
+        ));
     }
 
     out
@@ -4503,6 +4478,10 @@ pub struct ClassWrapper {
     pub env: Vec<String>,
     /// What follows the members of every block, such as R6's `$lock()`.
     pub tail: Vec<String>,
+    /// The `S7::convert()` registrations. They name a second class, which may
+    /// be defined after this one, so the wrapper writer puts them after the
+    /// last class definition (#3023).
+    pub conversions: Vec<String>,
     /// The names the members bind in the class's own namespaces, worded for
     /// the writer's message when two blocks bind the same one.
     pub member_names: Vec<String>,
@@ -4552,6 +4531,7 @@ impl ClassWrapper {
         }
         lines.extend(self.members.iter().cloned());
         lines.extend(self.tail.iter().cloned());
+        lines.extend(self.conversions.iter().cloned());
         lines
             .join("\n")
             .split('\n')
@@ -4599,28 +4579,14 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
     let mut lines = Vec::new();
 
     for method in parsed_impl.as_coercion_methods() {
-        // Get the coercion target (e.g., "data.frame", "list", "character")
-        let coercion_target = match &method.method_attrs.as_coercion {
-            Some(target) => target.clone(),
-            None => continue,
+        let Some(target) = method.method_attrs.as_coercion else {
+            continue;
         };
 
         let ctx = MethodContext::new(method, type_ident)
             .with_impl_preconditions(parsed_impl.preconditions);
 
-        // Normalize coercion target for R generic name.
-        // `as.numeric()` is a thin base-R wrapper that dispatches via the internal
-        // generic `as.double` (not `as.numeric` itself) — an `as.numeric.<Class>`
-        // S3 method is never consulted. Register under `as.double` for both
-        // "numeric" and "double" targets so `as.double(x)` AND `as.numeric(x)`
-        // both dispatch to it.
-        // Some targets use non-standard S3 generic names (e.g., tibble uses as_tibble, not as.tibble)
-        let r_generic = match coercion_target.as_str() {
-            "numeric" | "double" => "as.double".to_string(),
-            "tibble" => "as_tibble".to_string(),
-            "ts" => "as.ts".to_string(),
-            other => format!("as.{}", other),
-        };
+        let r_generic = target.generic;
 
         // S3 method name: as.data.frame.MyType
         let s3_method_name = format!("{}.{}", r_generic, class_name);
@@ -4651,22 +4617,54 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
                     lines.push(member_default(format!("#' @rdname {}", class_name)));
                 }
             }
+            // The wrapper writer decides whether the page a trait impl's
+            // method names is the class's: only it knows the class.
+            let page_known_later = method.coercion_trait.is_some()
+                && !describe_in
+                && crate::roxygen::has_roxygen_tag(&method.doc_tags, "rdname");
+            // Only an S3 class page documents `x` and `...` by itself. As for
+            // an S3 method, an author's topic documents them instead (#1590).
+            if page_known_later
+                || !crate::roxygen::joins_author_topic(&method.doc_tags, Some(&class_name))
+            {
+                for (name, text) in [("x", "An object."), ("...", "Additional arguments.")] {
+                    if !crate::roxygen::param_documented(&method.doc_tags, name) {
+                        lines.push(member_default(format!("#' @param {name} {text}")));
+                    }
+                }
+            }
+            let first_order = lines.len();
             crate::roxygen::push_order_after_topic_blocks(
                 &mut lines,
                 &method.doc_tags,
                 &class_name,
             );
+            if page_known_later {
+                for line in &mut lines[first_order..] {
+                    *line = member_default(&line);
+                }
+            }
             lines.extend(crate::roxygen::method_source_tag(type_ident, &method.ident));
         }
 
         // Register internal and explicitly undocumented methods for S3 dispatch.
-        // A noexport class keeps the local function and omits the registration.
-        if !parsed_impl.noexport {
+        // A noexport class keeps the local function and omits the registration,
+        // which roxygen2 reports as forgotten unless `NULL` says so.
+        if parsed_impl.noexport {
+            lines.push("#' @exportS3Method NULL".to_string());
+        } else {
             if class_has_no_rd {
                 lines.push("#' @noRd".to_string());
             }
-            lines.push(format!("#' @method {} {}", r_generic, class_name));
-            lines.push("#' @export".to_string());
+            match target.package {
+                Some(package) => lines.push(format!(
+                    "#' @exportS3Method {package}::{r_generic} {class_name}"
+                )),
+                None => {
+                    lines.push(format!("#' @method {} {}", r_generic, class_name));
+                    lines.push("#' @export".to_string());
+                }
+            }
         }
 
         let formals = if ctx.params.is_empty() {
@@ -4695,91 +4693,6 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
     }
 
     lines.join("\n")
-}
-
-/// Generate `impl RCoerce*` trait impls for methods with `#[miniextendr(as = "...")]`.
-///
-/// For each `as` coercion method, generates a forwarding trait impl:
-/// ```ignore
-/// impl ::miniextendr_api::r_coerce::RCoerceDataFrame for MyType {
-///     fn as_data_frame(&self) -> Result<::miniextendr_api::List, ::miniextendr_api::r_coerce::RCoerceError> {
-///         self.as_data_frame()  // inherent method preferred over trait method
-///     }
-/// }
-/// ```
-///
-/// Skips methods with extra parameters beyond `&self` (trait methods have fixed signatures)
-/// and skips non-standard targets (like "tibble", "data.table") that don't have corresponding traits.
-pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream {
-    let type_ident = &parsed_impl.type_ident;
-    let cfg_attrs = &parsed_impl.cfg_attrs;
-
-    let mut impls = Vec::new();
-
-    for method in parsed_impl.as_coercion_methods() {
-        let coercion_target = match &method.method_attrs.as_coercion {
-            Some(target) => target.as_str(),
-            None => continue,
-        };
-
-        // Skip methods with extra params beyond &self — trait methods have fixed &self-only signatures.
-        // `sig.inputs` already has self stripped, so non-empty means extra params.
-        if !method.sig.inputs.is_empty() {
-            continue;
-        }
-
-        // Skip non-instance methods (trait requires &self)
-        if method.env != ReceiverKind::Ref {
-            continue;
-        }
-
-        // Map coercion target to (trait name, trait method name, return type tokens).
-        // Only the 15 standard targets that have corresponding traits in r_coerce.
-        let (trait_name, trait_method): (&str, &str) = match coercion_target {
-            "data.frame" => ("RCoerceDataFrame", "as_data_frame"),
-            "list" => ("RCoerceList", "as_list"),
-            "character" => ("RCoerceCharacter", "as_character"),
-            "numeric" | "double" => ("RCoerceNumeric", "as_numeric"),
-            "integer" => ("RCoerceInteger", "as_integer"),
-            "logical" => ("RCoerceLogical", "as_logical"),
-            "matrix" => ("RCoerceMatrix", "as_matrix"),
-            "vector" => ("RCoerceVector", "as_vector"),
-            "factor" => ("RCoerceFactor", "as_factor"),
-            "Date" => ("RCoerceDate", "as_date"),
-            "POSIXct" => ("RCoercePOSIXct", "as_posixct"),
-            "complex" => ("RCoerceComplex", "as_complex"),
-            "raw" => ("RCoerceRaw", "as_raw"),
-            "environment" => ("RCoerceEnvironment", "as_environment"),
-            "function" => ("RCoerceFunction", "as_function"),
-            _ => continue, // Non-standard targets (tibble, data.table, etc.)
-        };
-
-        let trait_ident = syn::Ident::new(trait_name, proc_macro2::Span::call_site());
-        let trait_method_ident = syn::Ident::new(trait_method, proc_macro2::Span::call_site());
-        let user_method_ident = &method.ident;
-
-        // Return type: data.frame and list return Result<List, RCoerceError>,
-        // all others return Result<SEXP, RCoerceError>
-        let return_type = match coercion_target {
-            "data.frame" | "list" => quote! {
-                ::core::result::Result<::miniextendr_api::List, ::miniextendr_api::r_coerce::RCoerceError>
-            },
-            _ => quote! {
-                ::core::result::Result<::miniextendr_api::SEXP, ::miniextendr_api::r_coerce::RCoerceError>
-            },
-        };
-
-        impls.push(quote! {
-            #(#cfg_attrs)*
-            impl ::miniextendr_api::r_coerce::#trait_ident for #type_ident {
-                fn #trait_method_ident(&self) -> #return_type {
-                    self.#user_method_ident()
-                }
-            }
-        });
-    }
-
-    quote! { #(#impls)* }
 }
 
 /// Detect S7 fast-path shortcut name collisions within an inherent impl block.
@@ -4994,13 +4907,30 @@ fn check_r6_static_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 /// generic follows the R method name (`s4_<r_name>`), so `r_name = "x"` next to
 /// a method `x` is one way to get there; two equal `s4(generic = "...")`
 /// overrides are another.
-fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
+///
+/// A default generic starting with `s4_s4_` is refused too: the method's R
+/// name already has the `s4_` the generator puts in front, so R callers would
+/// look for `s4_x()` and find only `s4_s4_x()`.
+fn check_s4_generics(parsed: &ParsedImpl) -> syn::Result<()> {
     if parsed.class_system != ClassSystem::S4 {
         return Ok(());
     }
     let mut seen = std::collections::HashMap::new();
     for method in parsed.instance_methods() {
         let generic = s4_class::s4_generic_name(method);
+        if method.method_attrs.generic.is_none() && generic.starts_with("s4_s4_") {
+            let name = method.r_method_name();
+            return Err(syn::Error::new_spanned(
+                &method.ident,
+                format!(
+                    "the S4 generic of `{}` would be `{generic}`: the wrapper puts `s4_` in \
+                     front of the method's R name, `{name}`. Remove `s4_` from the name to get \
+                     the generic `{name}`, or name the generic yourself with \
+                     `#[miniextendr(s4(generic = \"{name}\"))]`.",
+                    method.ident,
+                ),
+            ));
+        }
         if let Some(previous) = seen.insert(generic.clone(), method) {
             return Err(syn::Error::new_spanned(
                 &method.ident,
@@ -5023,16 +4953,18 @@ fn check_s4_generic_collisions(parsed: &ParsedImpl) -> syn::Result<()> {
 /// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)), reserving
 /// the names each class system's wrapper binds itself:
 ///
-/// - the receiver of an instance method: `x` for S3 and S4,
-///   the first dispatch argument (`x` unless `s7(dispatch)` or an operator
-///   says otherwise) for S7; shortcuts use the collision-free `.mx_self`;
+/// - the receiver of an instance method: [`ParsedMethod::receiver`] for S3 and
+///   S4 (`x`, unless declared or R's own generic names it otherwise), the
+///   first dispatch argument for S7
+///   ([`s7_dispatch_args`](s7_class::s7_dispatch_args)); shortcuts use the
+///   collision-free `.mx_self`;
 /// - `self` and `private`, which R6 binds inside `initialize` and every method
 ///   of the class: the wrapper reads the pointer from `private$.ptr` and
 ///   returns `self` from a chaining method.
 ///
 /// Static methods and the other constructors are plain functions and reserve
-/// nothing; S7 property accessors have fixed formals, so a `formal(...)` on
-/// one is refused (#1842); vctrs impls take no instance methods (MXL120).
+/// nothing; S7 property accessors have fixed formals, so an `r_name(...)` on
+/// one is refused (#1842); vctrs impls take no instance methods.
 fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
     let receiver = |name: &str, method: &str| {
         (
@@ -5057,7 +4989,6 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                 "`receiver` and `no_dots` apply only to instance methods",
             ));
         }
-        let generic_receiver = m.method_attrs.receiver.as_deref().unwrap_or("x");
         let s7 = &m.method_attrs.s7;
         let formals = m.formals();
         if parsed.class_system == ClassSystem::S7
@@ -5070,7 +5001,7 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
         {
             return Err(syn::Error::new(
                 lit.span(),
-                "`formal(...)` on an S7 property getter, setter or validator: S7 calls it with \
+                "`r_name(...)` on an S7 property getter, setter or validator: S7 calls it with \
                  fixed arguments (`self`, `value`), so a declared formal would name nothing",
             ));
         }
@@ -5089,8 +5020,12 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                         .to_string(),
                 ),
             ],
-            ClassSystem::S3 if instance => vec![receiver(generic_receiver, "S3 method")],
-            ClassSystem::S4 if instance => vec![receiver(generic_receiver, "S4 method")],
+            ClassSystem::S3 if instance => {
+                vec![receiver(&m.receiver(ClassSystem::S3), "S3 method")]
+            }
+            ClassSystem::S4 if instance => {
+                vec![receiver(&m.receiver(ClassSystem::S4), "S4 method")]
+            }
             ClassSystem::S7 if instance && !(s7.getter || s7.setter || s7.validate) => {
                 let generic = m
                     .method_attrs
@@ -5416,7 +5351,12 @@ pub fn expand_impl(
         let demoted = parsed
             .reject_unsupported_describe_in()
             .and_then(|()| check_class_members(&parsed))
-            .map(|()| (generate_class_wrapper(&parsed), parsed.class_definitions()));
+            .map(|()| {
+                (
+                    generate_class_wrapper(&mut parsed),
+                    parsed.class_definitions(),
+                )
+            });
         parsed.constructor_demoted = false;
         match demoted {
             Ok(class) => Some(class),
@@ -5425,6 +5365,20 @@ pub fn expand_impl(
     } else {
         None
     };
+
+    // A vctrs block that leaves out `kind`, `base` or `ptype` has one
+    // rendering per payload type.
+    let (payload_items, renderings) = match vctrs_class::payload(&mut parsed) {
+        Ok(payload) => payload,
+        Err(e) => return e.into_compile_error().into(),
+    };
+
+    // The R wrapper, in the parts the wrapper writer merges per type (#1776).
+    let class = generate_class_wrapper(&mut parsed);
+    let parent_name = parsed
+        .parent_name_mut()
+        .and_then(|name| name.clone())
+        .unwrap_or_default();
 
     let type_ident = &parsed.type_ident;
     let cfg_attrs = &parsed.cfg_attrs;
@@ -5438,13 +5392,10 @@ pub fn expand_impl(
     // field methods call; only the block that defines the class has one.
     let fallback_entries = field_syntax::fallback_c_entries(&parsed);
 
-    // The R wrapper, in the parts the wrapper writer merges per type (#1776).
-    let class = generate_class_wrapper(&parsed);
-
     let original_impl = &parsed.original_impl;
 
     // Generate forwarding trait impls for as.<class>() coercion methods
-    let trait_impls = generate_as_coercion_trait_impls(&parsed);
+    let trait_impls = crate::coercion::attribute_trait_impls(&parsed);
 
     // Every part is qualified against the formals pooled over the whole block
     // (the constructor included).
@@ -5453,14 +5404,36 @@ pub fn expand_impl(
             .included_methods()
             .map(|m| (&m.sig.inputs, m.formals())),
     );
-    let r_part = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
-    let class_parts = |class: &ClassWrapper, defines: &[String]| {
-        let head = r_part(&class.head);
-        let class_docs = r_part(&class.class_docs);
-        let class_doc_lines = r_part(&class.class_doc_lines);
-        let members = r_part(&class.members);
-        let env = r_part(&class.env);
-        let tail = r_part(&class.tail);
+    let class_parts = |(class, subclass): &(ClassWrapper, Option<ClassWrapper>),
+                       defines: &[String]| {
+        // A part that names the parent is picked when the block compiles, by
+        // whether the type has one; only the picked text is in the binary.
+        let literal = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
+        let r_part = |part: fn(&ClassWrapper) -> &Vec<String>| {
+            let text = literal(part(class));
+            match subclass {
+                Some(subclass) if part(subclass) != part(class) => {
+                    let with_parent = literal(part(subclass));
+                    quote! {
+                        match __MX_PARENT {
+                            ::core::option::Option::Some(_) => #with_parent,
+                            ::core::option::Option::None => #text,
+                        }
+                    }
+                }
+                _ => text,
+            }
+        };
+        // Only a vctrs class has a rendering per payload type, and it has no
+        // parent.
+        let head = crate::vctrs_payload::pick(&renderings, |(head, _)| literal(head))
+            .unwrap_or_else(|| r_part(|class| &class.head));
+        let class_docs = r_part(|class| &class.class_docs);
+        let class_doc_lines = r_part(|class| &class.class_doc_lines);
+        let members = r_part(|class| &class.members);
+        let env = r_part(|class| &class.env);
+        let tail = r_part(|class| &class.tail);
+        let conversions = r_part(|class| &class.conversions);
         let member_names = &class.member_names;
         quote! {
             defines: &[#(#defines),*],
@@ -5471,6 +5444,7 @@ pub fn expand_impl(
             member_names: &[#(#member_names),*],
             env: #env,
             tail: #tail,
+            conversions: #conversions,
         }
     };
 
@@ -5496,7 +5470,11 @@ pub fn expand_impl(
         );
     // The read-only form takes the standalone setters away too (#2268).
     let read_only_fields = field_syntax && parsed.r_data_accessors == RDataAccessors::ReadOnly;
-    let settings = parsed.class_settings();
+    let settings = crate::vctrs_payload::pick(&renderings, |(_, settings)| quote!(#settings))
+        .unwrap_or_else(|| {
+            let settings = parsed.class_settings();
+            quote!(#settings)
+        });
     let parts = class_parts(&class, &parsed.class_definitions());
     let constructor = parsed
         .constructor()
@@ -5506,6 +5484,20 @@ pub fn expand_impl(
         .constructor_candidates()
         .map(|m| crate::naming::ident_name(&m.ident))
         .collect();
+    // What the wrapper writer needs for the trait form of `as` (#3016).
+    let coercions = parsed.as_coercion_methods().filter_map(|m| {
+        let generic = m.method_attrs.as_coercion?.generic;
+        let method = crate::naming::ident_name(&m.ident);
+        Some(quote!((#generic, #method)))
+    });
+    let coercions = quote!(&[#(#coercions),*]);
+    let coercion_docs = if parsed.noexport {
+        quote!(Local)
+    } else if crate::roxygen::has_roxygen_tag(&parsed.doc_tags, "noRd") {
+        quote!(Undocumented)
+    } else {
+        quote!(Documented)
+    };
     let block_entry = |constructor: &str, inferred: bool, demoted, parts| {
         quote! {
             ::miniextendr_api::registry::ClassBlockEntry {
@@ -5517,9 +5509,13 @@ pub fn expand_impl(
                 source_line: #source_line_lit,
                 source_column: #source_col_lit,
                 settings: #settings,
+                parent_name: #parent_name,
+                parent_type: __MX_PARENT,
                 constructor: #constructor,
                 constructor_inferred: #inferred,
                 constructor_candidates: &[#(#candidates),*],
+                coercions: #coercions,
+                coercion_docs: ::miniextendr_api::registry::CoercionDocs::#coercion_docs,
                 demoted: #demoted,
                 #parts
             }
@@ -5546,6 +5542,7 @@ pub fn expand_impl(
     };
     let class_block = block_entry(&constructor, infers_constructor, demoted_ref, parts);
     let constructor_check = constructor_check(&parsed);
+    let parent_check = parent_check(&parsed);
 
     // The registrations sit in an anonymous `const _` so that any number of
     // impl blocks of one type can register theirs; the wrapper writer merges
@@ -5569,6 +5566,16 @@ pub fn expand_impl(
 
         #(#cfg_attrs)*
         const _: () = {
+            #payload_items
+            // The parent `RSubclass` gives the type, if it does: the inherent
+            // constant, else the one of the trait imported here.
+            const __MX_PARENT: ::core::option::Option<fn() -> &'static ::core::primitive::str> = {
+                #[allow(unused_imports)]
+                use ::miniextendr_api::subclass::NoParent as _;
+                <::miniextendr_api::subclass::ParentOf<#type_ident>>::__MX_PARENT
+            };
+            #parent_check
+
             #demoted_static
 
             // The impl block's share of the R class, merged with the type's
@@ -5602,7 +5609,7 @@ fn check_class_members(parsed: &ParsedImpl) -> syn::Result<()> {
     check_env_member_collisions(parsed)?;
     check_r6_member_names(parsed)?;
     check_r6_static_collisions(parsed)?;
-    check_s4_generic_collisions(parsed)?;
+    check_s4_generics(parsed)?;
     // A replacement method (`s3(generic = "[[<-")`) takes `value` last.
     check_s3_replacement_methods(parsed)?;
     // `dots = empty | forward(..) | data` needs a `...` to describe (#2157).
@@ -5619,23 +5626,73 @@ fn check_class_members(parsed: &ParsedImpl) -> syn::Result<()> {
     check_s7_dispatch(parsed)
 }
 
+/// The parent class of a block that names none, in the rendering for a type
+/// with an `RSubclass` impl: the trait impl is another item, so the macro
+/// can't see its type. The wrapper writer puts the parent's Rust name in its
+/// place. `miniextendr_api::registry::PARENT_PLACEHOLDER` is this name as
+/// `naming::placeholder_name` writes it.
+const PARENT_TYPE: &str = "__mx_parent";
+
 /// The block's R wrapper, in the parts the wrapper writer merges per type
 /// (#1776), with the `as.<class>()` coercion methods (any class system).
-fn generate_class_wrapper(parsed: &ParsedImpl) -> ClassWrapper {
-    let mut class = match parsed.class_system {
-        ClassSystem::Env => generate_env_class(parsed),
-        ClassSystem::R6 => generate_r6_class(parsed),
-        ClassSystem::S3 => generate_s3_class(parsed),
-        ClassSystem::S7 => generate_s7_class(parsed),
-        ClassSystem::S4 => generate_s4_class(parsed),
-        ClassSystem::Vctrs => generate_vctrs_class(parsed),
+///
+/// The second rendering is the block's wrapper if the type has a parent
+/// ([`PARENT_TYPE`]): present where the class system has parents and the
+/// attribute names none.
+fn generate_class_wrapper(parsed: &mut ParsedImpl) -> (ClassWrapper, Option<ClassWrapper>) {
+    let render = |parsed: &ParsedImpl| {
+        let mut class = match parsed.class_system {
+            ClassSystem::Env => generate_env_class(parsed),
+            ClassSystem::R6 => generate_r6_class(parsed),
+            ClassSystem::S3 => generate_s3_class(parsed),
+            ClassSystem::S7 => generate_s7_class(parsed),
+            ClassSystem::S4 => generate_s4_class(parsed),
+            ClassSystem::Vctrs => generate_vctrs_class(parsed),
+        };
+        let as_coercion_wrappers = generate_as_coercion_methods(parsed);
+        if !as_coercion_wrappers.is_empty() {
+            class.members.push(String::new());
+            class.members.push(as_coercion_wrappers);
+        }
+        class
     };
-    let as_coercion_wrappers = generate_as_coercion_methods(parsed);
-    if !as_coercion_wrappers.is_empty() {
-        class.members.push(String::new());
-        class.members.push(as_coercion_wrappers);
+    let class = render(parsed);
+    let Some(name @ None) = parsed.parent_name_mut() else {
+        return (class, None);
+    };
+    *name = Some(PARENT_TYPE.to_string());
+    let subclass = render(parsed);
+    if let Some(name) = parsed.parent_name_mut() {
+        *name = None;
     }
-    class
+    (class, Some(subclass))
+}
+
+/// What the compiler checks about the class's parent, next to the block's
+/// `__MX_PARENT`: a class system without parents has none, and `parent_args`
+/// needs one, from the attribute or from `RSubclass`.
+fn parent_check(parsed: &ParsedImpl) -> TokenStream {
+    let ty = &parsed.type_ident;
+    match (parsed.class_system, &parsed.s7_parent_args) {
+        (ClassSystem::S7, Some(args)) if parsed.s7_parent.is_none() => {
+            let message = format!(
+                "`parent_args` requires a parent: add `parent = \"...\"` or `impl RSubclass for {ty}`"
+            );
+            quote::quote_spanned! {args.span()=>
+                const _: () = ::core::assert!(__MX_PARENT.is_some(), #message);
+            }
+        }
+        (ClassSystem::R6 | ClassSystem::S7, _) => TokenStream::new(),
+        (system, _) => {
+            let message = format!(
+                "`impl RSubclass for {ty}` needs an R6 or S7 class: `{}` classes have no parent",
+                system.to_ident(),
+            );
+            quote::quote_spanned! {ty.span()=>
+                const _: () = ::core::assert!(__MX_PARENT.is_none(), #message);
+            }
+        }
+    }
 }
 
 /// The compile-time half of the constructor decision. A block that declares

@@ -43,17 +43,16 @@ R's longjmp-based error handling bypasses Rust destructors. miniextendr uses
 
 ```rust
 // thread.rs
-static R_MAIN_THREAD_ID: OnceLock<thread::ThreadId> = OnceLock::new();
+thread_local! {
+    static IS_R_MAIN_THREAD: Cell<bool> = const { Cell::new(false) };
+}
 
 pub fn is_r_main_thread() -> bool {
-    R_MAIN_THREAD_ID
-        .get()
-        .map(|&id| id == std::thread::current().id())
-        .unwrap_or(false)  // Safe default: assume NOT main thread
+    IS_R_MAIN_THREAD.get() // and, with Tokio, not inside a spawned task
 }
 ```
 
-**Invariant**: `R_MAIN_THREAD_ID` is set exactly once, from the main thread,
+**Invariant**: `IS_R_MAIN_THREAD` is set exactly once, on the main thread,
 during `miniextendr_runtime_init()`. Any call before initialization returns
 `false` (safe default - prevents R API calls from wrong thread).
 
@@ -145,7 +144,7 @@ miniextendr_api::miniextendr_init!(pkgname);
 ```
 
 See [ENTRYPOINT.md](ENTRYPOINT.md) for the full init sequence. `package_init()`:
-1. Records `R_MAIN_THREAD_ID` for thread checks (no thread is spawned)
+1. Sets `IS_R_MAIN_THREAD` for thread checks (no thread is spawned)
 
 **Invariant**: Must be called from the main thread. Calling from another thread
 will cause all subsequent thread checks to be incorrect.
@@ -154,7 +153,7 @@ will cause all subsequent thread checks to be incorrect.
 
 | Component | Invariant |
 |-----------|-----------|
-| `R_MAIN_THREAD_ID` | Set once, from main thread, during init |
+| `IS_R_MAIN_THREAD` | Set once, on the main thread, during init |
 | `ExternalPtr<T>` | `!Send` + `!Sync`; made, used and dropped on the main thread |
 | `AltrepSexp` | !Send + !Sync; materialization on main thread only |
 | SEXP (via `TryFromSexp`) | ALTREP auto-materialized before function body runs |

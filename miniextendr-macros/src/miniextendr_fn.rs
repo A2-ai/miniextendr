@@ -122,6 +122,9 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
             " A borrowed slice reads R's storage as it is and cannot hold a converted \
              copy; take `Vec<T>`."
         }
+        syn::Type::Reference(_) if !is_dots_type(&pat_type.ty) => {
+            " This reference already converts through its own `TryFromSexp`."
+        }
         _ => "",
     };
     syn::Error::new_spanned(
@@ -131,7 +134,8 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
              `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, \
              `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or \
              `Nullable<T>`) or `Vec<Option<T>>`. `RVector<T>` and `RVector<Option<T>>` support \
-             `i32`, `f64` and `bool`. Each form also works under `Missing<..>`. Remove \
+             `i32`, `f64` and `bool`. Each form also works under `Missing<..>`. On a custom \
+             reference it uses the type's own `TryFromSexp`. Remove \
              `coerce` from this parameter.{slice_hint}",
             crate::type_inspect::type_display(&pat_type.ty)
         ),
@@ -291,21 +295,8 @@ pub(crate) fn rewrite_variadic_dots(sig: &mut syn::Signature) -> syn::Result<()>
         // `_: ...` (rustc's fix for a bare `...`) and a bare `...`.
         Some(syn::Pat::Wild(_)) | None => {
             // Cannot use `_` as a variable name, so unnamed dots need a
-            // stable synthetic binding that does not collide with user args.
-            for arg in &sig.inputs {
-                let syn::FnArg::Typed(pat_type) = arg else {
-                    continue;
-                };
-                if let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref()
-                    && pat_ident.ident == "__miniextendr_dots"
-                {
-                    return Err(syn::Error::new(
-                        pat_ident.ident.span(),
-                        "parameter named `__miniextendr_dots` conflicts with the binding of \
-                         unnamed dots (`_: ...`); name the dots instead, e.g. `args: ...`",
-                    ));
-                }
-            }
+            // synthetic binding. No parameter can have this name
+            // (`naming::check_parameter_name`).
             syn::Ident::new("__miniextendr_dots", proc_macro2::Span::call_site())
         }
         Some(pat) => {
@@ -461,7 +452,7 @@ pub(crate) fn validate_param_type(ty: &syn::Type, span: proc_macro2::Span) -> sy
             "class return markers are return-position only",
         ));
     }
-    if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "argument") {
+    if let Some(err) = crate::type_inspect::visibility_marker_argument(ty) {
         return Err(err);
     }
     if let Some(inner) = get_missing_inner_type(ty) {
@@ -499,7 +490,7 @@ pub(crate) fn validate_param_type(ty: &syn::Type, span: proc_macro2::Span) -> sy
 ///   and, with no `MatchArg` entry to resolve it, dangle in the R formals)
 /// - `no_default` on a parameter that is neither `match_arg` nor `choices`,
 ///   or together with `default` (#1828)
-/// - `default` or `formal` on a `&Dots` parameter
+/// - `default` or `r_name` on a `&Dots` parameter
 ///
 /// The type-dependent checks of a choice parameter live in
 /// [`classify_choice_param`], shared with the method paths.
@@ -511,14 +502,6 @@ fn validate_per_param_attr_conflicts(
     span: proc_macro2::Span,
 ) -> syn::Result<()> {
     attr.conversion.validate_strict(ty, attr.is_choice())?;
-    if attr.convert {
-        validate_convert_param(
-            ty,
-            attr.conversion.explicit_coerce()
-                || attr.conversion.explicit_strict()
-                || attr.is_choice(),
-        )?;
-    }
     if attr.no_default
         && let Some(msg) =
             no_default_conflict(param_name, attr.is_choice(), attr.default.is_some(), false)
@@ -657,12 +640,12 @@ pub(crate) fn no_default_conflict(
     None
 }
 
-/// The error of a `formal` on the dots parameter (#1842), at the literal.
+/// The error of an `r_name` on the dots parameter (#1842), at the literal.
 pub(crate) fn dots_formal_error(formal: &syn::LitStr, param_name: &str) -> syn::Error {
     syn::Error::new(
         formal.span(),
         format!(
-            "`formal` on the variadic (...) parameter `{param_name}`: its R formal is always \
+            "`r_name` on the variadic (...) parameter `{param_name}`: its R formal is always \
              `...`. Declare a named parameter for an argument with a dotted name"
         ),
     )
@@ -672,22 +655,29 @@ pub(crate) fn dots_formal_error(formal: &syn::LitStr, param_name: &str) -> syn::
 
 // region: Per-parameter attribute parsing
 
-/// The error of a `formal(...)` on a trait method (#1842), declared or
+/// The error of an `r_name` for a parameter of a trait method (#1842), declared or
 /// implemented. A trait method's R formals are its declaration's parameter
 /// names, shared by every implementing type and the trait ABI's metadata;
 /// declared formals cover standalone functions and inherent impl methods.
-pub(crate) const TRAIT_FORMAL_UNSUPPORTED: &str = "`formal(...)` is not supported on trait \
-     methods: a trait method's R formals are the trait declaration's parameter names, which \
+pub(crate) const TRAIT_FORMAL_UNSUPPORTED: &str = "`r_name` cannot rename a trait \
+     method's parameter: a trait method's R formals are the trait declaration's parameter names, which \
      every implementing type shares. Declare the dotted name on a standalone function or an \
      inherent impl method instead";
 
-/// The error of a `formal` whose value is no string literal (#1842).
+/// The error of an `r_name` whose value is no string literal (#1842).
 const FORMAL_NOT_STRING: &str =
-    "`formal` takes the R argument name as a string, e.g. `formal = \"conf.int\"`";
+    "`r_name` takes the R argument name as a string, e.g. `r_name = \"conf.int\"`";
 
-/// The error of a second `formal` on one parameter (#1842).
-const FORMAL_TWICE: &str = "`formal` is given twice on this parameter; a parameter has one R \
+/// The error of a second `r_name` on one parameter (#1842).
+const FORMAL_TWICE: &str = "`r_name` is given twice on this parameter; a parameter has one R \
                             formal, so keep one of them";
+
+/// The error of a parameter option on a trait declaration other than the
+/// `coerce` of a reference, the one that changes how the argument crosses the
+/// ABI (#2134).
+pub(crate) const TRAIT_DECLARATION_OPTION: &str = "only `coerce` on a custom reference (`&T`, \
+     `&mut T`, or an `Option` or `Nullable` of either) applies to a trait declaration parameter. \
+     Put R wrapper options on the impl method";
 
 const OPTION_TWICE: &str = "a choice parameter can read only one R option";
 const OPTION_SYNTAX: &str = "expected `option = \"pkg.name\"` on a choice parameter";
@@ -715,8 +705,6 @@ fn set_choice_option(slot: &mut Option<String>, literal: &syn::LitStr) -> syn::R
 pub(crate) struct PerParamMiniextendrAttr {
     /// One parameter's strict / coercing conversion overrides.
     pub conversion: Conversion,
-    /// Use the reference type's conversion instead of borrowing an ExternalPtr.
-    pub has_convert: bool,
     /// Whether `match_arg` was present, generating R `match.arg()` validation for
     /// string parameters against a set of allowed values.
     pub has_match_arg: bool,
@@ -745,7 +733,7 @@ pub(crate) struct PerParamMiniextendrAttr {
     /// `Some(true)` keeps its type-derived R-side checks, `Some(false)` drops
     /// them. The last one written wins.
     pub preconditions: Option<bool>,
-    /// `formal = "conf.int"`: the parameter's R formal (#1842), checked by
+    /// `r_name = "conf.int"`: the parameter's R formal (#1842), checked by
     /// [`crate::r_wrapper_builder::check_r_formals`].
     pub formal: Option<syn::LitStr>,
 }
@@ -754,7 +742,7 @@ impl PerParamMiniextendrAttr {
     /// Merge the options of another attribute on the same parameter: flags
     /// add up, the first `default` / `choices(...)` wins, the last
     /// `preconditions` / `no_preconditions` wins, and the checks merge (one
-    /// `message` per check; the error says which). A second `formal` is an
+    /// `message` per check; the error says which). A second `r_name` is an
     /// error.
     pub(crate) fn merge(&mut self, other: PerParamMiniextendrAttr) -> Result<(), String> {
         if let Some(option) = other.option
@@ -772,7 +760,6 @@ impl PerParamMiniextendrAttr {
             self.preconditions = other.preconditions;
         }
         self.conversion.merge(other.conversion)?;
-        self.has_convert |= other.has_convert;
         self.has_match_arg |= other.has_match_arg;
         self.has_several_ok |= other.has_several_ok;
         self.has_no_default |= other.has_no_default;
@@ -786,8 +773,9 @@ impl PerParamMiniextendrAttr {
         self.checks.merge(other.checks)
     }
 
-    /// The declaration's ABI only carries `convert`. All other options
-    /// control the generated R wrapper of an implementation.
+    /// Whether any option is set. On a trait declaration only a reference's
+    /// `coerce` belongs to the ABI; the others control the generated R wrapper
+    /// of an implementation.
     fn has_wrapper_options(&self) -> bool {
         self.conversion.is_set()
             || self.has_match_arg
@@ -805,7 +793,6 @@ impl PerParamMiniextendrAttr {
     fn into_param_attrs(self) -> ParamAttrs {
         ParamAttrs {
             conversion: self.conversion,
-            convert: self.has_convert,
             match_arg: self.has_match_arg,
             several_ok: self.has_several_ok,
             no_default: self.has_no_default,
@@ -892,17 +879,18 @@ pub(crate) fn method_parameter_options(
                 ),
             ));
         }
-        let options = parameter_options(&pt.attrs)?;
+        let mut options = parameter_options(&pt.attrs)?;
         if kind != MethodKind::Inherent
             && let Some(formal) = &options.formal
         {
             return Err(syn::Error::new_spanned(formal, TRAIT_FORMAL_UNSUPPORTED));
         }
-        if kind == MethodKind::TraitDeclaration && options.has_wrapper_options() {
-            return Err(syn::Error::new_spanned(
-                attr,
-                "only `convert` applies to a trait declaration parameter. Put R wrapper options on the impl method",
-            ));
+        if kind == MethodKind::TraitDeclaration {
+            let conversion = std::mem::take(&mut options.conversion);
+            if conversion != Conversion::COERCE || options.has_wrapper_options() {
+                return Err(syn::Error::new_spanned(attr, TRAIT_DECLARATION_OPTION));
+            }
+            options.conversion = conversion;
         }
         if kind == MethodKind::TraitImpl && options.has_match_arg {
             return Err(syn::Error::new_spanned(
@@ -978,8 +966,6 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                         .conversion
                         .merge(policy)
                         .map_err(|msg| syn::Error::new_spanned(path, msg))?;
-                } else if path.is_ident("convert") {
-                    result.has_convert = true;
                 } else if path.is_ident("match_arg") {
                     result.has_match_arg = true;
                 } else if path.is_ident("several_ok") {
@@ -1004,8 +990,8 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                     }) = &nv.value
                 {
                     result.default_value = Some((lit_str.value(), attr.span()));
-                } else if nv.path.is_ident("formal") {
-                    // formal = "conf.int" (#1842): the parameter's R formal.
+                } else if nv.path.is_ident("r_name") {
+                    // r_name = "conf.int" (#1842): the parameter's R formal.
                     let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(lit_str),
                         ..
@@ -1585,9 +1571,9 @@ pub(crate) fn parse_method_no_default(
     })
 }
 
-/// Parse a method-level `formal(conf_int = "conf.int", ...)` (#1842): the R
+/// Parse a method-level `r_name(conf_int = "conf.int", ...)` (#1842): the R
 /// formal of each named parameter, the method form of a standalone function's
-/// per-parameter `formal = ".."`. Shared by the inherent-impl parser only:
+/// per-parameter `r_name = ".."`. Shared by the inherent-impl parser only:
 /// trait methods take their formals from the trait declaration, and the
 /// trait parsers refuse it. A parameter named twice is an error;
 /// [`finalize_method_param_attrs`] refuses a name that is no parameter, and
@@ -1834,6 +1820,11 @@ pub(crate) struct MiniextendrFunctionParsed {
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ParamAttrs {
     pub conversion: Conversion,
+    /// Read this reference through its own converter instead of borrowing an
+    /// external value (#2110). Set by the parameter's own `coerce` on a type
+    /// [`coerce_selects_converter`](crate::externalptr_args::coerce_selects_converter)
+    /// accepts, or inherited from the trait declaration's (#2134). Never by a
+    /// function, impl or crate-wide `coerce`.
     pub convert: bool,
     pub match_arg: bool,
     pub several_ok: bool,
@@ -1886,7 +1877,7 @@ pub(crate) struct ParamAttrs {
     /// `None` defers to the function, impl and crate defaults.
     pub preconditions: Option<bool>,
     /// The declared R formal (#1842): a standalone function's
-    /// `formal = "conf.int"` or a method's `formal(conf_int = "conf.int")`,
+    /// `r_name = "conf.int"` or a method's `r_name(conf_int = "conf.int")`,
     /// with the literal that declared it. Read through
     /// [`crate::r_wrapper_builder::Formals`], never directly.
     pub formal: Option<syn::LitStr>,
@@ -1904,7 +1895,7 @@ fn choice_doc_literal(text: &str) -> String {
 
 impl ParamAttrs {
     /// Whether this parameter's options leave its argument unforced, as a
-    /// `Quoted` / `Quosure` parameter needs (#1835): none but `formal`, which
+    /// `Quoted` / `Quosure` parameter needs (#1835): none but `r_name`, which
     /// only names it (#1842), and `default` when `default_ok` (a
     /// `Missing<Quoted>` / `Missing<Quosure>` parameter, whose default only
     /// writes the formal).
@@ -2307,7 +2298,7 @@ pub(crate) const MISSING_DEFAULT_PARAM_DOC: &str =
 /// of `inputs` that has a formal default in `defaults` (keyed by Rust name,
 /// as the per-parameter options are) and is no choice parameter of
 /// `per_param`, whose own line names the choices. The key is the formal
-/// `formals` gives the parameter, a declared `formal` included (#1842).
+/// `formals` gives the parameter, a declared `r_name` included (#1842).
 /// `Missing<Quoted>` / `Missing<Quosure>` count too: their default is never
 /// evaluated either.
 pub(crate) fn missing_default_param_docs(
@@ -2356,45 +2347,35 @@ pub(crate) fn absent_formals_by_r_name(
         .collect()
 }
 
-/// Parse the method-level spelling of a parameter's `convert` option.
-pub(crate) fn parse_method_convert(
-    meta: &syn::meta::ParseNestedMeta<'_>,
-    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
-) -> syn::Result<()> {
-    meta.parse_nested_meta(|inner| {
-        let name = method_check_param(&inner)?;
-        per_param.entry(name).or_default().convert = true;
-        Ok(())
-    })
-}
-
-/// An explicit conversion applies to references, optionally wrapped in Option.
-/// Receivers and `Self` parameters retain the trait ABI's external-owner protocol.
+/// Check a reference that converts through its own converter
+/// ([`ParamAttrs::convert`]). Receivers and `Self` parameters retain the trait
+/// ABI's external-owner protocol. `conflicting` is a choice list or `strict`
+/// on an impl whose trait declaration selected the converter.
 fn validate_convert_param(ty: &syn::Type, conflicting: bool) -> syn::Result<()> {
     let reference = crate::externalptr_args::conversion_reference(ty).ok_or_else(|| {
         syn::Error::new_spanned(
             ty,
-            "`convert` requires `&T`, `&mut T`, or an Option or Nullable of either",
+            "`coerce` on the trait declaration's parameter requires `&T`, `&mut T`, or an \
+             Option or Nullable of either",
         )
     })?;
-    if is_dots_type(crate::type_inspect::optional_inner_type(ty).unwrap_or(ty))
-        || matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self"))
-    {
+    if matches!(reference.elem.as_ref(), syn::Type::Path(p) if p.path.is_ident("Self")) {
         return Err(syn::Error::new_spanned(
             ty,
-            "`convert` cannot override Self or dots arguments",
+            "`coerce` cannot override how a `Self` argument is borrowed",
         ));
     }
     if let Some(lifetime) = crate::type_inspect::static_lifetime(ty) {
         return Err(syn::Error::new_spanned(
             lifetime,
-            "`convert` borrows only for the call; remove the `'static` lifetime",
+            "`coerce` on a reference borrows only for the call; remove the `'static` lifetime",
         ));
     }
     if conflicting {
         return Err(syn::Error::new_spanned(
             ty,
-            "`convert` cannot be combined with coerce, match_arg, or choices on the same parameter",
+            "`coerce` on a reference cannot be combined with strict, match_arg, or choices on \
+             the same parameter",
         ));
     }
     Ok(())
@@ -2420,7 +2401,7 @@ pub(crate) fn check_unevaluated_param(
         return Ok(false);
     };
     let marker = param.kind.name();
-    // `formal` only names the argument (#1842), so it applies.
+    // `r_name` only names the argument (#1842), so it applies.
     if (method_default && !param.optional)
         || attrs.is_some_and(|attrs| !attrs.leaves_argument_unforced(param.optional))
     {
@@ -2438,7 +2419,7 @@ pub(crate) fn check_unevaluated_param(
                 "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                  `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not \
                  apply to a `{marker}` parameter: the wrapper passes the argument \
-                 unevaluated, and each of them would force it (`formal`, which only \
+                 unevaluated, and each of them would force it (`r_name`, which only \
                  names it, does apply). {hint}"
             ),
         ));
@@ -2450,8 +2431,8 @@ pub(crate) fn check_unevaluated_param(
 /// signature, now that it is known. Every parameter a method-level
 /// `match_arg(...)` / `choices(...)` / `no_default(...)` / `inherits(...)` /
 /// `not_inherits(...)` / `no_na(...)` / `preconditions(...)` /
-/// `no_preconditions(...)` / `formal(...)` names must exist (a typo would
-/// otherwise drop the option without a word); then a `formal` is refused on
+/// `no_preconditions(...)` / `r_name(...)` names must exist (a typo would
+/// otherwise drop the option without a word); then an `r_name` is refused on
 /// the `&Dots` parameter, whose formal is `...`, a `no_default(p)` on a parameter
 /// that is no choice or has a default ([`no_default_conflict`]), the
 /// choice parameters are classified (see [`classify_choice_param`]), a class
@@ -2486,8 +2467,7 @@ pub(crate) fn finalize_method_param_attrs(
     let mut unknown: Vec<&String> = per_param
         .iter()
         .filter(|(name, a)| {
-            (a.convert
-                || a.conversion.is_set()
+            (a.conversion.is_set()
                 || a.match_arg
                 || a.choices.is_some()
                 || a.no_default
@@ -2519,12 +2499,6 @@ pub(crate) fn finalize_method_param_attrs(
                 format!("option references non-existent parameter `{first}`"),
             ));
         }
-        if per_param[*first].convert {
-            return Err(syn::Error::new(
-                span,
-                format!("convert references non-existent parameter `{first}`"),
-            ));
-        }
         return Err(syn::Error::new(
             span,
             format!(
@@ -2543,7 +2517,7 @@ pub(crate) fn finalize_method_param_attrs(
         return Err(syn::Error::new(
             formal.span(),
             format!(
-                "`formal({name} = {:?})` names a parameter this method doesn't have: there is \
+                "`r_name({name} = {:?})` names a parameter this method doesn't have: there is \
                  no `{name}`",
                 formal.value()
             ),
@@ -2585,15 +2559,14 @@ pub(crate) fn finalize_method_param_attrs(
                     "cannot combine `coerce` with `match_arg` or `choices` on one parameter",
                 ));
             }
-            if CoercionMapping::from_type(&pt.ty).is_none() {
+            if crate::externalptr_args::coerce_selects_converter(&pt.ty) {
+                attrs.convert = true;
+            } else if CoercionMapping::from_type(&pt.ty).is_none() {
                 return Err(unmapped_coerce_error(pt, &name));
             }
         }
         if attrs.convert {
-            validate_convert_param(
-                &pt.ty,
-                policy.explicit_coerce() || policy.explicit_strict() || attrs.is_choice(),
-            )?;
+            validate_convert_param(&pt.ty, policy.explicit_strict() || attrs.is_choice())?;
         }
         let has_default = attrs.default.is_some() || defaults.contains_key(&name);
         if attrs.no_default
@@ -2718,13 +2691,6 @@ impl MiniextendrFunctionParsed {
                     "`option` requires a generated R wrapper",
                 ));
             }
-            if is_extern && options.has_convert {
-                return Err(syn::Error::new_spanned(
-                    &pat_type.ty,
-                    "`convert` requires a generated wrapper; remove `extern \"C-unwind\"`",
-                ));
-            }
-
             // Parameter markers (`Checked<T>` / `Unchecked<T>`, #1566): the
             // parameter converts as the inner type, which every check below
             // and every R-side consumer sees; the item keeps the marker, and
@@ -2740,6 +2706,15 @@ impl MiniextendrFunctionParsed {
                          the inner type",
                         marker.name()
                     ),
+                ));
+            }
+            let convert = options.conversion.explicit_coerce()
+                && crate::externalptr_args::coerce_selects_converter(&inner_ty);
+            if is_extern && convert {
+                return Err(syn::Error::new_spanned(
+                    &pat_type.ty,
+                    "`coerce` on a reference requires a generated wrapper; remove \
+                     `extern \"C-unwind\"`",
                 ));
             }
             // `NArgs` (#1860) is filled by the generated R wrapper, which an
@@ -2796,7 +2771,7 @@ impl MiniextendrFunctionParsed {
                     ));
                 }
             };
-            if !markers.is_empty() || options.has_convert || options.has_wrapper_options() {
+            if !markers.is_empty() || options.has_wrapper_options() {
                 if let Some((_, span)) = &options.default_value {
                     per_param_default_spans.insert(param_name.clone(), *span);
                 }
@@ -2809,6 +2784,10 @@ impl MiniextendrFunctionParsed {
                     &inner_ty,
                     pat_type.ty.span(),
                 )?;
+                if convert {
+                    entry.convert = true;
+                    validate_convert_param(&inner_ty, false)?;
+                }
                 let has_default = entry.default.is_some();
                 classify_choice_param(&mut entry, &param_name, &inner_ty, has_default)?;
                 check_param_preconditions(
@@ -2989,7 +2968,7 @@ impl MiniextendrFunctionParsed {
     }
 
     /// The R formal of each parameter (#1842), from the declared
-    /// `formal = ".."` options.
+    /// `r_name = ".."` options.
     pub(crate) fn formals(&self) -> crate::r_wrapper_builder::Formals {
         crate::r_wrapper_builder::Formals::from_param_attrs(&self.per_param)
     }
@@ -3236,6 +3215,11 @@ const FN_BOOL_FLAGS_HELP: &str = "invisible, visible, check_interrupt, coerce, n
 const FN_NESTED_OPTIONS_HELP: &str = "`s3(...)`, `lifecycle(...)`, `r_on_exit(...)`, \
      `serde_error(...)`, `rng(seed = ...)`";
 
+/// The error for `internal` next to `noexport`, on a function or an impl block.
+pub(crate) const INTERNAL_WITH_NOEXPORT: &str = "`internal` and `noexport` cannot be used \
+     together: `internal` already suppresses the export, and keeps the help page out of the \
+     package index. Remove `noexport`, or keep `noexport` alone to have no help page.";
+
 /// Parsed arguments for the `#[miniextendr(...)]` attribute on functions.
 ///
 /// This is intentionally a small, "data-only" struct that:
@@ -3291,9 +3275,10 @@ pub(crate) struct MiniextendrFnAttrs {
     pub(crate) check_interrupt: bool,
     /// Enable automatic coercion for all parameters that support it.
     pub(crate) coerce_all: bool,
-    /// Enable RNG state management (GetRNGstate/PutRNGstate). Also set by
-    /// `rng(seed = ..)`.
-    pub(crate) rng: bool,
+    /// RNG state management (GetRNGstate/PutRNGstate) as the option says. Also
+    /// set by `rng(seed = ..)`; a `&RngGuard` parameter turns it on without
+    /// the option ([`manages_rng`]).
+    pub(crate) rng: Option<bool>,
     /// `rng(seed = <param>)` (#2198): the parameter, by its Rust name, whose
     /// value the R wrapper passes to `set.seed()` before the call and records
     /// in the result's `seed` attribute, as `stats:::simulate.lm` does
@@ -3657,7 +3642,7 @@ impl SerdeErrorSpec {
                 }
             }
             syn::Meta::List(list) if FieldType::from_path(&list.path).is_some() => {
-                let ty = FieldType::from_path(&list.path).expect("matched above");
+                let ty = FieldType::from_path(&list.path).expect("the match guard found a type");
                 let option = ty.option();
                 for lit in field_names(list, option, errors) {
                     let name = lit.value();
@@ -3693,7 +3678,7 @@ impl SerdeErrorSpec {
             }
             syn::Meta::NameValue(nv) if FieldType::from_path(&nv.path).is_some() => {
                 let option = FieldType::from_path(&nv.path)
-                    .expect("matched above")
+                    .expect("the match guard found a type")
                     .option();
                 errors.push(syn::Error::new_spanned(
                     nv,
@@ -3961,7 +3946,7 @@ pub(crate) fn check_nargs_params(
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
-                     `preconditions`, `formal`) do not apply to the `NArgs` parameter \
+                     `preconditions`, `r_name`) do not apply to the `NArgs` parameter \
                      `{ident}`: it is no R argument, the generated wrapper fills it with \
                      `nargs()`"
                 ),
@@ -4013,7 +3998,7 @@ pub(crate) fn check_lazy_dots_params(
                 format!(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
-                     `preconditions`, `formal`) do not apply to the `LazyDots` parameter \
+                     `preconditions`, `r_name`) do not apply to the `LazyDots` parameter \
                      `{ident}`: it is R's `...`, which the wrapper passes unforced"
                 ),
             ));
@@ -4022,20 +4007,23 @@ pub(crate) fn check_lazy_dots_params(
     Ok(())
 }
 
-/// Check the RNG guard parameters of a signature (#2002): `&RngGuard` is
-/// filled by a `#[miniextendr(rng)]` wrapper (`rng`) with the guard it holds,
-/// so it needs `rng`, takes no per-parameter option (`has_options`, keyed by
-/// Rust name: it is no R argument) and appears at most once. Any other shape
-/// that names `RngGuard` (`&mut RngGuard`, by value, inside another type) is
-/// refused: the wrapper lends its guard for the call.
+/// Whether the wrapper of a signature loads and saves R's RNG state: under the
+/// `rng` option, or for a `&RngGuard` parameter (#2002, #3016), which the
+/// wrapper fills with the guard it holds.
+///
+/// The parameter takes no per-parameter option (`has_options`, keyed by Rust
+/// name: it is no R argument) and appears at most once. Any other shape that
+/// names `RngGuard` (`&mut RngGuard`, by value, inside another type) is
+/// refused: the wrapper lends its guard for the call. So is the parameter
+/// next to an explicit `rng = false`.
 ///
 /// Shared by standalone functions (`lib.rs`) and inherent methods
 /// (`ParsedMethod::from_impl_item`). Every error points at the parameter.
-pub(crate) fn check_rng_guard_params(
+pub(crate) fn manages_rng(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
-    rng: bool,
+    rng: Option<bool>,
     has_options: impl Fn(&str) -> bool,
-) -> syn::Result<()> {
+) -> syn::Result<bool> {
     let mut first: Option<&syn::PatType> = None;
     for arg in inputs {
         let syn::FnArg::Typed(pt) = arg else {
@@ -4045,7 +4033,7 @@ pub(crate) fn check_rng_guard_params(
             if crate::type_inspect::mentions_rng_guard(&pt.ty) {
                 return Err(syn::Error::new_spanned(
                     &pt.ty,
-                    "take the RNG guard as `&RngGuard`: a `#[miniextendr(rng)]` wrapper lends \
+                    "take the RNG guard as `&RngGuard`: the generated wrapper lends \
                      its guard for the call, so `&mut RngGuard`, `RngGuard` by value or a guard \
                      inside another type is no parameter it can fill",
                 ));
@@ -4059,12 +4047,11 @@ pub(crate) fn check_rng_guard_params(
                  one would receive the same guard",
             ));
         }
-        if !rng {
+        if rng == Some(false) {
             return Err(syn::Error::new_spanned(
                 pt,
-                "a `&RngGuard` parameter needs `#[miniextendr(rng)]`: the `rng` wrapper loads \
-                 R's RNG state and passes its guard here. Add `rng` to the `#[miniextendr(...)]` \
-                 options, or call `with_rng(|rng| ...)` in the body",
+                "a `&RngGuard` parameter makes the wrapper load R's RNG state, and `rng = false` \
+                 says not to; keep one of them",
             ));
         }
         if let syn::Pat::Ident(pat_ident) = pt.pat.as_ref()
@@ -4076,14 +4063,14 @@ pub(crate) fn check_rng_guard_params(
                     "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
                      `default`, `no_default`, `no_na`, `inherits`, `not_inherits`, \
                      `preconditions`) do not apply to the `&RngGuard` parameter `{}`: it is no \
-                     R argument, the `rng` wrapper passes its guard",
+                     R argument, the wrapper passes its guard",
                     pat_ident.ident
                 ),
             ));
         }
         first = Some(pt);
     }
-    Ok(())
+    Ok(rng.unwrap_or(false) || first.is_some())
 }
 
 /// Refuse an `RngGuard` parameter on a trait method (#2002), in any shape:
@@ -4151,7 +4138,7 @@ fn parse_rng_seed(list: &syn::MetaList) -> syn::Result<syn::Ident> {
 ///   (`unit_return`) is `NULL`, which has none.
 ///
 /// The R name comes from the formal list (`r_formal_names` with `formals`),
-/// so the prelude names the formal the wrapper has, a declared `formal`
+/// so the prelude names the formal the wrapper has, a declared `r_name`
 /// included (#1842).
 pub(crate) fn check_rng_seed(
     seed: &syn::Ident,
@@ -4204,7 +4191,7 @@ pub(crate) fn check_rng_seed(
         all
     }) {
         Some(error) => Err(error),
-        None => Ok(formal.expect("checked above")),
+        None => Ok(formal.expect("a missing formal was recorded as an error")),
     }
 }
 
@@ -4282,7 +4269,7 @@ pub(crate) fn typed_list_on_lazy_dots(
 /// function, registered S3 methods included, to be `value`. The last
 /// non-receiver parameter of `inputs` that is an R formal (an `NArgs`
 /// parameter is none, #1860) must therefore become the R formal `value`
-/// (`_value` does too, as does a declared `formal = "value"`, `formals`); a
+/// (`_value` does too, as does a declared `r_name = "value"`, `formals`); a
 /// trailing `&Dots` is `...`, so it can't be last. Any
 /// other generic passes. `fallback` spans the error when there is no
 /// parameter to point at.
@@ -4362,6 +4349,27 @@ pub(crate) enum ReturnPref {
 }
 
 impl ReturnPref {
+    /// The preference and its span once a [`Lazy<T>`] return has its say: the
+    /// marker is the type form of `prefer = "lazy"`.
+    ///
+    /// [`Lazy<T>`]: crate::type_inspect::lazy_return_marker
+    pub(crate) fn with_marker(
+        self,
+        span: Option<proc_macro2::Span>,
+        output: &syn::ReturnType,
+    ) -> syn::Result<(Self, Option<proc_macro2::Span>)> {
+        let Some(marker) = crate::type_inspect::lazy_return_marker(output) else {
+            return Ok((self, span));
+        };
+        if span.is_some() && self != Self::Lazy {
+            return Err(syn::Error::new_spanned(
+                marker,
+                "`Lazy<T>` selects the lazy conversion and `prefer` another one: remove one of them",
+            ));
+        }
+        Ok((Self::Lazy, span.or_else(|| Some(marker.ident.span()))))
+    }
+
     pub(crate) fn parse(value: &syn::LitStr) -> syn::Result<Self> {
         match value.value().as_str() {
             "list" => Ok(Self::List),
@@ -4409,7 +4417,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
         let mut force_invisible: Option<bool> = None;
         let mut check_interrupt = false;
         let mut coerce_all: Option<bool> = None;
-        let mut rng = false;
+        let mut rng: Option<bool> = None;
         let mut rng_seed = None;
         let mut unwrap_in_r = false;
         let mut serialize = false;
@@ -4426,7 +4434,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
         let mut lifecycle = None;
         let mut strict: Option<bool> = None;
         let mut internal = false;
-        let mut noexport = false;
+        let mut noexport: Option<proc_macro2::Span> = None;
         let mut export = false;
         let mut doc = None;
         let mut c_symbol = None;
@@ -4463,7 +4471,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         } else if ident == "no_coerce" {
                             coerce_all = Some(false);
                         } else if ident == "rng" {
-                            rng = true;
+                            rng = Some(true);
                         } else if ident == "unwrap_in_r" {
                             unwrap_in_r = true;
                         } else if ident == "serialize" {
@@ -4481,7 +4489,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         } else if ident == "internal" {
                             internal = true;
                         } else if ident == "noexport" {
-                            noexport = true;
+                            noexport = Some(ident.span());
                         } else if ident == "export" {
                             export = true;
                         } else if ident == "call_arg" {
@@ -4524,7 +4532,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                             } else if ident == "no_coerce" {
                                 coerce_all = Some(!val);
                             } else if ident == "rng" {
-                                rng = val;
+                                rng = Some(val);
                             } else if ident == "unwrap_in_r" {
                                 unwrap_in_r = val;
                             } else if ident == "serialize" {
@@ -4542,7 +4550,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                             } else if ident == "internal" {
                                 internal = val;
                             } else if ident == "noexport" {
-                                noexport = val;
+                                noexport = val.then(|| ident.span());
                             } else if ident == "export" {
                                 export = val;
                             } else if ident == "call_arg" {
@@ -4589,11 +4597,9 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         }
                     } else if nv.path.is_ident("lifecycle") {
                         // lifecycle = "stage"
-                        if let Some(spec) = crate::lifecycle::parse_lifecycle_attr(
-                            &syn::Meta::NameValue(nv.clone()),
-                        )? {
-                            lifecycle = Some(spec);
-                        }
+                        lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_meta(
+                            &syn::Meta::NameValue(nv),
+                        )?);
                     } else if nv.path.is_ident("doc") {
                         doc = Some(parse_lit_str(&nv, "doc")?);
                     } else if nv.path.is_ident("c_symbol") {
@@ -4687,11 +4693,9 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                         ));
                     } else if list.path.is_ident("lifecycle") {
                         // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                        if let Some(spec) =
-                            crate::lifecycle::parse_lifecycle_attr(&syn::Meta::List(list.clone()))?
-                        {
-                            lifecycle = Some(spec);
-                        }
+                        lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_meta(
+                            &syn::Meta::List(list),
+                        )?);
                     } else if list.path.is_ident("s3") {
                         // Parse s3(generic = "...", class = "...")
                         list.parse_nested_meta(|meta| {
@@ -4778,15 +4782,10 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
             }
         }
 
-        // Validate: `internal` and `noexport` are redundant together
-        if internal && noexport {
-            return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "`internal` and `noexport` cannot be used together. \
-                 `internal` already suppresses @export and also adds @keywords internal. \
-                 Use `internal` alone to mark as internal, or `noexport` alone to only suppress export.",
-            ));
+        if internal && let Some(span) = noexport {
+            return Err(syn::Error::new(span, INTERNAL_WITH_NOEXPORT));
         }
+        let noexport = noexport.is_some();
 
         // Validate: `export` conflicts with `noexport` and `internal`
         if export && noexport {
@@ -4886,7 +4885,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
             force_invisible,
             check_interrupt,
             coerce_all: coerce_all.unwrap_or(cfg!(feature = "coerce-default")),
-            rng: rng || rng_seed.is_some(),
+            rng: rng_seed.is_some().then_some(true).or(rng),
             rng_seed,
             unwrap_in_r,
             serialize,

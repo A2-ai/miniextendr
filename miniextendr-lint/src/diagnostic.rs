@@ -12,8 +12,6 @@ pub enum Severity {
     Info,
     /// Default for new rules; non-blocking.
     Warning,
-    /// CI-blocking in strict mode.
-    Error,
 }
 
 impl fmt::Display for Severity {
@@ -21,7 +19,6 @@ impl fmt::Display for Severity {
         match self {
             Self::Info => f.write_str("info"),
             Self::Warning => f.write_str("warning"),
-            Self::Error => f.write_str("error"),
         }
     }
 }
@@ -29,7 +26,7 @@ impl fmt::Display for Severity {
 /// A single lint diagnostic with structured metadata.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
-    /// Stable rule code (e.g. `MXL106`).
+    /// Stable rule code (e.g. `MXL301`).
     pub code: LintCode,
     /// Severity level.
     pub severity: Severity,
@@ -60,16 +57,6 @@ impl Diagnostic {
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
         self
-    }
-
-    /// Format as a legacy error string (for backward-compatible `LintReport::errors`).
-    pub fn to_legacy_string(&self) -> String {
-        let mut s = format!("{}:{}: {}", self.path.display(), self.line, self.message);
-        if let Some(ref help) = self.help {
-            s.push(' ');
-            s.push_str(help);
-        }
-        s
     }
 }
 

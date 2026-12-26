@@ -3,6 +3,9 @@
 \name{omit_grade}
 \alias{omit_grade}
 \title{The \code{omit_grade()} generic}
+\usage{
+omit_grade(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

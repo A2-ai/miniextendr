@@ -3,6 +3,9 @@
 \name{add_tag}
 \alias{add_tag}
 \title{The \code{add_tag()} generic}
+\usage{
+add_tag(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -131,24 +131,24 @@ fn generated_attributes_are_independent_even_when_mutated_in_place() {
 }
 
 #[test]
-fn generated_lists_preserve_empty_names_and_ignored_field_semantics() {
+fn generated_lists_preserve_empty_names_and_skipped_field_semantics() {
     #[derive(miniextendr_api::IntoList)]
     struct Empty {
-        #[into_list(ignore)]
-        _ignored: (),
+        #[list(skip)]
+        _skipped: (),
     }
     #[derive(miniextendr_api::IntoList)]
-    struct Tuple(#[into_list(ignore)] (), i32);
+    struct Tuple(#[list(skip)] (), i32);
     #[derive(miniextendr_api::IntoList)]
     struct Unit;
 
     r_test_utils::with_r_thread(|| {
-        let names = Empty { _ignored: () }.into_list().as_sexp().get_names();
+        let names = Empty { _skipped: () }.into_list().as_sexp().get_names();
         assert!(names.is_character());
         assert_eq!(names.xlength(), 0);
         let tuple = Tuple((), 42).into_list();
         assert!(tuple.as_sexp().get_names().is_nil());
-        assert_eq!(tuple.get_index::<i32>(0), Some(42));
+        assert_eq!(tuple.get_index::<i32>(0).unwrap(), Some(42));
         assert!(Unit.into_list().as_sexp().get_names().is_nil());
         assert!(miniextendr_api::list!().as_sexp().get_names().is_nil());
     });
@@ -303,10 +303,10 @@ fn prefer_list_changes_intor() {
     });
 }
 
-/// `get_named` / `get_index` are generic over any `TryFromSexp` error type, so
-/// a nested list is fetched as `List` directly (its error is
-/// `SexpTypeError`, not `SexpError`). Regression test for the bound relaxed
-/// in #865; surfaced again while building a nested-config walker downstream.
+/// `get_named` / `get_index` take any type whose `TryFromSexp` error converts to
+/// `SexpError`, so a nested list is fetched as `List` directly (its error is
+/// `SexpTypeError`). Regression test for the bound relaxed in #865; surfaced
+/// again while building a nested-config walker downstream.
 #[test]
 fn get_named_fetches_nested_list() {
     r_test_utils::with_r_thread(|| {
@@ -317,17 +317,37 @@ fn get_named_fetches_nested_list() {
 
         let fetched: List = outer
             .get_named("inner")
+            .unwrap()
             .expect("nested list element is fetched as List");
         assert_eq!(fetched.len(), 1);
-        assert_eq!(fetched.get_named::<i32>("b"), Some(1));
+        assert_eq!(fetched.get_named::<i32>("b").unwrap(), Some(1));
 
         // Same relaxation on the positional accessor.
-        assert_eq!(outer.get_index::<List>(0).map(|l| l.len()), Some(1));
+        assert_eq!(
+            outer.get_index::<List>(0).unwrap().map(|l| l.len()),
+            Some(1)
+        );
 
-        // A non-list element fails the conversion and yields None rather than
-        // a type error; a missing name yields None too.
-        assert!(outer.get_named::<List>("n").is_none());
-        assert!(outer.get_named::<List>("missing").is_none());
+        // An element that is not a list is an error, and only an absent one is
+        // `None`.
+        let err = outer.get_named::<List>("n").unwrap_err();
+        assert_eq!(err.r_reason(true), "entry 'n': expected list, got integer");
+        // Returned to R as it is or through `RError`, the message says it once.
+        assert_eq!(err.to_string(), "entry 'n': expected list, got integer");
+        let err = miniextendr_api::condition::RError::from(err);
+        assert_eq!(err.message_str(), "entry 'n': expected list, got integer");
+        let err = outer.get_index::<List>(1).unwrap_err();
+        assert_eq!(err.r_reason(true), "expected list, got integer (element 2)");
+        assert!(outer.get_named::<List>("missing").unwrap().is_none());
+        assert!(outer.get_index::<List>(2).unwrap().is_none());
+
+        // `NamedList` looks up by the same rules.
+        let named = NamedList::try_from(outer).expect("list has names");
+        let err = named.get::<List>("n").unwrap_err();
+        assert_eq!(err.r_reason(true), "entry 'n': expected list, got integer");
+        assert!(named.get::<List>("missing").unwrap().is_none());
+        assert_eq!(named.get_index::<i32>(1).unwrap(), Some(2));
+        assert!(named.get_index::<List>(1).is_err());
     });
 }
 
@@ -350,7 +370,7 @@ fn r_list(code: &str) -> (OwnedProtect, List) {
 struct Picked {
     x: f64,
     y: Option<f64>,
-    #[into_list(ignore)]
+    #[list(skip)]
     skipped: i32,
 }
 
@@ -402,13 +422,13 @@ fn list_refuses_pairlist() {
 fn get_named_returns_first_of_repeated_name() {
     r_test_utils::with_r_thread(|| {
         let (_g, list) = r_list("list(a = 1, b = 2, a = 3)");
-        assert_eq!(list.get_named::<f64>("a"), Some(1.0));
+        assert_eq!(list.get_named::<f64>("a").unwrap(), Some(1.0));
         assert_eq!(
             list.get_named_sexp("a").and_then(|s| s.as_real()),
             Some(1.0)
         );
-        assert_eq!(list.get_named::<f64>("b"), Some(2.0));
-        assert_eq!(list.get_named::<f64>("c"), None);
+        assert_eq!(list.get_named::<f64>("b").unwrap(), Some(2.0));
+        assert_eq!(list.get_named::<f64>("c").unwrap(), None);
     });
 }
 
@@ -551,22 +571,22 @@ fn collected_lists_keep_children_alive_and_distinguish_tuples_from_names() {
         let named: NamedList = pairs.into_iter().filter(|_| true).collect();
         unsafe { sys::R_gc() };
         assert!(values.names().is_none());
-        let tuple: List = values.get_index(0).unwrap();
-        assert_eq!(tuple.get_index::<String>(0).as_deref(), Some("a"));
-        assert_eq!(tuple.get_index::<i32>(1), Some(11));
-        assert_eq!(named.get_index::<i32>(1), Some(22));
-        assert_eq!(named.get::<i32>("a"), Some(11));
+        let tuple: List = values.get_index(0).unwrap().unwrap();
+        assert_eq!(tuple.get_index::<String>(0).unwrap().as_deref(), Some("a"));
+        assert_eq!(tuple.get_index::<i32>(1).unwrap(), Some(11));
+        assert_eq!(named.get_index::<i32>(1).unwrap(), Some(22));
+        assert_eq!(named.get::<i32>("a").unwrap(), Some(11));
         assert!(!named.contains(""));
         assert_eq!(named.named_len(), 1);
         let original = named.as_list().as_sexp();
         let built = BuiltList::from(named);
         unsafe { sys::R_gc() };
         assert_eq!(built.as_sexp(), original);
-        assert_eq!(built.get_index::<i32>(2), Some(33));
+        assert_eq!(built.get_index::<i32>(2).unwrap(), Some(33));
         assert_eq!(built.first_duplicate_name().as_deref(), Some("a"));
         let named: NamedList = built.try_into().unwrap();
         assert_eq!(named.as_list().as_sexp(), original);
-        assert_eq!(named.get::<i32>("a"), Some(11));
+        assert_eq!(named.get::<i32>("a").unwrap(), Some(11));
         assert!(NamedList::try_from(values).is_err());
     });
 }
@@ -576,7 +596,7 @@ fn named_list_first_occurrence_wins() {
     r_test_utils::with_r_thread(|| {
         let (_g, list) = r_list(r#"setNames(list(1, 2, 3, 4), c("a", "b", "a", ""))"#);
         let named = NamedList::try_from(list).expect("list has names");
-        assert_eq!(named.get::<f64>("a"), Some(1.0));
+        assert_eq!(named.get::<f64>("a").unwrap(), Some(1.0));
         assert_eq!(named.get_raw("a").and_then(|s| s.as_real()), Some(1.0));
         assert_eq!(named.named_len(), 2);
         assert_eq!(named.len(), 4);
@@ -615,7 +635,7 @@ fn derive_try_from_list_ignores_other_repeated_names() {
         let (_g, list) = r_list("list(x = 1, y = NULL, extra = 2, extra = 3)");
         assert_eq!(Picked::try_from(list).unwrap(), expected);
 
-        // A repeated name that matches an ignored field is not read either.
+        // A repeated name that matches a skipped field is not read either.
         let (_g, list) = r_list("list(skipped = 5, x = 1, y = NULL, skipped = 6)");
         assert_eq!(Picked::try_from(list).unwrap(), expected);
 
@@ -636,13 +656,13 @@ fn derive_try_from_list_ignores_other_repeated_names() {
 #[derive(Debug, PartialEq)]
 struct Envelope<T> {
     value: T,
-    #[into_list(ignore)]
+    #[list(skip)]
     cached: usize,
 }
 
 #[miniextendr_api::miniextendr(prefer = "list")]
 #[derive(Debug, PartialEq)]
-struct TupleValue(String, #[into_list(ignore)] i32, Vec<f64>);
+struct TupleValue(String, #[list(skip)] i32, Vec<f64>);
 
 #[test]
 fn list_mode_reads_nested_generic_and_positional_fields() {
@@ -747,16 +767,99 @@ fn derive_try_from_list_missing_and_wrong_type() {
             other => panic!("expected MissingField(\"x\"), got {other:?}"),
         }
 
-        // A present field of the wrong type reports its conversion error.
-        let (_g, list) = r_list(r#"list(x = "one")"#);
-        let err = Picked::try_from(list).unwrap_err();
-        assert!(
-            !matches!(
-                err,
-                SexpError::MissingField(_) | SexpError::DuplicateName(_)
+        // A present field of the wrong type reports its conversion error, with
+        // the field's name.
+        for (code, reason) in [
+            (
+                r#"list(x = "one")"#,
+                "entry 'x': expected numeric, got character",
             ),
-            "expected the field's conversion error, got {err:?}"
+            (
+                r#"list(x = 1, y = "two")"#,
+                "entry 'y': expected numeric, got character",
+            ),
+            ("list(x = NULL)", "entry 'x': expected numeric, got NULL"),
+        ] {
+            let (_g, list) = r_list(code);
+            let err = Picked::try_from(list).unwrap_err();
+            assert_eq!(err.r_reason(true), reason, "{code}");
+        }
+    });
+}
+
+/// An absent `Option` or `Nullable` field reads as `NULL` does, since
+/// `x$field` is `NULL` there. Any other absent field stays an error.
+#[test]
+fn derive_try_from_list_absent_optional_fields_are_none() {
+    use miniextendr_api::Nullable;
+
+    #[derive(Debug, miniextendr_api::TryFromList)]
+    struct Schedule {
+        start: f64,
+        every: Option<f64>,
+        stops: Option<Vec<f64>>,
+        label: Nullable<String>,
+        nested: Option<List>,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        for code in [
+            "list(start = 1)",
+            "list(start = 1, every = NULL, stops = NULL, label = NULL, nested = NULL)",
+        ] {
+            let (_g, list) = r_list(code);
+            let read = Schedule::try_from(list).unwrap();
+            assert_eq!(read.start, 1.0, "{code}");
+            assert!(read.every.is_none(), "{code}");
+            assert!(read.stops.is_none(), "{code}");
+            assert!(read.label.0.is_none(), "{code}");
+            assert!(read.nested.is_none(), "{code}");
+        }
+
+        let (_g, list) = r_list("list(every = 2)");
+        match Schedule::try_from(list) {
+            Err(SexpError::MissingField(name)) => assert_eq!(name, "start"),
+            other => panic!("expected MissingField(\"start\"), got {other:?}"),
+        }
+    });
+}
+
+// endregion
+
+// region: Skipped fields (`#[list(skip)]`, `skip_read`, `skip_write`)
+
+/// `(written, read, neither, both)`, positions counted per direction.
+#[derive(Debug, PartialEq, miniextendr_api::IntoList, miniextendr_api::TryFromList)]
+struct TupleDirections(
+    #[list(skip_read)] bool,
+    #[list(skip_write)] String,
+    #[list(skip)] i32,
+    f64,
+);
+
+#[test]
+fn tuple_positions_count_the_fields_of_each_direction() {
+    r_test_utils::with_r_thread(|| {
+        let written = TupleDirections(true, "in".into(), 7, 2.5).into_list();
+        let written = unsafe { OwnedProtect::new(written.as_sexp()) };
+        let written = List::try_from_sexp(written.get()).unwrap();
+        assert_eq!(written.len(), 2);
+        assert_eq!(written.get_index::<bool>(0).unwrap(), Some(true));
+        assert_eq!(written.get_index::<f64>(1).unwrap(), Some(2.5));
+
+        let (_g, list) = r_list(r#"list("in", 2.5)"#);
+        assert_eq!(
+            TupleDirections::try_from(list).unwrap(),
+            TupleDirections(false, "in".into(), 0, 2.5)
         );
+
+        let (_g, list) = r_list(r#"list("in")"#);
+        match TupleDirections::try_from(list) {
+            Err(SexpError::Length(SexpLengthError { expected, actual })) => {
+                assert_eq!((expected, actual), (2, 1))
+            }
+            other => panic!("expected a length error, got {other:?}"),
+        }
     });
 }
 
@@ -775,7 +878,7 @@ fn strings(sexp: miniextendr_api::SEXP) -> Vec<String> {
 #[into_list(class = ["mx_fit", "mx_result"])]
 struct Fit {
     estimate: f64,
-    #[into_list(ignore)]
+    #[list(skip)]
     scratch: i32,
 }
 

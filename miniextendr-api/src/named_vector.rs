@@ -218,6 +218,7 @@ where
     M::Item: NamedPair<Value: AtomicElement>,
 {
     type Error = std::convert::Infallible;
+    // No `OUTLIVES_CALL`: a key can be a `&'static str` borrowed from an argument.
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -472,6 +473,7 @@ where
     Vec<T>: IntoR,
 {
     type Error = <Vec<T> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = <Vec<T> as IntoR>::OUTLIVES_CALL;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let sexp = self.values.try_into_sexp()?;

@@ -81,7 +81,7 @@ trait WrongReturn {
 }
 
 #[miniextendr]
-fn converted(#[miniextendr(strict, convert)] x: &i64) {}
+fn converted(#[miniextendr(strict, coerce)] x: &Name) {}
 
 #[miniextendr]
 fn omission(x: Strict<Missing<i64>>) {}

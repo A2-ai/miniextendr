@@ -3,6 +3,9 @@
 \name{s3_add}
 \alias{s3_add}
 \title{The \code{s3_add()} generic}
+\usage{
+s3_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
