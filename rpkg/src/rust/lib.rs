@@ -186,6 +186,8 @@ mod bytes_adapter_tests;
 mod call_attribution_demo;
 mod callless_condition_tests;
 mod cfg_gate_tests;
+mod class_order_tests;
+mod class_parent_tests;
 mod class_system_matrix;
 mod classed_result_tests;
 mod coerce_input_tests;

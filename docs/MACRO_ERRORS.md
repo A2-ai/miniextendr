@@ -268,6 +268,15 @@ blocks of a type break a rule of
 - ``the impl blocks of `MyType` disagree on the class settings``: spell the same
   class system and options, `class = "..."`, `internal` / `noexport` and
   `@noRd` / `@keywords internal` on every block. The message shows both sides.
+- ``the impl blocks of `MyType` disagree on the parent class``: the blocks name
+  different parents, or only some name one. Name the same one on every block, or
+  once with `impl RSubclass for MyType { type Parent = ...; }`.
+- `` `MyType` has two parents ``: `s7(parent = "...")` or `r6(inherit = "...")`
+  names another class than the type's `RSubclass` impl. Keep one of them.
+- `` `impl RSubclass for MyType` makes `Base` the parent of the class ``: the
+  message goes on to say that `Base` has no impl block, or that it uses another
+  class system. Give `Base` a `#[miniextendr]` impl block of the same system as
+  `MyType`'s.
 - ``two impl blocks of `MyType` define ...``: two methods get one R member name
   (an env or R6 member, an R6 static method, an S4 or S7 method). Rename one
   with `r_name = "..."`.

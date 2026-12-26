@@ -146,7 +146,11 @@ otherwise.
   that guard and a panicking constructor silently yields a corrupt object.
   Prefer the generated constructors.
 - **S7 parent ordering**: parent classes are emitted before children in the
-  wrappers file automatically. A parent written by hand in R
+  wrappers file automatically, and so are the classes of a class's properties;
+  `S7::convert()` methods follow every class. Name the parent of an S7 or R6
+  class once, `impl RSubclass for Circle { type Parent = Shape; }`, or in a string
+  on every impl block, `s7(parent = "Shape")` / `r6(inherit = "Shape")`. Only the
+  string names a class of another package or one written in R. That one
   (`s7(parent = "Shape")`, `Shape <- S7::new_class("Shape", abstract = TRUE)`)
   must be in a file R sources before the wrappers file: without a `Collate`
   field, R sources the files in name order. A parent constructor that takes

@@ -689,10 +689,13 @@ S7::method(print, Point) <- function(x, ...) {
 
 ### S7 subclass constructors
 
-An S7 subclass declared with `s7(parent = "Shape")` chooses how to build
-its parent part when the subclass is defined. Both the Rust constructor and
-the `.ptr` shortcut for a returned object initialize that part inside
-`S7::new_object()`. S7 permits an abstract parent to be constructed there.
+An S7 subclass names its parent with
+`impl RSubclass for Circle { type Parent = Shape; }` or `s7(parent = "Shape")`
+(see
+[The Parent Class, by Type or by Name](MINIEXTENDR_ATTRIBUTE.md#the-parent-class-by-type-or-by-name)).
+It chooses how to build its parent part when the subclass is defined. Both the
+Rust constructor and the `.ptr` shortcut for a returned object initialize that
+part inside `S7::new_object()`. S7 permits an abstract parent to be constructed there.
 
 - A parent with a `.ptr` constructor receives the subclass's external
   pointer. Every generated miniextendr constructor accepts this argument.
@@ -1365,7 +1368,7 @@ The topic's block therefore documents every argument of the class's members,
 the generated ones included (`x`, `...`, an S7 shortcut's `.mx_self`, an S7
 constructor's `.ptr`, env's `self`, `name` and `exact`, vctrs' `y` and `to`).
 
-The blocks of a type follow four rules, checked when the wrapper writer
+The blocks of a type follow five rules, checked when the wrapper writer
 assembles `R/<pkg>-wrappers.R` during `R CMD INSTALL`; a violation stops the
 install with an error naming the blocks:
 
@@ -1388,6 +1391,9 @@ install with an error naming the blocks:
   generated, documented and exported, so each block spells them; the class
   docs have them once. `strict` and `preconditions` are per-block method
   defaults and may differ.
+- **The blocks agree on the parent class** (`s7(parent = "...")`,
+  `r6(inherit = "...")`): each block names it, or `impl RSubclass for Type`
+  names it once for all of them.
 - **No two blocks bind one member**: an env or R6 member, an R6 static method,
   an S4 or S7 method of the class. Rust already rejects two methods of one name
   (E0592); this catches two R names made equal with `r_name = "..."`.
@@ -1431,11 +1437,27 @@ Rename the function or method with `r_name = "..."`, or the class with
 
 ## Cross-Type Class Name References
 
-Several attributes let one `#[miniextendr]` type reference another by name -
-`s7(parent = ...)`, `r6(inherit = ...)`, `s7(convert_from = ...)`, and
-`s7(convert_to = ...)`. miniextendr resolves these at wrapper-gen time using
-the Rust type name, not the R class name, so you can stay consistent with your
-Rust source and still get the correct R-visible name in generated wrappers.
+One `#[miniextendr]` type can reference another by its Rust type or by name:
+
+| Reference | By type | By name |
+|---|---|---|
+| Parent of an S7 class | `impl RSubclass for Circle { type Parent = Shape; }` | `s7(parent = "Shape")` |
+| Parent of an R6 class | the same | `r6(inherit = "Shape")` |
+| Source of an S7 conversion | `fn from_c(source: &Celsius) -> ConvertFrom<Self>` | `s7(convert_from = "Celsius")` |
+| Target of an S7 conversion | `fn to_c(&self) -> ConvertTo<Celsius>` | `s7(convert_to = "Celsius")` |
+
+The order of the Rust files doesn't matter. The wrappers file defines an S7
+class after its parent and after the classes of its properties, and registers
+the `S7::convert()` methods after every class, so two classes can convert to
+each other (#3023).
+
+The two forms write the same R code. The compiler checks a type, so a renamed
+or misspelled one doesn't compile. A string can also name a class that is not a
+Rust type of the package.
+
+miniextendr resolves both at wrapper-gen time using the Rust type name, not the
+R class name, so you can stay consistent with your Rust source and still get
+the correct R-visible name in generated wrappers.
 
 ```rust
 #[miniextendr(s7, class = "Shape")]
@@ -1530,12 +1552,14 @@ don't break package load:
 | Getter return type | Emitted class |
 |--------------------|---------------|
 | Registered S7 class | `<R class name>` |
+| S7 class in a cycle of properties (its own class, or two classes with a property of each other) | `S7::class_any` for one property of the cycle, that of the first class in source order |
 | Registered non-S7 class (R6 / S3 / S4 / Env / vctrs) | `S7::class_any` |
 | Unregistered / primitive / `SEXP` / `PathBuf` | `S7::class_any` |
 
 The other four reference sites (`parent`, `inherit`, `convert_from`,
 `convert_to`) keep the loud fallback - an unresolved name there almost always
-means a typo worth surfacing.
+means a typo worth surfacing. A parent named by `RSubclass` has no fallback:
+the install stops when its type has no class.
 
 ---
 

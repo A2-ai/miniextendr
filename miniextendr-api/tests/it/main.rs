@@ -177,6 +177,10 @@ const SEPARATE: &[(&str, &str)] = &[
     ),
     ("engine_options", "starts R itself, in interactive mode"),
     (
+        "class_references",
+        "a package of its own: checks the wrapper writer's verdict on its registry",
+    ),
+    (
         "log_install",
         "installs a `log` logger of its own, which a process can do once",
     ),

@@ -118,14 +118,19 @@ dependencies must come first:
 |---|---|---|
 | 0 (first) | `Sidecar` | `#[r_data]` getter/setter accessors — must precede class definitions |
 | 1 | `Class` | Class definitions (all six impl-block systems) |
-| 2 | `Function` | Standalone `#[miniextendr]` functions |
-| 3 | `TraitImpl` | Trait impl wrappers (`impl Trait for Type`) |
-| 4 (last) | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
+| 2 | `S7Conversion` | `S7::convert()` registrations, which name two class objects (#3023) |
+| 3 | `Function` | Standalone `#[miniextendr]` functions |
+| 4 | `TraitImpl` | Trait impl wrappers (`impl Trait for Type`) |
+| 5 | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
+| 6 (last) | `Reexport` | `reexport!` blocks |
 
 Within the `Class` priority group, S7 class definitions are topologically sorted
-by `sort_s7_classes` (in `miniextendr-api/src/registry.rs` around L584) to ensure
-parents are defined before children. S7's `parent = X` argument requires `X` to
-already exist in the R session.
+by `sort_s7_classes` (in `miniextendr-api/src/registry.rs`) so that a class
+follows its parent and the classes of its properties, by their R names: one
+renamed with `class = "..."` sorts too. R evaluates `parent = X` and a property's
+`class = X` when it defines the class. A cycle of properties gives one of them
+`S7::class_any`. Only a class that waits for another moves. R6 classes aren't
+sorted: `R6Class()` evaluates `inherit = X` when it makes an object.
 
 ### Export control
 
@@ -289,7 +294,10 @@ S7 generates:
 
 **Topological ordering**: S7's `parent = X` requires `X` to already be defined.
 `collect_r_wrappers()` topologically sorts all S7 class fragments so parents
-appear before children in `R/miniextendr-wrappers.R`. If you are working with
+and property classes come first in `R/miniextendr-wrappers.R`. An `S7::convert()`
+registration goes to `ClassWrapper::conversions`, written after every class; its
+help section stays with the class, on a `NULL`. New S7 code that names a second
+class while the package loads needs one of the two. If you are working with
 manually written S7 wrappers alongside generated ones, ensure the same ordering.
 
 The `DotCallBuilder` uses `.null_call_attribution()` for S7 property
@@ -418,7 +426,7 @@ Start with the intended R API surface:
 
 The generated class is named after the Rust type by default. Override with
 `#[miniextendr(r6, class = "OverrideName")]`. Other expansions that name the
-class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`) emit a
+class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`, `RSubclass`) emit a
 `.__MX_CLASS_REF_*` placeholder that the wrappers writer resolves to the
 override through `MX_CLASS_NAMES` (#2265, #2266), and so do the names a trait
 impl builds from the class (`Override_Trait_member()`, `Override_method()`,
@@ -526,6 +534,15 @@ later, unpredictably.
   `s7(parent = "pkg::Base", parent_args = "label = 'child', source = .ptr")`.
   This supplies the complete R argument list. Only the pointer is available
   from the child, including when wrapping a returned `Self`. Keep S7 >= 1.0.0.
+- **A parent named by type** (`impl RSubclass for Child { type Parent = Base; }`,
+  `miniextendr-api/src/subclass.rs`): the trait impl is another item, so
+  `generate_class_wrapper` renders an R6 or S7 block that names no parent twice,
+  and a `match __MX_PARENT` in the block's `ClassBlockEntry` picks one when it
+  compiles (only that text is in the binary). The text names the parent
+  `__mx_parent` (`PARENT_TYPE`); `merge_class_blocks` finds the type by
+  `ClassBlockEntry::parent_type` and writes its Rust name there, so everything
+  after it sees what the attribute writes. It also refuses a parent without a
+  class of the same system, and an attribute that names another parent.
 - **Unregistered class references**: a bare `s7(parent = ...)` /
   `r6(inherit = ...)` name no Rust type registers is written as is; the
   wrappers writer (`write_r_wrappers_to_file`) warns unless a top-level

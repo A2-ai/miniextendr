@@ -394,3 +394,6 @@ pub use crate::{IntoVctrs, VctrsClass};
 pub use crate::wrap_as::{
     ConvertFrom, ConvertTo, WrapAsEnv, WrapAsR6, WrapAsS3, WrapAsS4, WrapAsS7, WrapAsVctrs,
 };
+
+// The parent of an R6 or S7 class.
+pub use crate::subclass::RSubclass;

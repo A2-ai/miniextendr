@@ -719,6 +719,25 @@ impl Range7 {
     }
 }
 
+#[derive(ExternalPtr)]
+pub struct Span7 {
+    width: f64,
+}
+
+#[miniextendr(s7)]
+impl Span7 {
+    pub fn new(width: f64) -> Self {
+        Span7 { width }
+    }
+    pub fn width(&self) -> f64 {
+        self.width
+    }
+}
+
+impl miniextendr_api::RSubclass for Span7 {
+    type Parent = Range7;
+}
+
 #[miniextendr(s7)]
 impl ReadValue for Range7 {
     const LIMIT: i32 = 7;

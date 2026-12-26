@@ -370,6 +370,9 @@ pub enum RWrapperPriority {
     Sidecar,
     /// Class definitions (impl blocks: env/R6/S3/S4/S7).
     Class,
+    /// The `S7::convert()` registrations of the S7 classes, which each name two
+    /// class objects: after every class definition (#3023).
+    S7Conversion,
     /// Standalone `#[miniextendr]` functions.
     Function,
     /// Trait impl wrappers (`impl Trait for Type`).
@@ -518,6 +521,14 @@ pub const CLASS_DEFAULT_PREFIX: &str = ".__MX_CLASS_DEFAULT__";
 /// Spelled the same as the proc-macro's `CLASS_MEMBER_DEFAULT_PREFIX`.
 pub const CLASS_MEMBER_DEFAULT_PREFIX: &str = ".__MX_CLASS_MEMBER_DEFAULT__";
 
+/// The end of a `.__MX_CLASS_REF_*` placeholder that names the class's parent
+/// ([`ClassBlockEntry::parent_type`]) in place of a Rust type: the name
+/// `__mx_parent` with its length, as [`placeholder_name`] reads one. The class
+/// macro knows only that the type has a parent, so the writer puts the parent's
+/// Rust name here. `miniextendr_macros`'s `PARENT_TYPE` is the name.
+#[cfg(not(target_arch = "wasm32"))]
+const PARENT_PLACEHOLDER: &str = "11.__mx_parent__";
+
 /// One `#[miniextendr]` impl block's share of its Rust type's R class (#1776).
 ///
 /// A type's methods may be split over several impl blocks. Each block
@@ -547,11 +558,20 @@ pub struct ClassBlockEntry {
     pub source_line: u32,
     /// Column of the impl's type, for the `# Generated from` header.
     pub source_column: u32,
-    /// The class-level settings, rendered: class system and its options,
-    /// `class = "..."`, `internal` / `noexport`, and the `@noRd` /
-    /// `@keywords internal` tags. They shape every block's members, so all
-    /// blocks of a type must have the same.
+    /// The class-level settings, rendered: class system and its options
+    /// (without the parent), `class = "..."`, `internal` / `noexport`, and the
+    /// `@noRd` / `@keywords internal` tags. They shape every block's members,
+    /// so all blocks of a type must have the same.
     pub settings: &'static str,
+    /// The parent class this block's attribute names (`r6(inherit = "...")`,
+    /// `s7(parent = "...")`), as written; `""` without one.
+    pub parent_name: &'static str,
+    /// The `core::any::type_name` of the type's
+    /// [`RSubclass::Parent`](crate::RSubclass::Parent), when it has one. A
+    /// block without a [`parent_name`](Self::parent_name) then names its
+    /// parent class by a placeholder, for which
+    /// [`collect_r_wrappers`] writes the type found here.
+    pub parent_type: Option<fn() -> &'static str>,
     /// The Rust name of the block's class constructor, `""` when it has
     /// none: the method marked `#[miniextendr(<system>(constructor))]`, else a
     /// receiver-less `new` returning `Self` or `ExternalPtr<Self>`, else
@@ -611,6 +631,11 @@ pub struct ClassBlockEntry {
     pub env: &'static str,
     /// What follows every block's members, such as R6's `$lock()`.
     pub tail: &'static str,
+    /// The block's `S7::convert()` registrations. R evaluates both classes of
+    /// one when the package loads, so they are written after every class
+    /// ([`RWrapperPriority::S7Conversion`], #3023), and two classes can convert
+    /// to each other. Their documentation is in the [`members`](Self::members).
+    pub conversions: &'static str,
 }
 
 // SAFETY: &'static str fields, a fn pointer, integers and a reference to
@@ -1518,7 +1543,11 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 /// - two Rust types claim one R class name: their class objects and methods
 ///   would overwrite each other when the package loads (#1677);
 /// - the blocks of a type disagree on the class settings
-///   ([`ClassBlockEntry::settings`]), which shape every block's members;
+///   ([`ClassBlockEntry::settings`]), which shape every block's members, or on
+///   the parent class their attributes name
+///   ([`ClassBlockEntry::parent_name`]);
+/// - a type's [`RSubclass::Parent`](crate::RSubclass::Parent) has no class of
+///   the same system in the package, or an attribute names another parent;
 /// - two blocks of a type each have something only the defining block may
 ///   have ([`ClassBlockEntry::defines`]);
 /// - the doc comments of a type's blocks give the class two titles, or a
@@ -1643,6 +1672,71 @@ fn merge_class_blocks(
             }
         }
 
+        // `RSubclass` names the parent once for the type, an attribute on each
+        // block. An attribute may use the parent's R name in place of its Rust
+        // name, which only the registry can tell from another class's.
+        let option = if first.class_system == "r6" {
+            "r6(inherit"
+        } else {
+            "s7(parent"
+        };
+        let parent_path = first.parent_type.map(|path| path());
+        let parent = parent_path
+            .and_then(|path| type_index.get(path))
+            .map(|&i| types[i].1[0]);
+        match (parent_path, parent) {
+            (None, _) => {
+                for block in &type_blocks[1..] {
+                    if block.parent_name == first.parent_name {
+                        continue;
+                    }
+                    let [a, b] = [first, block].map(|b| match b.parent_name {
+                        "" => format!("none on {}", class_block_name(b)),
+                        name => format!("`{option} = {name:?})` on {}", class_block_name(b)),
+                    });
+                    errors.push(format!(
+                        "miniextendr: the impl blocks of `{0}` disagree on the parent class: \
+                         {a}, {b}. The blocks are merged into one class (#1776): name the same \
+                         parent on each block, or once with `impl RSubclass for {0}`.",
+                        first.rust_type,
+                    ));
+                }
+            }
+            (Some(parent_path), None) => errors.push(format!(
+                "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent of \
+                 the class on {}, but `{parent_path}` has no `#[miniextendr({})]` impl block, so \
+                 it is no class. Add the block. A class that is not a Rust type of this package \
+                 is named by `{option} = \"...\")` instead.",
+                class_block_name(first),
+                first.class_system,
+            )),
+            (Some(parent_path), Some(parent)) if parent.class_system != first.class_system => {
+                errors.push(format!(
+                    "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent \
+                     of the class on {}, but the two use different class systems: `{}` there, \
+                     `{}` on {}.",
+                    class_block_name(first),
+                    first.class_system,
+                    parent.class_system,
+                    class_block_name(parent),
+                ));
+            }
+            (Some(parent_path), Some(parent)) => {
+                for block in &type_blocks {
+                    let name = block.parent_name;
+                    if !["", parent.rust_type, parent.r_class_name].contains(&name) {
+                        errors.push(format!(
+                            "miniextendr: `{}` has two parents: `{option} = {name:?})` on {}, \
+                             and `{parent_path}` in `impl RSubclass for {path}`. Keep one of \
+                             them.",
+                            first.rust_type,
+                            class_block_name(block),
+                        ));
+                    }
+                }
+            }
+        }
+
         let defining: Vec<&ClassBlockEntry> = type_blocks
             .iter()
             .copied()
@@ -1721,8 +1815,12 @@ fn merge_class_blocks(
         if errors.len() > type_errors {
             continue;
         }
-        let (content, topic) =
+        let (mut content, topic) =
             merged_class_content(definer, &type_blocks, !trait_namespaces.is_empty());
+        if let Some(parent) = parent {
+            let name = parent.rust_type;
+            content = content.replace(PARENT_PLACEHOLDER, &format!("{}.{name}__", name.len()));
+        }
         topics.insert(*path, (definer.r_class_name, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,
@@ -1730,6 +1828,20 @@ fn merge_class_blocks(
             source_line: first.source_line,
             content: std::borrow::Cow::Owned(content),
         });
+        for block in &type_blocks {
+            let conversions = class_part(block.conversions);
+            if !conversions.is_empty() {
+                fragments.push(WrapperFragment {
+                    priority: RWrapperPriority::S7Conversion,
+                    source_file: block.source_file,
+                    source_line: block.source_line,
+                    content: std::borrow::Cow::Owned(format!(
+                        "# Generated from Rust impl `{}` ({}:{}:{})\n{conversions}",
+                        block.rust_type, block.source_file, block.source_line, block.source_column,
+                    )),
+                });
+            }
+        }
     }
 
     for entry in trait_impls {
@@ -2168,8 +2280,9 @@ fn merged_class_content(
 /// problem found. The `reexport!` blocks are one more fragment
 /// (`reexport_fragment`). Entries are then ordered by `sort_wrapper_entries`: priority
 /// first, then source file, then source line. Within each priority group, S7
-/// class definitions are additionally topologically sorted so parents are
-/// defined before children (S7 `parent = X` requires X to exist).
+/// class definitions are additionally topologically sorted so a class is
+/// defined after its parent and the classes of its properties, which R looks up
+/// to define it. The `S7::convert()` registrations follow the last class.
 ///
 /// Host-only — wasm32 doesn't run wrapper-gen.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2236,8 +2349,8 @@ pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
         })
         .collect();
 
-    // Topological sort for S7 inheritance ordering
-    sort_s7_classes(&mut result);
+    // Topological sort for the classes an S7 class names
+    sort_s7_classes(&mut result, &build_class_name_index(MX_CLASS_NAMES.iter()));
 
     result
 }
@@ -2498,15 +2611,41 @@ fn source_file_stem(path: &str) -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-/// Sort S7 class definitions so parents come before children.
+/// Sort S7 class definitions so that each comes after the classes R looks up
+/// while it evaluates it: the parent, and the class of each property.
 ///
-/// Detects `S7::new_class()` calls, extracts `parent = ClassName` relationships,
-/// and performs topological sort. Non-S7 entries keep their relative order.
-fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
+/// Detects `S7::new_class()` calls, with the `parent = ClassName` and the
+/// `.__MX_CLASS_REF_OR_ANY_*` placeholders of the properties. `class_index`
+/// gives a class named by its Rust type the R name its definition binds.
+///
+/// Only a class that names a later one moves, to right behind the last class it
+/// waits for. Every other entry keeps its order: which class of several systems
+/// creates a generic they share depends on it.
+///
+/// Classes whose properties refer to each other, or to the class itself, have
+/// no such order. The first of them in source order then gets `S7::class_any`
+/// for that property, as a property of an unregistered type does (#3023).
+fn sort_s7_classes(
+    entries: &mut Vec<std::borrow::Cow<'static, str>>,
+    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+) {
     use std::collections::HashMap;
 
-    // Parse S7 class definitions: find (index, name, parent)
-    let mut s7_info: Vec<(usize, String, Option<String>)> = Vec::new();
+    const PROPERTY_PREFIX: &str = ".__MX_CLASS_REF_OR_ANY_";
+
+    // The definition a placeholder refers to binds the class's R name, which
+    // `class = "..."` can make another than the Rust name it carries.
+    let r_name = |rust_name: &str| {
+        class_index
+            .get(rust_name)
+            .map_or(rust_name, |e| e.r_class_name)
+            .to_string()
+    };
+
+    // The S7 class definitions: the entry, the name it binds, and the classes it
+    // names, the parent first. A property comes with its placeholder.
+    type Named = (String, Option<String>);
+    let mut definitions: Vec<(usize, String, Vec<Named>)> = Vec::new();
 
     for (i, entry) in entries.iter().enumerate() {
         if let Some(nc_pos) = entry.find("S7::new_class(") {
@@ -2526,69 +2665,114 @@ fn sort_s7_classes(entries: &mut [std::borrow::Cow<'static, str>]) {
                 let rest = &after[p + "parent = ".len()..];
                 let end = rest.find([',', ')', '\n']).unwrap_or(rest.len());
                 let p = rest[..end].trim();
-                // The placeholder carries the Rust type name, which equals the
-                // R class name before any `class = "Override"` resolution: good
-                // enough for ordering.
                 let p = p
                     .strip_prefix(".__MX_CLASS_REF_")
                     .and_then(placeholder_name)
-                    .map_or(p, |(name, _)| name);
-                (!p.is_empty()).then(|| p.to_string())
+                    .map_or_else(|| p.to_string(), |(name, _)| r_name(name));
+                (!p.is_empty()).then_some((p, None))
             });
-
-            s7_info.push((i, name.to_string(), parent));
+            let properties = after.split(PROPERTY_PREFIX).skip(1).filter_map(|rest| {
+                let (rust_name, following) = placeholder_name(rest)?;
+                let written = &rest[..rest.len() - following.len()];
+                Some((
+                    r_name(rust_name),
+                    Some(format!("{PROPERTY_PREFIX}{written}")),
+                ))
+            });
+            let named = parent.into_iter().chain(properties).collect();
+            definitions.push((i, name.to_string(), named));
         }
     }
 
-    if s7_info.len() <= 1 {
-        return;
-    }
+    // What each definition waits for, by position in `definitions`. A class
+    // that no S7 definition here binds, such as one of another package, is there
+    // already.
+    let positions: HashMap<&str, usize> = definitions
+        .iter()
+        .enumerate()
+        .map(|(pos, (_, name, _))| (name.as_str(), pos))
+        .collect();
+    let mut waits: Vec<Vec<(usize, Option<&str>)>> = definitions
+        .iter()
+        .map(|(_, _, named)| {
+            named
+                .iter()
+                .filter_map(|(name, property)| {
+                    Some((*positions.get(name.as_str())?, property.as_deref()))
+                })
+                .collect()
+        })
+        .collect();
 
-    // Build name → position-in-s7_info map.
-    let mut name_to_pos: HashMap<String, usize> = HashMap::new();
-    for (pos, (_, name, _)) in s7_info.iter().enumerate() {
-        name_to_pos.insert(name.clone(), pos);
-    }
-
-    // Topological sort: repeatedly emit classes whose parent is already placed
-    let n = s7_info.len();
-    let mut order: Vec<usize> = Vec::with_capacity(n);
-    let mut placed = vec![false; n];
-
-    for _ in 0..n {
-        for (pos, (_, _, parent)) in s7_info.iter().enumerate() {
-            if placed[pos] {
-                continue;
+    // Break the cycles. Take out the classes that wait for no other until none
+    // is left to take out. Each class left waits for another one left, so
+    // following the first such wait from any of them comes back to a class
+    // already seen.
+    loop {
+        let mut left: Vec<usize> = (0..definitions.len()).collect();
+        loop {
+            let waiting = left.iter().copied();
+            let still: Vec<usize> = waiting
+                .filter(|&at| waits[at].iter().any(|(on, _)| left.contains(on)))
+                .collect();
+            if still.len() == left.len() {
+                break;
             }
-            let ready = match parent {
-                None => true,
-                Some(pname) => match name_to_pos.get(pname.as_str()) {
-                    None => true, // external parent
-                    Some(&pp) => placed[pp],
-                },
-            };
-            if ready {
-                order.push(pos);
-                placed[pos] = true;
+            left = still;
+        }
+        let first_wait = |at: usize| {
+            let wait = waits[at].iter().find(|(on, _)| left.contains(on));
+            wait.copied().map(|(on, property)| (at, on, property))
+        };
+        let mut path: Vec<(usize, usize, Option<&str>)> = Vec::new();
+        let mut next = left.first().copied();
+        while let Some(wait) = next.and_then(first_wait) {
+            if let Some(start) = path.iter().position(|&(at, _, _)| at == wait.0) {
+                path.drain(..start);
+                break;
             }
+            next = Some(wait.1);
+            path.push(wait);
+        }
+        // A property gives way. A cycle of parents has none, so the first class
+        // keeps its place and R reports the parent it doesn't find.
+        path.sort_unstable_by_key(|&(at, _, property)| (property.is_none(), at));
+        let Some(&(at, on, property)) = path.first() else {
+            break;
+        };
+        waits[at].retain(|&(other, kind)| (other, kind) != (on, property));
+        if let Some(property) = property {
+            let entry = &mut entries[definitions[at].0];
+            *entry = std::borrow::Cow::Owned(entry.replace(property, "S7::class_any"));
         }
     }
 
-    // Fallback: add any remaining (cycles) in original order
-    for (pos, &is_placed) in placed.iter().enumerate().take(n) {
-        if !is_placed {
-            order.push(pos);
+    // Hold back each class that waits, and release it behind the last class it
+    // waits for.
+    let mut placed = vec![false; definitions.len()];
+    let mut held: Vec<(usize, std::borrow::Cow<'static, str>)> = Vec::new();
+    let mut sorted = Vec::with_capacity(entries.len());
+    let mut following = definitions
+        .iter()
+        .map(|&(i, _, _)| i)
+        .enumerate()
+        .peekable();
+    for (i, entry) in entries.drain(..).enumerate() {
+        let Some((at, _)) = following.next_if(|&(_, position)| position == i) else {
+            sorted.push(entry);
+            continue;
+        };
+        held.push((at, entry));
+        while let Some(ready) = held
+            .iter()
+            .position(|&(at, _)| waits[at].iter().all(|&(on, _)| placed[on]))
+        {
+            let (at, entry) = held.remove(ready);
+            placed[at] = true;
+            sorted.push(entry);
         }
     }
-
-    // Apply: place sorted S7 entries back at their original indices
-    let s7_indices: Vec<usize> = s7_info.iter().map(|(i, _, _)| *i).collect();
-    let original: Vec<std::borrow::Cow<'static, str>> =
-        s7_indices.iter().map(|&i| entries[i].clone()).collect();
-
-    for (slot, &src) in order.iter().enumerate() {
-        entries[s7_indices[slot]] = original[src].clone();
-    }
+    *entries = sorted;
 }
 // endregion
 

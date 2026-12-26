@@ -210,7 +210,6 @@ impl S7Celsius {
 }
 
 /// Temperature in Fahrenheit - demonstrates convert_from and convert_to patterns.
-/// This class is defined after S7Celsius, so it can reference it in convert methods.
 #[derive(miniextendr_api::ExternalPtr)]
 pub struct S7Fahrenheit {
     value: f64,

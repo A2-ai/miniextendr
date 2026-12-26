@@ -736,6 +736,167 @@ fn test_class_ref_resolver_with_override() {
     );
 }
 
+/// A child sorts after its parent when `class = "..."` gives the parent
+/// another R name than the Rust name the child's placeholder carries.
+#[test]
+fn renamed_s7_parent_is_defined_before_its_child() {
+    let entries = [("RustShape", "Shape"), ("Circle", "Circle"), ("Dot", "Dot")].map(
+        |(rust_type, r_class_name)| ClassNameEntry {
+            rust_type,
+            r_class_name,
+            class_system: "s7",
+            field_syntax: false,
+            read_only_fields: false,
+        },
+    );
+    let dot = r#"Dot <- S7::new_class("Dot", parent = .__MX_CLASS_REF_Circle__,"#;
+    let circle = r#"Circle <- S7::new_class("Circle", parent = .__MX_CLASS_REF_RustShape__,"#;
+    let shape = r#"Shape <- S7::new_class("Shape","#;
+    let mut fragments = [dot, circle, shape]
+        .map(std::borrow::Cow::Borrowed)
+        .to_vec();
+    sort_s7_classes(&mut fragments, &build_class_name_index(&entries));
+    assert_eq!(fragments, [shape, circle, dot]);
+}
+
+/// The S7 definitions of `classes`, `(name, parent, property classes)`, sorted:
+/// the names in order, and the text of each.
+fn sorted_s7(classes: &[(&str, &str, &[&str])]) -> (Vec<String>, String) {
+    let mut fragments: Vec<_> = classes
+        .iter()
+        .map(|(name, parent, properties)| {
+            let parent = match *parent {
+                "" => String::new(),
+                parent => format!(" parent = .__MX_CLASS_REF_{parent}__,"),
+            };
+            let properties: Vec<String> = properties
+                .iter()
+                .map(|class| {
+                    format!("S7::new_property(class = NULL | .__MX_CLASS_REF_OR_ANY_{class}__)")
+                })
+                .collect();
+            std::borrow::Cow::Owned(format!(
+                "{name} <- S7::new_class(\"{name}\",{parent} properties = list({}))",
+                properties.join(", ")
+            ))
+        })
+        .collect();
+    let entries: Vec<ClassNameEntry> = ["A", "B", "C", "D"]
+        .map(|name| ClassNameEntry {
+            rust_type: name,
+            r_class_name: name,
+            class_system: "s7",
+            field_syntax: false,
+            read_only_fields: false,
+        })
+        .into();
+    sort_s7_classes(&mut fragments, &build_class_name_index(&entries));
+    let names = fragments
+        .iter()
+        .map(|text| text.split(' ').next().unwrap().to_string())
+        .collect();
+    (names, resolve_refs(&fragments.join("\n"), &entries))
+}
+
+/// R evaluates a property's class while it defines the S7 class (#3023).
+#[test]
+fn s7_classes_follow_the_classes_of_their_properties() {
+    // A class that needs nothing keeps its place among the others.
+    let (names, _) = sorted_s7(&[("A", "", &["B"]), ("B", "", &["C", "C"]), ("C", "", &[])]);
+    assert_eq!(names, ["C", "B", "A"]);
+    let (names, text) = sorted_s7(&[("A", "B", &["C"]), ("B", "", &[]), ("C", "B", &["Other"])]);
+    assert_eq!(names, ["B", "C", "A"]);
+    assert!(
+        text.contains("A <- S7::new_class(\"A\", parent = B, properties = list(S7::new_property(class = NULL | C)))"),
+        "{text}"
+    );
+    // A type without a class accepts anything, wherever it stands.
+    assert_eq!(text.matches("S7::class_any").count(), 1, "{text}");
+}
+
+#[test]
+fn a_cycle_of_s7_properties_gives_up_one_of_them() {
+    let any = "class = NULL | S7::class_any)";
+    // Itself.
+    let (names, text) = sorted_s7(&[("A", "", &["A", "B"]), ("B", "", &[])]);
+    assert_eq!(names, ["B", "A"]);
+    assert_eq!(
+        (text.matches(any).count(), text.matches("| B)").count()),
+        (1, 1),
+        "{text}"
+    );
+
+    // Each other: the first in source order gives way. `D` waits for the
+    // cycle and keeps its constraint.
+    let (names, text) = sorted_s7(&[
+        ("D", "", &["A"]),
+        ("A", "", &["B"]),
+        ("B", "", &["C"]),
+        ("C", "", &["A"]),
+    ]);
+    assert_eq!(names, ["A", "D", "C", "B"]);
+    assert_eq!(text.matches(any).count(), 1, "{text}");
+    assert!(text.contains("A <- S7::new_class(\"A\", properties = list(S7::new_property(class = NULL | S7::class_any)))"), "{text}");
+
+    // A parent has no fallback, so the property next to it gives way.
+    let (names, text) = sorted_s7(&[("A", "B", &[]), ("B", "", &["A"])]);
+    assert_eq!(names, ["B", "A"]);
+    assert!(text.contains("parent = B"), "{text}");
+    assert_eq!(text.matches(any).count(), 1, "{text}");
+
+    // Nothing can order two parents of each other; R names the missing one.
+    let (names, _) = sorted_s7(&[("A", "B", &[]), ("B", "A", &[]), ("C", "", &[])]);
+    assert_eq!(names, ["A", "B", "C"]);
+}
+
+/// Classes of several systems can share a generic, which the first of them
+/// creates, so a class that waits for no other keeps its place among them all.
+#[test]
+fn only_an_s7_class_that_waits_moves() {
+    let s7 = |name: &str, parent: &str| {
+        format!("{name} <- S7::new_class(\"{name}\",{parent} properties = list())")
+    };
+    let [child, first, base, last] = [
+        s7("Child", " parent = Base,"),
+        s7("First", ""),
+        s7("Base", ""),
+        s7("Last", ""),
+    ];
+    let [r6, s3, function] = ["R6One <- R6::R6Class(", "s3_one <- 1", "f <- function() 1"];
+    let mut fragments = [&child, r6, &first, s3, &base, &last, function]
+        .map(|text| std::borrow::Cow::Owned(text.to_string()))
+        .to_vec();
+    sort_s7_classes(&mut fragments, &std::collections::HashMap::new());
+    assert_eq!(
+        fragments,
+        [r6, first.as_str(), s3, &base, &child, &last, function]
+    );
+}
+
+#[test]
+fn s7_conversions_are_written_after_every_class() {
+    let mut early = class_block("Gadget", || "pkg::Gadget", "s7", 5, "\nGadget <- 1\n");
+    early.conversions = "\nS7::`method<-`(S7::convert, list(Widget, Gadget), value = f)\n";
+    let mut second = class_block("Gadget", || "pkg::Gadget", "s7", 50, "\n\n");
+    second.conversions = "\nS7::`method<-`(S7::convert, list(Gadget, Widget), value = g)\n";
+    let late = class_block("Widget", widget_path, "s7", 10, "\nWidget <- 2\n");
+    let mut fragments =
+        merge_class_blocks(&[early, second, late], &[]).unwrap_or_else(|msg| panic!("{msg}"));
+    sort_wrapper_entries(&mut fragments);
+    let texts: Vec<&str> = fragments.iter().map(|f| f.content.as_ref()).collect();
+    assert_eq!(
+        texts,
+        [
+            "# Generated from Rust impl `Gadget` (lib.rs:5:6)\nGadget <- 1",
+            "# Generated from Rust impl `Widget` (lib.rs:10:6)\nWidget <- 2",
+            "# Generated from Rust impl `Gadget` (lib.rs:5:6)\n\
+             S7::`method<-`(S7::convert, list(Widget, Gadget), value = f)",
+            "# Generated from Rust impl `Gadget` (lib.rs:50:6)\n\
+             S7::`method<-`(S7::convert, list(Gadget, Widget), value = g)",
+        ]
+    );
+}
+
 #[test]
 fn test_class_ref_resolver_multiple_placeholders() {
     let entries = [
@@ -2788,6 +2949,8 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         source_line: line,
         source_column: 6,
         settings: "env",
+        parent_name: "",
+        parent_type: None,
         constructor: "",
         constructor_inferred: false,
         constructor_candidates: &[],
@@ -2800,6 +2963,7 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         member_names: &[],
         env: "\n\n",
         tail: "\n\n",
+        conversions: "\n\n",
     }
 }
 
@@ -3066,6 +3230,128 @@ fn merge_refuses_blocks_with_different_settings() {
         "{msg}"
     );
     assert!(msg.contains("`env` on `impl Widget` (lib.rs:40)"), "{msg}");
+}
+
+/// A class block of the type `path` returns, and of another type than
+/// `widget_block`'s. `head` names a parent the block doesn't, if any.
+fn class_block(
+    rust_type: &'static str,
+    path: fn() -> &'static str,
+    system: &'static str,
+    line: u32,
+    head: &'static str,
+) -> ClassBlockEntry {
+    let mut block = widget_block(line, head, "\n\n");
+    block.rust_type = rust_type;
+    block.r_class_name = rust_type;
+    block.type_path = path;
+    block.class_system = system;
+    block.settings = system;
+    block
+}
+
+const GADGET: &str = "\nGadget <- S7::new_class(\"Gadget\", parent = \
+     .__MX_CLASS_REF_11.__mx_parent__, constructor = .__MX_CLASS_REF_CTOR.11.__mx_parent__)\n";
+
+/// `Gadget`, whose `RSubclass::Parent` is `pkg::widgets::Widget`.
+fn gadget_block(line: u32) -> ClassBlockEntry {
+    let mut block = class_block("Gadget", || "pkg::Gadget", "s7", line, GADGET);
+    block.parent_type = Some(widget_path);
+    block
+}
+
+#[test]
+fn merge_writes_the_typed_parent_as_the_attribute_names_it() {
+    let widget = || class_block("Widget", widget_path, "s7", 10, "\n\n");
+    let texts = merged(&[widget(), gadget_block(40)]);
+    assert_eq!(
+        texts[1],
+        "# Generated from Rust impl `Gadget` (lib.rs:40:6)\n\
+         Gadget <- S7::new_class(\"Gadget\", parent = .__MX_CLASS_REF_6.Widget__, \
+         constructor = .__MX_CLASS_REF_CTOR.6.Widget__)"
+    );
+    let classes = [ClassNameEntry {
+        rust_type: "Widget",
+        r_class_name: "Tool",
+        class_system: "s7",
+        field_syntax: false,
+        read_only_fields: false,
+    }];
+    assert_eq!(
+        resolve_refs(&texts[1], &classes),
+        "# Generated from Rust impl `Gadget` (lib.rs:40:6)\n\
+         Gadget <- S7::new_class(\"Gadget\", parent = Tool, \
+         constructor = .miniextendr_namespace$Tool)"
+    );
+
+    // An attribute next to it can name the parent by its Rust or its R name,
+    // on every block of the type or on some.
+    for name in ["Widget", "Tool"] {
+        let mut parent = widget();
+        parent.r_class_name = "Tool";
+        let mut named = gadget_block(60);
+        named.parent_name = name;
+        named.head = "\n\n";
+        assert_eq!(merged(&[parent, gadget_block(40), named]).len(), 2);
+    }
+}
+
+#[test]
+fn merge_refuses_a_parent_it_cannot_give_the_class() {
+    let refusal = |blocks: &[ClassBlockEntry]| {
+        merge_class_blocks(blocks, &[])
+            .err()
+            .expect("the parent is refused")
+    };
+
+    // The attribute names another class than the trait, on either block.
+    let widget = || class_block("Widget", widget_path, "s7", 10, "\n\n");
+    for name in ["Other", "pkg::Widget"] {
+        let mut named = gadget_block(60);
+        named.parent_name = name;
+        assert_eq!(
+            refusal(&[widget(), gadget_block(40), named]),
+            format!(
+                "miniextendr: `Gadget` has two parents: `s7(parent = {name:?})` on \
+                 `impl Gadget` (lib.rs:60), and `pkg::widgets::Widget` in `impl \
+                 RSubclass for pkg::Gadget`. Keep one of them."
+            )
+        );
+    }
+
+    // The parent has no class, or one of another system.
+    let msg = refusal(&[gadget_block(40)]);
+    assert!(
+        msg.contains(
+            "`impl RSubclass for pkg::Gadget` makes `pkg::widgets::Widget` the parent of the \
+             class on `impl Gadget` (lib.rs:40), but `pkg::widgets::Widget` has no `#[miniextendr(s7)]` impl \
+             block"
+        ),
+        "{msg}"
+    );
+    let msg = refusal(&[
+        class_block("Widget", widget_path, "r6", 10, "\n\n"),
+        gadget_block(40),
+    ]);
+    assert!(
+        msg.contains(
+            "the two use different class systems: `s7` there, `r6` on `impl Widget` (lib.rs:10)"
+        ),
+        "{msg}"
+    );
+
+    // Without the trait, each block states the parent.
+    let mut named = class_block("Gadget", || "pkg::Gadget", "r6", 40, "\n\n");
+    named.parent_name = "Widget";
+    let silent = class_block("Gadget", || "pkg::Gadget", "r6", 60, "\n\n");
+    let msg = refusal(&[named, silent]);
+    assert!(
+        msg.contains(
+            "the impl blocks of `Gadget` disagree on the parent class: `r6(inherit = \
+             \"Widget\")` on `impl Gadget` (lib.rs:40), none on `impl Gadget` (lib.rs:60)"
+        ),
+        "{msg}"
+    );
 }
 
 #[test]

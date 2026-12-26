@@ -1,0 +1,17 @@
+error[E0080]: evaluation panicked: `impl RSubclass for Circle` needs an R6 or S7 class: `s3` classes have no parent
+  --> tests/ui/subclass_needs_r6_or_s7.rs:20:6
+   |
+20 | impl Circle {
+   |      ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `impl RSubclass for Square` needs an R6 or S7 class: `env` classes have no parent
+  --> tests/ui/subclass_needs_r6_or_s7.rs:34:6
+   |
+34 | impl Square {
+   |      ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `parent_args` requires a parent: add `parent = "..."` or `impl RSubclass for Orphan`
+  --> tests/ui/subclass_needs_r6_or_s7.rs:47:32
+   |
+47 | #[miniextendr(s7(parent_args = "label = 'child'"))]
+   |                                ^^^^^^^^^^^^^^^^^ evaluation of `_::_` failed here
