@@ -86,11 +86,17 @@ fn an_object_refuses_everything_else() {
                 "the name is missing (element 2)",
             ),
             ("list(a = 1, b = 2, a = 3)", "duplicate name 'a'"),
-            ("list(a = list(b = 1, b = 2))", "duplicate name 'b'"),
-            ("list(a = NaN)", "NaN cannot be represented in JSON"),
+            (
+                "list(a = list(b = 1, b = 2))",
+                "entry 'a': duplicate name 'b'",
+            ),
+            (
+                "list(a = NaN)",
+                "entry 'a': NaN cannot be represented in JSON",
+            ),
             (
                 "list(a = quote(x))",
-                "unsupported R type for JSON conversion: SYMSXP",
+                "entry 'a': unsupported R type for JSON conversion: SYMSXP",
             ),
         ] {
             assert_eq!(read::<Object>(src), Err(reason.to_string()), "{src}");

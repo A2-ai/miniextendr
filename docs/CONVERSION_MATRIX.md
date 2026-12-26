@@ -819,8 +819,11 @@ builds one serde_json for all crates, so another dependency can enable it too:
 don't rely on the sorted order either.
 
 An R double becomes a JSON float, also when it is whole: `5` is `5.0` and `5L`
-is `5`. [`JsonOptions`](FEATURES.md#json-options) changes that for
-`json_from_sexp_with()` and `json_object_from_sexp_with()`.
+is `5`. A vector of length one is a single value, unless `I()` marks it, and a
+data frame is an object with an array per column.
+[`JsonOptions`](FEATURES.md#json-options) has other choices for
+`json_from_sexp_with()` and `json_object_from_sexp_with()`, data frames by rows
+among them.
 
 ---
 
