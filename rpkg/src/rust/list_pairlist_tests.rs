@@ -124,5 +124,5 @@ pub fn gc_stress_list_pairlist() {
             "NamedList element {i}"
         );
     }
-    assert_eq!(named.get::<i32>("b"), Some(2));
+    assert_eq!(named.get::<i32>("b").unwrap(), Some(2));
 }
