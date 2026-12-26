@@ -222,18 +222,23 @@ impl From<i32> for Sortedness {
 /// trigger the copy so writes go to owned memory. When `writable = false`,
 /// the borrowed pointer can be returned directly.
 ///
-/// For immutable data (`&'static [T]`), `writable = true` should panic or
-/// return `None` since the data cannot be modified.
+/// For immutable data (`&'static [T]`), return `None` for writable access
+/// so the generated callback materializes a private R buffer.
 ///
 /// The `__impl_altvec_dataptr` macro first tries `dataptr_or_null` for
 /// read-only access. If no contiguous buffer exists yet, it calls
 /// `dataptr(&mut self, false)`; writable requests call
 /// `dataptr(&mut self, true)` directly.
 pub trait AltrepDataptr<T> {
+    /// Direct owners that lend Rust slices must remember when R gets a
+    /// writable pointer. Custom providers retain control of both slots.
+    #[doc(hidden)]
+    const TRACK_WRITABLE: bool = false;
+
     /// Get a pointer to the underlying data, possibly triggering materialization.
     ///
     /// When `writable` is true, R will write through the returned pointer.
-    /// Implementations for immutable data should panic or return `None`.
+    /// Immutable storage must return `None` in that case.
     ///
     /// Return `None` if data cannot be accessed as a contiguous buffer.
     fn dataptr(&mut self, writable: bool) -> Option<*mut T>;
@@ -460,6 +465,27 @@ pub trait AltrepExtract {
     unsafe fn with_altrep_data_mut<R>(x: crate::SEXP, edit: impl FnOnce(&mut Self) -> R) -> R;
 }
 
+/// The callback receiver, distinct from the stored owner for `#[altrep(reader = ...)]`.
+/// The result cannot borrow the call-local reader. Custom extraction and plain
+/// providers still dispatch directly on the original value.
+#[doc(hidden)]
+pub trait AltrepRead {
+    type Reader<'a>: AltrepLen + ?Sized;
+
+    /// # Safety
+    /// `x` must be a live ALTREP of this class on the R thread.
+    unsafe fn with_reader<R>(x: SEXP, read: impl for<'a> FnOnce(&Self::Reader<'a>) -> R) -> R;
+}
+
+impl<T: AltrepExtract + AltrepLen + ?Sized> AltrepRead for T {
+    type Reader<'a> = T;
+
+    #[inline]
+    unsafe fn with_reader<R>(x: SEXP, read: impl for<'a> FnOnce(&Self::Reader<'a>) -> R) -> R {
+        unsafe { T::with_altrep_data(x, read) }
+    }
+}
+
 /// Release the cell borrow even if a provider exits through R. R runs the
 /// cleanup before returning or continuing a jump. A Rust panic is resumed
 /// after R has removed its cleanup context.
@@ -513,7 +539,7 @@ where
 #[inline]
 pub unsafe fn with_altrep_data1<T: crate::externalptr::TypedExternal, R, const REATTACH: bool>(
     x: SEXP,
-    read: impl FnOnce(&T) -> R,
+    read: impl FnOnce(&crate::ExternalPtrRef<'_, T>) -> R,
 ) -> Option<R> {
     let slot = unsafe { x.altrep_data1_raw_unchecked() };
     if !slot.is_external_ptr() {
@@ -533,7 +559,7 @@ pub unsafe fn with_altrep_data1<T: crate::externalptr::TypedExternal, R, const R
 impl<T: crate::externalptr::TypedExternal> AltrepExtract for T {
     #[inline]
     unsafe fn with_altrep_data<R>(x: crate::SEXP, read: impl FnOnce(&Self) -> R) -> R {
-        unsafe { with_altrep_data1::<T, _, false>(x, read) }
+        unsafe { with_altrep_data1::<T, _, false>(x, |owner| read(owner)) }
             .expect("ALTREP data1 ExternalPtr extraction failed")
     }
 

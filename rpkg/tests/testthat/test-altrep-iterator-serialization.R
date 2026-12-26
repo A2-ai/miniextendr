@@ -10,7 +10,7 @@
 # computed ALTREP types that lack explicit serialization support.
 
 # =============================================================================
-# Streaming ALTREP types (StreamingIntRangeData, StreamingRealSquaresData)
+# Streaming ALTREP readers returned through RVector
 # =============================================================================
 
 test_that("streaming integer range ALTREP data survives saveRDS/readRDS", {

@@ -12,12 +12,6 @@ use super::{
 };
 use crate::{IntoR, Rcomplex, SEXP, TryFromSexp};
 
-impl<T> AltrepLen for VecDeque<T> {
-    fn altrep_len(&self) -> usize {
-        VecDeque::len(self)
-    }
-}
-
 /// Borrow the complete logical sequence only when it occupies one segment.
 fn contiguous_slice<T>(values: &VecDeque<T>) -> Option<&[T]> {
     let (front, back) = values.as_slices();
@@ -50,7 +44,13 @@ fn copy_region<T: Copy>(values: &VecDeque<T>, start: usize, len: usize, out: &mu
 
 macro_rules! impl_native_deque {
     ($elem:ty, $family:ident) => {
+        impl AltrepLen for VecDeque<$elem> {
+            fn altrep_len(&self) -> usize {
+                self.len()
+            }
+        }
         impl $family for VecDeque<$elem> {
+            numeric_summaries!($family, (s => s.iter().copied()));
             fn elt(&self, i: usize) -> $elem {
                 self[i]
             }
@@ -65,6 +65,10 @@ macro_rules! impl_native_deque {
         }
 
         impl AltrepDataptr<$elem> for VecDeque<$elem> {
+            // A writer can keep this allocation after make_contiguous returns.
+            // RVector must not lend it to Rust after that point.
+            const TRACK_WRITABLE: bool = true;
+
             fn dataptr(&mut self, _writable: bool) -> Option<*mut $elem> {
                 Some(self.make_contiguous().as_mut_ptr())
             }

@@ -1611,6 +1611,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             &method.sig.inputs,
             &[],
             &std::collections::HashMap::new(),
+            false,
             convert_span.unwrap_or_else(|| method.sig.ident.span()),
         )?;
         if per_param.values().any(|attrs| !attrs.convert) {

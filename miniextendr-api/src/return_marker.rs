@@ -73,20 +73,6 @@ macro_rules! return_marker {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         pub struct $name<T>(pub T);
 
-        impl<T> $name<T> {
-            /// Wrap a value.
-            #[inline]
-            pub const fn new(value: T) -> Self {
-                $name(value)
-            }
-
-            /// Unwrap the value.
-            #[inline]
-            pub fn into_inner(self) -> T {
-                self.0
-            }
-        }
-
         impl<T> From<T> for $name<T> {
             #[inline]
             fn from(value: T) -> Self {

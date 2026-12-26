@@ -700,6 +700,11 @@ bench-check *cargo_flags:
 bench-compile *flags:
     bash tests/perf/macro_compile_bench.sh {{flags}}
 
+# Time scaffolded bridge builds and verify every R wrapper (see --help)
+[positional-arguments]
+bench-exports *flags:
+    python3 tests/perf/bench-exports.py "$@"
+
 # Run lint scan benchmark
 bench-lint *cargo_flags:
     cargo bench --manifest-path=miniextendr-lint/Cargo.toml --bench lint_scan {{cargo_flags}}

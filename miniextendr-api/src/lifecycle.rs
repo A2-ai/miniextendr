@@ -48,8 +48,8 @@
 //!
 //! # From Rust
 //!
-//! Each marker is a transparent wrapper: it derefs to the value, and
-//! `into_inner()` or `.0` takes it out. The stage is for R only, so calling
+//! Each marker is a transparent wrapper: it derefs to the value, and `.0`
+//! takes it out. The stage is for R only, so calling
 //! the function from Rust has no effect beyond the wrapper.
 //!
 //! ```
@@ -62,7 +62,7 @@
 //! let fitted = fit_fast(&[1.0, 2.0]);
 //! assert_eq!(*fitted, 3.0);
 //! assert_eq!(fitted.sqrt(), 3f64.sqrt());
-//! assert_eq!(fitted.into_inner(), 3.0);
+//! assert_eq!(fitted.0, 3.0);
 //! ```
 //!
 //! # A hidden marker does not compile

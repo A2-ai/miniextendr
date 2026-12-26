@@ -713,13 +713,13 @@ use miniextendr_api::{Checked, List, Unchecked, miniextendr};
 
 #[miniextendr(noexport)]
 pub fn fit_impl(data: List, n_iter: Checked<i32>, tol: f64) -> f64 {
-    let n = *n_iter;                            // or n_iter.into_inner()
+    let n = *n_iter;
     /* ... */
 }
 
 #[miniextendr]
 pub fn scale_by(#[miniextendr(no_na)] factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-    xs.into_inner().into_iter().map(|x| x * factor).collect()
+    xs.0.into_iter().map(|x| x * factor).collect()
 }
 ```
 
@@ -766,13 +766,13 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 
 | Attribute | Effect |
 |-----------|--------|
-| `coerce` | Auto-coerce R types (e.g., double → int) |
+| `coerce` | Convert numeric and logical inputs, eagerly for `Vec` or [on access for `RVector`](TYPE_CONVERSIONS.md#coercion-on-access) |
 | `no_coerce` | Reject type mismatches |
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |
 | `strict` | Check supported integer inputs and reject returns that would lose precision or overflow R integers |
 | `no_strict` | Allow lossy conversions |
-| `prefer = "..."` | Return type preference: `"list"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
+| `prefer = "..."` | Return conversion on a function or inherent method: `"lazy"`, `"list"`, `"dataframe"`, `"named_list"`, `"named_vector"`, `"externalptr"`, `"vector"`, `"native"`, `"auto"` |
 
 ```rust
 #[miniextendr(strict)]
@@ -781,6 +781,84 @@ pub fn exact_value(x: i64) -> i64 { x }
 #[miniextendr(prefer = "list")]
 pub fn get_record() -> MyStruct { /* ... */ }
 ```
+
+A [return preference](PREFER_DERIVES.md#function-level-override-prefer) other
+than `"auto"` chooses the conversion of a plain value, `Some(value)` or
+`Ok(value)`. An outer `None` or `Err(())` returns `NULL`. Other errors follow
+the usual error path. This does not change `None` **inside** a vector, which
+still represents a missing element. Use `prefer = "dataframe"` for an eager
+frame from rows, or `prefer = "lazy"` to project their columns on demand.
+Do not combine a preference with `serialize`, `unwrap_in_r`, or explicit class
+wrapping.
+
+##### Lazy returns without a Rust wrapper
+
+`prefer = "lazy"` changes the R export, not the Rust signature. The Rust
+function runs normally and produces the whole value. R can then read its
+elements on demand. This is not a streaming iterator.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(prefer = "lazy")]
+pub fn squares(n: i32) -> Option<Vec<i32>> {
+    (n >= 0).then(|| (0..n).map(|i| i * i).collect())
+}
+```
+
+A supported [vector owner](ALTREP.md#standard-collections) becomes ALTREP.
+[Projectable rows](DATAFRAME.md#lazy-fields-from-one-row-allocation) become an
+ordinary data frame with lazy columns. Unsupported values fail to compile;
+there is no eager fallback. On an inherent method put `prefer` on the method,
+not on its `impl` block.
+
+`Lazy<T>` is the type form: `-> Lazy<Vec<i32>>` does what the attribute does,
+and the signature shows it. It can stand inside one `Option` or `Result`. The
+attribute keeps the plain type for Rust callers. Another `prefer` next to
+`Lazy<T>` is a compile error.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{Lazy, miniextendr};
+
+#[miniextendr]
+pub fn cubes(n: i32) -> Lazy<Vec<i32>> {
+    Lazy((0..n).map(|i| i * i * i).collect())
+}
+```
+
+Use `Altrep(values)` in Rust when a nested value or a shaped array needs an
+explicit marker.
+
+##### Named returns from pairs
+
+`prefer = "named_list"` collects pairs in the R wrapper, so the function
+still returns its declared Rust type. Unlike `prefer = "list"` (one child
+per tuple), each key becomes a name and only the value becomes a child.
+`prefer = "named_vector"` writes a named atomic vector instead. Both options
+work on inherent methods.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(prefer = "named_list")]
+pub fn scores(present: bool) -> Option<Vec<(&'static str, i32)>> {
+    present.then(|| vec![("a", 1), ("a", 2)])
+}
+// R: scores(TRUE) -> list(a = 1L, a = 2L); scores(FALSE) -> NULL
+
+#[miniextendr(prefer = "named_vector")]
+pub fn totals(present: bool) -> Option<Vec<(&'static str, i32)>> {
+    scores(present)
+}
+// R: totals(TRUE) -> c(a = 1L, a = 2L); totals(FALSE) -> NULL
+```
+
+To build the [named list](TYPE_CONVERSIONS.md#returning-named-pairs)
+inside Rust instead, use `pairs.into_iter().collect::<NamedList>()` on R's
+main thread. The handle keeps it rooted across allocations.
 
 ##### Choosing one input or return
 
@@ -793,7 +871,7 @@ use miniextendr_api::prelude::*;
 
 #[miniextendr(no_strict)]
 pub fn count(x: Strict<i64>, step: Lax<i32>) -> Strict<i64> {
-    Strict::new(*x + i64::from(*step))
+    Strict(*x + i64::from(*step))
 }
 ```
 
@@ -836,8 +914,12 @@ time. Both markers also refuse factor codes in Rust, even when R
 preconditions are disabled. See
 [what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
-In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
-and `SEXP::try_from(values)?` to write on R's main thread. Both return
+On R's main thread, `let Strict(values) = Strict::<Vec<i64>>::try_from(sexp)?;`
+reads a plain `Vec<i64>`. Use `Vec::<Strict<i64>>::try_from(sexp)?` instead
+to mark each element. Both forms also accept `Option<i64>` elements. Strict
+reads allocate the Rust vector but request ALTREP values in bounded regions
+rather than asking R for a contiguous copy. Write either marked vector with
+`SEXP::try_from(marked)?`. The conversions return
 `SexpError` on failure. The message lists the first ten one-based positions
 and counts further failures. A generated argument error also includes the
 parameter name. The direct `TryFrom` conversions also cover `Strict<T>`
@@ -1034,7 +1116,7 @@ pub fn total(xs: NonNa<Vec<f64>>) -> f64 {
 
 #[miniextendr]
 pub fn greet(name: NonNa<String>) -> String {
-    format!("hello {}", name.unwrap())   // NA_character_ never arrives as ""
+    format!("hello {}", *name)   // NA_character_ never arrives as ""
 }
 ```
 
@@ -1044,8 +1126,7 @@ meets the same refusal, on every conversion path (borrowed `&[f64]` / `&str`
 included). `NA` means what `anyNA()` counts: `NaN` is refused as well.
 
 `NonNa<T>` is `repr(transparent)` and has `Deref`, `AsRef` and `Borrow` to
-`T`, plus `into_inner()`, `unwrap()` (the same, never panics) and `get()` for
-a `Copy` value. It has no `DerefMut` / `AsMut`, which could write an `NA` into
+`T`. Use `*x` to copy a scalar or `x.into_inner()` to take ownership. It has no `DerefMut` / `AsMut`, which could write an `NA` into
 it. Outside a wrapper, `NonNa::new(value)` returns `None` for a value holding
 an `NA` (by `MaybeNa`, implemented for the scalars, strings, `Option` and
 vectors), and the `unsafe` `NonNa::new_unchecked` skips the check.
@@ -1270,7 +1351,7 @@ pub fn as_data_frame_fit(
     #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
     #[miniextendr(default = "FALSE")] optional: bool,
     _dots: ...
-) -> BuiltDataFrame { /* ... */ }
+) -> DataFrame { /* ... */ }
 
 #[miniextendr(r6)]
 impl Tally {
@@ -1880,7 +1961,7 @@ impl MyClass {
 
     // Another package's generic, attached when that package loads
     #[miniextendr(s7(generic = "generics::tidy"))]
-    pub fn tidy(&self) -> BuiltDataFrame { /* ... */ }
+    pub fn tidy(&self) -> DataFrame { /* ... */ }
 
     // Type conversion methods
     #[miniextendr(s7(convert_from = "OtherClass"))]
@@ -2012,10 +2093,10 @@ explicit-mode counterpart: it generates `ExternalPtr` with
 | Syntax | Result |
 |--------|--------|
 | `#[miniextendr]` (no mode attr) | ExternalPtr |
-| `#[miniextendr(list)]` | `IntoList` + `TryFromList` + `PreferList` |
+| `#[miniextendr(list)]` | `IntoList` + `TryFromList` + `PreferList` + `TryFromSexp` |
 | `#[miniextendr(dataframe)]` | `DataFrameRow` + companion type |
 | `#[miniextendr(externalptr)]` | `ExternalPtr` + `TypedExternal` |
-| `#[miniextendr(prefer = "list")]` | Same as `#[miniextendr(list)]` — full list mode (`IntoList` + `TryFromList` + `PreferList`) |
+| `#[miniextendr(prefer = "list")]` | Same as `#[miniextendr(list)]` — full list mode (`IntoList` + `TryFromList` + `PreferList` + `TryFromSexp`) |
 | `#[miniextendr(prefer = "dataframe")]` | Same as `#[miniextendr(dataframe)]` — full dataframe mode (`DataFrameRow` + companion type) |
 | `#[miniextendr(prefer = "externalptr")]` | ExternalPtr (explicit; identical to the no-mode-attr default) |
 | `#[miniextendr(prefer = "native")]` | `ExternalPtr` + `#[externalptr(no_into_r)]` + `PreferRNativeType` (needs `RNativeType`) |
@@ -2030,7 +2111,8 @@ still return it as an external pointer.
 #### List Mode
 
 `#[miniextendr(list)]` makes a struct round-trip with an R **list**. It expands
-to three derives:
+to three derives and a `TryFromSexp` implementation that reads the struct
+directly from a list argument:
 
 | Derive | Direction | Role |
 |--------|-----------|------|
@@ -2061,8 +2143,11 @@ pub fn make_record() -> Record {
 | Unit (`struct R`)           | empty list — `list()` |
 
 **Field type requirements.** Each field's type must implement `IntoR` where the
-field is written (`IntoList`) and `TryFromSexp` where it is read (`TryFromList`). Heterogeneous
-fields are fine — the list holds each element at its natural R type. This
+field is written (`IntoList`) and an owned `TryFromSexp` conversion where it is
+read (`TryFromList`). Use `Vec<f64>` rather than `&[f64]` for a numeric field.
+Use `RVector<f64>` instead to keep a numeric child rooted without copying it
+into Rust or forcing ALTREP storage. Nested list-mode structs work as fields
+too. The list holds each element at its natural R type. This
 includes scalars (`i32`, `f64`, `String`, `bool`), vectors (`Vec<f64>`,
 `Vec<i32>`, `Vec<String>`), and `Option<T>` (`None` → `NA` for a scalar `T`,
 `NULL` for a vector):
@@ -2139,22 +2224,34 @@ pub struct FitSummary {
 // R: structure(list(estimate = ..., n = ...), class = c("fit_summary", "summary"))
 ```
 
-**Return-only by default.** List mode generates `PreferList` (return path) but
-**not** `TryFromSexp` on the struct, so a list-mode struct is *not* usable as a
-`#[miniextendr]` function argument directly. To reconstruct one from R, take a
-`List` parameter and call `try_from_list` yourself:
+**Reading a list.** Use the type itself as an argument. Named fields are read
+by name, so R callers need not supply them in declaration order. The returned
+list is new; changing the Rust value does not edit the caller's list.
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::list::{List, TryFromList};
+use miniextendr_api::miniextendr;
+
+#[miniextendr(list)]
+pub struct Config {
+    pub name: String,
+    pub enabled: bool,
+}
 
 #[miniextendr]
-pub fn use_record(x: List) -> i32 {
-    let r = Record::try_from_list(x).expect("record list");
-    r.value
+pub fn toggle(mut config: Config) -> Config {
+    config.enabled = !config.enabled;
+    config
 }
+// R: toggle(list(enabled = TRUE, name = "test"))
+//    -> list(name = "test", enabled = FALSE)
 ```
 
-`TryFromList` reports a `MissingField` error when a named element is absent, a
+If the type has a different default input representation, derive just
+`TryFromList` for explicit `Config::try_from(list)` or `list.try_into()`.
+Both paths use the same field reader.
+
+The conversion reports a `MissingField` error when a named element is absent, a
 `DuplicateName` error when a field's name appears more than once in the list
 (the struct could keep only one of the values; other repeated names are
 ignored, as unknown names are), and the field's own conversion error (e.g. a

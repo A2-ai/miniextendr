@@ -7,8 +7,7 @@
 //! map entries. Flattened rows run their own borrowed fill recursively.
 
 use super::{
-    BuiltDataFrame, ColumnSource, DataFrame, DataFrameError, DataFrameShape, IntoDataFrame,
-    IntoDataFrameSplit,
+    ColumnSource, DataFrame, DataFrameError, DataFrameShape, IntoDataFrame, IntoDataFrameSplit,
 };
 use crate::SexpExt as _;
 use crate::list::List;
@@ -93,16 +92,16 @@ impl<T: DataFrameRowBorrow> ColumnSource for Vec<&T> {
     }
 }
 
-/// Root a freshly assembled column list as a [`BuiltDataFrame`], refusing the
+/// Root a freshly assembled column list as a [`DataFrame`], refusing the
 /// unclassed list the column engine returns for unnamed columns.
-pub fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
+pub fn adopt_column_list(list: List) -> Result<DataFrame, DataFrameError> {
     let sexp = list.as_sexp();
     if !sexp.is_data_frame() {
         return Err(DataFrameError::UnnamedColumns);
     }
     // SAFETY: the column engine built `sexp` on the R main thread just now and
-    // nothing allocated since; `adopt` roots it before anything else runs.
-    Ok(unsafe { BuiltDataFrame::adopt(DataFrame::from_built_sexp(sexp)) })
+    // nothing allocated since; `from_built_sexp` roots it before anything else runs.
+    Ok(unsafe { DataFrame::from_built_sexp(sexp) })
 }
 
 /// Borrowed rows → R `data.frame`, for a `#[derive(DataFrameRow)]` row type.
@@ -123,12 +122,12 @@ pub fn adopt_column_list(list: List) -> Result<BuiltDataFrame, DataFrameError> {
 /// sequential fill. R allocation and nested frame assembly run on the caller's
 /// R thread after the workers finish.
 impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
-    fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
+    fn into_dataframe(self) -> Result<DataFrame, DataFrameError> {
         adopt_column_list(T::rows_ref_into_column_list(self))
     }
 
     #[cfg(feature = "rayon")]
-    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+    fn into_dataframe_par(self) -> Result<DataFrame, DataFrameError> {
         adopt_column_list(T::rows_ref_into_column_list_par(self))
     }
 }
@@ -142,12 +141,12 @@ impl<T: DataFrameRowBorrow> IntoDataFrame for &[T] {
 /// reference" (E0507). `self.rows.as_slice().into_dataframe()` or
 /// `IntoDataFrame::into_dataframe(&self.rows)` names the field type instead.
 impl<T: DataFrameRowBorrow> IntoDataFrame for &Vec<T> {
-    fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
+    fn into_dataframe(self) -> Result<DataFrame, DataFrameError> {
         self.as_slice().into_dataframe()
     }
 
     #[cfg(feature = "rayon")]
-    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+    fn into_dataframe_par(self) -> Result<DataFrame, DataFrameError> {
         self.as_slice().into_dataframe_par()
     }
 }

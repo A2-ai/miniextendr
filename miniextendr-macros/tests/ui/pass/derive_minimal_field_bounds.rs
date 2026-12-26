@@ -106,7 +106,7 @@ struct Handle {
     name: String,
 }
 
-fn both_ways<T: miniextendr_api::list::IntoList + miniextendr_api::list::TryFromList>() {}
+fn both_ways<T: miniextendr_api::list::IntoList + TryFrom<miniextendr_api::List>>() {}
 
 fn main() {
     both_ways::<Directions>();

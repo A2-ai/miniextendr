@@ -14,7 +14,7 @@ Native Rust types use their corresponding R storage: `i32` accepts a non-factor 
 
 ### Coerce Mode (`#[miniextendr(coerce)]`)
 
-Coercion preserves every input type accepted in normal mode. Non-native numeric scalars and vectors use the same checked multi-source converters. The native `i32` / `Vec<i32>` additionally accept whole-number doubles, logicals, and raws (`3` reaches an `i32` parameter as `3L`; `3.5`, `NA`, and out-of-range values are errors), and the native `f64` / `Vec<f64>` additionally accept integers, logicals, and raws. NA follows `as.integer()` / `as.numeric()`: it propagates where the declared type can carry it (`f64` and `Vec<f64>` receive `NA_real_` for an integer or logical `NA`; `Vec<i32>` receives `NA_integer_` for `NA_real_` or a logical `NA`), while a scalar `i32` keeps rejecting `NA` as it does without coerce. A free function taking one signed integer vector can let Rust check plain doubles for fractional values while converting them. For example, a coerced `Vec<i32>` reports both the fractional value and the out-of-range value in `c(1, 2.5, 2^31)`. Classed inputs retain R's whole-number predicate, including its method dispatch. The wrapper also keeps the scan when another argument, a hook, RNG setup or a subsequent check could change which error comes first. Borrowed slices (`&[i32]`, `&[f64]`) stay single-type because they cannot allocate a converted copy. `bool` and `Vec<bool>` additionally accept integer `0` and `1`, while retaining logical inputs; NA and other integers are errors. Vector conversion reports all failing indices in one diagnostic.
+Coercion preserves every input type accepted in normal mode. Non-native numeric scalars and vectors use the same checked multi-source converters. The native `i32` / `Vec<i32>` additionally accept whole-number doubles, logicals, and raws (`3` reaches an `i32` parameter as `3L`; `3.5`, `NA`, and out-of-range values are errors), and the native `f64` / `Vec<f64>` additionally accept integers, logicals, and raws. NA follows `as.integer()` / `as.numeric()`: it propagates where the declared type can carry it (`f64` and `Vec<f64>` receive `NA_real_` for an integer or logical `NA`; `Vec<i32>` receives `NA_integer_` for `NA_real_` or a logical `NA`), while a scalar `i32` keeps rejecting `NA` as it does without coerce. A free function taking one signed integer vector can let Rust check plain doubles for fractional values while converting them. For example, a coerced `Vec<i32>` reports both the fractional value and the out-of-range value in `c(1, 2.5, 2^31)`. Classed inputs retain R's whole-number predicate, including its method dispatch. The wrapper also keeps the scan when another argument, a hook, RNG setup or a subsequent check could change which error comes first. Borrowed slices (`&[i32]`, `&[f64]`) stay single-type because they cannot allocate a converted copy. `bool` and `Vec<bool>` additionally accept integer `0` and `1`, while retaining logical inputs; NA and other integers are errors. Eager vector conversion reports all failing indices in one diagnostic.
 
 The NA-carrying forms widen the same way (#2274). `Option<i32>`, `Option<f64>` and `Option<bool>` read `NULL` as `None`, convert any other value as their plain coerced type does, and read an `NA` of any accepted R type as `None`: `NA_real_` or a logical `NA` into `Option<i32>`, an integer `NA` into `Option<bool>`. `NaN` stays an error for `Option<i32>` and a value for `Option<f64>`, as without coerce. `Vec<Option<i32>>`, `Vec<Option<f64>>` and `Vec<Option<bool>>` convert element-wise, read each `NA` element as `None`, and report every failing element in one diagnostic; like `Vec<T>`, they refuse `NULL`. The R precondition of an `Option<T>` is its scalar's widened check behind `is.null()` and the plain-`NA` test of every optional scalar ("must be NULL or integer or whole-number numeric"), that of a `Vec<Option<T>>` its vector's. The `Option<T>` and `Vec<Option<T>>` forms of the non-native numeric types already read every numeric source, so `coerce` keeps their conversion.
 
@@ -26,6 +26,13 @@ The NA-carrying forms widen the same way (#2274). `Option<i32>`, `Option<f64>` a
 | `Vec<Option<i32>>` | integer, whole-number double, logical, raw vector | each `NA` element |
 | `Vec<Option<f64>>` | double, integer, logical, raw vector | each `NA` element |
 | `Vec<Option<bool>>` | logical vector, integer vector of `0`, `1` and `NA` | each `NA` element |
+
+For `i32`, `f64` and `bool`, `RVector<T>` and `RVector<Option<T>>` accept the
+same storage types as the corresponding `Vec` forms, but validate individual
+values [on access](TYPE_CONVERSIONS.md#coercion-on-access). For example,
+`RVector<Option<i32>>` can read `-2147483648` as `Some(i32::MIN)` and an
+adjacent `NA_real_` as `None` without checking an unrelated fractional value.
+Returning this vector to R preserves the checks, not the original attributes.
 
 `Missing<T>` of any coerced form (`Missing<i32>`, `Missing<Vec<f64>>`, `Missing<Option<bool>>`, ...) reads an absent argument as `Missing::Absent` and converts a supplied one as `T` does under coerce. Like every `Missing<T>`, it has no R type precondition, so the coerced conversion is its only check.
 
@@ -110,7 +117,7 @@ or an integer vector`) and `Option<Vec<Option<bool>>>` reads it as
 | Rust Type | On NULL | Otherwise | On failure |
 |-----------|---------|-----------|------------|
 | `Option<Vec<T>>`, `Option<HashMap<String, V>>`, `Option<BTreeMap<String, V>>`, `Option<HashSet<T>>`, `Option<BTreeSet<T>>` | `None` | `Some(..)` of the inner conversion | The inner error |
-| `Option<DataFrame>` | `None` | `Some(DataFrame)`: a view of the same object, so class, attributes, row names and `NA` cells are untouched | `DataFrame`'s error: `'x' must be NULL or a data frame: got numeric` |
+| `Option<DataFrame>` | `None` | `Some(DataFrame)`: a rooted handle to the same object, so class, attributes, row names and `NA` cells are untouched | `DataFrame`'s error: `'x' must be NULL or a data frame: got numeric` |
 | `Option<Either<L, R>>` (feature `either`) | `None`, before either arm is tried | `Some(Either)`: `L` first, then `R`, exactly as `Either<L, R>` | `Either`'s error, both arms' reasons: `'x' must be NULL or a single double or a single string: got integer` |
 
 Neither `DataFrame` nor `Either` has an R-side type check, so neither optional
@@ -536,11 +543,11 @@ stay integer, and an empty row is `integer(0)`.
 
 | Rust Type | R Output Type |
 |-----------|--------------|
-| `HashMap<String, V>` | Named list (VECSXP) |
-| `BTreeMap<String, V>` | Named list (VECSXP) |
-| `HashSet<T>` / `BTreeSet<T>` | Vector (order may vary for HashSet) |
-| `VecDeque<T>` | Vector (converted to Vec first) |
-| `BinaryHeap<T>` | Vector (arbitrary order) |
+| `HashMap<String, V>` / `BTreeMap<String, V>` / `IndexMap<String, V>` | Named list (VECSXP), in the map's iteration order |
+| `NamedVector<map>` | Named atomic vector, in the map's iteration order |
+| `VecDeque<T>` / `LinkedList<T>` / `HashSet<T>` / `BTreeSet<T>` (any `T` with `Vec<T>: IntoR`) | The vector `Vec<T>` produces, in iteration order (it varies between runs for `HashSet`) |
+| `BinaryHeap<T>` (any `T` with `Vec<T>: IntoR`) | The vector `Vec<T>` produces, in the heap's backing order (not sorted) |
+| `Altrep<C>` or `prefer = "lazy"` on any of these | The same R value, read on demand: see [Standard collections](ALTREP.md#standard-collections) |
 | `Vec<Vec<T>>` (any `T` with `Vec<T>: IntoR`) | List of vectors (VECSXP); each row is exactly what `Vec<T>` produces |
 | `Vec<Box<[T]>>` / `Vec<[T; N]>` (any `T` with `Vec<T>: IntoR`) | List of vectors (VECSXP), as `Vec<Vec<T>>` |
 | `Vec<&[T]>` (any `T` with `&[T]: IntoR`) | List of vectors (VECSXP), borrowed slices copied into fresh vectors |
@@ -568,7 +575,7 @@ fields that is the batched message, the class they all share (else only
 (#2282; see
 [ERROR_HANDLING.md](ERROR_HANDLING.md#failed-elements-of-a-tuple)).
 
-Tuples with 1–12 fields also implement `IntoList` and `TryFromList`, using
+Tuples with 1–12 fields also implement `IntoList` and `TryFrom<List>`, using
 these same positional conversions and batched field errors. Element-wise
 `Coerce` covers all twelve arities, including the singleton; the existing
 blanket supplies its infallible `TryCoerce`. `()` remains R NULL. Fields that

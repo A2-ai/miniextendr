@@ -333,7 +333,9 @@ test_that("write-wrappers.R keeps a release tarball's differing wrappers and sto
       file.path(R.home("bin"), "Rscript"),
       c("../tools/write-wrappers.R", paste0("wrapcheck", .Platform$dynlib.ext),
         release_tarball, "--features=extra"),
-      env = "MINIEXTENDR_WRAPPER_GEN=1", stdout = TRUE, stderr = TRUE
+      # R CMD SHLIB runs its make recipes without the default packages.
+      env = c("MINIEXTENDR_WRAPPER_GEN=1", "R_DEFAULT_PACKAGES=NULL"),
+      stdout = TRUE, stderr = TRUE
     ))
   }
 
