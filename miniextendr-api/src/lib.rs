@@ -827,6 +827,9 @@ pub mod wrap_as;
 pub use wrap_as::{
     ConvertFrom, ConvertTo, WrapAsEnv, WrapAsR6, WrapAsS3, WrapAsS4, WrapAsS7, WrapAsVctrs,
 };
+/// `RSubclass`: the parent of an R6 or S7 class as a Rust type.
+pub mod subclass;
+pub use subclass::RSubclass;
 pub mod named_vector;
 pub mod rcall_value;
 pub use rcall_value::{RCallPart, RCallValue};
