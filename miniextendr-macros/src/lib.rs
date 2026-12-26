@@ -2085,6 +2085,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     } else {
         ""
     };
+    // roxygen2 reports an S3 method that isn't registered as forgotten,
+    // unless `NULL` says that it is meant.
+    let export_comment = if noexport && is_s3_method && !has_export_tag {
+        "#' @exportS3Method NULL\n".to_string()
+    } else {
+        export_comment
+    };
     // Generate match.arg prelude for parameters with #[miniextendr(match_arg)]
     // Collect (r_param_name, rust_name, rust_type) for each match_arg param
     let match_arg_param_info: Vec<(String, String, &syn::Type)> = inputs
@@ -3041,8 +3048,8 @@ pub fn derive_external_ptr(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// The type also needs `#[derive(ExternalPtr)]` and an impl block with a
 /// class system (`env`, `r6`, `s3`, `s4` or `s7`): the method is
-/// `all.equal.<Class>`, registered with `S3method()`, and for S7 also with
-/// `S7::method(all.equal, Class)`. Installing a package with the derive on a
+/// `all.equal.<Class>`, registered with `S3method()`, for S7 under the class
+/// attribute `pkg::<Class>` too. Installing a package with the derive on a
 /// type without a class, or with a vctrs class (whose objects are R vectors
 /// that `all.equal()` already compares), fails with a message naming it.
 ///
@@ -3366,7 +3373,9 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the
 ///   struct could keep only one of the values; other names, repeated or not,
-///   are ignored.
+///   are ignored. An absent field is an error too, unless its type is written
+///   `Option<T>` or `Nullable<T>`, which give `None`. The error of a value that
+///   the field's type refuses names the field.
 /// - Tuple structs: extract by position (0, 1, 2, ...), counting only the
 ///   fields that are read
 /// - Fields annotated `#[list(skip)]` or `#[list(skip_read)]` are not read and

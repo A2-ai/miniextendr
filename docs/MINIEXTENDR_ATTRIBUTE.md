@@ -2294,11 +2294,33 @@ If the type has a different default input representation, derive just
 `TryFromList` for explicit `Config::try_from(list)` or `list.try_into()`.
 Both paths use the same field reader.
 
-The conversion reports a `MissingField` error when a named element is absent, a
-`DuplicateName` error when a field's name appears more than once in the list
-(the struct could keep only one of the values; other repeated names are
-ignored, as unknown names are), and the field's own conversion error (e.g. a
-type mismatch) when an element is present but the wrong type.
+A field whose type is written `Option<T>` or `Nullable<T>` is optional: it is
+`None` when the list has no element of its name, as it is for `NULL`. An absent
+field of any other type is a `MissingField` error. A value of the wrong type is
+an error that names the field, for optional fields too:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(list)]
+pub struct Rule {
+    start: f64,
+    every: Option<f64>,
+}
+
+#[miniextendr]
+pub fn next_dose(rule: Rule) -> f64 {
+    rule.start + rule.every.unwrap_or(24.0)
+}
+// next_dose(list(start = 1))                 25
+// next_dose(list(every = 12))                Error: ... missing field 'start'
+// next_dose(list(start = 1, every = "x"))    Error: ... entry 'every': expected numeric, got character
+```
+
+A `DuplicateName` error says that a field's name appears more than once in the
+list, since the struct could keep only one of the values. Other repeated names
+are ignored, as unknown names are.
 
 #### DataFrame Mode
 

@@ -49,6 +49,7 @@ pub mod gc_protect;
 pub mod indexmap;
 pub mod is_na;
 pub mod jiff;
+pub mod json_data_frames;
 pub mod json_object;
 pub mod json_whole_numbers;
 pub mod language_alloc;

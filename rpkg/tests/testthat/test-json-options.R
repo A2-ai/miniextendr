@@ -26,6 +26,9 @@ test_that("whole numbers in data frames, dates and times", {
     json_options_whole_number(data.frame(x = c(1, 2.5))),
     '{"x":[1,2.5]}'
   )
+  # A column is an array for one row too, as is a vector in I().
+  expect_identical(json_options_whole_number(data.frame(x = 5)), '{"x":[5]}')
+  expect_identical(json_options_whole_number(list(a = I(5), b = 5)), '{"a":[5],"b":5}')
   expect_identical(json_options_whole_number(as.Date("2024-01-01")), "19723")
   expect_identical(
     json_options_whole_number(.POSIXct(c(1, 1.5), tz = "UTC")),

@@ -27,10 +27,6 @@ use crate::miniextendr_impl::{ImplAttrs, ParsedImpl, ReceiverKind};
 /// same as `miniextendr_api::registry::COERCION_CLASS_PLACEHOLDER`.
 pub(crate) const CLASS: &str = ".__MX_COERCION_CLASS__";
 
-/// Opens a line of a trait impl's method that only an S7 class gets. Spelled
-/// the same as `miniextendr_api::registry::S7_CLASS_LINE_PREFIX`.
-pub(crate) const S7_LINE_PREFIX: &str = ".__MX_S7_CLASS_LINE__";
-
 /// One `as = "<target>"`.
 #[derive(Debug)]
 pub(crate) struct CoercionTarget {

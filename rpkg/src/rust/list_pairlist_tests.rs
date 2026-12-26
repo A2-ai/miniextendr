@@ -32,7 +32,7 @@ fn churn_lists(scope: &ProtectScope, len: isize) {
 /// length.
 /// @param x A list of integer scalars.
 #[miniextendr(noexport)]
-pub fn list_read_after_alloc(x: List) -> Vec<Option<i32>> {
+pub fn list_read_after_alloc(x: List) -> Result<Vec<Option<i32>>, SexpError> {
     let scope = unsafe { ProtectScope::new() };
     churn_lists(&scope, x.len());
     (0..x.len()).map(|i| x.get_index::<i32>(i)).collect()
@@ -42,9 +42,9 @@ pub fn list_read_after_alloc(x: List) -> Vec<Option<i32>> {
 /// empty vector.
 /// @param x A list of integer scalars, or `NULL`.
 #[miniextendr(noexport)]
-pub fn option_list_read_after_alloc(x: Option<List>) -> Vec<Option<i32>> {
+pub fn option_list_read_after_alloc(x: Option<List>) -> Result<Vec<Option<i32>>, SexpError> {
     let Some(x) = x else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let scope = unsafe { ProtectScope::new() };
     churn_lists(&scope, x.len());
@@ -54,7 +54,7 @@ pub fn option_list_read_after_alloc(x: Option<List>) -> Vec<Option<i32>> {
 /// As [`list_read_after_alloc`], for a `NamedList`.
 /// @param x A named list of integer scalars.
 #[miniextendr(noexport)]
-pub fn named_list_read_after_alloc(x: NamedList) -> Vec<Option<i32>> {
+pub fn named_list_read_after_alloc(x: NamedList) -> Result<Vec<Option<i32>>, SexpError> {
     let scope = unsafe { ProtectScope::new() };
     churn_lists(&scope, x.len());
     (0..x.len()).map(|i| x.get_index::<i32>(i)).collect()
@@ -108,20 +108,20 @@ pub fn gc_stress_list_pairlist() {
     for (i, expected) in (1..=3).enumerate() {
         let i = isize::try_from(i).expect("a small index");
         assert_eq!(
-            plain.get_index::<i32>(i),
+            plain.get_index::<i32>(i).unwrap(),
             Some(expected),
             "List element {i}"
         );
         assert_eq!(
-            optional.get_index::<i32>(i),
+            optional.get_index::<i32>(i).unwrap(),
             Some(expected),
             "Option<List> element {i}"
         );
         assert_eq!(
-            named.get_index::<i32>(i),
+            named.get_index::<i32>(i).unwrap(),
             Some(expected),
             "NamedList element {i}"
         );
     }
-    assert_eq!(named.get::<i32>("b"), Some(2));
+    assert_eq!(named.get::<i32>("b").unwrap(), Some(2));
 }

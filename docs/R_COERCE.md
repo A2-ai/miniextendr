@@ -178,10 +178,11 @@ does so for this one method. A method kept out of `NAMESPACE` carries
 
 Both forms work with S3, env, R6, S4 and S7 classes.
 
-The class attribute of an S7 object has the package in it, `mypkg::Person`, so
-for an S7 class `NAMESPACE` gets a second entry under that name:
-`S3method(as.character, "mypkg::Person", as.character.Person)`. An S7 subclass
-written in R inherits the conversions of its parent, and its own win over them.
+For an S7 class `NAMESPACE` gets a second entry,
+`S3method(as.character, "mypkg::Person", as.character.Person)`, as for
+[every S3 method of an S7 class](CLASS_SYSTEMS.md#s3-methods-of-s7-classes). An S7
+subclass written in R inherits the conversions of its parent, and its own win
+over them.
 
 A vctrs class has neither form: its objects are R vectors that hold no Rust
 value for `&self`. Write `vctrs::vec_cast()` methods for it, see
