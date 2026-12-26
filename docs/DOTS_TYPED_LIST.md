@@ -295,7 +295,7 @@ pub fn format_fit(x: List, #[miniextendr(default = "3L")] digits: i32, _dots: ..
     s3(generic = "as.data.frame", class = "fit"),
     dots = empty(allow = ["row.names", "optional", "stringsAsFactors", "validRN"])
 )]
-pub fn as_data_frame_fit(x: List, _dots: ...) -> BuiltDataFrame { /* ... */ }
+pub fn as_data_frame_fit(x: List, _dots: ...) -> DataFrame { /* ... */ }
 ```
 
 ```r

@@ -93,7 +93,7 @@ while it is converted, so no SEXP is ever held unrooted in between. Converting
 the values first (`let p = p.into_sexp(); let df = df.into_sexp();`) would
 leave `p` unrooted while `df`, and `RCall::new`, allocate. Reading a result
 into an owned Rust value (`Vec<T>`, `String`, a struct) needs no root
-afterwards; a view type (`SEXP`, `List`, `DataFrame`) comes back unrooted, as
+afterwards; a view type (`SEXP`, `List`) comes back unrooted, as
 from `eval()`. A result `T` can't read is an `Err` like an R error: a
 `simpleError` with the conversion's message and no call.
 

@@ -135,6 +135,9 @@ pub enum Storage {
     LogicalOrInteger,
     /// A numeric integer or double, logical or raw.
     Numeric,
+    /// Integer, double, logical or raw, whatever its class: what a coerced
+    /// `RVector` reads.
+    AnyNumeric,
     /// A numeric integer or double: a strict reader's scalar.
     StrictNumeric,
     /// An integer that is not a factor, a numeric double, logical or raw.
@@ -250,6 +253,9 @@ impl Storage {
             (Storage::Function, _) => matches!(storage, CLOSXP | BUILTINSXP | SPECIALSXP),
             (Storage::LogicalOrInteger, _) => matches!(storage, LGLSXP | INTSXP),
             (Storage::Numeric, _) => matches!(storage, LGLSXP | RAWSXP),
+            (Storage::AnyNumeric, _) => {
+                matches!(storage, INTSXP | REALSXP | LGLSXP | RAWSXP)
+            }
             (Storage::StrictNumeric, _) => false,
             (Storage::Whole, _) => matches!(storage, INTSXP | LGLSXP | RAWSXP),
             (Storage::IntegerOrDouble, _) => matches!(storage, INTSXP | REALSXP),

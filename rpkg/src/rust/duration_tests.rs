@@ -1,6 +1,6 @@
 //! `std::time::Duration` as a `difftime`. No feature needed.
 
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, miniextendr};
 use std::time::Duration;
 
@@ -51,7 +51,7 @@ pub struct Lap {
 
 /// Two laps; the second has no pause and no splits.
 #[miniextendr(noexport)]
-pub fn duration_laps() -> BuiltDataFrame {
+pub fn duration_laps() -> DataFrame {
     vec![
         Lap {
             id: 1,
@@ -73,8 +73,8 @@ pub fn duration_laps() -> BuiltDataFrame {
 /// Read `df` into `Vec<Lap>` with the generated reader and write it back.
 /// @param df A data.frame shaped like `duration_laps()`.
 #[miniextendr(noexport)]
-pub fn duration_laps_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Lap>::from_dataframe(df)
+pub fn duration_laps_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Lap>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()

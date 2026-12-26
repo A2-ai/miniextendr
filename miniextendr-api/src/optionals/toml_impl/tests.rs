@@ -23,12 +23,25 @@ fn test_toml_to_string() {
     assert!(s.contains("name"));
 }
 
+#[cfg(not(miri))]
 #[test]
-fn test_discriminant() {
-    assert_eq!(discriminant(&TomlValue::String("a".into())), 0);
-    assert_eq!(discriminant(&TomlValue::Integer(1)), 1);
-    assert_eq!(discriminant(&TomlValue::Float(1.0)), 2);
-    assert_eq!(discriminant(&TomlValue::Boolean(true)), 3);
+fn string_runs_stay_character_and_mixed_arrays_stay_lists() {
+    crate::tests::with_r_thread(|| unsafe {
+        let values = ["é", "é", "", "λ"].map(|s| TomlValue::String(s.into()));
+        let text = OwnedProtect::new(array_to_sexp(&values));
+        let mixed = OwnedProtect::new(array_to_sexp(&[
+            values[0].clone(),
+            TomlValue::Boolean(true),
+        ]));
+        crate::sys::R_gc();
+        assert_eq!(text.get().type_of(), SEXPTYPE::STRSXP);
+        assert_eq!(text.get().string_elt(0), text.get().string_elt(1));
+        assert_eq!(text.get().string_elt_str(2), Some(""));
+        assert_eq!(text.get().string_elt_str(3), Some("λ"));
+        assert_eq!(mixed.get().type_of(), SEXPTYPE::VECSXP);
+        assert_eq!(mixed.get().vector_elt(0).string_elt_str(0), Some("é"));
+        assert_eq!(mixed.get().vector_elt(1).logical_elt(0), 1);
+    });
 }
 
 #[test]

@@ -12,8 +12,8 @@ use super::{BuiltList, ListMut};
 /// Each pushed value goes straight into one growing `VECSXP` (doubling when
 /// full), which the accumulator roots, so a value needs no root of its own
 /// once pushed, and pushing any number of values takes no protect-stack entry
-/// per value. [`List::from_values`](super::List::from_values) and
-/// [`List::from_pairs`](super::List::from_pairs) collect an iterator this way.
+/// per value. Collecting values into [`BuiltList`] or pairs into
+/// [`super::NamedList`] uses this accumulator.
 ///
 /// A [`named`](Self::named) accumulator also grows a names vector: `""` for a
 /// value pushed with [`push`](Self::push), and `character(0)` when nothing was
@@ -184,6 +184,7 @@ impl ListAccumulator {
 
 impl IntoR for ListAccumulator {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(mut self) -> Result<SEXP, Self::Error> {
         self.finish();

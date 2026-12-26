@@ -613,6 +613,9 @@ unsafe extern "C-unwind" {
     #[doc(alias = "NO_ATTRIB")]
     pub fn ANY_ATTRIB(x: SEXP) -> ::std::os::raw::c_int;
 
+    /// Copy the attribute pairlist and object bits, sharing attribute values.
+    pub fn SHALLOW_DUPLICATE_ATTRIB(to: SEXP, from: SEXP);
+
     // Non-API attribute / header-bit accessors. `R CMD check` (R >= 4.6)
     // reports each as a non-API entry point, so they need the `nonapi`
     // feature. The API routes are `SexpExt::has_attributes`,
@@ -670,6 +673,12 @@ unsafe extern "C-unwind" {
 
     // Issue #112 cat. 6: pub(crate) — no AltrepSexpExt method yet; available for future callers
     pub(crate) fn ALTREP_CLASS(x: SEXP) -> SEXP;
+    /// The symbol an ALTREP class was registered under.
+    #[cfg(r_4_6)]
+    pub(crate) fn R_altrep_class_name(x: SEXP) -> SEXP;
+    /// The symbol of the package that registered an ALTREP class.
+    #[cfg(r_4_6)]
+    pub(crate) fn R_altrep_class_package(x: SEXP) -> SEXP;
     pub fn R_altrep_data1(x: SEXP) -> SEXP;
     pub fn R_altrep_data2(x: SEXP) -> SEXP;
     pub fn R_set_altrep_data1(x: SEXP, v: SEXP);
@@ -884,11 +893,6 @@ unsafe extern "C-unwind" {
     /// Returns the modified vector.
     #[doc(alias = "dimnamesgets")]
     pub fn Rf_dimnamesgets(vec: SEXP, val: SEXP) -> SEXP;
-    // Issue #112 cat. 10: kept pub(crate) — 2 callers each in factor.rs/matrix helpers; wrapping adds no value
-    #[doc(alias = "GetRowNames")]
-    pub(crate) fn Rf_GetRowNames(dimnames: SEXP) -> SEXP;
-    #[doc(alias = "GetColNames")]
-    pub(crate) fn Rf_GetColNames(dimnames: SEXP) -> SEXP;
 
     // Environment operations
     /// Raw binding lookup. The caller must handle R exits from active bindings.

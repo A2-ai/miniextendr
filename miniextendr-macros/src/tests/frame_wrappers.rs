@@ -296,6 +296,10 @@ fn type_checks_run_in_the_frame_entry() {
         (quote!(Vec<i32>), "Whole"),
         (quote!(Vec<f64>), "Numeric"),
         (quote!(Vec<bool>), "LogicalOrInteger"),
+        // A lazy vector is tested by storage alone.
+        (quote!(RVector<i32>), "AnyNumeric"),
+        (quote!(RVector<Option<f64>>), "AnyNumeric"),
+        (quote!(RVector<bool>), "LogicalOrInteger"),
         (quote!(Option<i32>), "Whole scalar NullOrPlainNa"),
     ] {
         let check = moved_check(quote!(no_strict, coerce), ty.clone());

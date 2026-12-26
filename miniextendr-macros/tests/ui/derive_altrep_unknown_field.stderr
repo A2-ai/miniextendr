@@ -10,7 +10,7 @@ error: `Outcomes` has no field `1`; its fields are `0`
 13 | #[altrep(len = "1")]
    |                ^^^
 
-error: `field = "n"` names a `usize` field; `#[derive(AltrepInteger)]` reads `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Rc<[T]>`, `Arc<[T]>`, `Rc<Vec<T>>` or `Arc<Vec<T>>`
+error: `field = "n"` names a `usize` field; `#[derive(AltrepInteger)]` reads `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Cow<'static, [T]>`, an `Rc` or `Arc` of `[T]` or `Vec<T>`, `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`, or a `BTreeMap`, `HashMap` or `IndexMap` with `String` keys
   --> tests/ui/derive_altrep_unknown_field.rs:17:18
    |
 17 | #[altrep(field = "n")]

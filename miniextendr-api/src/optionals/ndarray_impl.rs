@@ -316,6 +316,7 @@ impl<T: RNativeType + Copy> TryFromSexp for ArrayD<T> {
 /// Convert `Array0<T>` to R scalar (length-1 vector).
 impl<T: RNativeType + Clone> IntoR for Array0<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // Extract the single element and convert to R scalar via slice
@@ -333,6 +334,7 @@ impl<T: RNativeType + Clone> IntoR for Array0<T> {
 /// Convert `Array1<T>` to R vector.
 impl<T: RNativeType> IntoR for Array1<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().try_into_sexp()
@@ -813,6 +815,7 @@ impl_string_arrays_try_from_sexp!(Option<String>);
 /// Data is always written in column-major order regardless of the array's internal layout.
 impl<T: RNativeType + Clone> IntoR for Array2<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -827,6 +830,7 @@ impl<T: RNativeType + Clone> IntoR for Array2<T> {
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for Array3<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -839,6 +843,7 @@ impl<T: RNativeType + Clone> IntoR for Array3<T> {
 /// Convert `Array4<T>` to R 4D array.
 impl<T: RNativeType + Clone> IntoR for Array4<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -851,6 +856,7 @@ impl<T: RNativeType + Clone> IntoR for Array4<T> {
 /// Convert `Array5<T>` to R 5D array.
 impl<T: RNativeType + Clone> IntoR for Array5<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -863,6 +869,7 @@ impl<T: RNativeType + Clone> IntoR for Array5<T> {
 /// Convert `Array6<T>` to R 6D array.
 impl<T: RNativeType + Clone> IntoR for Array6<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -877,6 +884,7 @@ impl<T: RNativeType + Clone> IntoR for Array6<T> {
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for ArrayD<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -970,7 +978,7 @@ fn str_array_to_sexp<'a>(
 /// order — for standard-layout and non-standard-layout arrays alike. This is
 /// the same layout contract as the numeric array conversions.
 macro_rules! impl_string_arrays_into_r {
-    ($array:ident $(, $lt:lifetime)?) => {
+    ($array:ident, owned = $owned:literal $(, $lt:lifetime)?) => {
         /// Convert a string array to an R character array.
         ///
         /// Elements are written in column-major (R) order regardless of the
@@ -980,6 +988,7 @@ macro_rules! impl_string_arrays_into_r {
         /// `Option<String>` elements for NA).
         impl IntoR for $array<$($lt,)? String> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = $owned;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 str_array_to_sexp(self.t().iter().map(|s| Some(s.as_str())), self.shape())
@@ -994,6 +1003,7 @@ macro_rules! impl_string_arrays_into_r {
         /// and the shape becomes R's `dim` attribute for two or more axes.
         impl IntoR for $array<$($lt,)? Option<String>> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = $owned;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 str_array_to_sexp(self.t().iter().map(|opt| opt.as_deref()), self.shape())
@@ -1002,20 +1012,20 @@ macro_rules! impl_string_arrays_into_r {
     };
 }
 
-impl_string_arrays_into_r!(Array0);
-impl_string_arrays_into_r!(Array1);
-impl_string_arrays_into_r!(Array2);
-impl_string_arrays_into_r!(Array3);
-impl_string_arrays_into_r!(Array4);
-impl_string_arrays_into_r!(Array5);
-impl_string_arrays_into_r!(Array6);
-impl_string_arrays_into_r!(ArrayD);
-impl_string_arrays_into_r!(ArrayView1, '_);
-impl_string_arrays_into_r!(ArrayView2, '_);
-impl_string_arrays_into_r!(ArrayView3, '_);
-impl_string_arrays_into_r!(ArrayViewD, '_);
-impl_string_arrays_into_r!(ArcArray1);
-impl_string_arrays_into_r!(ArcArray2);
+impl_string_arrays_into_r!(Array0, owned = true);
+impl_string_arrays_into_r!(Array1, owned = true);
+impl_string_arrays_into_r!(Array2, owned = true);
+impl_string_arrays_into_r!(Array3, owned = true);
+impl_string_arrays_into_r!(Array4, owned = true);
+impl_string_arrays_into_r!(Array5, owned = true);
+impl_string_arrays_into_r!(Array6, owned = true);
+impl_string_arrays_into_r!(ArrayD, owned = true);
+impl_string_arrays_into_r!(ArrayView1, owned = false, '_);
+impl_string_arrays_into_r!(ArrayView2, owned = false, '_);
+impl_string_arrays_into_r!(ArrayView3, owned = false, '_);
+impl_string_arrays_into_r!(ArrayViewD, owned = false, '_);
+impl_string_arrays_into_r!(ArcArray1, owned = true);
+impl_string_arrays_into_r!(ArcArray2, owned = true);
 // endregion
 
 // region: ArcArray conversions (shared ownership)
@@ -1023,6 +1033,7 @@ impl_string_arrays_into_r!(ArcArray2);
 /// Convert `ArcArray1<T>` to R vector.
 impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // Convert to owned array, then to SEXP
@@ -1040,6 +1051,7 @@ impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
 /// Convert `ArcArray2<T>` to R matrix.
 impl<T: RNativeType + Clone> IntoR for ArcArray2<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -1359,7 +1371,7 @@ pub unsafe fn from_r_array<T: RNativeType>(
 //
 // For the reverse direction (ndarray -> R):
 // - Use the existing `IntoR` impl: `array.into_sexp()`
-// - Then wrap as RArray: `RArray::from_sexp(sexp)`
+// - Then wrap as RArray: `RArray::try_from_sexp(sexp)`
 //
 // # Safety
 //
@@ -1369,28 +1381,28 @@ pub unsafe fn from_r_array<T: RNativeType>(
 // 2. RArray is !Send + !Sync, ensuring it stays on the R main thread
 // 3. The lifetime of views is bounded by the RArray reference
 
-use crate::rarray::{RArray, RArray3D, RMatrix, RVector};
+use crate::rarray::{RArray, RArray1D, RArray3D, RMatrix};
 // endregion
 
 // region: Zero-copy view conversions
 
-/// Convert `&RVector<T>` to `ArrayView1<T>` without copying.
+/// Convert `&RArray1D<T>` to `ArrayView1<T>` without copying.
 ///
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::rarray::RVector;
+/// use miniextendr_api::rarray::RArray1D;
 /// use ndarray::ArrayView1;
 ///
 /// #[miniextendr]
-/// fn vector_sum(v: RVector<f64>) -> f64 {
+/// fn vector_sum(v: RArray1D<f64>) -> f64 {
 ///     let view: ArrayView1<f64> = (&v).into();
 ///     view.sum()
 /// }
 /// ```
-impl<'a, T: RNativeType> From<&'a RVector<T>> for ArrayView1<'a, T> {
+impl<'a, T: RNativeType> From<&'a RArray1D<T>> for ArrayView1<'a, T> {
     #[inline]
-    fn from(arr: &'a RVector<T>) -> Self {
+    fn from(arr: &'a RArray1D<T>) -> Self {
         // SAFETY: RArray is constructed from a valid SEXP and is !Send+!Sync.
         // For 1D, ArrayView1::from(slice) is already optimal.
         let slice = unsafe { arr.as_slice() };
@@ -1420,7 +1432,7 @@ impl<'a, T: RNativeType> From<&'a RMatrix<T>> for ArrayView2<'a, T> {
         // SAFETY: RArray is constructed from a valid, type-checked SEXP.
         // The dims and slice are consistent by R's invariants.
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         unsafe { ArrayView2::from_shape_ptr((dims[0], dims[1]).f(), slice.as_ptr()) }
     }
 }
@@ -1430,7 +1442,7 @@ impl<'a, T: RNativeType> From<&'a RArray3D<T>> for ArrayView3<'a, T> {
     #[inline]
     fn from(arr: &'a RArray3D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         unsafe { ArrayView3::from_shape_ptr((dims[0], dims[1], dims[2]).f(), slice.as_ptr()) }
     }
 }
@@ -1442,7 +1454,7 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
     #[inline]
     fn from(arr: &'a RArray<T, NDIM>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         let shape = IxDyn(&dims);
         unsafe { ArrayViewD::from_shape_ptr(shape.f(), slice.as_ptr()) }
     }
@@ -1451,7 +1463,7 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
 
 // region: Copy-to-owned conversions
 
-/// Copy `&RVector<T>` into an owned `Array1<T>`.
+/// Copy `&RArray1D<T>` into an owned `Array1<T>`.
 ///
 /// The resulting array owns its data and can outlive the RArray.
 /// Useful for passing data to worker threads.
@@ -1459,18 +1471,18 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::rarray::RVector;
+/// use miniextendr_api::rarray::RArray1D;
 /// use ndarray::Array1;
 ///
 /// #[miniextendr]
-/// fn double_vector(v: RVector<f64>) -> Array1<f64> {
+/// fn double_vector(v: RArray1D<f64>) -> Array1<f64> {
 ///     let arr: Array1<f64> = (&v).into();
 ///     arr * 2.0
 /// }
 /// ```
-impl<T: RNativeType + Clone> From<&RVector<T>> for Array1<T> {
+impl<T: RNativeType + Clone> From<&RArray1D<T>> for Array1<T> {
     #[inline]
-    fn from(arr: &RVector<T>) -> Self {
+    fn from(arr: &RArray1D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
         Array1::from_vec(slice.to_vec())
     }
@@ -1483,7 +1495,7 @@ impl<T: RNativeType + Clone> From<&RMatrix<T>> for Array2<T> {
     #[inline]
     fn from(arr: &RMatrix<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         // SAFETY: RArray dimensions are validated at construction time,
         // so dims and slice length are guaranteed to be consistent.
         unsafe { Array2::from_shape_vec_unchecked((dims[0], dims[1]).f(), slice.to_vec()) }
@@ -1495,7 +1507,7 @@ impl<T: RNativeType + Clone> From<&RArray3D<T>> for Array3<T> {
     #[inline]
     fn from(arr: &RArray3D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         // SAFETY: RArray dimensions are validated at construction time.
         unsafe { Array3::from_shape_vec_unchecked((dims[0], dims[1], dims[2]).f(), slice.to_vec()) }
     }
@@ -1508,7 +1520,7 @@ impl<T: RNativeType + Clone, const NDIM: usize> From<&RArray<T, NDIM>> for Array
     #[inline]
     fn from(arr: &RArray<T, NDIM>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         let shape = IxDyn(&dims);
         // SAFETY: RArray dimensions are validated at construction time.
         unsafe { ArrayD::from_shape_vec_unchecked(shape.f(), slice.to_vec()) }
@@ -2958,7 +2970,7 @@ impl<T: RNativeType> IntoR for RndMat<T> {
 mod tests;
 // endregion
 
-// region: ALTREP support for ndarray Array1 (Lazy<Array1<T>>)
+// region: ALTREP support for ndarray Array1 (Altrep<Array1<T>>)
 
 use crate::altrep_data::{AltIntegerData, AltRealData, AltrepDataptr, AltrepLen};
 
