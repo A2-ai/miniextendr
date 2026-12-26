@@ -3,6 +3,9 @@
 \name{s4_optional_unit}
 \alias{s4_optional_unit}
 \title{The \code{s4_optional_unit()} generic}
+\usage{
+s4_optional_unit(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

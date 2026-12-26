@@ -668,6 +668,12 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `vctrs(abbr = "pct")` | Build a vctrs class. What the constructor returns decides the kind and the base: `Vec<f64>` is a vctr of doubles, `Vec<Vec<f64>>` a list_of, a struct of several fields with `#[derive(IntoList)]` a record. A static method marked `vctrs(format)` supplies its `format` method. |
 /// | `vctrs(kind = "vctr", base = "double")`, `vctrs(kind = "list_of", ptype = "double()")`, `vctrs(kind = "rcrd")` | The same in the attribute, for a return type that doesn't fix the R type or a class without a constructor. |
 ///
+/// `impl RSubclass for Circle { type Parent = Base; }`, with
+/// `miniextendr_api::RSubclass`, names the parent by its Rust type in place of
+/// `inherit = "Base"` or `parent = "Base"`, once for every impl block of the
+/// type. The string is for a class that is no Rust type of the package, such as
+/// `"pkg::Base"`.
+///
 /// ## R6 Active Bindings
 ///
 /// For R6 classes, use `#[miniextendr(r6(active))]` on methods to create
@@ -843,8 +849,9 @@ pub(crate) fn build_dots_validation_stmt(
 /// c2 <- S7::convert(f, Celsius)    # Uses convert_to
 /// ```
 ///
-/// **Note:** Classes must be defined before they can be referenced in convert methods.
-/// Define the "from" class before the "to" class to avoid forward reference issues.
+/// The two classes can be defined in any order and in different files, and can
+/// convert to each other. The return types `ConvertFrom<Self>` and
+/// `ConvertTo<Celsius>` say the same as the two attributes.
 ///
 /// # Traits (ABI)
 ///

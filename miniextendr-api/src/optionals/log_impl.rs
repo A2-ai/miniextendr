@@ -339,23 +339,23 @@ pub fn drain_log_queue() {
         return;
     }
 
-    // Bounded: other threads keep sending while this renders.
     RECEIVER.with(|cell| {
-        if let Some(rx) = cell.get() {
-            for (level, msg) in rx.try_iter().take(QUEUE_CAPACITY) {
-                render(level, &msg);
-            }
+        // A thread without the queue has no overflow to report either.
+        let Some(rx) = cell.get() else { return };
+        // Bounded: other threads keep sending while this renders.
+        for (level, msg) in rx.try_iter().take(QUEUE_CAPACITY) {
+            render(level, &msg);
+        }
+
+        // Report overflow after the records kept: a full channel drops the newest.
+        let dropped = DROPPED.swap(0, Ordering::Relaxed);
+        if dropped > 0 {
+            render(
+                Level::Warn,
+                &format!("{dropped} log records dropped due to queue overflow"),
+            );
         }
     });
-
-    // Report overflow after the records kept: a full channel drops the newest.
-    let dropped = DROPPED.swap(0, Ordering::Relaxed);
-    if dropped > 0 {
-        render(
-            Level::Warn,
-            &format!("{dropped} log records dropped due to queue overflow"),
-        );
-    }
 }
 
 // endregion

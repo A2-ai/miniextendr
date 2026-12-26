@@ -3,6 +3,9 @@
 \name{total}
 \alias{total}
 \title{The \code{total()} generic}
+\usage{
+total(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

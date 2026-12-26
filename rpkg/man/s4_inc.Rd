@@ -3,6 +3,9 @@
 \name{s4_inc}
 \alias{s4_inc}
 \title{The \code{s4_inc()} generic}
+\usage{
+s4_inc(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

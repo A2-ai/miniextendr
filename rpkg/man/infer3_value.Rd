@@ -3,6 +3,9 @@
 \name{infer3_value}
 \alias{infer3_value}
 \title{The \code{infer3_value()} generic}
+\usage{
+infer3_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

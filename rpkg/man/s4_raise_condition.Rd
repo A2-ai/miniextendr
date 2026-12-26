@@ -3,6 +3,9 @@
 \name{s4_raise_condition}
 \alias{s4_raise_condition}
 \title{The \code{s4_raise_condition()} generic}
+\usage{
+s4_raise_condition(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

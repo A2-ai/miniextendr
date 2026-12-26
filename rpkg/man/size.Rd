@@ -3,6 +3,9 @@
 \name{size}
 \alias{size}
 \title{The \code{size()} generic}
+\usage{
+size(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

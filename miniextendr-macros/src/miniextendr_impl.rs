@@ -973,7 +973,7 @@ pub struct ParsedImpl {
     /// Propagated from [`ImplAttrs::s7_parent`].
     pub s7_parent: Option<String>,
     /// Explicit R arguments to the S7 parent constructor, if supplied.
-    pub s7_parent_args: Option<String>,
+    pub s7_parent_args: Option<syn::LitStr>,
     /// When true, marks this as an abstract S7 class that cannot be instantiated.
     /// Propagated from [`ImplAttrs::s7_abstract`].
     pub s7_abstract: bool,
@@ -1056,7 +1056,7 @@ pub struct ImplAttrs {
     /// Use `#[miniextendr(s7(parent = "ParentClass"))]` to specify the parent.
     pub s7_parent: Option<String>,
     /// R call arguments evaluated with the new object's external pointer as `.ptr`.
-    pub s7_parent_args: Option<String>,
+    pub s7_parent_args: Option<syn::LitStr>,
     /// S7 abstract class flag. Abstract classes cannot be instantiated.
     pub s7_abstract: bool,
     // endregion
@@ -1637,14 +1637,6 @@ impl syn::parse::Parse for ImplAttrs {
             }
         }
 
-        if let Some(args) = &s7_parent_args
-            && s7_parent.is_none()
-        {
-            return Err(syn::Error::new_spanned(
-                args,
-                "s7 parent_args requires a parent",
-            ));
-        }
         if internal && let Some(span) = noexport {
             return Err(syn::Error::new(
                 span,
@@ -1663,7 +1655,7 @@ impl syn::parse::Parse for ImplAttrs {
             r6_lock_objects,
             r6_lock_class,
             s7_parent,
-            s7_parent_args: s7_parent_args.map(|args| args.value()),
+            s7_parent_args,
             s7_abstract,
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
@@ -3538,8 +3530,10 @@ impl ParsedImpl {
     /// block of a type must spell the same (#1776): the class system with its
     /// options, `class = "..."`, `internal` / `noexport`, and the `@noRd` /
     /// `@keywords internal` tags. They shape the members each block
-    /// generates, so the wrapper writer refuses blocks that differ. The
-    /// per-method defaults (`strict`, `preconditions`) may differ. A field
+    /// generates, so the wrapper writer refuses blocks that differ. The parent
+    /// class is left out: `RSubclass` can name it for the blocks that don't, so
+    /// the writer compares it by itself ([`parent_name_mut`](Self::parent_name_mut)).
+    /// The per-method defaults (`strict`, `preconditions`) may differ. A field
     /// fallback (`fallback = "..."`, #2150) is no setting: one block has it,
     /// as one has the constructor ([`class_definitions`](Self::class_definitions)).
     pub fn class_settings(&self) -> String {
@@ -3567,9 +3561,6 @@ impl ParsedImpl {
                 }
             }
             ClassSystem::R6 => {
-                if let Some(inherit) = &self.r6_inherit {
-                    options.push(format!("inherit = {inherit:?}"));
-                }
                 for (name, value) in [
                     ("portable", self.r6_portable),
                     ("cloneable", self.r6_cloneable),
@@ -3582,11 +3573,8 @@ impl ParsedImpl {
                 }
             }
             ClassSystem::S7 => {
-                if let Some(parent) = &self.s7_parent {
-                    options.push(format!("parent = {parent:?}"));
-                }
                 if let Some(args) = &self.s7_parent_args {
-                    options.push(format!("parent_args = {args:?}"));
+                    options.push(format!("parent_args = {:?}", args.value()));
                 }
                 if self.s7_abstract {
                     options.push("abstract".to_string());
@@ -3630,6 +3618,16 @@ impl ParsedImpl {
             }
         }
         settings.join(", ")
+    }
+
+    /// The field that holds the parent class the attribute names, for a class
+    /// system that has one (`r6(inherit = "...")`, `s7(parent = "...")`).
+    pub fn parent_name_mut(&mut self) -> Option<&mut Option<String>> {
+        match self.class_system {
+            ClassSystem::R6 => Some(&mut self.r6_inherit),
+            ClassSystem::S7 => Some(&mut self.s7_parent),
+            ClassSystem::Env | ClassSystem::S3 | ClassSystem::S4 | ClassSystem::Vctrs => None,
+        }
     }
 
     /// What this impl block has that only one block of a type may: the
@@ -4532,6 +4530,10 @@ pub struct ClassWrapper {
     pub env: Vec<String>,
     /// What follows the members of every block, such as R6's `$lock()`.
     pub tail: Vec<String>,
+    /// The `S7::convert()` registrations. They name a second class, which may
+    /// be defined after this one, so the wrapper writer puts them after the
+    /// last class definition (#3023).
+    pub conversions: Vec<String>,
     /// The names the members bind in the class's own namespaces, worded for
     /// the writer's message when two blocks bind the same one.
     pub member_names: Vec<String>,
@@ -4581,6 +4583,7 @@ impl ClassWrapper {
         }
         lines.extend(self.members.iter().cloned());
         lines.extend(self.tail.iter().cloned());
+        lines.extend(self.conversions.iter().cloned());
         lines
             .join("\n")
             .split('\n')
@@ -5497,7 +5500,12 @@ pub fn expand_impl(
         let demoted = parsed
             .reject_unsupported_describe_in()
             .and_then(|()| check_class_members(&parsed))
-            .map(|()| (generate_class_wrapper(&parsed), parsed.class_definitions()));
+            .map(|()| {
+                (
+                    generate_class_wrapper(&mut parsed),
+                    parsed.class_definitions(),
+                )
+            });
         parsed.constructor_demoted = false;
         match demoted {
             Ok(class) => Some(class),
@@ -5514,6 +5522,13 @@ pub fn expand_impl(
         Err(e) => return e.into_compile_error().into(),
     };
 
+    // The R wrapper, in the parts the wrapper writer merges per type (#1776).
+    let class = generate_class_wrapper(&mut parsed);
+    let parent_name = parsed
+        .parent_name_mut()
+        .and_then(|name| name.clone())
+        .unwrap_or_default();
+
     let type_ident = &parsed.type_ident;
     let cfg_attrs = &parsed.cfg_attrs;
 
@@ -5525,9 +5540,6 @@ pub fn expand_impl(
     // The `.Call` entries of the field fallback (#2150), which this block's
     // field methods call; only the block that defines the class has one.
     let fallback_entries = field_syntax::fallback_c_entries(&parsed);
-
-    // The R wrapper, in the parts the wrapper writer merges per type (#1776).
-    let class = generate_class_wrapper(&parsed);
 
     let original_impl = &parsed.original_impl;
 
@@ -5541,15 +5553,36 @@ pub fn expand_impl(
             .included_methods()
             .map(|m| (&m.sig.inputs, m.formals())),
     );
-    let r_part = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
-    let class_parts = |class: &ClassWrapper, defines: &[String]| {
-        let head = crate::vctrs_payload::pick(&renderings, |(head, _)| r_part(head))
-            .unwrap_or_else(|| r_part(&class.head));
-        let class_docs = r_part(&class.class_docs);
-        let class_doc_lines = r_part(&class.class_doc_lines);
-        let members = r_part(&class.members);
-        let env = r_part(&class.env);
-        let tail = r_part(&class.tail);
+    let class_parts = |(class, subclass): &(ClassWrapper, Option<ClassWrapper>),
+                       defines: &[String]| {
+        // A part that names the parent is picked when the block compiles, by
+        // whether the type has one; only the picked text is in the binary.
+        let literal = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
+        let r_part = |part: fn(&ClassWrapper) -> &Vec<String>| {
+            let text = literal(part(class));
+            match subclass {
+                Some(subclass) if part(subclass) != part(class) => {
+                    let with_parent = literal(part(subclass));
+                    quote! {
+                        match __MX_PARENT {
+                            ::core::option::Option::Some(_) => #with_parent,
+                            ::core::option::Option::None => #text,
+                        }
+                    }
+                }
+                _ => text,
+            }
+        };
+        // Only a vctrs class has a rendering per payload type, and it has no
+        // parent.
+        let head = crate::vctrs_payload::pick(&renderings, |(head, _)| literal(head))
+            .unwrap_or_else(|| r_part(|class| &class.head));
+        let class_docs = r_part(|class| &class.class_docs);
+        let class_doc_lines = r_part(|class| &class.class_doc_lines);
+        let members = r_part(|class| &class.members);
+        let env = r_part(|class| &class.env);
+        let tail = r_part(|class| &class.tail);
+        let conversions = r_part(|class| &class.conversions);
         let member_names = &class.member_names;
         quote! {
             defines: &[#(#defines),*],
@@ -5560,6 +5593,7 @@ pub fn expand_impl(
             member_names: &[#(#member_names),*],
             env: #env,
             tail: #tail,
+            conversions: #conversions,
         }
     };
 
@@ -5610,6 +5644,8 @@ pub fn expand_impl(
                 source_line: #source_line_lit,
                 source_column: #source_col_lit,
                 settings: #settings,
+                parent_name: #parent_name,
+                parent_type: __MX_PARENT,
                 constructor: #constructor,
                 constructor_inferred: #inferred,
                 constructor_candidates: &[#(#candidates),*],
@@ -5639,6 +5675,7 @@ pub fn expand_impl(
     };
     let class_block = block_entry(&constructor, infers_constructor, demoted_ref, parts);
     let constructor_check = constructor_check(&parsed);
+    let parent_check = parent_check(&parsed);
 
     // The registrations sit in an anonymous `const _` so that any number of
     // impl blocks of one type can register theirs; the wrapper writer merges
@@ -5663,6 +5700,14 @@ pub fn expand_impl(
         #(#cfg_attrs)*
         const _: () = {
             #payload_items
+            // The parent `RSubclass` gives the type, if it does: the inherent
+            // constant, else the one of the trait imported here.
+            const __MX_PARENT: ::core::option::Option<fn() -> &'static ::core::primitive::str> = {
+                #[allow(unused_imports)]
+                use ::miniextendr_api::subclass::NoParent as _;
+                <::miniextendr_api::subclass::ParentOf<#type_ident>>::__MX_PARENT
+            };
+            #parent_check
 
             #demoted_static
 
@@ -5714,23 +5759,73 @@ fn check_class_members(parsed: &ParsedImpl) -> syn::Result<()> {
     check_s7_dispatch(parsed)
 }
 
+/// The parent class of a block that names none, in the rendering for a type
+/// with an `RSubclass` impl: the trait impl is another item, so the macro
+/// can't see its type. The wrapper writer puts the parent's Rust name in its
+/// place. `miniextendr_api::registry::PARENT_PLACEHOLDER` is this name as
+/// `naming::placeholder_name` writes it.
+const PARENT_TYPE: &str = "__mx_parent";
+
 /// The block's R wrapper, in the parts the wrapper writer merges per type
 /// (#1776), with the `as.<class>()` coercion methods (any class system).
-fn generate_class_wrapper(parsed: &ParsedImpl) -> ClassWrapper {
-    let mut class = match parsed.class_system {
-        ClassSystem::Env => generate_env_class(parsed),
-        ClassSystem::R6 => generate_r6_class(parsed),
-        ClassSystem::S3 => generate_s3_class(parsed),
-        ClassSystem::S7 => generate_s7_class(parsed),
-        ClassSystem::S4 => generate_s4_class(parsed),
-        ClassSystem::Vctrs => generate_vctrs_class(parsed),
+///
+/// The second rendering is the block's wrapper if the type has a parent
+/// ([`PARENT_TYPE`]): present where the class system has parents and the
+/// attribute names none.
+fn generate_class_wrapper(parsed: &mut ParsedImpl) -> (ClassWrapper, Option<ClassWrapper>) {
+    let render = |parsed: &ParsedImpl| {
+        let mut class = match parsed.class_system {
+            ClassSystem::Env => generate_env_class(parsed),
+            ClassSystem::R6 => generate_r6_class(parsed),
+            ClassSystem::S3 => generate_s3_class(parsed),
+            ClassSystem::S7 => generate_s7_class(parsed),
+            ClassSystem::S4 => generate_s4_class(parsed),
+            ClassSystem::Vctrs => generate_vctrs_class(parsed),
+        };
+        let as_coercion_wrappers = generate_as_coercion_methods(parsed);
+        if !as_coercion_wrappers.is_empty() {
+            class.members.push(String::new());
+            class.members.push(as_coercion_wrappers);
+        }
+        class
     };
-    let as_coercion_wrappers = generate_as_coercion_methods(parsed);
-    if !as_coercion_wrappers.is_empty() {
-        class.members.push(String::new());
-        class.members.push(as_coercion_wrappers);
+    let class = render(parsed);
+    let Some(name @ None) = parsed.parent_name_mut() else {
+        return (class, None);
+    };
+    *name = Some(PARENT_TYPE.to_string());
+    let subclass = render(parsed);
+    if let Some(name) = parsed.parent_name_mut() {
+        *name = None;
     }
-    class
+    (class, Some(subclass))
+}
+
+/// What the compiler checks about the class's parent, next to the block's
+/// `__MX_PARENT`: a class system without parents has none, and `parent_args`
+/// needs one, from the attribute or from `RSubclass`.
+fn parent_check(parsed: &ParsedImpl) -> TokenStream {
+    let ty = &parsed.type_ident;
+    match (parsed.class_system, &parsed.s7_parent_args) {
+        (ClassSystem::S7, Some(args)) if parsed.s7_parent.is_none() => {
+            let message = format!(
+                "`parent_args` requires a parent: add `parent = \"...\"` or `impl RSubclass for {ty}`"
+            );
+            quote::quote_spanned! {args.span()=>
+                const _: () = ::core::assert!(__MX_PARENT.is_some(), #message);
+            }
+        }
+        (ClassSystem::R6 | ClassSystem::S7, _) => TokenStream::new(),
+        (system, _) => {
+            let message = format!(
+                "`impl RSubclass for {ty}` needs an R6 or S7 class: `{}` classes have no parent",
+                system.to_ident(),
+            );
+            quote::quote_spanned! {ty.span()=>
+                const _: () = ::core::assert!(__MX_PARENT.is_none(), #message);
+            }
+        }
+    }
 }
 
 /// The compile-time half of the constructor decision. A block that declares

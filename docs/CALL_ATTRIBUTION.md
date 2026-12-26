@@ -533,10 +533,11 @@ formal (`x`). For a replacement generic (`.Generic` ends in `<-`) the call is
 `call("<-", <lhs>, quote(value))`, where `<lhs>` is the frame's call with the
 `<-` dropped from its head and the `value` argument removed: compact, never
 holding the value, and the shape `stop()` reports from inside a hand-written
-`function(x, value)`. `rbind()` and `cbind()` dispatch from C (`do_bind`)
-without binding `.Generic`, and call the method as `rbind(deparse.level, ...)`;
-when the frame above the method is base's `rbind` / `cbind` closure, its call,
-the user's, is reported instead (#2162). Under `do.call(rbind, args)` that call
+`function(x, value)`. `rbind()` and `cbind()` dispatch from C, and the method's
+call is the one in their body: `rbind(deparse.level, ...)`, without `.Generic`,
+before R 4.7, and `rbind(...)`, with it, since. When the frame above the method
+is base's `rbind` / `cbind` closure, its call, the user's, is reported instead
+(#2162). Under `do.call(rbind, args)` that call
 holds the argument values, as R's own errors there do. Otherwise, without
 `.Generic` (a direct call of the method by name), the frame's call is reported
 as is.
