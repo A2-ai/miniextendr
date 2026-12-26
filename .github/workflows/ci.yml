@@ -1318,8 +1318,12 @@ jobs:
       - name: Install just
         uses: taiki-e/install-action@just
 
-      - name: Install autoconf
-        run: command -v autoconf || brew install autoconf
+      # checkbashisms is a script with one Homebrew bottle for every Mac.
+      # setup-r installs it on arm64 only, and `--as-cran` warns without it.
+      - name: Install autoconf and checkbashisms
+        run: |
+          command -v autoconf || brew install autoconf
+          command -v checkbashisms || brew install checkbashisms
 
       # Gotcha 5: CRAN's macOS binary R is built against a specific Xcode SDK
       # (Xcode 16.2 for x86_64 / Xcode 26.0 for arm64) and deployment target
