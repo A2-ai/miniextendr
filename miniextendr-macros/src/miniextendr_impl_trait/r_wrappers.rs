@@ -104,7 +104,8 @@ pub(super) fn generate_trait_r_wrapper(
             // class stays undocumented but dispatchable. A `noexport`-driven
             // suppression (no explicit `@noRd`) additionally drops `@export`:
             // `noexport` means zero observable trace, not "documented nowhere
-            // but still dispatchable".
+            // but still dispatchable". `@exportS3Method NULL` says so to
+            // roxygen2, which reports an unregistered S3 method as forgotten.
             let keep_export = class_has_no_rd;
             let mut filtered = Vec::new();
             let mut roxygen_block: Vec<&str> = Vec::new();
@@ -119,6 +120,9 @@ pub(super) fn generate_trait_r_wrapper(
                         {
                             out.push(line.to_string());
                         }
+                    }
+                    if !keep_export {
+                        out.push("#' @exportS3Method NULL".to_string());
                     }
                 }
                 block.clear();
@@ -153,11 +157,11 @@ pub(super) fn generate_trait_r_wrapper(
         }
     } else if internal {
         // internal → documented, but @export/@exportMethod becomes @keywords
-        // internal. The bare `@export` of an S3 method block (one with
-        // `@method`) stays: it is the `S3method()` registration, which an
-        // inherent `internal` S3 impl keeps too, and without it a method on
-        // another package's generic (`summary`) dispatches only from inside
-        // the namespace.
+        // internal. The bare `@export` or `@exportS3Method pkg::generic` of an
+        // S3 method block (one with `@method`) stays: it is the `S3method()`
+        // registration, which an inherent `internal` S3 impl keeps too, and
+        // without it a method on another package's generic (`summary`,
+        // `generics::tidy`) dispatches only from inside the namespace.
         let has_export = result.lines().any(|line| line.contains("@export"));
         let lines: Vec<&str> = result.lines().collect();
         let mut processed: Vec<String> = Vec::with_capacity(lines.len());
@@ -171,7 +175,9 @@ pub(super) fn generate_trait_r_wrapper(
             let block = &lines[start..end];
             let registers_s3 = roxygen && block.iter().any(|line| line.contains("@method "));
             for &line in block {
-                if line.contains("@export") && !(registers_s3 && line.trim_end() == "#' @export") {
+                let registration =
+                    line.trim_end() == "#' @export" || line.starts_with("#' @exportS3Method ");
+                if line.contains("@export") && !(registers_s3 && registration) {
                     processed.push("#' @keywords internal".to_string());
                 } else {
                     processed.push(line.to_string());
