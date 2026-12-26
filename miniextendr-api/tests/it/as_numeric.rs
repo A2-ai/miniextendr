@@ -127,6 +127,44 @@ fn factors_read_their_labels() {
 }
 
 #[test]
+fn factor_keeps_the_original_levels_through_reentrant_code_reads() {
+    use miniextendr_api::{RVector, sys};
+    use std::rc::{Rc, Weak};
+
+    r_test_utils::with_r_thread(|| {
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let owner = Rc::new(17);
+        let alive = Rc::downgrade(&owner);
+        let levels = RVector::<String>::indexed_fn(1, move |_| owner.to_string()).unwrap();
+        let codes = Rc::new_cyclic(|this: &Weak<RVector<i32>>| {
+            let factor = this.clone();
+            let original = alive.clone();
+            RVector::indexed_fn(1, move |_| {
+                factor.upgrade().unwrap().as_sexp().set_levels(SEXP::nil());
+                // SAFETY: this callback runs on the R thread. Run finalizers
+                // before observing the old provider, not after reading it.
+                unsafe { sys::R_gc() };
+                // If the root regresses, fail without dereferencing a stale level.
+                if original.upgrade().is_some() {
+                    1
+                } else {
+                    i32::MIN
+                }
+            })
+            .unwrap()
+        });
+        let x = codes.as_sexp();
+        x.set_levels(levels.as_sexp());
+        x.set_class(class.get());
+        drop(levels);
+        assert_eq!(AsNumericVec::try_from_sexp(x).unwrap().0, [Some(17.0)]);
+        assert!(x.get_levels().is_nil());
+        unsafe { sys::R_gc() };
+        assert!(alive.upgrade().is_none());
+    });
+}
+
+#[test]
 fn ordinary_factor_tables_are_optional_across_code_regions() {
     use miniextendr_api::{AsIntegerVec, RVector};
     r_test_utils::with_r_thread(|| {
