@@ -3,6 +3,9 @@
 \name{s7_raise_error_classed}
 \alias{s7_raise_error_classed}
 \title{The \code{s7_raise_error_classed()} generic}
+\usage{
+s7_raise_error_classed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

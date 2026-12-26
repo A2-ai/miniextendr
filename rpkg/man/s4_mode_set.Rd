@@ -3,6 +3,9 @@
 \name{s4_mode_set}
 \alias{s4_mode_set}
 \title{Set mode (S4)}
+\usage{
+s4_mode_set(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

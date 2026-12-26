@@ -3,6 +3,9 @@
 \name{hand_square_area}
 \alias{hand_square_area}
 \title{The \code{hand_square_area()} generic}
+\usage{
+hand_square_area(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{s7_try_build_r6}
 \alias{s7_try_build_r6}
 \title{The \code{s7_try_build_r6()} generic}
+\usage{
+s7_try_build_r6(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

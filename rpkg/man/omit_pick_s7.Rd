@@ -3,6 +3,9 @@
 \name{omit_pick_s7}
 \alias{omit_pick_s7}
 \title{The \code{omit_pick_s7()} generic}
+\usage{
+omit_pick_s7(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

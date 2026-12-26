@@ -179,6 +179,33 @@ fn overflow_warning_emitted_and_reset() {
 }
 // endregion
 
+// region: overflow_is_reported_by_the_queue_owner
+
+/// A drain on a thread without the queue leaves the overflow count to the
+/// thread that has it, which reports it after the records kept.
+#[test]
+fn overflow_is_reported_by_the_queue_owner() {
+    on_main_thread(|| {
+        for i in 0..=QUEUE_CAPACITY {
+            send(Level::Info, &format!("msg-{i}"));
+        }
+
+        let elsewhere = thread::spawn(|| {
+            set_fake_main_thread(Some(true));
+            drain_log_queue();
+            take_rendered()
+        });
+        assert!(elsewhere.join().unwrap().is_empty());
+
+        drain_log_queue();
+        assert_eq!(
+            take_rendered().last().map(String::as_str),
+            Some("1 log records dropped due to queue overflow")
+        );
+    });
+}
+// endregion
+
 // region: drain_on_error_path
 
 /// A record sent by a "worker" is visible in the rendered sink after

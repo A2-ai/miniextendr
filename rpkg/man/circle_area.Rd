@@ -3,6 +3,9 @@
 \name{circle_area}
 \alias{circle_area}
 \title{The \code{circle_area()} generic}
+\usage{
+circle_area(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

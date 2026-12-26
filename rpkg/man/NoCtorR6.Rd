@@ -5,17 +5,20 @@
 \alias{NoCtorR6$of}
 \alias{NoCtorR6$parse}
 \title{NoCtorR6 R6 Class}
-\arguments{
-\item{value}{The value.}
-
-\item{text}{An integer, as text.}
-}
 \description{
 R6 class whose objects come from its factories.
 
-An object holding \code{value}, which must not be negative.
+\code{NoCtorR6$of()}: An object holding \code{value}, which must not be negative.
 
-An object parsed from \code{text}; an error when it is no integer.
+\describe{
+\item{\code{value}}{The value.}
+}
+
+\code{NoCtorR6$parse()}: An object parsed from \code{text}; an error when it is no integer.
+
+\describe{
+\item{\code{text}}{An integer, as text.}
+}
 }
 \section{Methods}{
 \subsection{Public methods}{

@@ -3,6 +3,9 @@
 \name{s7_cross_cells}
 \alias{s7_cross_cells}
 \title{The \code{s7_cross_cells()} generic}
+\usage{
+s7_cross_cells(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

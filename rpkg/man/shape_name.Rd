@@ -3,6 +3,9 @@
 \name{shape_name}
 \alias{shape_name}
 \title{The \code{shape_name()} generic}
+\usage{
+shape_name(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

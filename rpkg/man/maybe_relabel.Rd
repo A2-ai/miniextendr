@@ -3,6 +3,9 @@
 \name{maybe_relabel}
 \alias{maybe_relabel}
 \title{The \code{maybe_relabel()} generic}
+\usage{
+maybe_relabel(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

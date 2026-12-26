@@ -3,6 +3,9 @@
 \name{dog_breed}
 \alias{dog_breed}
 \title{The \code{dog_breed()} generic}
+\usage{
+dog_breed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
