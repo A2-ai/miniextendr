@@ -12,8 +12,8 @@
 use miniextendr_api::convert::{AsCharacter, AsNumeric, AsNumericVec};
 use miniextendr_api::prelude::{SEXP, SexpExt};
 use miniextendr_api::{
-    List, RFunction, Rcomplex, Strict, defer_warning, message, miniextendr, rust_condition,
-    rust_error, warning,
+    List, RFunction, RVector, Rcomplex, Strict, defer_warning, message, miniextendr,
+    rust_condition, rust_error, warning,
 };
 
 /// Two integers, which the frame entry forces and checks one after the other.
@@ -215,6 +215,13 @@ pub fn frame_check_strict_elements(_x: Vec<Strict<i64>>, later: SEXP) -> SEXP {
 /// `AsNumeric`: a number, logical, text or factor of length one.
 #[miniextendr(noexport)]
 pub fn frame_check_number_or_text(_x: AsNumeric, later: SEXP) -> SEXP {
+    later
+}
+
+/// A coerced `RVector`: an integer that is not a factor, or a double, logical
+/// or raw of any class.
+#[miniextendr(noexport)]
+pub fn frame_check_lazy(#[miniextendr(coerce)] _x: RVector<f64>, later: SEXP) -> SEXP {
     later
 }
 
