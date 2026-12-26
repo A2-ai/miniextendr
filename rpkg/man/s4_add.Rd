@@ -3,6 +3,9 @@
 \name{s4_add}
 \alias{s4_add}
 \title{The \code{s4_add()} generic}
+\usage{
+s4_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

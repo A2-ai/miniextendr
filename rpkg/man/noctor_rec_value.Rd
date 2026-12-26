@@ -3,6 +3,9 @@
 \name{noctor_rec_value}
 \alias{noctor_rec_value}
 \title{The \code{noctor_rec_value()} generic}
+\usage{
+noctor_rec_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

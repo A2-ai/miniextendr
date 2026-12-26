@@ -3,6 +3,9 @@
 \name{set_punctuation}
 \alias{set_punctuation}
 \title{The \code{set_punctuation()} generic}
+\usage{
+set_punctuation(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{to_source}
 \alias{to_source}
 \title{The \code{to_source()} generic}
+\usage{
+to_source(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{omit_pick_s3}
 \alias{omit_pick_s3}
 \title{The \code{omit_pick_s3()} generic}
+\usage{
+omit_pick_s3(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{maybe_bump}
 \alias{maybe_bump}
 \title{The \code{maybe_bump()} generic}
+\usage{
+maybe_bump(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

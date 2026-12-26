@@ -3,6 +3,9 @@
 \name{formals_fresh_generic}
 \alias{formals_fresh_generic}
 \title{The \code{formals_fresh_generic()} generic}
+\usage{
+formals_fresh_generic(item, ...)
+}
 \arguments{
 \item{item}{An object.}
 

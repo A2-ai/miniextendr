@@ -3,6 +3,9 @@
 \name{nudge_gauge}
 \alias{nudge_gauge}
 \title{The \code{nudge_gauge()} generic}
+\usage{
+nudge_gauge(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

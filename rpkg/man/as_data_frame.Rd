@@ -3,6 +3,9 @@
 \name{as_data_frame}
 \alias{as_data_frame}
 \title{The \code{as_data_frame()} generic}
+\usage{
+as_data_frame(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

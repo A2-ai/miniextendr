@@ -3,6 +3,9 @@
 \name{checked_bump}
 \alias{checked_bump}
 \title{The \code{checked_bump()} generic}
+\usage{
+checked_bump(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

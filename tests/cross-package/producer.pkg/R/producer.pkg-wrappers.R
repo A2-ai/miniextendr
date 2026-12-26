@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: fa2a15f7a9042844
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 7188e71cdd62028c
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -638,6 +638,7 @@ s3point_distance.S3Point <- function(x, ...) {
 #' \itemize{
 #'   \item \code{\link[=s3point_add.S3Point]{S3Point}}
 #' }
+#' @usage s3point_add(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s3point_add
@@ -725,6 +726,7 @@ S4Point <- function(x, y) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_x(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_x
@@ -751,6 +753,7 @@ methods::setMethod("s4_x", "S4Point", function(x, ...) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_y(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_y
@@ -777,6 +780,7 @@ methods::setMethod("s4_y", "S4Point", function(x, ...) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_distance(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_distance
@@ -803,6 +807,7 @@ methods::setMethod("s4_distance", "S4Point", function(x, ...) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_add(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_add
@@ -856,6 +861,7 @@ S7Point <- S7::new_class("S7Point",
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_x(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_x
@@ -916,6 +922,7 @@ S7Point_s7point_x <- function(.mx_self, ...) {
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_y(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_y
@@ -976,6 +983,7 @@ S7Point_s7point_y <- function(.mx_self, ...) {
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_distance(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_distance
@@ -1036,6 +1044,7 @@ S7Point_s7point_distance <- function(.mx_self, ...) {
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_add(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_add

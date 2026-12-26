@@ -3,6 +3,9 @@
 \name{finish}
 \alias{finish}
 \title{The \code{finish()} generic}
+\usage{
+finish(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

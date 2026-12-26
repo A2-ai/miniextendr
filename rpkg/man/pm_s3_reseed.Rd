@@ -3,6 +3,9 @@
 \name{pm_s3_reseed}
 \alias{pm_s3_reseed}
 \title{The \code{pm_s3_reseed()} generic}
+\usage{
+pm_s3_reseed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

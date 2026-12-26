@@ -3,6 +3,9 @@
 \name{split3_doubled}
 \alias{split3_doubled}
 \title{The \code{split3_doubled()} generic}
+\usage{
+split3_doubled(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

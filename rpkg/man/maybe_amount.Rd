@@ -3,6 +3,9 @@
 \name{maybe_amount}
 \alias{maybe_amount}
 \title{The \code{maybe_amount()} generic}
+\usage{
+maybe_amount(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

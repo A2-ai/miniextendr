@@ -3,6 +3,9 @@
 \name{lazy_s3_sum}
 \alias{lazy_s3_sum}
 \title{The \code{lazy_s3_sum()} generic}
+\usage{
+lazy_s3_sum(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

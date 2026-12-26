@@ -3,6 +3,9 @@
 \name{custom_add}
 \alias{custom_add}
 \title{The \code{custom_add()} generic}
+\usage{
+custom_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

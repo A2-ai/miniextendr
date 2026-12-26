@@ -3,6 +3,9 @@
 \name{custom_get}
 \alias{custom_get}
 \title{The \code{custom_get()} generic}
+\usage{
+custom_get(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{s4_total}
 \alias{s4_total}
 \title{The \code{s4_total()} generic}
+\usage{
+s4_total(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

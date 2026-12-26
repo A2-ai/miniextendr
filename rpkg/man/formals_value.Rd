@@ -3,6 +3,9 @@
 \name{formals_value}
 \alias{formals_value}
 \title{The \code{formals_value()} generic}
+\usage{
+formals_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

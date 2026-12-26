@@ -3,6 +3,9 @@
 \name{s4_optional_logical}
 \alias{s4_optional_logical}
 \title{The \code{s4_optional_logical()} generic}
+\usage{
+s4_optional_logical(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

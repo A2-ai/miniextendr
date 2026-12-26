@@ -3,6 +3,9 @@
 \name{with_amount}
 \alias{with_amount}
 \title{The \code{with_amount()} generic}
+\usage{
+with_amount(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

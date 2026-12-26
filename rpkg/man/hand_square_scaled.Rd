@@ -3,6 +3,9 @@
 \name{hand_square_scaled}
 \alias{hand_square_scaled}
 \title{The \code{hand_square_scaled()} generic}
+\usage{
+hand_square_scaled(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

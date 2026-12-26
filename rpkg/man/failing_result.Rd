@@ -3,6 +3,9 @@
 \name{failing_result}
 \alias{failing_result}
 \title{The \code{failing_result()} generic}
+\usage{
+failing_result(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

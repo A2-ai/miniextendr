@@ -3,6 +3,9 @@
 \name{s7_raise_message}
 \alias{s7_raise_message}
 \title{The \code{s7_raise_message()} generic}
+\usage{
+s7_raise_message(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

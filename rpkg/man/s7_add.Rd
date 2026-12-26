@@ -3,6 +3,9 @@
 \name{s7_add}
 \alias{s7_add}
 \title{The \code{s7_add()} generic}
+\usage{
+s7_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

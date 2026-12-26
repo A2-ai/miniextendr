@@ -3,6 +3,9 @@
 \name{current}
 \alias{current}
 \title{Get current mode (S7)}
+\usage{
+current(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

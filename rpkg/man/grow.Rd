@@ -3,6 +3,9 @@
 \name{grow}
 \alias{grow}
 \title{The \code{grow()} generic}
+\usage{
+grow(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

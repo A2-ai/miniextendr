@@ -3,6 +3,9 @@
 \name{splitinfer3_value}
 \alias{splitinfer3_value}
 \title{The \code{splitinfer3_value()} generic}
+\usage{
+splitinfer3_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

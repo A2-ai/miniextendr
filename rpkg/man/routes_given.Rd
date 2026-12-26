@@ -3,6 +3,9 @@
 \name{routes_given}
 \alias{routes_given}
 \title{The \code{routes_given()} generic}
+\usage{
+routes_given(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

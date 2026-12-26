@@ -3,6 +3,9 @@
 \name{checked_add}
 \alias{checked_add}
 \title{The \code{checked_add()} generic}
+\usage{
+checked_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

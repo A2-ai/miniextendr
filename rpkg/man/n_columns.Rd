@@ -3,6 +3,9 @@
 \name{n_columns}
 \alias{n_columns}
 \title{The \code{n_columns()} generic}
+\usage{
+n_columns(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

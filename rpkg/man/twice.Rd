@@ -3,6 +3,9 @@
 \name{twice}
 \alias{twice}
 \title{The \code{twice()} generic}
+\usage{
+twice(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

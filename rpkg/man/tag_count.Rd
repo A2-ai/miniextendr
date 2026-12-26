@@ -3,6 +3,9 @@
 \name{tag_count}
 \alias{tag_count}
 \title{The \code{tag_count()} generic}
+\usage{
+tag_count(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

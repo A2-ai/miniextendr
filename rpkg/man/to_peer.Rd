@@ -3,6 +3,9 @@
 \name{to_peer}
 \alias{to_peer}
 \title{The \code{to_peer()} generic}
+\usage{
+to_peer(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{s4_raise_condition_classed}
 \alias{s4_raise_condition_classed}
 \title{The \code{s4_raise_condition_classed()} generic}
+\usage{
+s4_raise_condition_classed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{s7_raise_condition_classed}
 \alias{s7_raise_condition_classed}
 \title{The \code{s7_raise_condition_classed()} generic}
+\usage{
+s7_raise_condition_classed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

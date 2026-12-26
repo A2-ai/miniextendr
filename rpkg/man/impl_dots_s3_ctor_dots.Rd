@@ -3,6 +3,9 @@
 \name{impl_dots_s3_ctor_dots}
 \alias{impl_dots_s3_ctor_dots}
 \title{The \code{impl_dots_s3_ctor_dots()} generic}
+\usage{
+impl_dots_s3_ctor_dots(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

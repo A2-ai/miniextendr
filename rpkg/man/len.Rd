@@ -3,6 +3,9 @@
 \name{len}
 \alias{len}
 \title{The \code{len()} generic}
+\usage{
+len(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{optional_integer}
 \alias{optional_integer}
 \title{The \code{optional_integer()} generic}
+\usage{
+optional_integer(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

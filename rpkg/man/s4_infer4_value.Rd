@@ -3,6 +3,9 @@
 \name{s4_infer4_value}
 \alias{s4_infer4_value}
 \title{The \code{s4_infer4_value()} generic}
+\usage{
+s4_infer4_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

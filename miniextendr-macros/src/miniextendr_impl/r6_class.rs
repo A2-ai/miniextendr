@@ -711,16 +711,22 @@ pub fn generate_r6_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         lines.push(String::new());
 
         lines.push(ctx.source_comment(type_ident));
+        let choice_docs = ctx.choice_param_docs();
+        // The constructor's arguments are in the docs of `$new()`; its alias
+        // doesn't repeat them.
         let doc_tags = parsed_impl.static_doc_tags(
             ctx.method,
             &format!("{class_name}${method_name}()"),
             &format!("{class_name}$new()"),
-            true,
+            false,
         );
         let method_doc = MethodDocBuilder::new(&class_name, &method_name, type_ident, &doc_tags)
             .with_source_method(&ctx.method.ident)
             .with_name_prefix("$")
-            .with_class_no_rd(class_has_no_rd);
+            .with_class_no_rd(class_has_no_rd)
+            .with_params_as_details()
+            .with_r_params(&ctx.params)
+            .with_choice_param_docs(&choice_docs);
         lines.extend(method_doc.build());
 
         lines.push(format!(

@@ -3,6 +3,9 @@
 \name{optional_real}
 \alias{optional_real}
 \title{The \code{optional_real()} generic}
+\usage{
+optional_real(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{clone}
 \alias{clone}
 \title{The \code{clone()} generic}
+\usage{
+clone(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
