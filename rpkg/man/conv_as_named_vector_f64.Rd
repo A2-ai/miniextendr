@@ -7,5 +7,5 @@
 conv_as_named_vector_f64()
 }
 \description{
-Return test: \verb{AsNamedVector<Vec<(&str, f64)>>} -> R named double vector.
+Return a named double vector.
 }

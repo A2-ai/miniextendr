@@ -466,9 +466,44 @@ has zero rows and every column its type.
   converted.
 - **Rows**: at most `i32::MAX`, as for a single `RecordBatch`.
 
-There is no conversion from R. A data frame argument is one `RecordBatch`, and
-`RecordBatchIterator::new([Ok(batch)], schema)` (in `arrow_impl::arrow_array`)
-makes a reader of it for code that wants one.
+There is no conversion from R. A data frame argument is one `RecordBatch`, which
+`RecordBatches::from(batch)` holds, and `RecordBatchIterator::new([Ok(batch)],
+schema)` (in `arrow_impl::arrow_array`) makes a reader of it for code that wants
+one.
+
+### To and from a C library
+
+A library with an [Arrow C stream interface](https://arrow.apache.org/docs/format/CStreamInterface.html)
+takes and gives tables as an `ArrowArrayStream` struct. `RecordBatches` converts
+to one and from one, and no column is copied on the way:
+
+```rust
+use miniextendr_api::arrow_impl::{
+    RecordBatch, RecordBatches, arrow_array::ffi_stream::FFI_ArrowArrayStream,
+};
+use miniextendr_api::{condition::RError, miniextendr};
+
+unsafe extern "C" {
+    /// Reads `records`, writes its result to `out`, and returns 0 if that worked.
+    fn engine_run(records: *mut FFI_ArrowArrayStream, out: *mut FFI_ArrowArrayStream) -> i32;
+}
+
+#[miniextendr]
+pub fn run(records: RecordBatch) -> Result<RecordBatches, RError> {
+    let mut records = FFI_ArrowArrayStream::from(RecordBatches::from(records));
+    let mut out = FFI_ArrowArrayStream::empty();
+    if unsafe { engine_run(&mut records, &mut out) } != 0 {
+        return Err(RError::new("the engine failed"));
+    }
+    Ok(RecordBatches::try_from(out)?)
+}
+```
+
+`FFI_ArrowArrayStream` is the C struct, so generated bindings can name it in
+place of a struct of their own. It comes with miniextendr's `arrow` feature
+through `arrow_impl::arrow_array`: a package that uses that path needs no Arrow
+crate of its own whose version has to match. The library may read and release
+the stream on another thread, also when a column borrows an R vector.
 
 ### `alloc_r_backed_buffer`: Rust→Arrow→R zero-copy
 

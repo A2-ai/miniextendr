@@ -2009,6 +2009,29 @@ impl RError {
         self
     }
 
+    /// This error with `class` (most specific first) in place of the classes
+    /// it has. Its message, fields, call and cause stay, so a step can raise
+    /// the error of the code it calls under a class of its own:
+    ///
+    /// ```
+    /// use miniextendr_api::condition::RError;
+    ///
+    /// fn read_model(path: &str) -> Result<String, RError> {
+    ///     Err(RError::new("no such model").class(["pkg_io_error", "pkg_error"]).data("path", path))
+    /// }
+    ///
+    /// let refused = read_model("a.toml")
+    ///     .map_err(|e| e.replace_class(["pkg_preflight_error", "pkg_error"]))
+    ///     .unwrap_err();
+    /// assert_eq!(refused.classes(), ["pkg_preflight_error", "pkg_error"]);
+    /// assert_eq!(refused.message_str(), "no such model");
+    /// assert_eq!(refused.fields().len(), 1);
+    /// ```
+    pub fn replace_class(mut self, class: impl ConditionClass) -> Self {
+        self.class = class.into_condition_class();
+        self
+    }
+
     /// Attach a structured field readable as `e$<name>`. Any value with an
     /// [`RValue`](crate::RValue) `From` impl works. The name must not be
     /// `message`, `call` or `kind`; see [`RESERVED_CONDITION_FIELDS`].
@@ -2266,7 +2289,7 @@ impl std::error::Error for ArgError {}
 /// to [`crate::error_value::result_err_condition_value`] or
 /// [`crate::error_value::conversion_condition_value`].
 #[doc(hidden)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ErrParts {
     /// R's own condition object, raised as it is instead of a condition
     /// built from the other parts: the error R raised that an
@@ -2515,7 +2538,7 @@ pub trait ConversionErrBuiltin {
 
 /// A plain message without classes or data, including the R-facing reason
 /// for a built-in [`ConversionErrBuiltin`] error.
-fn plain_err_parts(message: String) -> ErrParts {
+pub(crate) fn plain_err_parts(message: String) -> ErrParts {
     ErrParts {
         r_condition: None,
         parent: None,

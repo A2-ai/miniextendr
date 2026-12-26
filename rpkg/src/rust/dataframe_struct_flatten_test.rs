@@ -27,7 +27,7 @@
 
 #![allow(dead_code)]
 
-use miniextendr_api::{BuiltDataFrame, IntoDataFrame};
+use miniextendr_api::{DataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, IntoList, List, miniextendr};
 
 // region: Inner types
@@ -211,7 +211,7 @@ pub struct QualLocated {
 // region: #[miniextendr] entrypoints — one per case + multi-row variants
 
 #[miniextendr]
-pub fn flat_basic_1row() -> BuiltDataFrame {
+pub fn flat_basic_1row() -> DataFrame {
     vec![FlatLocated {
         id: 1,
         origin: FlatPoint { x: 1.0, y: 2.0 },
@@ -221,7 +221,7 @@ pub fn flat_basic_1row() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_basic_nrow() -> BuiltDataFrame {
+pub fn flat_basic_nrow() -> DataFrame {
     vec![
         FlatLocated {
             id: 1,
@@ -241,12 +241,12 @@ pub fn flat_basic_nrow() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_basic_zero_rows() -> BuiltDataFrame {
+pub fn flat_basic_zero_rows() -> DataFrame {
     Vec::<FlatLocated>::new().into_dataframe().unwrap()
 }
 
 #[miniextendr]
-pub fn flat_two_struct_fields() -> BuiltDataFrame {
+pub fn flat_two_struct_fields() -> DataFrame {
     vec![
         FlatSegment {
             id: 10,
@@ -264,7 +264,7 @@ pub fn flat_two_struct_fields() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_mixed_inner_types() -> BuiltDataFrame {
+pub fn flat_mixed_inner_types() -> DataFrame {
     vec![
         FlatTagged {
             id: 1,
@@ -286,7 +286,7 @@ pub fn flat_mixed_inner_types() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_renamed_inner() -> BuiltDataFrame {
+pub fn flat_renamed_inner() -> DataFrame {
     vec![FlatRenamed {
         id: 1,
         origin: FlatPoint { x: 1.0, y: 2.0 },
@@ -296,7 +296,7 @@ pub fn flat_renamed_inner() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_skip_inner() -> BuiltDataFrame {
+pub fn flat_skip_inner() -> DataFrame {
     vec![
         FlatSkip {
             id: 1,
@@ -312,7 +312,7 @@ pub fn flat_skip_inner() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_as_list_inner() -> BuiltDataFrame {
+pub fn flat_as_list_inner() -> DataFrame {
     vec![
         FlatAsList {
             id: 1,
@@ -328,7 +328,7 @@ pub fn flat_as_list_inner() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_mixed_order() -> BuiltDataFrame {
+pub fn flat_mixed_order() -> DataFrame {
     vec![
         FlatMixedOrder {
             id: 1,
@@ -346,7 +346,7 @@ pub fn flat_mixed_order() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_tuple_struct() -> BuiltDataFrame {
+pub fn flat_tuple_struct() -> DataFrame {
     vec![
         FlatPair(FlatPoint { x: 1.0, y: 2.0 }, FlatPoint { x: 3.0, y: 4.0 }),
         FlatPair(FlatPoint { x: 5.0, y: 6.0 }, FlatPoint { x: 7.0, y: 8.0 }),
@@ -356,7 +356,7 @@ pub fn flat_tuple_struct() -> BuiltDataFrame {
 }
 
 #[miniextendr]
-pub fn flat_nested_struct() -> BuiltDataFrame {
+pub fn flat_nested_struct() -> DataFrame {
     vec![
         FlatNested {
             id: 1,
@@ -380,7 +380,7 @@ pub fn flat_nested_struct() -> BuiltDataFrame {
 /// Multi-segment-path field: `geom::QualPoint` (fix for issue #514).
 /// Returns a 1-row data.frame with columns `id`, `pos_qx`, `pos_qy`.
 #[miniextendr]
-pub fn qual_located_basic() -> BuiltDataFrame {
+pub fn qual_located_basic() -> DataFrame {
     vec![QualLocated {
         id: 42,
         origin: geom::QualPoint { qx: 1.5, qy: 2.5 },
@@ -526,7 +526,7 @@ const _: () = {
 /// Expected columns: `id`, `origin_x`, `origin_y`.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn flat_basic_par() -> BuiltDataFrame {
+pub fn flat_basic_par() -> DataFrame {
     vec![
         FlatLocated {
             id: 1,
@@ -549,7 +549,7 @@ pub fn flat_basic_par() -> BuiltDataFrame {
 /// Expected columns: `id`, `a_x`, `a_y`, `b_x`, `b_y`.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn flat_two_struct_fields_par() -> BuiltDataFrame {
+pub fn flat_two_struct_fields_par() -> DataFrame {
     vec![
         FlatSegment {
             id: 10,
@@ -570,7 +570,7 @@ pub fn flat_two_struct_fields_par() -> BuiltDataFrame {
 /// Expected columns: `id`, `origin` (list column).
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn flat_as_list_par() -> BuiltDataFrame {
+pub fn flat_as_list_par() -> DataFrame {
     vec![
         FlatAsList {
             id: 1,
@@ -589,7 +589,7 @@ pub fn flat_as_list_par() -> BuiltDataFrame {
 /// Expected columns: `id`, `inner_a`, `inner_sub_depth`.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn flat_nested_par() -> BuiltDataFrame {
+pub fn flat_nested_par() -> DataFrame {
     vec![
         FlatNested {
             id: 1,
@@ -641,7 +641,7 @@ struct BareRow {
 }
 
 #[miniextendr(noexport)]
-pub fn flat_bare_rows(borrowed: bool, empty: bool) -> BuiltDataFrame {
+pub fn flat_bare_rows(borrowed: bool, empty: bool) -> DataFrame {
     let rows = if empty {
         Vec::new()
     } else {
@@ -664,9 +664,9 @@ pub fn flat_bare_rows(borrowed: bool, empty: bool) -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn flat_bare_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame {
+pub fn flat_bare_roundtrip(df: miniextendr_api::DataFrame) -> DataFrame {
     use miniextendr_api::FromDataFrame;
-    Vec::<BareRow>::from_dataframe(df)
+    Vec::<BareRow>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -692,14 +692,14 @@ fn bare_events() -> Vec<BareEvent> {
 }
 
 #[miniextendr(noexport)]
-pub fn flat_bare_events() -> BuiltDataFrame {
+pub fn flat_bare_events() -> DataFrame {
     bare_events().as_slice().into_dataframe().unwrap()
 }
 
 #[miniextendr(noexport)]
-pub fn flat_bare_events_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame {
+pub fn flat_bare_events_roundtrip(df: miniextendr_api::DataFrame) -> DataFrame {
     use miniextendr_api::FromDataFrame;
-    Vec::<BareEvent>::from_dataframe(df)
+    Vec::<BareEvent>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -762,7 +762,7 @@ fn readings(n: i32, absent: bool) -> Vec<Reading> {
 }
 
 #[miniextendr(noexport)]
-pub fn flat_optional_rows(n: i32, absent: bool, borrowed: bool) -> BuiltDataFrame {
+pub fn flat_optional_rows(n: i32, absent: bool, borrowed: bool) -> DataFrame {
     let rows = readings(n, absent);
     if borrowed {
         rows.as_slice().into_dataframe().unwrap()
@@ -772,9 +772,9 @@ pub fn flat_optional_rows(n: i32, absent: bool, borrowed: bool) -> BuiltDataFram
 }
 
 #[miniextendr(noexport)]
-pub fn flat_optional_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame {
+pub fn flat_optional_roundtrip(df: miniextendr_api::DataFrame) -> DataFrame {
     use miniextendr_api::FromDataFrame;
-    let rows = Vec::<Reading>::from_dataframe(df).unwrap();
+    let rows = Vec::<Reading>::from_dataframe(&df).unwrap();
     #[cfg(feature = "rayon")]
     let result = rows.into_dataframe_par();
     #[cfg(not(feature = "rayon"))]
@@ -785,7 +785,7 @@ pub fn flat_optional_roundtrip(df: miniextendr_api::DataFrame) -> BuiltDataFrame
 #[miniextendr(noexport)]
 pub fn flat_optional_presence(df: miniextendr_api::DataFrame) -> Vec<Option<bool>> {
     use miniextendr_api::FromDataFrame;
-    Vec::<Reading>::from_dataframe(df)
+    Vec::<Reading>::from_dataframe(&df)
         .unwrap()
         .into_iter()
         .map(|row| row.observation.map(|obs| obs.details.is_some()))
@@ -805,7 +805,7 @@ struct Series {
 }
 
 #[miniextendr(noexport)]
-pub fn flat_optional_empty_expansion() -> BuiltDataFrame {
+pub fn flat_optional_empty_expansion() -> DataFrame {
     use miniextendr_api::FromDataFrame;
     let df = vec![Series {
         id: 1,
@@ -813,7 +813,7 @@ pub fn flat_optional_empty_expansion() -> BuiltDataFrame {
     }]
     .into_dataframe()
     .unwrap();
-    let rows = Vec::<Series>::from_dataframe(*df).unwrap();
+    let rows = Vec::<Series>::from_dataframe(&df).unwrap();
     assert!(rows[0].samples.is_none());
     df
 }

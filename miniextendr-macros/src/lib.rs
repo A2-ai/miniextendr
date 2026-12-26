@@ -159,6 +159,7 @@ mod c_wrapper_builder;
 mod call_method_def;
 mod cfg_gates;
 mod choice_aliases;
+mod coercion;
 mod conversion_policy;
 mod dots_policy;
 mod externalptr_args;
@@ -225,6 +226,7 @@ mod reexport;
 #[cfg(any(feature = "vctrs", test))]
 mod vctrs_derive;
 mod vctrs_generics;
+mod vctrs_payload;
 
 mod crate_config;
 mod naming;
@@ -515,22 +517,25 @@ pub(crate) fn build_dots_validation_stmt(
 /// ## Attributes
 ///
 /// - `#[miniextendr(invisible)]` / `#[miniextendr(visible)]` — control return visibility
-///   (identical to an `Invisible<T>` / `Visible<T>` return type; the two must agree).
+///   (identical to an `Invisible<T>` / `Visible<T>` return type, or the marker inside a
+///   `Result`, `Option` or `Nullable`; the two must agree).
 ///   Only unit-`NULL` returns are invisible by default; receiver-returning
 ///   method tails are visible unless marked (#1213).
 /// - `#[miniextendr(check_interrupt)]` — check for a user interrupt once, before the
 ///   arguments are converted and the body runs
 /// - `#[miniextendr(coerce)]` — widen the R types a parameter accepts (`i32`, `f64`, `bool` and
-///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`, each also
-///   under `Missing<..>`); also usable per-parameter, where a type it cannot widen is a compile
-///   error
+///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`). For
+///   `i32`, `f64` and `bool`, `RVector<T>` and `RVector<Option<T>>` convert on access
+///   rather than validating all elements up front. Each form works under `Missing<..>`.
+///   Also usable per parameter, where a type it cannot widen is a compile error.
 /// - `#[miniextendr(coerce)]` on a custom reference parameter (`&T` / `&mut T`, or an
 ///   `Option` / `Nullable` of either) — read it through its own `TryFromSexp` instead of
 ///   borrowing an external value. Methods also accept `#[miniextendr(coerce(param))]`, and
 ///   trait implementations inherit the declaration's choice. A function, impl or crate-wide
 ///   `coerce` never changes how a reference is read
-/// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after;
-///   a `&RngGuard` parameter (no R argument) receives the guard to draw from
+/// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after.
+///   A `&RngGuard` parameter (no R argument) receives the guard to draw from, and
+///   asks for the same without the attribute
 /// - `#[miniextendr(rng(seed = <param>))]` — `rng`, plus the seed contract of
 ///   `stats::simulate()` in the R wrapper (#2198), for standalone functions and
 ///   `s3(...)` methods. `<param>` names the seed parameter by its Rust name.
@@ -546,6 +551,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///   (requires the API `serde` feature); composes with return visibility markers
 /// - `#[miniextendr(strict)]` — reject lossy conversions for i64/u64/isize/usize
 /// - `#[miniextendr(unwrap_in_r)]` — return `Result<T, E>` to R without unwrapping
+///   (identical to an `AsResult<T, E>` return type)
 /// - `#[miniextendr(serde_error(tag = "kind", prefix = "pkg_", skip("detail"), rename(old = "new")))]` —
 ///   options for the serde-classed `Err` arm. The path itself is automatic under the
 ///   API crate's `serde` feature for every `Result<T, E>` with `E: Serialize + Display`.
@@ -582,14 +588,17 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `s3(generic = "summary", class = "fit")` | Generate `summary.fit` as a standalone S3 method. A qualified generic such as `"generics::tidy"` requests delayed registration on export. |
 /// | `call = wrapper`, `call = caller`, `call = none` | Attribute conditions to the wrapper call (default), to its caller (requires `internal` or `noexport`), or omit the call. |
 /// | `call_arg` | Add a trailing `.call = NULL` to let an R helper supply the call to report. Use on a standalone function with wrapper attribution. |
-/// | `preconditions`, `no_preconditions` | Enable or disable the type-derived R argument checks for the function. Individual parameters can override this. |
+/// | `preconditions`, `no_preconditions` | Keep or drop the type guards the function's wrapper runs in R. A wrapper that passes its frame has its types checked in Rust and has none. Individual parameters can override this. |
 /// | `no_coerce`, `no_strict` | Turn off the corresponding crate-wide conversion default for this function. |
 /// | `prefer = "list"` | Choose the return conversion. Other values are `"externalptr"`, `"native"` (also `"vector"`) and `"auto"`. |
+/// | `prefer = "named_list"` | Collect `(key, value)` pairs into an R list, preserving order and duplicate names. Accepts owned or borrowed pairs, including `Some` and `Ok` payloads. |
+/// | `prefer = "named_vector"` | Return pairs as a named atomic R vector, preserving order and duplicates. Accepts the same outer shapes as `named_list`. |
+/// | `prefer = "lazy"` | Move a supported owner into ALTREP or project a vector of rows into lazy columns. Works on functions and inherent methods, including `Some` and `Ok` payloads. |
 /// | `wrap = "r6"` | Return an object wrapped in the named class system. Also accepts `"env"`, `"s3"`, `"s4"`, `"s7"` and `"vctrs"`. |
 /// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
 /// | `r_on_exit = "..."`, `r_on_exit(expr = "...", add = true, after = false)` | Register wrapper cleanup with R's `on.exit()`. |
 /// | `doc = "..."` | Use these lines as the wrapper's roxygen text. |
-/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. |
+/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. The return types `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>` and `Defunct<T>` and Rust's `#[deprecated]` name a stage too; next to one of them `lifecycle(...)` needs no `stage`. |
 ///
 /// ## Parameter attributes
 ///
@@ -607,7 +616,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `no_default` | `no_default(mode)` | Give a choice parameter a required R formal. |
 /// | `inherits = "data.frame"`, `not_inherits = "factor"` | `inherits(x = "data.frame")`, `not_inherits(x = "factor")` | Require or refuse an R class. |
 /// | `no_na` | `no_na(x)` | Refuse missing values. |
-/// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type-derived R checks for this argument. |
+/// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type guards that run in R for this argument. |
 ///
 /// ## Declared R formals (`r_name`)
 ///
@@ -623,7 +632,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///     #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
 ///     #[miniextendr(default = "FALSE")] optional: bool,
 ///     _dots: ...
-/// ) -> BuiltDataFrame { /* ... */ }
+/// ) -> DataFrame { /* ... */ }
 /// // as.data.frame.fit <- function(x, row.names = NULL, optional = FALSE, ...)
 ///
 /// #[miniextendr(r6)]
@@ -664,7 +673,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `s3(r_data_accessors, lookup = "list")` | Return `NULL` for an unknown field name. The default S3 lookup is `"strict"`. |
 /// | `s3(r_data_accessors, lookup = "list", list_methods)` | Also generate `length`, `[`, `c`, `unlist` and `with` methods that work on `as.list(x)`. |
 /// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
-/// | `vctrs(kind = "vctr", base = "double", abbr = "pct")` | Build a vctrs class. A static method marked `vctrs(format)` supplies its `format` method. |
+/// | `vctrs(abbr = "pct")` | Build a vctrs class. What the constructor returns decides the kind and the base: `Vec<f64>` is a vctr of doubles, `Vec<Vec<f64>>` a list_of, a struct of several fields with `#[derive(IntoList)]` a record. A static method marked `vctrs(format)` supplies its `format` method. |
+/// | `vctrs(kind = "vctr", base = "double")`, `vctrs(kind = "list_of", ptype = "double()")`, `vctrs(kind = "rcrd")` | The same in the attribute, for a return type that doesn't fix the R type or a class without a constructor. |
 ///
 /// `impl RSubclass for Circle { type Parent = Base; }`, with
 /// `miniextendr_api::RSubclass`, names the parent by its Rust type in place of
@@ -864,7 +874,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// A bare struct derives [`ExternalPtr`](derive@ExternalPtr). `list` derives
 /// [`IntoList`](derive@IntoList), [`TryFromList`](derive@TryFromList) and
-/// [`PreferList`](derive@PreferList). `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
+/// [`PreferList`](derive@PreferList), and implements `TryFromSexp` through
+/// `TryFrom<List>` so the struct works as both an argument and a return value.
+/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
 /// Put derive helpers such as `#[into_list(class = "fit")]` or
 /// `#[dataframe(name = "FitFrame")]` below the matching struct attribute.
 /// A fieldless enum defaults to [`RFactor`](derive@RFactor). Use
@@ -949,7 +961,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         Err(err) => return err.into_compile_error().into(),
     };
 
-    let mut parsed = match syn::parse2::<MiniextendrFunctionParsed>(item) {
+    let mut parsed = match syn::parse2(item)
+        .and_then(|item| MiniextendrFunctionParsed::from_item(item, coerce_all))
+    {
         Ok(parsed) => parsed,
         Err(err) => return err.into_compile_error().into(),
     };
@@ -998,17 +1012,19 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Extract references to parsed components
     let rust_ident = parsed.ident();
     let all_inputs = parsed.inputs();
-    // Return-visibility markers (`Invisible<T>` / `Visible<T>`, #1213) are
-    // peeled here so every later analysis sees the inner type; the marker's
-    // decision is folded in below, next to the attribute form.
-    let (visibility_marker, peeled_output) = {
-        let output = parsed.output();
-        if let syn::ReturnType::Type(_, ty) = output
-            && let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return")
-        {
-            return err.into_compile_error().into();
-        }
-        crate::type_inspect::peel_return_visibility(output)
+    // The return markers (`Invisible<T>`, #1213, and its siblings) are peeled
+    // here so every later analysis sees the inner type; their decisions are
+    // folded in below, next to the attribute forms.
+    let (markers, peeled_output) = match crate::type_inspect::ReturnMarkers::peel(parsed.output()) {
+        Ok(peeled) => peeled,
+        Err(err) => return err.into_compile_error().into(),
+    };
+    let other_result_option = serialize
+        .then_some("serialize")
+        .or(serde_error.is_some().then_some("serde_error"));
+    let unwrap_in_r = match markers.unwrap_in_r(unwrap_in_r, other_result_option) {
+        Ok(unwrap_in_r) => unwrap_in_r,
+        Err(err) => return err.into_compile_error().into(),
     };
     if let Err(error) = conversion_policy::strict_return(&peeled_output, serialize, false) {
         return error.into_compile_error().into();
@@ -1194,13 +1210,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     {
         return err.into_compile_error().into();
     }
-    // The RNG guard (#2002): a `&RngGuard` parameter needs `rng`, whose
+    // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on, and the
     // wrapper passes the guard it holds; it is no R formal either.
-    if let Err(err) =
-        miniextendr_fn::check_rng_guard_params(all_inputs, rng, |name| parsed.has_param_attrs(name))
-    {
-        return err.into_compile_error().into();
-    }
+    let rng =
+        match miniextendr_fn::manages_rng(all_inputs, rng, |name| parsed.has_param_attrs(name)) {
+            Ok(rng) => rng,
+            Err(err) => return err.into_compile_error().into(),
+        };
     let r_inputs: syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]> = all_inputs
         .iter()
         .filter(|arg| match arg {
@@ -1375,7 +1391,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Marker (`Invisible<T>` / `Visible<T>`) > attribute (`invisible` /
     // `visible`) > shape default (unit-`NULL` returns are invisible).
     let is_invisible_return_type = match crate::type_inspect::resolve_visibility(
-        visibility_marker,
+        markers.invisible,
         force_invisible,
         return_type_analysis::returns_invisibly(output, unwrap_in_r),
         syn::spanned::Spanned::span(parsed.output()),
@@ -1437,14 +1453,14 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     }
 
     // Build the call expression: rust_ident(rust_input_1, rust_input_2, ...).
-    // A visibility marker is a transparent newtype: unwrap it so the return
-    // conversion works on the inner value (the analysis above saw the inner type).
+    // The return markers come off the value too, so the return conversion works
+    // on the type the analysis above saw.
     let fn_call_expr = crate::type_inspect::prepare_return_value(
         miniextendr_fn::resolve_call(
             &parsed.item().sig,
             quote::quote! { #rust_ident(#(#rust_inputs),*) },
         ),
-        visibility_marker,
+        &markers,
         serialize,
     );
     let fn_call_expr = match &return_wrap {
@@ -1454,6 +1470,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
 
     // Determine return handling: the rule methods share (`detect_return_handling`),
     // and unwrap_in_r (Result<T, E> → IntoR to pass result list to R).
+    let (return_pref, return_pref_span) = match return_pref.with_marker(return_pref_span, output) {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error().into(),
+    };
     let return_pref_is_set = !matches!(return_pref, crate::miniextendr_fn::ReturnPref::Auto);
     let fn_return_handling = if unwrap_in_r && crate::return_type_analysis::output_is_result(output)
     {
@@ -1477,11 +1497,12 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         c_wrapper_builder::ReturnHandling::IntoR
     } else {
         let auto = c_wrapper_builder::detect_return_handling(output, return_wrap.as_ref());
-        // Apply return_pref override: wraps the result in AsList/AsExternalPtr/AsRNative.
-        // Only applies to the plain IntoR variant — Option*/Result*/Unit/RawSexp/ExternalPtr
-        // variants have no bare T to wrap and now hard-error instead of silently ignoring
-        // prefer= (see apply_return_pref docstring).
-        match apply_return_pref(auto, return_pref, return_pref_span) {
+        match apply_return_pref(
+            auto,
+            return_pref,
+            return_pref_span,
+            serialize || unwrap_in_r || return_wrap.is_some() || abi.is_some(),
+        ) {
             Ok(handling) => handling,
             Err(err) => return err.into_compile_error().into(),
         }
@@ -1520,6 +1541,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             .output(output.clone())
             .call_expr(fn_call_expr)
             .return_handling(fn_return_handling)
+            .return_pref(return_pref)
             .err_parts(err_parts)
             .cfg_attrs(cfg_attrs.clone())
             .vis(vis.clone())
@@ -1676,10 +1698,11 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // The frame entry: a wrapper that would pass every formal as itself and
     // report its own call passes its frame instead,
     // `.Call(C_<crate>__mx_frame_<fn>, environment())`. That second routine
-    // forces the formals from the frame in the same order and calls the C
-    // wrapper above with them and the frame as the call (resolved only when
-    // a condition is raised, like an S3 method's), then raises a condition
-    // the C wrapper returned, so nothing is checked after the `.Call()`
+    // forces the formals from the frame in the same order, checks the type and
+    // length of each before it forces the next, and calls the C wrapper above
+    // with them and the frame as the call (resolved only when a condition is
+    // raised, like an S3 method's), then raises a condition the C wrapper
+    // returned, so nothing is checked after the `.Call()`
     // (`miniextendr_api::frame`). What it saves per call is `sys.call()` and
     // that check. Wrappers that compute an argument (`...`, `nargs()`,
     // `missing()`, an unevaluated argument) or name another call (`caller`,
@@ -1706,18 +1729,93 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 | r_wrapper_builder::CallAttribution::Generic
         )
         && r_call_args_strs == frame_formals;
+
+    // The argument checks derived from the parameter types, and the ones the
+    // author named. Skip match_arg and choices params (already validated by
+    // match.arg). A wrapper with a frame entry leaves the type checks at the
+    // end of its guards to the entry, which makes each one between forcing
+    // its formal and forcing the next (#2851,
+    // `r_preconditions::build_precondition_checks`).
+    //
+    // A parameter drops the type checks that run in R when its own spelling
+    // (`Unchecked<T>`, `#[miniextendr(no_preconditions)]` on it), else the
+    // function's `no_preconditions`, else the crate's `preconditions = false`,
+    // else the `no-preconditions-default` feature says so (#1566,
+    // `r_preconditions::resolve_type_checks`). The frame entry's checks and
+    // the conversion still raise a typed Rust error on mismatched input. The
+    // per-parameter `inherits` / `not_inherits` / `no_na` checks stay: the
+    // Rust conversion does not repeat them. (The C wrapper's
+    // post-conversion `no_na` check covers only what a type reads as `NA`
+    // beyond `anyNA()`, such as `"NA"` for `AsNumeric` / `AsInteger`, except on an
+    // `Either`, which has no R guard and is checked only in Rust.)
+    let mut precondition_output = {
+        let skip_params = parsed.precondition_skip_params();
+        let frame = if !frame_wrapper {
+            r_preconditions::FrameEntry::None
+        } else if !skip_params.is_empty() || r_post_checks.is_some() || rng_seed_formal.is_some() {
+            r_preconditions::FrameEntry::StatementsFollow
+        } else {
+            r_preconditions::FrameEntry::CallFollows
+        };
+        // `set.seed()` validates the seed of `rng(seed = ..)` (#2198), so
+        // its parameter has no type-derived check.
+        let mut unchecked = r_preconditions::unchecked_params(
+            inputs,
+            &formals,
+            |name| parsed.param_attrs(name).and_then(|a| a.preconditions),
+            preconditions,
+            None,
+            crate_config.preconditions,
+        );
+        unchecked.extend(rng_seed_formal.iter().cloned());
+        // Conversion overrides arrive by Rust name. The checks use formals.
+        let precondition_opts = r_preconditions::PreconditionOptions {
+            coerce_all,
+            strict_all: strict,
+            // .Call forces all arguments before Rust converts any of them.
+            // Keep the first refusal ahead of later promises, hooks and RNG setup.
+            defer_integer_scan: uses_internal_c_wrapper
+                && all_inputs.len() == 1
+                && !is_s3_method
+                && !has_convert
+                && !check_interrupt
+                && !rng
+                && r_entry.is_none()
+                && r_post_checks.is_none()
+                && r_on_exit.is_none()
+                && dots_policy.is_none(),
+            frame,
+            conversions: conversion_policies
+                .iter()
+                .map(|(name, policy)| (formals.of(name), *policy))
+                .collect(),
+            explicit: parsed.explicit_checks(),
+            unchecked,
+            formals: formals.clone(),
+        };
+        r_preconditions::build_precondition_checks(inputs, &skip_params, &precondition_opts)
+    };
+    if let Some(seed) = &rng_seed_formal {
+        precondition_output.frame_checks.remove(seed);
+    }
     let frame_entry_ident = crate::naming::bare_fn_frame_entry_ident(rust_ident);
     // Inside an anonymous const: R reaches the routine through its
     // registration, and nothing in Rust may call it (it leaves by an R jump).
     let frame_entry = frame_wrapper.then(|| {
         let count = frame_formals.len();
-        let formal_names = frame_formals.iter().map(|formal| {
-            syn::LitCStr::new(
+        let formal_entries = frame_formals.iter().map(|formal| {
+            let name = syn::LitCStr::new(
                 std::ffi::CString::new(formal.as_str())
                     .expect("an R formal is a Rust identifier, without a NUL")
                     .as_c_str(),
                 proc_macro2::Span::call_site(),
-            )
+            );
+            match precondition_output.frame_checks.get(formal) {
+                Some(check) => {
+                    quote::quote!(::miniextendr_api::frame::Formal::checked(#name, #check))
+                }
+                None => quote::quote!(::miniextendr_api::frame::Formal::new(#name)),
+            }
         });
         let values: Vec<syn::Ident> = (0..count)
             .map(|index| quote::format_ident!("value_{index}"))
@@ -1729,7 +1827,8 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         );
         let doc = format!(
             "Frame entry of [`{rust_ident}`]: forces its formals in the R wrapper's frame, \
-             calls [`{c_ident}`] with them and raises the condition it returns."
+             checks each one's type and length, calls [`{c_ident}`] with them and raises the \
+             condition it returns."
         );
         quote::quote! {
             #(#cfg_attrs)*
@@ -1741,7 +1840,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                     __mx_frame: ::miniextendr_api::SEXP,
                 ) -> ::miniextendr_api::SEXP {
                     static FORMALS: [::miniextendr_api::frame::Formal; #count] =
-                        [#(::miniextendr_api::frame::Formal::new(#formal_names)),*];
+                        [#(#formal_entries),*];
                     // SAFETY: R calls this routine on its main thread with the
                     // generated wrapper's frame, and this is its whole body.
                     unsafe {
@@ -1890,12 +1989,11 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .into();
     }
 
-    // Determine lifecycle: explicit attr > #[deprecated] extraction
-    let lifecycle_spec = lifecycle.or_else(|| {
-        attrs
-            .iter()
-            .find_map(crate::lifecycle::parse_rust_deprecated)
-    });
+    let lifecycle_spec =
+        match lifecycle::LifecycleSpec::resolve(markers.lifecycle, lifecycle, attrs) {
+            Ok(spec) => spec,
+            Err(err) => return err.into_compile_error().into(),
+        };
 
     // Inject lifecycle badge into roxygen tags if present
     if let Some(ref spec) = lifecycle_spec {
@@ -1987,6 +2085,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     } else {
         ""
     };
+    // roxygen2 reports an S3 method that isn't registered as forgotten,
+    // unless `NULL` says that it is meant.
+    let export_comment = if noexport && is_s3_method && !has_export_tag {
+        "#' @exportS3Method NULL\n".to_string()
+    } else {
+        export_comment
+    };
     // Generate match.arg prelude for parameters with #[miniextendr(match_arg)]
     // Collect (r_param_name, rust_name, rust_type) for each match_arg param
     let match_arg_param_info: Vec<(String, String, &syn::Type)> = inputs
@@ -2075,67 +2180,12 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .as_ref()
         .and_then(|spec| spec.r_prelude(&r_wrapper_ident_str));
 
-    // Generate R-side precondition checks (one guard per check)
-    // Skip match_arg and choices params (already validated by match.arg).
-    let skip_params = parsed.precondition_skip_params();
-    // A parameter drops its type-derived checks when its own spelling
-    // (`Unchecked<T>`, `#[miniextendr(no_preconditions)]` on it), else the
-    // function's `no_preconditions`, else the crate's `preconditions = false`,
-    // else the `no-preconditions-default` feature says so (#1566,
-    // `r_preconditions::resolve_type_checks`). TryFromSexp still raises a
-    // typed Rust error on mismatched input. The savings were measured against
-    // the former `stopifnot()` block (~1230 ns / 1-arg or ~3900 ns / 5-arg);
-    // the guards cost about half. The per-parameter `inherits` /
-    // `not_inherits` / `no_na` checks stay: the Rust conversion does not
-    // repeat them. (The C wrapper's
-    // post-conversion `no_na` check covers only what a type reads as `NA`
-    // beyond `anyNA()`, such as `"NA"` for `AsNumeric` / `AsInteger`, except on an
-    // `Either`, which has no R guard and is checked only in Rust.)
-    let precondition_prelude = {
-        // `set.seed()` validates the seed of `rng(seed = ..)` (#2198), so
-        // its parameter has no type-derived check.
-        let mut unchecked = r_preconditions::unchecked_params(
-            inputs,
-            &formals,
-            |name| parsed.param_attrs(name).and_then(|a| a.preconditions),
-            preconditions,
-            None,
-            crate_config.preconditions,
-        );
-        unchecked.extend(rng_seed_formal.iter().cloned());
-        // Conversion overrides arrive by Rust name. The R guards use formals.
-        let precondition_opts = r_preconditions::PreconditionOptions {
-            coerce_all,
-            strict_all: strict,
-            // .Call forces all arguments before Rust converts any of them.
-            // Keep the first refusal ahead of later promises, hooks and RNG setup.
-            defer_integer_scan: uses_internal_c_wrapper
-                && all_inputs.len() == 1
-                && !is_s3_method
-                && !has_convert
-                && !check_interrupt
-                && !rng
-                && r_entry.is_none()
-                && r_post_checks.is_none()
-                && r_on_exit.is_none()
-                && dots_policy.is_none(),
-            conversions: conversion_policies
-                .iter()
-                .map(|(name, policy)| (formals.of(name), *policy))
-                .collect(),
-            explicit: parsed.explicit_checks(),
-            unchecked,
-            formals: formals.clone(),
-        };
-        let precondition_output =
-            r_preconditions::build_precondition_checks(inputs, &skip_params, &precondition_opts);
-        // One guard per check, raising the shared argument error (#1591):
-        // attributed to the wrapper's own call, or under `call = caller` to
-        // `.mx_call` (#1548).
-        precondition_output
-            .guards_with_options(call_attribution.r_check_call(), &parsed.choice_options())
-            .join("\n  ")
-    };
+    // The R-side guards, one per check, raising the shared argument error
+    // (#1591): attributed to the wrapper's own call, or under `call = caller`
+    // to `.mx_call` (#1548).
+    let precondition_prelude = precondition_output
+        .guards_with_options(call_attribution.r_check_call(), &parsed.choice_options())
+        .join("\n  ");
 
     // `dots = empty | forward(..)` (#2157): refuse what `...` doesn't take,
     // ahead of the argument checks, so a misspelt argument is reported before
@@ -2343,91 +2393,45 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     expanded
 }
 
-/// Maps a `ReturnPref` attribute value onto an auto-detected `ReturnHandling`.
-///
-/// Only the plain `IntoR` variant has a bare `T` for `prefer=` to wrap, so it is the
-/// only variant substituted with its pref-specific counterpart
-/// (`AsListOf`/`AsExternalPtrOf`/`AsNativeOf`). Every other variant (`Unit`, `RawSexp`,
-/// `ExternalPtr`, `Option*`, `Result*`) has its own fixed SEXP-shape rule that
-/// `prefer=` cannot compose with — returning a compile error for those is better than
-/// silently dropping the attribute (see the BUG4 audit finding: `prefer = "list"` on an
-/// `Option<T>` return used to be accepted and silently ignored).
+/// A preference chooses the writer, never how to interpret an error.
+/// All explicit writers operate on the value inside one outer Option or Result.
 fn apply_return_pref(
-    auto: c_wrapper_builder::ReturnHandling,
-    pref: crate::miniextendr_fn::ReturnPref,
+    shape: c_wrapper_builder::ReturnHandling,
+    pref: miniextendr_fn::ReturnPref,
     pref_span: Option<proc_macro2::Span>,
+    fixed_transport: bool,
 ) -> syn::Result<c_wrapper_builder::ReturnHandling> {
-    use crate::miniextendr_fn::ReturnPref;
     use c_wrapper_builder::ReturnHandling;
-
-    let wrapped = match pref {
-        ReturnPref::Auto => return Ok(auto),
-        ReturnPref::List => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsListOf),
-            _ => None,
-        },
-        ReturnPref::ExternalPtr => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsExternalPtrOf),
-            _ => None,
-        },
-        ReturnPref::Native => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsNativeOf),
-            _ => None,
-        },
-    };
-
-    wrapped.ok_or_else(|| {
-        let (pref_name, wrapper_name) = return_pref_names(pref);
-        let span = pref_span.unwrap_or_else(proc_macro2::Span::call_site);
-        syn::Error::new(
-            span,
-            format!(
-                "`prefer = \"{pref_name}\"` cannot be honored on this return type. \
-                 `prefer=` only applies to a function returning a plain `T: IntoR` value, \
-                 which it wraps in `{wrapper_name}` before conversion. This function's return \
-                 type falls into a different codegen category ({}) with its own fixed \
-                 SEXP-shape rule, so there is no plain `T` for `prefer=` to wrap. Remove \
-                 `prefer=`, or change the return type to a plain `T`.",
-                return_handling_category_description(&auto),
-            ),
-        )
-    })
-}
-
-/// Human-readable `(attribute value, wrapper type)` pair for a [`ReturnPref`](crate::miniextendr_fn::ReturnPref),
-/// used to phrase the `apply_return_pref` compile error.
-fn return_pref_names(pref: crate::miniextendr_fn::ReturnPref) -> (&'static str, &'static str) {
-    use crate::miniextendr_fn::ReturnPref;
-    match pref {
-        ReturnPref::Auto => ("auto", ""),
-        ReturnPref::List => ("list", "AsList"),
-        ReturnPref::ExternalPtr => ("externalptr", "AsExternalPtr"),
-        ReturnPref::Native => ("native", "AsRNative"),
+    use miniextendr_fn::ReturnPref;
+    let span = pref_span.unwrap_or_else(proc_macro2::Span::call_site);
+    if pref == ReturnPref::Auto {
+        return Ok(shape);
     }
-}
-
-/// Human-readable description of a [`ReturnHandling`](c_wrapper_builder::ReturnHandling)
-/// category, for the `apply_return_pref` compile error. Only describes the categories
-/// [`c_wrapper_builder::detect_return_handling`] can actually produce;
-/// the wildcard arm covers variants that never reach `apply_return_pref` as `auto`
-/// (`IntoR` itself, method-only `SelfHandle`, and the `As*Of` variants `apply_return_pref`
-/// produces as *output*, never takes as input).
-fn return_handling_category_description(rh: &c_wrapper_builder::ReturnHandling) -> &'static str {
-    use c_wrapper_builder::ReturnHandling;
-    match rh {
-        ReturnHandling::Unit => "the unit return type `()`",
-        ReturnHandling::RawSexp => "a raw `SEXP` return type",
-        ReturnHandling::ExternalPtr => {
-            "a `Self`-returning constructor, already converted via `ExternalPtr::new`"
+    if fixed_transport {
+        return Err(syn::Error::new(
+            span,
+            "`prefer` cannot be combined with `serialize`, `unwrap_in_r`, explicit class wrapping or an extern function",
+        ));
+    }
+    match shape {
+        ReturnHandling::IntoR | ReturnHandling::ResultIntoR | ReturnHandling::ResultNullOnErr => {
+            Ok(shape)
         }
-        ReturnHandling::OptionUnit => "`Option<()>`",
-        ReturnHandling::OptionSexp => "`Option<SEXP>`",
-        ReturnHandling::OptionIntoR | ReturnHandling::OptionClassPayload => "`Option<T>`",
-        ReturnHandling::ResultUnit => "`Result<(), E>`",
-        ReturnHandling::ResultSexp => "`Result<SEXP, E>`",
-        ReturnHandling::ResultIntoR => "`Result<T, E>`",
-        ReturnHandling::ResultNullOnErr => "`Result<T, ()>`",
-        _ => "this return type",
+        ReturnHandling::OptionIntoR => Ok(ReturnHandling::OptionPayload),
+        _ => Err(syn::Error::new(
+            span,
+            match pref {
+                ReturnPref::Lazy => {
+                    "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result"
+                }
+                ReturnPref::NamedList | ReturnPref::NamedVector => {
+                    "`named_list` and `named_vector` require name/value pairs, optionally inside Option or Result"
+                }
+                _ => {
+                    "`prefer` requires a value, optionally inside Option or Result; unit, raw SEXP and class handles have fixed representations"
+                }
+            },
+        )),
     }
 }
 
@@ -2636,6 +2640,10 @@ pub fn r_ffi_checked(
 ///
 /// ```ignore
 /// impl RNativeType for UserId {
+///     type Storage = i32;
+///     fn from_storage(value: i32) -> Self { Self(value) }
+///     fn into_storage(self) -> i32 { self.0 }
+///
 ///     const SEXP_TYPE: SEXPTYPE = <i32 as RNativeType>::SEXP_TYPE;
 ///     const R_NA: Self = UserId(<i32 as RNativeType>::R_NA);
 ///
@@ -2742,8 +2750,26 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
     }
     let element_where_clause = &element_generics.where_clause;
 
+    let mut reader_generics = input.generics.clone();
+    reader_generics
+        .make_where_clause()
+        .predicates
+        .push(syn::parse_quote!(#inner_ty: ::miniextendr_api::RVectorElement));
+    let reader_where_clause = &reader_generics.where_clause;
+
     let expanded = quote::quote! {
         impl #impl_generics ::miniextendr_api::RNativeType for #name #ty_generics #where_clause {
+            type Storage = <#inner_ty as ::miniextendr_api::RNativeType>::Storage;
+            #[inline]
+            fn from_storage(value: Self::Storage) -> Self {
+                let val = <#inner_ty as ::miniextendr_api::RNativeType>::from_storage(value);
+                #elt_ctor
+            }
+            #[inline]
+            fn into_storage(self) -> Self::Storage {
+                <#inner_ty as ::miniextendr_api::RNativeType>::into_storage(self.#field)
+            }
+
             const SEXP_TYPE: ::miniextendr_api::SEXPTYPE =
                 <#inner_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
 
@@ -2784,6 +2810,35 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
                 unsafe {
                     <#inner_ty as ::miniextendr_api::RNativeType>::get_region(sexp, i, n, buf.cast())
                 }
+            }
+        }
+
+        // SAFETY: transparent over an already checked native element, with
+        // the same representation, scalar reads, and region ABI.
+        unsafe impl #impl_generics ::miniextendr_api::RVectorElement for #name #ty_generics #reader_where_clause {
+            fn collect_vector(items: impl ::core::iter::Iterator<Item = ::core::result::Result<Self, ::miniextendr_api::SexpError>>) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
+                ::miniextendr_api::RVector::collect_native(items)
+            }
+            fn __mx_edit(
+                source: &::miniextendr_api::RVector<Self>,
+                edit: &mut dyn ::core::ops::FnMut(Self) -> ::core::result::Result<Self, ::miniextendr_api::SexpError>,
+            ) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
+                let inner = <#inner_ty as ::miniextendr_api::RVectorElement>::__mx_edit(
+                    &<::miniextendr_api::RVector<#inner_ty> as ::core::convert::TryFrom<_>>::try_from(source)?,
+                    &mut |val| edit(#elt_ctor).map(|value| value.#field),
+                )?;
+                ::core::convert::TryFrom::try_from(&inner)
+            }
+            const MAY_CALL_R: bool = <#inner_ty as ::miniextendr_api::RVectorElement>::MAY_CALL_R;
+            fn check(x: ::miniextendr_api::SEXP) -> ::core::result::Result<(), ::miniextendr_api::SexpError> {
+                <#inner_ty as ::miniextendr_api::RVectorElement>::check(x)
+            }
+            unsafe fn read(x: ::miniextendr_api::SEXP, i: isize, batch: bool) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
+                let val = unsafe { <#inner_ty as ::miniextendr_api::RVectorElement>::read(x, i, batch)? };
+                ::core::result::Result::Ok(#elt_ctor)
+            }
+            unsafe fn copy(v: &::miniextendr_api::RVector<Self>, range: ::core::ops::Range<usize>, stride: usize) -> ::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::SexpError> {
+                unsafe { v.copy_native_range(range, stride) }
             }
         }
 
@@ -2993,8 +3048,8 @@ pub fn derive_external_ptr(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// The type also needs `#[derive(ExternalPtr)]` and an impl block with a
 /// class system (`env`, `r6`, `s3`, `s4` or `s7`): the method is
-/// `all.equal.<Class>`, registered with `S3method()`, and for S7 also with
-/// `S7::method(all.equal, Class)`. Installing a package with the derive on a
+/// `all.equal.<Class>`, registered with `S3method()`, for S7 under the class
+/// attribute `pkg::<Class>` too. Installing a package with the derive on a
 /// type without a class, or with a vctrs class (whose objects are R vectors
 /// that `all.equal()` already compares), fails with a message naming it.
 ///
@@ -3065,8 +3120,8 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// # Attributes
 ///
 /// - `#[altrep(class = "Name")]` names the ALTREP class. The default is the struct name.
-/// - `#[altrep(field = "field_name")]` - Read length and elements from a slice field
-///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`); only needed with several
+/// - `#[altrep(field = "field_name")]` - Read length and elements from a slice or
+///   collection field, as [`Altrep`](derive@Altrep) lists them; only needed with several
 /// - `#[altrep(len = "field_name")]` - Specify length field (auto-detects "len" or "length")
 /// - `#[altrep(elt = "field_name")]` - For constant vectors, specify which field provides elements
 /// - `#[altrep(elt_delegate = "data")]` reads element `i` with `AltIntegerData::elt(&self.data, i)`.
@@ -3218,11 +3273,18 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
         .into()
 }
 
-/// Derive an ALTREP vector from a struct's slice field.
+/// Derive an ALTREP vector from a struct's slice or collection field.
 ///
-/// The struct has one field the derive reads as a slice (`[T; N]`,
-/// `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`;
-/// a tuple struct's `.0` works), and the element type picks the R vector:
+/// The struct has one field the derive reads (a tuple struct's `.0` works):
+///
+/// - a slice: `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`,
+///   `Cow<'static, [T]>`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`
+/// - a collection: `VecDeque<T>`, `BinaryHeap<T>` (backing order),
+///   `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`
+/// - a map with `String` keys: `BTreeMap`, `HashMap`, `IndexMap`. The values
+///   are the elements and the keys the names.
+///
+/// The element type picks the R vector:
 ///
 /// | Element | R vector |
 /// |---|---|
@@ -3236,11 +3298,16 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// target) for the element and use the family derive
 /// ([`AltrepInteger`](derive@AltrepInteger), ...) instead.
 ///
-/// R writes through the pointer to an owned field of a native element; a
-/// `&'static [T]` field is copied before R writes. `Rc`/`Arc` fields are
-/// snapshots: R duplicates share the immutable source, never writable storage.
-/// The first pointer request, even read-only, creates a private R cache. Only
-/// the `Ref` accessor is generated; it sees the source, not later R writes.
+/// R writes through the pointer to an owned array, `Vec` or boxed slice of a
+/// native element; a `&'static [T]` field is copied before R writes. Every
+/// other field is a snapshot: R duplicates share the immutable source, never
+/// writable storage. The first pointer request, even read-only, creates a
+/// private R cache. Only the `Ref` accessor is generated; it sees the source,
+/// not later R writes.
+///
+/// A list, set or map has no element `i`. Its first element read walks the
+/// collection once and keeps the R values; the length needs no walk, and a
+/// map's keys become R strings only when R reads a name.
 ///
 /// Generic structs (const and type parameters) get one R class per
 /// instantiation, named by the
@@ -3253,7 +3320,7 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// # Attributes
 ///
 /// - `#[altrep(class = "Name")]` — custom ALTREP class name (defaults to struct name)
-/// - `#[altrep(field = "name")]` — the slice field, when there are several (a tuple index works)
+/// - `#[altrep(field = "name")]` — the field to read, when there are several (a tuple index works)
 /// - `#[altrep(manual)]` — registration only, for a struct that implements
 ///   the low-level ALTREP traits itself
 ///
@@ -3283,6 +3350,9 @@ pub fn derive_altrep(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - `#[into_list(class = "a")]` / `#[into_list(class = ["a", "b"])]` on the
 ///   struct sets the list's `class` attribute to exactly those classes
 ///
+/// A struct of two or more named fields is also a `VctrsPayload`, the record
+/// a `#[miniextendr(vctrs)]` constructor can return.
+///
 /// Each result owns its names and class attributes. A returned `List` is an
 /// unrooted view. Root it before allocating in R again.
 #[proc_macro_derive(IntoList, attributes(into_list, list))]
@@ -3293,7 +3363,12 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         .into()
 }
 
-/// Derive `TryFromList` for a struct (R list → Rust).
+/// Implement `TryFrom<List, Error = SexpError>` for a struct (R list → Rust).
+///
+/// Use `Record::try_from(list)` or `let record: Record = list.try_into()?`.
+/// No miniextendr conversion trait import is needed. This derive alone does
+/// not choose the struct's input representation. Use `#[miniextendr(list)]`
+/// to accept the struct directly as an R argument.
 ///
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the
@@ -3501,14 +3576,14 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// - **Remote rows → R `data.frame`** with `remote` on a local definition `Def`
 ///   use `Def::from_remote(rows)` for a vector or `Def::from_remote_ref(&rows)`
-///   for a slice. Both return `Result<BuiltDataFrame, DataFrameError>`. The
+///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
 ///   ordinary conversions below still use the local definition.
-/// - **Rows → R `data.frame`**: `rows.into_dataframe()?` (owned, GC-rooted
-///   `BuiltDataFrame`) or `rows.wrap_data_frame()` (deferred `IntoR` wrapper);
-///   parallel variant `rows.into_dataframe_par()?`. From the `IntoDataFrame` /
-///   `AsDataFrameExt` traits (both re-exported from `miniextendr_api::prelude`).
-/// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(df)?` (parallel:
-///   `Vec::<Row>::from_dataframe_par(df)?`), from the `FromDataFrame` trait — or
+/// - **Rows → R `data.frame`**: `rows.into_dataframe()?` produces a rooted
+///   `DataFrame`. Use `rows.into_dataframe_par()?` for the parallel
+///   variant (both from `IntoDataFrame`), or `AsDataFrame(rows)` to defer
+///   conversion until the return to R.
+/// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(&df)?` (parallel:
+///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait — or
 ///   the one-call `Row::try_from_dataframe(sexp)` reader on the row type.
 /// - **Rows ↔ the pure-Rust columnar companion** (`<Row>DataFrame`, `Vec`-columns,
 ///   no R involved): the `ColumnarFrame` trait (in the prelude) —
@@ -3795,22 +3870,39 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 ///
 /// ```ignore
 /// #[derive(Vctrs)]
-/// #[vctrs(class = "percent", base = "double")]
+/// #[vctrs(class = "percent")]
 /// pub struct Percent {
 ///     #[vctrs(data)]
 ///     data: Vec<f64>,
 /// }
 /// ```
 ///
+/// # The base vector
+///
+/// The struct says what the class holds, through
+/// `miniextendr_api::VctrsPayload`:
+///
+/// - One field: the vector its type becomes. `Vec<i32>` is `integer`, and
+///   `Vec<Vec<i32>>` is a list_of with the prototype `integer()`. Aliases, newtypes
+///   with `#[derive(IntoR)]` and types with their own `VctrsPayload` impl work too.
+/// - Several fields: a `record` of them. Mark a field that is not part of the vector
+///   `#[vctrs(skip)]`.
+///
+/// `#[vctrs(base = "integer")]` says the same in the attribute, and generates the same R
+/// code. It is needed when the Rust type doesn't fix the R type (`Vec<i64>`, `SEXP`, a
+/// list of any values, dates) and for a record of one field. A `base` or `ptype` that
+/// contradicts the type is a compile error.
+///
 /// # Attributes
 ///
 /// - `#[vctrs(class = "name")]` - R class name (required)
-/// - `#[vctrs(base = "type")]` selects `double` (default, also `numeric`), `integer`,
-///   `logical`, `character`, `raw`, `list` or `record`.
+/// - `#[vctrs(base = "type")]` selects `double` (also `numeric`), `integer`, `logical`,
+///   `complex`, `character`, `raw`, `list` or `record`.
 /// - `#[vctrs(abbr = "abbr")]` - Abbreviation for `vec_ptype_abbr`
 /// - `#[vctrs(inherit_base = true)]` includes the base type in the class vector.
 ///   It defaults to `true` for `list` and `record`, `false` otherwise.
-/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype expression.
+/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype. The
+///   expression is evaluated in the package's namespace, once.
 /// - `#[vctrs(coerce = "double")]` generates cast and common-type methods with `double`
 ///   for a non-record class.
 /// - `#[vctrs(extends = "parent")]` adds a parent class with the same base type. For atomic
@@ -3820,12 +3912,13 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - `#[vctrs(arith, math)]` opts into `vec_arith` and `vec_math` independently.
 ///
 /// On a field, `#[vctrs(data)]` selects the vector payload and enables `IntoVctrs`.
-/// A record includes each named field except those marked `#[vctrs(skip)]`.
+/// A record includes every field except those marked `#[vctrs(skip)]`, whichever one
+/// has `#[vctrs(data)]`.
 ///
 /// # Generated Implementations
 ///
 /// - `VctrsClass` - Metadata trait for vctrs class information
-/// - `VctrsRecord` (for `base = "record"`) - Field names for record types
+/// - `VctrsRecord` (for a record) - Field names for record types
 #[cfg(feature = "vctrs")]
 #[proc_macro_derive(Vctrs, attributes(vctrs))]
 pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
@@ -4224,6 +4317,19 @@ pub fn reexport(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 #[doc(hidden)]
 pub fn __mx_trait_impl_expand(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     miniextendr_impl_trait::expand_tpie(input)
+}
+
+/// Expands `#[miniextendr] impl RCoerceCharacter for Person { ... }`.
+///
+/// Called by the macro each `RCoerce*` trait exports under its own name.
+/// Do not call directly.
+#[proc_macro]
+#[doc(hidden)]
+pub fn __mx_coercion_impl_expand(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as coercion::CoercionImpl);
+    coercion::expand(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Generate `TypedExternal` and `IntoExternalPtr` impls for a concrete monomorphization

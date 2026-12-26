@@ -311,16 +311,23 @@ Vctrs generates an S3-based class compatible with the vctrs type system:
 
 - Constructor: `new_<class>(...)` wrapping with `vctrs::new_vctr()`,
   `vctrs::new_rcrd()`, or `vctrs::new_list_of()` depending on the `VctrsKind`.
+- `kind`, `base` and `ptype` come from the attribute or, left out, from the type
+  the constructor returns (the field, for `#[derive(Vctrs)]`), through
+  `miniextendr_api::VctrsPayload`. The macro can't see through a type's name, so
+  `miniextendr-macros/src/vctrs_payload.rs` renders the class definition once per
+  payload and a `const` (`__MX_PAYLOAD`) picks one when the crate compiles. An
+  attribute the type contradicts is a const panic at its literal. An impl block
+  without a constructor reads the constant through the hidden
+  `ConstructorPayload` that the constructor's block implements.
 - Protocol boilerplate: `vec_ptype_abbr.<class>`, `vec_ptype2.<class>.<class>`,
   `vec_cast.<class>.<class>`.
 - S3 generics and methods for instance methods.
 
 The vctrs generator emits `@importFrom vctrs new_vctr new_rcrd new_list_of
-vec_ptype2 vec_cast vec_ptype_abbr` at the class level. This forces the vctrs
-DLL to load before the importing package, which is required because
-`R_GetCCallable("vctrs", ...)` throws an R error (longjmp, not NULL) if vctrs
-is not loaded. Always verify this `importFrom` line is present in `NAMESPACE`
-when debugging vctrs dispatch failures.
+vec_ptype2 vec_cast vec_ptype_abbr` at the class level. The import loads vctrs
+with the package, so `S3method(vec_ptype2, ...)` finds the generics to register
+on. Always verify this `importFrom` line is present in `NAMESPACE` when debugging
+vctrs dispatch failures. The Rust side calls no vctrs C API.
 
 For `#[derive(Vctrs)]` (struct-level derive, not impl block), the output appears
 at `RWrapperPriority::Vctrs` (last).
@@ -333,6 +340,21 @@ are already declared by `#[miniextendr]` on the trait definition itself (in
 `miniextendr_trait.rs`). The impl block generates vtable registration in
 `MX_TRAIT_DISPATCH` and emits R-side trait wrappers at
 `RWrapperPriority::TraitImpl`. The wrapper shape is class-system-specific.
+
+The `RCoerce*` traits (`miniextendr_api::r_coerce`) are the exception:
+`#[miniextendr] impl RCoerceCharacter for Person` is the trait form of
+`#[miniextendr(as = "character")]` and writes `as.character.Person`, not a trait
+namespace. Both forms go through `generate_as_coercion_methods` in
+`miniextendr-macros/src/miniextendr_impl.rs`; the trait form starts in
+`miniextendr-macros/src/coercion.rs`, which also holds the table of targets. The
+impl can't see its class, so it registers three renderings (documented, `@noRd`,
+`noexport`) in `MX_TRAIT_IMPLS`, and `merge_class_blocks` in
+`miniextendr-api/src/registry.rs` picks one, fills in the class name and refuses
+two methods for one generic.
+
+Every registered S3 method of an S7 class, whatever wrote it, gets a second
+`S3method()` entry under `pkg::Class`, the class attribute of its objects
+(`register_s3_methods_of_s7_classes` in `miniextendr-api/src/registry.rs`).
 
 True dual calling — a trait method callable *both* as `Type$Trait$method(obj)`
 and as `obj$Trait$method()` — is available only for the Env class system. For Env:
@@ -550,10 +572,9 @@ later, unpredictably.
 
 - **S3 `@export` on conditional generic**: `if (!exists("generic", mode = "function")) { generic <- function(x, ...) UseMethod("generic") }` is not introspectable by roxygen2. Adding `#' @export` directly above it causes roxygen to drift the export onto the next function. Use `#' @export generic_name` (explicit target) instead. The macro generator handles this correctly.
 
-- **Vctrs DLL not loaded**: `R_GetCCallable("vctrs", ...)` longjmps (throws R
-  error) if the vctrs DLL is not loaded. `@importFrom vctrs ...` in NAMESPACE
-  forces load order. Verify the `importFrom vctrs` line exists in `NAMESPACE`
-  when debugging vctrs dispatch failures.
+- **vctrs methods not registered**: `@importFrom vctrs ...` makes the generics
+  available to `NAMESPACE`'s `S3method()` lines. Verify the `importFrom vctrs`
+  line exists there when debugging vctrs dispatch failures.
 
 - **S4 helpers need `methods` namespace**: `slot()` and `slot<-()` live in the
   `methods` package, not `R_BaseEnv`. Access via `getNamespace("methods")`. The

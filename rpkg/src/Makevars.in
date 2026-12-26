@@ -33,7 +33,7 @@ CARGO_LINK_CONFIG = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-link-config
 # BLAS_LAPACK_PKG_LIBS is `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` when the
 # `blas-lapack` feature is on (R's own BLAS/LAPACK, after the archive that
 # references them), empty otherwise.
-PKG_LIBS = $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
+PKG_LIBS = @DEV_LINK_FLAGS@ $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
 PKG_CPPFLAGS = $(NATIVE_PKG_CPPFLAGS)
 
 CARGO_TOML = $(ABS_RPKG_SRCDIR)/rust/Cargo.toml

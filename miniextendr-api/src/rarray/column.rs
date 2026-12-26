@@ -1,114 +1,259 @@
-//! Copying one selected matrix column into ordinary R storage.
-
-use crate::from_r::SexpError;
-use crate::{Preserved, R_xlen_t, RNativeType, SEXP, SexpExt, sys};
+//! Checked matrix selections. A selection borrows the rooted handle, never
+//! a data pointer, and cannot outlive its matrix.
 
 use super::RMatrix;
+use crate::rvector::{Cursor, Iter, Rows};
+use crate::{OwnedProtect, RNativeType, RVector, RVectorElement, SexpError, SexpExt};
+use std::{borrow::Cow, iter::StepBy, ops::Range};
 
-impl<T: RNativeType> RMatrix<T> {
-    /// Copy one zero-based column into a rooted, ordinary R vector of the
-    /// matrix's type (integer, double, logical, raw or complex).
-    ///
-    /// The result contains the column's values without matrix attributes. An
-    /// ordinary matrix or ALTREP with an exposed buffer takes one bulk copy.
-    /// An ALTREP without a buffer is read in bounded regions
-    /// ([`RNativeType::get_region`]). A provider can allocate or materialize
-    /// its own backing during a callback.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an out-of-range column, inconsistent dimensions,
-    /// or an ALTREP reader that returns an invalid count. R errors propagate
-    /// to the enclosing R handler. Standalone Rust callers receive an error.
-    ///
-    /// # Safety
-    ///
-    /// Keep this matrix valid and rooted on R's main thread throughout the
-    /// call. Its type and shape must remain valid across reentrant R code.
-    pub unsafe fn copy_column_to_r(self, col: usize) -> Result<Preserved, SexpError> {
-        // The result allocation and the provider can both signal. The bridge
-        // lets Rust owners unwind before R resumes the original condition.
-        let dim = self.as_sexp().get_dim();
-        let _dim = unsafe { crate::OwnedProtect::new(dim) };
-        unsafe { crate::unwind_protect::call_r_callback(|| copy_column(self, dim, col)) }?
-    }
+/// One row or column of an [`RMatrix`], with zero-based indexing. Selecting
+/// it reads no elements; iteration requests one element at a time.
+/// Convert with `RVector::from(selection)` for a lazy vector that outlives
+/// the borrow and drops dimensions as in R’s matrix subsetting.
+pub struct MatrixSelection<'a, T> {
+    values: &'a RVector<T>,
+    start: usize,
+    stride: usize,
+    // A one-row matrix has stride one in either direction.
+    label_axis: isize,
+    len: usize,
 }
 
-// Keep only plain stack data across R calls in the bridge. Its R context
-// restores the protect stack automatically if a provider longjmps.
-unsafe fn copy_column<T: RNativeType>(
-    matrix: RMatrix<T>,
-    dim: SEXP,
-    col: usize,
-) -> Result<Preserved, SexpError> {
-    let src = matrix.as_sexp();
-    // This whole operation is already inside the callback bridge.
-    let [rows, cols] = unsafe { super::get_dims(src, dim) };
-    if col >= cols {
-        return Err(SexpError::InvalidValue(format!(
-            "column index {col} out of bounds for a matrix with {cols} columns"
-        )));
+impl<T: RVectorElement> RMatrix<T> {
+    /// A column in R's storage order. Does not request a data pointer.
+    pub fn column(&self, col: usize) -> Result<MatrixSelection<'_, T>, SexpError> {
+        self.columns().nth(col).ok_or_else(|| {
+            SexpError::InvalidValue(format!(
+                "column index {col} out of bounds for a matrix with {} columns",
+                self.ncol()
+            ))
+        })
     }
-    let shape_len = rows
-        .checked_mul(cols)
-        .and_then(|n| R_xlen_t::try_from(n).ok());
-    if shape_len != Some(src.xlength()) {
-        return Err(SexpError::InvalidValue(
-            "matrix dimensions do not match its length".into(),
-        ));
-    }
-    // The shape check and col < cols bound both conversions by XLENGTH.
-    let count = R_xlen_t::try_from(rows).expect("validated column length");
-    let start = R_xlen_t::try_from(col * rows).expect("validated column offset");
-    let out = unsafe { sys::Rf_protect(sys::Rf_allocVector(T::SEXP_TYPE, count)) };
-    let result = if rows == 0 {
-        Ok(())
-    } else {
-        // A non-empty vector: the pointer is R's real storage.
-        let dst = unsafe { T::dataptr_mut(out) };
-        let input = unsafe { T::dataptr_or_null(src) };
-        if input.is_null() {
-            unsafe { copy_regions(src, start, count, dst) }
-        } else {
-            // No R call intervenes between obtaining the exposed buffer and
-            // copying. Destination is fresh and distinct from the input.
-            unsafe { std::ptr::copy_nonoverlapping(input.offset(start), dst, rows) };
-            Ok(())
+
+    /// All columns in matrix order. Each item borrows this matrix without reading
+    /// its cells. Skipping and counting operate on positions only.
+    pub fn columns(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = MatrixSelection<'_, T>>
+    + ExactSizeIterator
+    + std::iter::FusedIterator
+    + Clone {
+        Cursor {
+            source: move |col| MatrixSelection {
+                values: &self.values,
+                start: col * self.nrow(),
+                stride: 1,
+                label_axis: 0,
+                len: self.nrow(),
+            },
+            remaining: 0..self.ncol(),
         }
-    };
-    let result = result.map(|()| Preserved::new(out));
-    unsafe { sys::Rf_unprotect(1) };
-    result
+    }
+
+    /// A row across successive columns. A strided row is never a Rust slice.
+    pub fn row(&self, row: usize) -> Result<MatrixSelection<'_, T>, SexpError> {
+        self.rows().nth(row).ok_or_else(|| {
+            SexpError::InvalidValue(format!(
+                "row index {row} out of bounds for a matrix with {} rows",
+                self.nrow()
+            ))
+        })
+    }
+
+    /// All rows in matrix order. Each item borrows this matrix without reading
+    /// its cells. Skipping and counting operate on positions only.
+    pub fn rows(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = MatrixSelection<'_, T>>
+    + ExactSizeIterator
+    + std::iter::FusedIterator
+    + Clone {
+        Cursor {
+            source: move |row| MatrixSelection {
+                values: &self.values,
+                start: row,
+                stride: self.nrow(),
+                label_axis: 1,
+                len: self.ncol(),
+            },
+            remaining: 0..self.nrow(),
+        }
+    }
 }
 
-unsafe fn copy_regions<T: RNativeType>(
-    src: SEXP,
-    start: R_xlen_t,
-    count: R_xlen_t,
-    dst: *mut T,
-) -> Result<(), SexpError> {
-    // Called only from the main-thread unwind trampoline. The scratch is
-    // initialized, so a provider may expose its destination as a `&mut [T]`.
-    let mut scratch = [T::R_NA; 256];
-    let block_len = R_xlen_t::try_from(scratch.len()).expect("bounded scratch length");
-    let mut done = 0;
-    while done < count {
-        let wanted = (count - done).min(block_len);
-        let got = unsafe { T::get_region(src, start + done, wanted, scratch.as_mut_ptr()) };
-        if !(1..=wanted).contains(&got) {
+impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
+    /// Number of cells in this selection.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    /// Whether this row or column contains no cells.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    /// Read one cell by its position in the selection.
+    pub fn get(&self, i: usize) -> Result<T, SexpError> {
+        if i >= self.len {
             return Err(SexpError::InvalidValue(format!(
-                "ALTREP column reader returned {got} values for a request of {wanted}"
+                "index {i} out of bounds for a selection of length {}",
+                self.len
             )));
         }
-        // The reader filled got slots, and done + got <= count.
+        self.values.get(self.start + i * self.stride)
+    }
+    /// Iterate over positions before reading their values. As on [`RVector::iter`],
+    /// `nth`, `nth_back` and `last` request only the chosen cell; `count`
+    /// requests none. The iterator borrows the matrix, not the selection.
+    pub fn iter(&self) -> Iter<'a, T, StepBy<Range<usize>>> {
+        // A column ends at start + len. A row runs to the end of the
+        // matrix with a stride of nrow, including for a one-row matrix.
+        let end = if self.stride == 1 {
+            self.start + self.len
+        } else {
+            self.values.len()
+        };
+        Iter {
+            source: Cow::Borrowed(self.values),
+            remaining: (self.start..end).step_by(self.stride),
+        }
+    }
+}
+
+/// Copy only the selected cells, reporting errors at their original positions.
+impl<T: RVectorElement> TryFrom<&MatrixSelection<'_, T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: &MatrixSelection<'_, T>) -> Result<Self, Self::Error> {
+        if source.is_empty() {
+            return Ok(Self::new());
+        }
+        // SAFETY: the validated shape bounds the last selected cell, whether
+        // these are consecutive positions in a column or a strided row.
+        let end = source.start + (source.len - 1) * source.stride + 1;
+        unsafe { T::copy(source.values, source.start..end, source.stride) }
+    }
+}
+
+impl<T: RVectorElement> TryFrom<MatrixSelection<'_, T>> for Vec<T> {
+    type Error = SexpError;
+
+    fn try_from(source: MatrixSelection<'_, T>) -> Result<Self, Self::Error> {
+        Self::try_from(&source)
+    }
+}
+
+/// Keep the selected cells lazy and trace their source through R. Unlike
+/// [`MatrixSelection::try_copy_to_r`], this works for all element types.
+impl<T: RVectorElement> From<MatrixSelection<'_, T>> for RVector<T> {
+    fn from(selection: MatrixSelection<'_, T>) -> Self {
+        let MatrixSelection {
+            values,
+            start,
+            stride,
+            len,
+            label_axis,
+        } = selection;
+        let rows = if stride == 1 {
+            Rows::Run(start..start + len)
+        } else {
+            Rows::Stride {
+                first: start,
+                step: stride,
+                descending: false,
+                len,
+            }
+        };
+        // SAFETY: row/column checked the fixed coordinate and computed the
+        // remaining positions from the validated shape. The matrix roots
+        // the input and gather preserves its storage, class and levels.
         unsafe {
-            std::ptr::copy_nonoverlapping(
-                scratch.as_ptr(),
-                dst.offset(done),
-                usize::try_from(got).expect("positive region length"),
+            let out = rows.gather(values.as_sexp(), 0, 1);
+            let labels = values.as_sexp().get_dimnames();
+            if !labels.is_nil() {
+                let names = OwnedProtect::new(labels.vector_elt(label_axis));
+                if len == 1 {
+                    // R's DropDims keeps a single name only if unambiguous.
+                    // The flat offset is also the fixed-axis index here.
+                    let fixed = OwnedProtect::new(labels.vector_elt(1 - label_axis));
+                    if fixed.is_nil() && !names.is_nil() {
+                        out.set_names(names.get());
+                    } else if !fixed.is_nil() && names.is_nil() {
+                        out.set_names(Rows::Run(start..start + 1).values(fixed.get(), 0, 1).get());
+                    }
+                } else if !names.is_nil() {
+                    out.set_names(names.get());
+                }
+            }
+            Self::from_storage(out.get(), len)
+        }
+    }
+}
+
+impl<'a, T: RVectorElement> IntoIterator for MatrixSelection<'a, T> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = Iter<'a, T, StepBy<Range<usize>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a, T: RVectorElement> IntoIterator for &MatrixSelection<'a, T> {
+    type Item = Result<T, SexpError>;
+    type IntoIter = Iter<'a, T, StepBy<Range<usize>>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<T: RNativeType + RVectorElement> MatrixSelection<'_, T> {
+    /// Visit bounded Rust-owned blocks. The visitor can enter R or stop the
+    /// scan. Contiguous columns use the vector's bulk/region path; rows read
+    /// only selected cells, not every intervening value.
+    pub fn try_for_each_region(
+        &self,
+        mut visit: impl FnMut(&[T]) -> Result<(), SexpError>,
+    ) -> Result<(), SexpError> {
+        if self.stride == 1 {
+            return crate::rvector::visit_regions(
+                self.values.as_sexp(),
+                self.start..self.start + self.len,
+                visit,
             );
         }
-        done += got;
+        let mut block = [T::R_NA; crate::rvector::BLOCK];
+        let mut cells = self.iter();
+        while cells.len() > 0 {
+            let n = cells.len().min(block.len());
+            for (slot, cell) in block[..n].iter_mut().zip(&mut cells) {
+                *slot = cell?;
+            }
+            visit(&block[..n])?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// Copy directly into a rooted ordinary R vector. The result has no
+    /// dimensions, names or link to its parent. No intermediate `Vec`.
+    pub fn try_copy_to_r(&self) -> Result<RVector<T>, SexpError> {
+        if self.stride == 1 {
+            return self.values.try_copy_to_r(self.start..self.start + self.len);
+        }
+        // SAFETY: the checked row has exactly len positions. No R pointer
+        // is borrowed across calls. On any failure init_native drops the
+        // private destination without exposing its unwritten slots.
+        unsafe {
+            RVector::<T>::init_native(self.len, |mut dst| {
+                crate::rvector::read_strided(
+                    self.values.as_sexp(),
+                    self.iter().remaining,
+                    &mut |value| {
+                        dst.write(value);
+                        dst = dst.add(1);
+                        Ok(())
+                    },
+                )
+            })
+        }
+    }
 }

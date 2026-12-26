@@ -41,21 +41,11 @@ test_that("struct-level prefer = 'native' compiles and returns the native type (
   expect_identical(result, hybrid_as_native(3L))
 })
 
-test_that("each wrap_*() method returns what its wrapper does", {
-  expect_identical(wrapped_as_list(2L), hybrid_as_list(2L))
-  expect_identical(wrapped_as_native(2L), 2L)
-  ptr <- wrapped_as_ptr(7L)
-  expect_identical(typeof(ptr), "externalptr")
-  expect_identical(hybrid_ptr_value(ptr), 7L)
+test_that("a pointer returned through its wrapper reads back", {
   expect_identical(hybrid_ptr_value(hybrid_as_ptr(8L)), 8L)
-  expect_identical(
-    wrapped_as_data_frame(3:4, c("x", "y")),
-    data.frame(id = 3:4, label = c("x", "y"))
-  )
-  expect_identical(nrow(wrapped_as_data_frame(integer(), character())), 0L)
 })
 
-test_that("AsDataFrame wrapper forces a data.frame return", {
+test_that("prefer = dataframe converts plain rows", {
   df <- pref_rows_as_data_frame()
   expect_s3_class(df, "data.frame")
   expect_identical(nrow(df), 2L)
@@ -64,8 +54,11 @@ test_that("AsDataFrame wrapper forces a data.frame return", {
   expect_identical(df$label, c("a", "b"))
 })
 
-# `prefer = "list"` on a function returning `Option<T>` used to be a silent no-op (the
-# attribute was accepted and dropped by `apply_return_pref`). It is now a hard compile
-# error from `#[miniextendr]` — see `miniextendr-macros/tests/ui/fn_prefer_option_return.rs`
-# for the compile-fail regression test (BUG4).
-
+test_that("return preferences apply to Some and Ok without changing None or Err", {
+  expect_identical(pref_optional_list(3L), hybrid_as_list(3L))
+  expect_null(pref_optional_list(-1L))
+  expect_identical(pref_checked_native(3L), 3L)
+  expect_error(pref_checked_native(-1L), "negative input")
+  expect_type(pref_optional_ptr(3L), "externalptr")
+  expect_null(pref_optional_ptr(-1L))
+})

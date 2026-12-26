@@ -5,8 +5,11 @@ use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
 use syn::spanned::Spanned;
 
-/// The field kinds a derive reads as a slice, for messages.
-pub(crate) const SLICE_KINDS: &str = "`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Rc<[T]>`, `Arc<[T]>`, `Rc<Vec<T>>` or `Arc<Vec<T>>`";
+/// The field kinds a derive reads elements from, for messages.
+pub(crate) const FIELD_KINDS: &str = "`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, \
+     `Cow<'static, [T]>`, an `Rc` or `Arc` of `[T]` or `Vec<T>`, `VecDeque<T>`, `BinaryHeap<T>`, \
+     `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`, or a `BTreeMap`, `HashMap` or `IndexMap` with \
+     `String` keys";
 
 // region: Selectors
 
@@ -101,12 +104,26 @@ fn member_name(member: &syn::Member) -> String {
 
 // region: The slice field
 
-/// Whether a field may supply a native R pointer, or only snapshot reads.
+/// How the vector reads the field. R gets a pointer into an `Owned` or
+/// `Borrowed` field only; every other field is a snapshot: R's pointers and
+/// writes use a copy R owns, and duplicates share the Rust value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SliceStorage {
+pub(crate) enum SliceStorage {
+    /// `[T; N]`, `Vec<T>`, `Box<[T]>`: R may write in place.
     Owned,
+    /// `&'static [T]`: R may read in place.
     Borrowed,
-    Snapshot,
+    /// `Rc` / `Arc` / `Cow<'static, _>`: a slice that may have other readers.
+    Shared,
+    /// `VecDeque<T>`: element `i` without a slice.
+    Deque,
+    /// `BinaryHeap<T>`: a slice whose order R must not change.
+    Heap,
+    /// `LinkedList<T>` and the sets: no element `i`, so the first read walks
+    /// the collection once (`Indexed`).
+    Walked,
+    /// A map with `String` keys: its values, walked, with its keys as names.
+    Map,
 }
 
 /// The struct field a slice ALTREP reads.
@@ -115,23 +132,48 @@ pub(crate) struct SliceField {
     pub(crate) member: syn::Member,
     /// The element type, as written in the field's type.
     pub(crate) elem: syn::Type,
-    storage: SliceStorage,
+    pub(crate) storage: SliceStorage,
 }
 
 impl SliceField {
     pub(crate) fn snapshot(&self) -> bool {
-        self.storage == SliceStorage::Snapshot
+        !matches!(self.storage, SliceStorage::Owned | SliceStorage::Borrowed)
     }
 
-    /// The elements, as `&[elem]`, in a `&self` method.
+    /// Whether the first element read walks the collection into an index.
+    pub(crate) fn walked(&self) -> bool {
+        matches!(self.storage, SliceStorage::Walked | SliceStorage::Map)
+    }
+
+    /// The elements in a `&self` method: a `&[elem]`, or the `&VecDeque`.
     pub(crate) fn values(&self) -> TokenStream {
         let Self { member, elem, .. } = self;
-        if self.snapshot() {
+        match self.storage {
+            SliceStorage::Owned | SliceStorage::Borrowed => {
+                quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&self.#member) }
+            }
             // Deref the smart pointer first: its target is [T] or Vec<T>.
-            quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&*self.#member) }
-        } else {
-            quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&self.#member) }
+            SliceStorage::Shared => {
+                quote! { ::core::convert::AsRef::<[#elem]>::as_ref(&*self.#member) }
+            }
+            SliceStorage::Heap => {
+                quote! { ::std::collections::BinaryHeap::<#elem>::as_slice(&self.#member) }
+            }
+            SliceStorage::Deque => quote! { (&self.#member) },
+            SliceStorage::Walked | SliceStorage::Map => {
+                unreachable!("a walked field is read through its iterator")
+            }
         }
+    }
+
+    /// The number of elements, in a `&self` method.
+    pub(crate) fn len(&self) -> TokenStream {
+        let Self { member, elem, .. } = self;
+        if self.storage == SliceStorage::Deque {
+            return quote! { ::std::collections::VecDeque::<#elem>::len(&self.#member) };
+        }
+        let values = self.values();
+        quote! { <[#elem]>::len(#values) }
     }
 
     /// Only exclusively owned storage can be written through in place.
@@ -142,6 +184,8 @@ impl SliceField {
     }
 }
 
+/// The element type and storage of a field type listed in [`FIELD_KINDS`].
+/// Types are recognized by their name as written, so an alias is not one.
 fn slice_element(ty: &syn::Type) -> Option<(syn::Type, SliceStorage)> {
     match ty {
         syn::Type::Group(group) => slice_element(&group.elem),
@@ -164,32 +208,44 @@ fn slice_element(ty: &syn::Type) -> Option<(syn::Type, SliceStorage)> {
             let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
                 return None;
             };
-            let mut types = args.args.iter().filter_map(|arg| match arg {
-                syn::GenericArgument::Type(ty) => Some(ty),
-                _ => None,
-            });
-            let (Some(inner), None) = (types.next(), types.next()) else {
-                return None;
-            };
-            if segment.ident == "Vec" {
-                Some((inner.clone(), SliceStorage::Owned))
-            } else if segment.ident == "Rc" || segment.ident == "Arc" {
-                let elem = match inner {
-                    syn::Type::Slice(slice) => (*slice.elem).clone(),
-                    syn::Type::Path(path) if path.path.segments.last()?.ident == "Vec" => {
-                        slice_element(inner)?.0
-                    }
-                    _ => return None,
-                };
-                Some((elem, SliceStorage::Snapshot))
-            } else if segment.ident == "Box" {
-                match inner {
-                    syn::Type::Slice(slice) => Some(((*slice.elem).clone(), SliceStorage::Owned)),
+            let types: Vec<&syn::Type> = args
+                .args
+                .iter()
+                .filter_map(|arg| match arg {
+                    syn::GenericArgument::Type(ty) => Some(ty),
                     _ => None,
+                })
+                .collect();
+            let (elem, storage) = match (segment.ident.to_string().as_str(), types.as_slice()) {
+                ("Vec", [elem]) => (*elem, SliceStorage::Owned),
+                ("Box", [syn::Type::Slice(slice)]) => (&*slice.elem, SliceStorage::Owned),
+                ("Rc" | "Arc", [syn::Type::Slice(slice)]) => (&*slice.elem, SliceStorage::Shared),
+                ("Rc" | "Arc", [syn::Type::Path(inner)])
+                    if inner.path.segments.last()?.ident == "Vec" =>
+                {
+                    return Some((slice_element(types[0])?.0, SliceStorage::Shared));
                 }
-            } else {
-                None
-            }
+                ("Cow", [syn::Type::Slice(slice)])
+                    if args.args.iter().any(|arg| {
+                        matches!(arg, syn::GenericArgument::Lifetime(l) if l.ident == "static")
+                    }) =>
+                {
+                    (&*slice.elem, SliceStorage::Shared)
+                }
+                ("VecDeque", [elem]) => (*elem, SliceStorage::Deque),
+                ("BinaryHeap", [elem]) => (*elem, SliceStorage::Heap),
+                ("LinkedList" | "BTreeSet", [elem]) | ("HashSet", [elem] | [elem, _]) => {
+                    (*elem, SliceStorage::Walked)
+                }
+                ("BTreeMap", [syn::Type::Path(key), value])
+                | ("HashMap" | "IndexMap", [syn::Type::Path(key), value] | [syn::Type::Path(key), value, _])
+                    if key.path.segments.last()?.ident == "String" =>
+                {
+                    (*value, SliceStorage::Map)
+                }
+                _ => return None,
+            };
+            Some((elem.clone(), storage))
         }
         _ => None,
     }
@@ -240,7 +296,7 @@ pub(crate) fn slice_field(
             return Err(syn::Error::new(
                 selector.span,
                 format!(
-                    "`field = \"{}\"` names a `{}` field; `#[derive({derive})]` reads {SLICE_KINDS}",
+                    "`field = \"{}\"` names a `{}` field; `#[derive({derive})]` reads {FIELD_KINDS}",
                     member_name(&selector.member),
                     crate::type_inspect::type_display(&field.ty),
                 ),

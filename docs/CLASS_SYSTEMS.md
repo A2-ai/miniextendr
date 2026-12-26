@@ -939,6 +939,33 @@ The receiver is always the left operand of a binary expression. For
 `1 + money`, register the reversed method in R with
 `` S7::method(`+`, list(S7::class_any, Money)) ``.
 
+### S3 methods of S7 classes
+
+An S7 class can have S3 methods, for example so that a function of another
+package reaches it through an S3 generic. They come from
+[`as = "..."` and the `RCoerce*` traits](R_COERCE.md), an `s3` trait impl, a
+function with `s3(generic = "summary", class = "Point")` or
+`#[derive(AllEqual)]`.
+
+The class attribute of an S7 object has the package in it, and R looks for S3
+methods under that name:
+
+```r
+class(Point(1, 2))
+#> [1] "mypkg::Point" "S7_object"
+```
+
+So each of these methods is registered twice in `NAMESPACE`:
+
+```r
+S3method(summary, Point)
+S3method(summary, "mypkg::Point", summary.Point)
+```
+
+An S7 subclass written in R inherits them. They work without
+`S7::methods_register()`. If you register a method under the full name
+yourself, with `@rawNamespace` or `@evalNamespace`, the second line is left out.
+
 ### Registering methods when the package loads
 
 A package with S7 classes needs an `.onLoad()` that calls
@@ -1159,7 +1186,8 @@ impl's static methods or consts land in its `TypeName$Trait` namespace
 (#2264, #2289). An abstract S7
 class (`s7(abstract)`) keeps S7's own refusal to construct it. A vctrs class
 without a constructor gets its vectors from `vctrs::new_vctr()`
-(`new_rcrd()`, `new_list_of()`) with `class = "TypeName"`.
+(`new_rcrd()`, `new_list_of()`) with `class = "TypeName"`, and has to name its
+`kind` and `base` in the attribute, since no Rust type says them.
 When nothing creates the type, neither a constructor nor a `#[miniextendr]`
 function or method returning it, nor code of the crate building an
 `ExternalPtr<TypeName>` itself (e.g. a wrapper's hand-written `IntoR`), the
@@ -1389,8 +1417,9 @@ install with an error naming the blocks:
   `class = "..."`, `internal` / `noexport`, and the `@noRd` /
   `@keywords internal` tags. These decide how every block's methods are
   generated, documented and exported, so each block spells them; the class
-  docs have them once. `strict` and `preconditions` are per-block method
-  defaults and may differ.
+  docs have them once. The `kind`, `base` and `ptype` of a vctrs class count as
+  spelled when the constructor's return type says them, in whichever block it
+  is. `strict` and `preconditions` are per-block method defaults and may differ.
 - **The blocks agree on the parent class** (`s7(parent = "...")`,
   `r6(inherit = "...")`): each block names it, or `impl RSubclass for Type`
   names it once for all of them.
@@ -1419,6 +1448,9 @@ function or sidecar field, with its source position):
   [Multiple Impl Blocks](#multiple-impl-blocks): two blocks that each define
   the class, blocks with different class settings, or a member bound by two
   blocks.
+- **Two methods of a class for one `as.<class>()` generic**, written with
+  `as = "..."` or an `RCoerce*` impl
+  ([The two forms](R_COERCE.md#the-two-forms)).
 - **A generic and a plain binding of the same name.** The S3, S4 and S7
   generics that methods attach to are created inside `if (...)` guards. Several
   classes may declare the same generic so their methods share dispatch, but a
@@ -2499,7 +2531,7 @@ the class of the type's impl block:
 |---|---|
 | env, R6, S3 | `S3method(all.equal, Class)` |
 | S4 | `S3method(all.equal, Class)`: R's S3 dispatch finds it for an S4 object, and so does every caller of `base::all.equal()`, testthat included, which an S4 `setMethod()` would not reach |
-| S7 | `S3method(all.equal, Class)` and `S7::method(all.equal, Class)`, since an S7 object's class attribute is `pkg::Class` |
+| S7 | `S3method(all.equal, Class)` and, since an S7 object's class attribute is `pkg::Class`, `S3method(all.equal, "pkg::Class", all.equal.Class)`, [as for every S3 method](#s3-methods-of-s7-classes) |
 
 A type with the derive but no impl block with a class system, or with a
 vctrs class (whose objects are R vectors that `all.equal()` already

@@ -34,7 +34,6 @@ Generated R wrappers (excerpted from `rpkg/R/miniextendr-wrappers.R`):
 
 ```r
 call_attr_with <- function(left, right) {
-  # ... preconditions ...
   .Call(C_miniextendr__mx_frame_call_attr_with, environment())   # the frame: arguments and call
 }
 
@@ -179,17 +178,18 @@ wrapper that calls it with the frame alone, when all of these hold:
 
 ```r
 add <- function(x, y = 0L) {
-  if (!is.integer(x)) .miniextendr_arg_error("x", "must be integer")
-  # ... the other R-side checks, unchanged ...
   .Call(C_mypkg__mx_frame_add, environment())
 }
 ```
 
 The frame entry forces each formal by evaluating its symbol in the frame, as
 the R statement `x` would, in the order of the signature, and then calls the
-C wrapper with the values. That is the order `.Call()` gave when the wrapper
-passed the arguments: R evaluated them left to right before entering the C
-wrapper. A promise runs in the environment the caller wrote it in, a default
+C wrapper with the values. Before it forces the next formal it checks the type
+and length of the one it has, so `add("a", stop("later"))` refuses `x` without
+evaluating `y`
+([ARGUMENT_CHECKS.md](ARGUMENT_CHECKS.md#what-callers-can-rely-on)). The
+checks only R can make (`inherits`, `no_na`, choices) are statements in front
+of the `.Call()`. A promise runs in the environment the caller wrote it in, a default
 in the frame, and an omitted argument without a default is R's own
 `argument "y" is missing, with no default` on the wrapper's call. The
 frame entry holds no Rust value while it forces and has no unwind boundary
@@ -198,8 +198,8 @@ signals, and an argument that fails or exits leaves through R as it did when
 R evaluated it for `.Call()`. Each forced value is protected until the C
 wrapper returns.
 
-The frame takes the call's place in every condition: an `Err` or panic, a
-failed conversion, a `warning!()` or a deferred warning. It is resolved to
+The frame takes the call's place in every condition: a refused argument, an
+`Err` or panic, a failed conversion, a `warning!()` or a deferred warning. It is resolved to
 the frame's call, `sys.call()` of that frame, by `.miniextendr_frame_call()`
 when a condition is raised and never on the success path. The frame entry
 raises the condition the C wrapper returns, by evaluating

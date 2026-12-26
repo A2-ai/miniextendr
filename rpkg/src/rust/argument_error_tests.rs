@@ -52,34 +52,34 @@ pub fn arg_error_peak_caller_impl(dv: AsNumericVec) -> Option<f64> {
 }
 // endregion
 
-// region: conversion wording without the R-side checks
+// region: what a refusal says, whoever makes it
 
-/// `no_preconditions`: every bad `x` reaches the Rust conversion, which says
-/// what `x` must be in R terms.
+/// The frame entry refuses a wrong type or length, the conversion an `NA`:
+/// both say what `x` must be in R terms.
 /// @param x An integer of length 1.
-#[miniextendr(internal, no_preconditions)]
-pub fn arg_error_int_unchecked(x: i32) -> i32 {
+#[miniextendr(internal)]
+pub fn arg_error_int(x: i32) -> i32 {
     x
 }
 
-/// `no_preconditions` on a logical scalar.
+/// A logical scalar.
 /// @param flag `TRUE` or `FALSE`.
-#[miniextendr(internal, no_preconditions)]
-pub fn arg_error_flag_unchecked(flag: bool) -> bool {
+#[miniextendr(internal)]
+pub fn arg_error_flag(flag: bool) -> bool {
     !flag
 }
 
-/// `no_preconditions` on a string.
+/// A string.
 /// @param s A single string.
-#[miniextendr(internal, no_preconditions)]
-pub fn arg_error_string_unchecked(s: String) -> String {
+#[miniextendr(internal)]
+pub fn arg_error_string(s: String) -> String {
     s
 }
 
-/// `no_preconditions` on a character vector.
+/// A character vector.
 /// @param xs A character vector.
-#[miniextendr(internal, no_preconditions)]
-pub fn arg_error_strings_unchecked(xs: Vec<String>) -> i32 {
+#[miniextendr(internal)]
+pub fn arg_error_strings(xs: Vec<String>) -> i32 {
     i32::try_from(xs.len()).expect("vector length fits i32")
 }
 // endregion

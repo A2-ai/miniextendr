@@ -12,6 +12,7 @@ macro_rules! impl_shared_str_scalar {
     ($owner:ident) => {
         impl IntoR for $owner<str> {
             type Error = crate::IntoRError;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 self.as_ref().try_into_sexp()
             }
@@ -29,6 +30,7 @@ macro_rules! impl_owned_str_vectors {
     ($owner:ident) => {
         impl IntoR for Option<$owner<str>> {
             type Error = <Option<&'static str> as IntoR>::Error;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 self.as_deref().try_into_sexp()
             }
@@ -38,6 +40,7 @@ macro_rules! impl_owned_str_vectors {
         }
         impl IntoR for Vec<$owner<str>> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 Ok(str_iter_to_strsxp(self.iter().map(|s| s.as_ref())))
             }
@@ -47,6 +50,7 @@ macro_rules! impl_owned_str_vectors {
         }
         impl IntoR for Vec<Option<$owner<str>>> {
             type Error = std::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 Ok(opt_str_iter_to_strsxp(self.iter().map(|s| s.as_deref())))
             }

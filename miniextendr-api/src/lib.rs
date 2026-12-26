@@ -235,8 +235,6 @@
 pub use linkme;
 
 // Procedural macros (re-exported from miniextendr-macros)
-#[doc(hidden)]
-pub use miniextendr_macros::__mx_trait_impl_expand;
 #[doc(inline)]
 pub use miniextendr_macros::AllEqual;
 #[doc(inline)]
@@ -261,6 +259,8 @@ pub use miniextendr_macros::register_external_snapshot;
 pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
 pub use miniextendr_macros::typed_list;
+#[doc(hidden)]
+pub use miniextendr_macros::{__mx_coercion_impl_expand, __mx_trait_impl_expand};
 #[doc(inline)]
 pub use miniextendr_macros::{IsNA, RNativeType};
 // Note: RFactor derive macro is re-exported - it shares the name with the RFactor trait
@@ -452,7 +452,7 @@ mod exact_numbers;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;
-pub use into_r::{Altrep, IntoR, IntoRAltrep};
+pub use into_r::{Altrep, IntoLazy, IntoR, IntoRAltrep, Lazy};
 /// Container conversions for newtypes (`#[derive(TryFromSexp)]` /
 /// `#[derive(IntoR)]`) and string-parsed types
 /// (`try_from_sexp_via_str_parse!`). See the module docs, #844 and #1766.
@@ -683,9 +683,9 @@ pub use ffi_guard::{GuardMode, guarded_ffi_call, guarded_ffi_call_with_fallback}
 // The unified owned data.frame type + conversion trait family
 pub mod dataframe;
 pub use dataframe::{
-    BuiltDataFrame, ColumnarFrame, DataFrame, DataFrameError, DataFrameShape, FromDataFrame,
-    GroupDeclaration, GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey,
-    SplitResults, group_rows,
+    ColumnarFrame, DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration,
+    GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults,
+    group_rows,
 };
 
 // Closure-per-column DataFrame builder (parallel fill with `rayon`, serial
@@ -757,9 +757,11 @@ pub use coerce::{Coerce, CoerceError, Coerced, TryCoerce};
 pub mod r_coerce;
 pub use r_coerce::{
     // Core coercion traits (R's `as.<class>()` generics)
+    RCoerceArray,
     RCoerceCharacter,
     RCoerceComplex,
     RCoerceDataFrame,
+    RCoerceDataTable,
     RCoerceDate,
     RCoerceEnvironment,
     // Error type
@@ -772,6 +774,8 @@ pub use r_coerce::{
     RCoerceNumeric,
     RCoercePOSIXct,
     RCoerceRaw,
+    RCoerceTibble,
+    RCoerceTs,
     RCoerceVector,
     // Helpers
     SUPPORTED_AS_GENERICS,
@@ -787,9 +791,12 @@ mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;
+pub mod return_marker;
 /// Return-visibility markers (`Invisible<T>` / `Visible<T>`).
 pub mod visibility;
 pub use visibility::{Invisible, Visible};
+pub mod lifecycle;
+pub use lifecycle::{Defunct, Experimental, SoftDeprecated, Superseded};
 /// The `NULL`-on-`None` optional (`Nullable<T>`): a return, an `#[r_data]` field, or an
 /// argument read as `Option<T>`.
 pub mod nullable;
@@ -838,19 +845,15 @@ pub mod rvalue;
 pub use rvalue::RValue;
 pub mod strvec;
 pub mod typed_list;
-pub use convert::{
-    AsCharacter, AsCharacterVec, AsDataFrame, AsDataFrameExt, AsDenseNumericVec, AsDisplay,
-    AsDisplayVec, AsExternalPtr, AsExternalPtrExt, AsFromStr, AsFromStrVec, AsInteger,
-    AsIntegerVec, AsList, AsListExt, AsNamedList, AsNamedListExt, AsNamedVector, AsNamedVectorExt,
-    AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, Collect, CollectNA, CollectNAInt,
-    CollectStrings, ColumnSource,
-};
 #[cfg(feature = "vctrs")]
-pub use convert::{AsVctrs, AsVctrsExt};
-pub use into_r::Lazy;
+pub use convert::AsVctrs;
+pub use convert::{
+    AsCharacter, AsCharacterVec, AsDataFrame, AsDenseNumericVec, AsDisplay, AsDisplayVec,
+    AsExternalPtr, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsList, AsNumeric,
+    AsNumericVec, AsRNative, AsResult, ColumnSource,
+};
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
-    TryFromList,
 };
 pub use missing::{Missing, is_missing_arg};
 pub use named_vector::{AtomicElement, NamedVec, NamedVector};
@@ -946,6 +949,9 @@ pub mod init;
 /// Provides C-callable loading and type conversion helpers for trait ABI support.
 pub mod trait_abi;
 
+pub mod vctrs_payload;
+pub use vctrs_payload::{VctrsBase, VctrsElement, VctrsPayload};
+
 /// vctrs class construction and trait support.
 ///
 /// Provides helpers for building vctrs-compatible R objects and traits
@@ -956,8 +962,7 @@ pub mod trait_abi;
 pub mod vctrs;
 #[cfg(feature = "vctrs")]
 pub use vctrs::{
-    IntoVctrs, VctrsBuildError, VctrsClass, VctrsKind, VctrsListOf, VctrsRecord, new_list_of,
-    new_rcrd, new_vctr,
+    IntoVctrs, VctrsBuildError, VctrsClass, VctrsKind, VctrsRecord, new_list_of, new_rcrd, new_vctr,
 };
 
 // Re-export key ABI types at crate root for convenience
@@ -1268,7 +1273,9 @@ pub use optionals::datafusion_impl;
 
 /// N-dimensional R arrays with const generic dimension count.
 pub mod rarray;
-pub use rarray::{RArray, RArray3D, RMatrix, RVector};
+pub mod rvector;
+pub use rarray::{RArray, RArray1D, RArray3D, RMatrix};
+pub use rvector::{IndexedSource, RObject, RString, RVector, RVectorElement};
 
 /// Direct R serialization via serde (no JSON intermediate).
 ///

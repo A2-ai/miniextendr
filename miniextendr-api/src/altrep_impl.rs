@@ -63,29 +63,6 @@ unsafe fn duplicate_with_source(x: crate::SEXP, source: crate::SEXP) -> crate::S
     }
 }
 
-// region: Checked string-to-CHARSXP helper
-
-/// Create a CHARSXP from a Rust string, with checked length conversion.
-///
-/// # Safety
-///
-/// Must be called from R's main thread.
-///
-/// # Panics
-///
-/// Panics if `s.len() > i32::MAX`.
-#[inline]
-pub unsafe fn checked_mkchar(s: &str) -> crate::SEXP {
-    let _len = i32::try_from(s.len()).unwrap_or_else(|_| {
-        panic!(
-            "string length {} exceeds i32::MAX for Rf_mkCharLenCE",
-            s.len()
-        )
-    });
-    crate::SEXP::charsxp(s)
-}
-// endregion
-
 // region: String ALTREP element cache
 
 // A private attribute on the ordinary STRSXP, independent of the written
@@ -392,10 +369,8 @@ fn fill_string_slot<T: crate::altrep_data::AltStringData>(
 #[doc(hidden)]
 pub unsafe fn altstring_elt<T>(x: crate::SEXP, i: crate::R_xlen_t) -> crate::SEXP
 where
-    T: crate::altrep_traits::Altrep
-        + crate::altrep_data::AltrepExtract
-        + crate::altrep_data::AltStringData
-        + 'static,
+    T: crate::altrep_traits::Altrep + crate::altrep_data::AltrepRead + 'static,
+    for<'a> T::Reader<'a>: crate::altrep_data::AltStringData + Sized,
 {
     // Clamp before looking up the index in either representation (#1190).
     let i = i.max(0);
@@ -406,11 +381,11 @@ where
             return value;
         }
         if let StringCache::Dense(dense) = cache {
-            return T::with_altrep_data(x, |data| fill_string_slot(data, dense, i));
+            return T::with_reader(x, |data| fill_string_slot(data, dense, i));
         }
         assert!(i < cache.len(), "character index out of bounds");
-        T::with_altrep_data(x, |data| {
-            data.with_elt(usize::try_from(i).unwrap(), |s| {
+        T::with_reader(x, |data| {
+            crate::altrep_data::AltStringData::with_elt(data, usize::try_from(i).unwrap(), |s| {
                 let value = crate::OwnedProtect::new(
                     s.map_or_else(crate::SEXP::na_string, crate::SEXP::charsxp),
                 );
@@ -437,10 +412,8 @@ where
 #[doc(hidden)]
 pub unsafe fn altstring_dataptr<T>(x: crate::SEXP, writable: bool) -> *mut core::ffi::c_void
 where
-    T: crate::altrep_traits::Altrep
-        + crate::altrep_data::AltrepExtract
-        + crate::altrep_data::AltStringData
-        + 'static,
+    T: crate::altrep_traits::Altrep + crate::altrep_data::AltrepRead + 'static,
+    for<'a> T::Reader<'a>: crate::altrep_data::AltStringData + Sized,
 {
     use crate::SexpExt;
 
@@ -461,7 +434,7 @@ where
             // everything already. Do not require a live owner in that case.
             let n = crate::sys::Rf_xlength_unchecked(cache);
             if let Some(first) = (0..n).find(|&i| cache.string_elt_unchecked(i).is_null_ptr()) {
-                T::with_altrep_data(x, |data| {
+                T::with_reader(x, |data| {
                     for i in first..n {
                         if cache.string_elt_unchecked(i).is_null_ptr() {
                             fill_string_slot(data, cache, i);

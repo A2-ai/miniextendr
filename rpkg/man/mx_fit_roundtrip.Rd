@@ -4,17 +4,11 @@
 \alias{mx_fit_roundtrip}
 \title{mx_fit_roundtrip}
 \usage{
-mx_fit_roundtrip(estimate, sigma)
+mx_fit_roundtrip(fit)
 }
 \arguments{
-\item{estimate}{Numeric vector of parameter estimates.}
-
-\item{sigma}{Numeric residual scale.}
+\item{fit}{A list with numeric \code{estimate} and scalar \code{sigma} entries.}
 }
 \description{
-Round-trip an \code{MxFit} through \code{IntoList} and the (fixed) \code{TryFromList}
-derive, returning the reconstructed \code{estimate} vector. This is the only
-path that exercises the \verb{Vec<f64>} field's \code{try_from_sexp} extraction at
-runtime — list-mode structs are not generated as \verb{#[miniextendr]} argument
-types, so they cannot be reconstructed directly from an R call.
+Read a list directly into an \code{MxFit} and return its fields in declaration order.
 }

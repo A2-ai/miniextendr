@@ -311,7 +311,8 @@ R frequently passes ALTREP vectors to Rust (e.g., `1:10`, `seq_len(N)`).
 
 | Rust parameter | ALTREP handling | Use when |
 |---|---|---|
-| `Vec<i32>`, `&[f64]`, etc. | Auto-materialized | You need the data |
+| `RVector<T>` | Read on demand, `!Send` | You need part of the data, or blocks of it |
+| `Vec<i32>`, `&[f64]`, etc. | Auto-materialized | You need all the data |
 | `SEXP` | Auto-materialized | You need the handle, not data |
 | `AltrepSexp` | Not materialized, `!Send` | You need ALTREP metadata |
 | `extern "C-unwind"` raw SEXP | No conversion at all | You inspect ALTREP state |

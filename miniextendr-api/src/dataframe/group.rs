@@ -2,11 +2,11 @@
 //!
 //! Two rungs, cheapest first:
 //!
-//! 1. **Typed rows, grouped Rust-side** — after `Vec::<Row>::from_dataframe(df)?`,
+//! 1. **Typed rows, grouped Rust-side** — after `Vec::<Row>::from_dataframe(&df)?`,
 //!    grouping is plain Rust. [`group_rows`] makes the idiom discoverable:
 //!
 //!    ```ignore
-//!    let rows: Vec<Obs> = Vec::from_dataframe(df)?;
+//!    let rows: Vec<Obs> = Vec::from_dataframe(&df)?;
 //!    let by_site = group_rows(rows, |r| r.site.clone());
 //!    // by_site: BTreeMap<String, Vec<Obs>> — plain Rust data, rayon-safe.
 //!    ```
@@ -281,7 +281,7 @@ impl GroupsAttr {
             let name = if charsxp.is_na_string() {
                 ""
             } else {
-                match text_key(charsxp, i, "", &mut errors) {
+                match text_key(charsxp, i, &mut errors) {
                     Some(name) => name,
                     None => continue,
                 }
@@ -310,42 +310,13 @@ impl GroupsAttr {
 /// `(key, row-indices)` pair per group; nothing is copied until you ask for
 /// [`frames`](Self::frames) or [`extract`](Self::extract).
 ///
-/// # GC rooting
-///
-/// The source frame is preserved on R's precious list
-/// (`R_PreserveObject`) for this struct's lifetime and released on drop —
-/// order-independent, unlike the PROTECT stack, so the struct can be held
-/// across arbitrary allocations (e.g. a locally built frame from
-/// [`DataFrame::builder`], which is unprotected once `build()` returns).
-/// Without this, the per-group allocations in [`frames`](Self::frames) /
-/// [`extract`](Self::extract) could collect the source mid-iteration.
-/// Main-thread-only (holds a SEXP; `!Send`).
+/// The source shares the frame's existing root for the lifetime of the groups.
 pub struct GroupedDataFrame {
     source: DataFrame,
     groups: Vec<(GroupKey, Vec<usize>)>,
 }
 
-impl Drop for GroupedDataFrame {
-    fn drop(&mut self) {
-        // SAFETY: main thread (construction invariant — SEXP is !Send);
-        // releases the preserve taken in `group_by`.
-        unsafe { crate::sys::R_ReleaseObject(self.source.as_sexp()) };
-    }
-}
-
 impl GroupedDataFrame {
-    /// Root `source` on R's precious list and pair it with precomputed groups.
-    ///
-    /// `R_PreserveObject` conses onto the precious list — an allocation that can
-    /// itself GC — so PROTECT `source` across the call. Released on `Drop`.
-    fn new(source: DataFrame, groups: Vec<(GroupKey, Vec<usize>)>) -> Self {
-        unsafe {
-            let _guard = crate::OwnedProtect::new(source.sexp);
-            crate::sys::R_PreserveObject(source.sexp);
-        }
-        GroupedDataFrame { source, groups }
-    }
-
     /// Number of groups (empty factor levels included).
     pub fn len(&self) -> usize {
         self.groups.len()
@@ -371,11 +342,11 @@ impl GroupedDataFrame {
     /// frame via [`DataFrame::select_rows`].
     ///
     /// Main thread only. Each yielded frame is an owned, GC-rooted
-    /// [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame) (#1247) — safe to
+    /// [`DataFrame`] (#1247) — safe to
     /// hold across later iterations' allocations. Pass each handle directly to
     /// [`NamedListBuilder::push`](crate::NamedListBuilder::push)
     /// to collect the frames into an owned named list.
-    pub fn frames(&self) -> impl Iterator<Item = (&GroupKey, crate::dataframe::BuiltDataFrame)> {
+    pub fn frames(&self) -> impl Iterator<Item = (&GroupKey, crate::dataframe::DataFrame)> {
         self.groups
             .iter()
             .map(|(k, idx)| (k, self.source.select_rows(idx)))
@@ -390,7 +361,7 @@ impl GroupedDataFrame {
     where
         Vec<T>: FromDataFrame,
     {
-        let rows = Vec::<T>::from_dataframe(self.source)?;
+        let rows = Vec::<T>::from_dataframe(&self.source)?;
         let mut slots: Vec<Option<T>> = rows.into_iter().map(Some).collect();
         Ok(self
             .groups
@@ -423,14 +394,15 @@ impl DataFrame {
     ///
     /// NA keys form one group, ordered last (unlike R `split()`, which drops
     /// NA-keyed rows). See the [module docs](self) for the full key semantics.
-    pub fn group_by(self, col: &str) -> Result<GroupedDataFrame, DataFrameError> {
+    pub fn group_by(&self, col: &str) -> Result<GroupedDataFrame, DataFrameError> {
         let column = self
             .column_raw(col)
             .ok_or_else(|| DataFrameError::NoSuchColumn(col.to_string()))?;
         let groups = column_groups(column, col)?;
-        // Root the source for the GroupedDataFrame's lifetime (see its GC
-        // rooting docs).
-        Ok(GroupedDataFrame::new(self, groups))
+        Ok(GroupedDataFrame {
+            source: self.clone(),
+            groups,
+        })
     }
 
     /// Partition this frame's rows by a composite key over several columns —
@@ -468,7 +440,7 @@ impl DataFrame {
     /// An empty slice is an error. A single-column slice delegates to
     /// [`group_by`](Self::group_by) and yields **scalar** keys (not 1-tuples), so
     /// callers never have to special-case one-element tuples.
-    pub fn group_by_multi(self, cols: &[&str]) -> Result<GroupedDataFrame, DataFrameError> {
+    pub fn group_by_multi(&self, cols: &[&str]) -> Result<GroupedDataFrame, DataFrameError> {
         if cols.is_empty() {
             return Err(DataFrameError::EmptyGroupColumns);
         }
@@ -539,7 +511,10 @@ impl DataFrame {
         });
         non_na.extend(na_tuples);
 
-        Ok(GroupedDataFrame::new(self, non_na))
+        Ok(GroupedDataFrame {
+            source: self.clone(),
+            groups: non_na,
+        })
     }
 
     /// Read a dplyr-grouped frame's grouping **declaration** — its grouping
@@ -601,7 +576,7 @@ impl DataFrame {
         // default flags. A frame that is only a rowwise_df gets the default
         // method's TRUE. `Rf_ScalarLogical(0)` returns R's shared FALSE
         // without allocating.
-        let drop = !self.sexp.inherits_class(c"grouped_df") || {
+        let drop = !self.as_sexp().inherits_class(c"grouped_df") || {
             let drop_attr = groups
                 .frame
                 .get_attr(unsafe { crate::sys::Rf_install(c".drop".as_ptr()) });
@@ -693,12 +668,9 @@ impl DataFrame {
     ///
     /// # GC
     ///
-    /// The `groups` attribute frame (and its columns) is only read here, during
-    /// construction; it stays reachable via `self`'s attribute pairlist — which
-    /// R protects as a `.Call` argument frame for the duration of the call — so
-    /// it needs no separate root. Only the returned [`GroupedDataFrame`] roots
-    /// the **source** frame for its own lifetime (see its GC-rooting docs).
-    pub fn group_by_metadata(self) -> Result<GroupedDataFrame, DataFrameError> {
+    /// The source roots its `groups` attribute throughout construction.
+    /// The result shares that same root.
+    pub fn group_by_metadata(&self) -> Result<GroupedDataFrame, DataFrameError> {
         let attr = self
             .groups_attr()?
             .ok_or(DataFrameError::NotGroupedDataFrame)?;
@@ -761,7 +733,10 @@ impl DataFrame {
             }
         }
 
-        Ok(GroupedDataFrame::new(self, groups))
+        Ok(GroupedDataFrame {
+            source: self.clone(),
+            groups,
+        })
     }
 
     /// The `groups` attribute of a dplyr-grouped frame, checked the way
@@ -779,11 +754,13 @@ impl DataFrame {
     /// position, so a column named `.rows` elsewhere in the frame is not
     /// mistaken for it.
     fn groups_attr(&self) -> Result<Option<GroupsAttr>, DataFrameError> {
-        if !(self.sexp.inherits_class(c"grouped_df") || self.sexp.inherits_class(c"rowwise_df")) {
+        if !(self.as_sexp().inherits_class(c"grouped_df")
+            || self.as_sexp().inherits_class(c"rowwise_df"))
+        {
             return Ok(None);
         }
         let groups_sym = unsafe { crate::sys::Rf_install(c"groups".as_ptr()) };
-        let frame = self.sexp.get_attr(groups_sym);
+        let frame = self.as_sexp().get_attr(groups_sym);
         // dplyr reads the columns with VECTOR_ELT, so the frame must be a list.
         if frame.type_of() != SEXPTYPE::VECSXP || !frame.is_data_frame() || frame.len() == 0 {
             return Err(DataFrameError::GroupsNotDataFrame);
@@ -918,68 +895,94 @@ fn column_keys(column: SEXP, col: &str) -> Result<Vec<GroupKey>, DataFrameError>
 }
 
 /// The text of the non-`NA` key `charsxp` (element `i`), or the failure
-/// recorded in `errors`, its reason after `what`: a key marked as bytes, or
+/// recorded in `errors`: a key marked as bytes, or
 /// not valid UTF-8, has no `String` (see
 /// [`crate::from_r::try_charsxp_to_str`]).
 fn text_key(
     charsxp: SEXP,
     i: usize,
-    what: &str,
     errors: &mut crate::from_r::BatchedErrors,
 ) -> Option<&'static str> {
     // SAFETY: a non-NA CHARSXP of the key column (or its levels), which the
     // frame roots.
     unsafe { crate::from_r::try_charsxp_to_str(charsxp) }
-        .map_err(|e| errors.push(i, || format!("{what}{}", e.r_reason(false))))
+        .map_err(|e| errors.push(i, || e.r_reason(false)))
         .ok()
-}
-
-/// The error of a key column with keys that are not text, every one listed:
-/// `cannot group by column 'x': marked as bytes, not text (elements 2, 4)`.
-fn keys_not_text(col: &str, errors: crate::from_r::BatchedErrors) -> DataFrameError {
-    DataFrameError::Conversion(format!(
-        "cannot group by column '{col}': {}",
-        errors.element_message()
-    ))
 }
 
 /// Factor fast path: levels are the keys (level order, empty levels kept).
 /// NA codes — and a literal NA level from `addNA()` — land in [`GroupKey::Na`].
 /// A level that is not text (marked as bytes) is an error.
 fn factor_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>, DataFrameError> {
-    // SAFETY: factor columns are INTSXP; as_slice handles empty vectors.
-    let codes: &[i32] = unsafe { column.as_slice() };
-    let levels = column.get_levels();
-    let n_levels: usize = if levels.is_nil() { 0 } else { levels.len() };
+    // SAFETY: the live column holds its levels now. An ALTREP callback can
+    // detach them while we are reading labels.
+    let levels = unsafe { crate::OwnedProtect::new(column.get_levels()) };
+    if levels.type_of() != SEXPTYPE::STRSXP {
+        return Err(DataFrameError::Conversion(format!(
+            "cannot group by column '{col}': factor levels must be character"
+        )));
+    }
+    let lazy_levels = levels.is_altrep();
+    let n_levels = levels.len();
+    let mut groups = Vec::with_capacity(n_levels + 1);
+    let mut level_errors = crate::from_r::BatchedErrors::default();
+    let mut has_na_level = false;
+    for i in 0..n_levels {
+        let level = levels.string_elt(isize::try_from(i).unwrap());
+        // SAFETY: STRING_ELT may return a fresh CHARSXP not retained by the
+        // provider. Keep it live through translation, then drop it this iteration.
+        let _child = lazy_levels.then(|| unsafe { crate::OwnedProtect::new(level) });
+        let key = if level.is_na_string() {
+            has_na_level = true;
+            GroupKey::Na
+        } else {
+            // Keep each level's slot until the code scan is complete, even on
+            // a text error. Level positions and row positions are independent.
+            text_key(level, i, &mut level_errors)
+                .map_or(GroupKey::Na, |s| GroupKey::Str(s.to_owned()))
+        };
+        groups.push((key, Vec::new()));
+    }
 
-    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); n_levels];
-    let mut na_bucket: Vec<usize> = Vec::new();
+    let mut na_bucket = Vec::new();
+    let mut bad_codes = crate::from_r::BatchedErrors::default();
+    // SAFETY: Rf_isFactor requires INTSXP. No R calls while borrowing the codes.
+    let codes: &[i32] = unsafe { column.as_slice() };
     for (row, &code) in codes.iter().enumerate() {
         if code.is_na() {
             na_bucket.push(row);
-        } else {
-            buckets[(code - 1) as usize].push(row);
+            continue;
+        }
+        // The only i32 that would overflow on subtraction is NA, handled above.
+        match usize::try_from(code - 1)
+            .ok()
+            .and_then(|i| groups.get_mut(i))
+        {
+            Some((GroupKey::Na, _)) => na_bucket.push(row),
+            Some((_, bucket)) => bucket.push(row),
+            None => bad_codes.push(row, || match n_levels {
+                0 => format!("factor code {code} with no levels"),
+                _ => format!("factor code {code} outside 1..={n_levels}"),
+            }),
         }
     }
-
-    let mut groups: Vec<(GroupKey, Vec<usize>)> = Vec::with_capacity(n_levels + 1);
-    let mut errors = crate::from_r::BatchedErrors::default();
-    for (lvl, bucket) in buckets.into_iter().enumerate() {
-        let level = levels.string_elt(lvl as isize);
-        let key = if level.is_na_string() {
-            GroupKey::Na // addNA() level
-        } else {
-            match text_key(level, lvl, "level ", &mut errors) {
-                Some(label) => GroupKey::Str(label.to_string()),
-                None => continue,
-            }
-        };
-        groups.push((key, bucket));
+    if !bad_codes.is_empty() || !level_errors.is_empty() {
+        let mut problems = Vec::new();
+        if !bad_codes.is_empty() {
+            problems.push(bad_codes.position_message("row"));
+        }
+        if !level_errors.is_empty() {
+            problems.push(level_errors.position_message("level"));
+        }
+        return Err(DataFrameError::Conversion(format!(
+            "cannot group by column '{col}': {}",
+            problems.join("; ")
+        )));
     }
-    if !errors.is_empty() {
-        return Err(keys_not_text(col, errors));
+    if has_na_level {
+        groups.retain(|(key, _)| *key != GroupKey::Na);
     }
-    if !na_bucket.is_empty() {
+    if has_na_level || !na_bucket.is_empty() {
         groups.push((GroupKey::Na, na_bucket));
     }
     Ok(groups)
@@ -999,12 +1002,15 @@ fn character_groups(
         let charsxp = column.string_elt(i as isize);
         if charsxp.is_na_string() {
             na_bucket.push(i);
-        } else if let Some(s) = text_key(charsxp, i, "", &mut errors) {
+        } else if let Some(s) = text_key(charsxp, i, &mut errors) {
             map.entry(s.to_string()).or_default().push(i);
         }
     }
     if !errors.is_empty() {
-        return Err(keys_not_text(col, errors));
+        return Err(DataFrameError::Conversion(format!(
+            "cannot group by column '{col}': {}",
+            errors.element_message()
+        )));
     }
     let mut groups: Vec<(GroupKey, Vec<usize>)> = map
         .into_iter()

@@ -1,14 +1,15 @@
-//! ALTREP marker type (`Altrep<T>` / `Lazy<T>`).
+//! Explicit ALTREP values and lazy export conversion.
 //!
 //! Wrapping a value in `Altrep(value)` opts into ALTREP representation
 //! instead of eager copy when returned from a `#[miniextendr]` function.
 //!
-//! `Lazy<T>` is a type alias for `Altrep<T>` — use whichever reads better.
+//! `IntoLazy` also handles rows: the frame is ordinary, its columns can be ALTREP.
 //!
 //! # Tradeoff
 //!
-//! The bare `Vec<T>` impl in [`crate::into_r`] (eager copy) is the default —
-//! ALTREP is opt-in via this wrapper. Reach for `Altrep<Vec<T>>` when the
+//! Bare vector returns copy by default. A package can set `altrep_min_bytes`
+//! under `[package.metadata.miniextendr]` to transfer large native buffers
+//! automatically. Reach for `Altrep<Vec<T>>` regardless of that setting when the
 //! vector is large and most callers index into a small slice; stay on the
 //! eager path for short vectors and anything R will scan end-to-end anyway
 //! (the ALTREP dispatch per element is not free). Failure mode of wrapping
@@ -27,14 +28,30 @@ use crate::into_r::{IntoR, IntoRAltrep};
 /// value into R still requires a sized owner with registered callbacks; use
 /// `Altrep<Box<[i32]>>` or `Box<Altrep<[i32]>>` for an owned slice.
 ///
+/// The marker deliberately does not dereference to its owner. Otherwise, when
+/// an owner has no ALTREP implementation, method lookup can silently select
+/// the owner's eager conversion. Use `.0` to take the owner back, or convert to
+/// [`crate::AltrepSexp`] with `try_into()` to keep a rooted R vector.
+///
+/// ```compile_fail
+/// use miniextendr_api::{Altrep, IntoR};
+/// let _ = Altrep(42_i32).into_sexp();
+/// ```
+///
+/// ```compile_fail
+/// use miniextendr_api::{Altrep, IntoR};
+/// let _ = Altrep("text").try_into_sexp();
+/// ```
+///
 /// # Motivation
 ///
 /// Types like `Vec<i32>` have two possible conversions to R:
 /// 1. **Eager copy** (default): copies all data to R immediately
 /// 2. **ALTREP**: keeps data in Rust, provides it on-demand to R
 ///
-/// The default `IntoR` for `Vec<i32>` does eager copy. To get ALTREP behavior,
-/// wrap your value in `Altrep<T>`.
+/// `Vec<i32>::into_sexp()` always copies. A generated return can instead
+/// transfer large native vectors when the package sets `altrep_min_bytes`.
+/// Wrap in `Altrep<T>` to transfer independently of the threshold.
 ///
 /// # Example
 ///
@@ -47,7 +64,7 @@ use crate::into_r::{IntoR, IntoRAltrep};
 ///     Altrep((0..1_000_000).collect())
 /// }
 ///
-/// // Returns a regular R vector (data copied to R)
+/// // With default package settings, copies into a regular R vector.
 /// #[miniextendr]
 /// fn regular_vec() -> Vec<i32> {
 ///     (0..1_000_000).collect()
@@ -69,8 +86,16 @@ use crate::into_r::{IntoR, IntoRAltrep};
 ///   `f64`, `Rcomplex`, `String` and `i32`. Optional integers scan for
 ///   `Some(i32::MIN)` to choose doubles rather than lose that value to NA.
 /// - `Box<[i32]>`, `Box<[f64]>`, `Box<[bool]>`, `Box<[u8]>`, `Box<[String]>`
-/// - `VecDeque<i32>`, `VecDeque<f64>`, `VecDeque<u8>`, `VecDeque<Rcomplex>`
+/// - `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>` and
+///   `HashSet<T>` for the same elements, in the collection's own order
+/// - `BTreeMap`, `HashMap` and `IndexMap` with `String` keys: a named list
+///   with lazy names. A value converts when R first reads it, so its type has
+///   to promise [`IntoR::OUTLIVES_CALL`]; **otherwise it does not compile**. A
+///   type with a handwritten `IntoR` has to set that constant.
+/// - [`NamedVector`](crate::NamedVector) of those maps: a named atomic vector
 /// - `Rc<[T]>` / `Arc<[T]>` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
+/// - `&'static [T]` for `i32`, `f64`, `u8`, `RLogical`, `Rcomplex`, `bool`,
+///   `String` and `&'static str`
 /// - `[T; N]` for `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`, `bool`, `String`
 /// - `AltrepBuffer<T>` for native `i32`, `f64`, `u8`, `Rcomplex`, `RLogical`
 /// - `Range<i32>`, `Range<i64>`, `Range<f64>`
@@ -80,46 +105,72 @@ use crate::into_r::{IntoR, IntoRAltrep};
 #[repr(transparent)]
 pub struct Altrep<T: ?Sized>(pub T);
 
-/// An alternative name for [`struct@Altrep`] when a return type should emphasize
-/// that R can read the elements on demand.
+/// Return marker: the type form of `#[miniextendr(prefer = "lazy")]`.
 ///
-/// ```
-/// use miniextendr_api::Lazy;
+/// `-> Lazy<T>` exports `T` through [`IntoLazy`]: a vector owner becomes an
+/// ALTREP vector, and rows whose `DataFrameRow` can be projected become a data
+/// frame with lazy columns. It can stand inside one `Option` or `Result`. The
+/// attribute does the same and leaves the Rust signature as it is.
 ///
-/// let result: Lazy<Vec<f64>> = Lazy::new(vec![2.0, 3.0]);
-/// assert_eq!(result.into_inner(), [2.0, 3.0]);
+/// The macro recognizes the marker by its last path segment, on functions and
+/// inherent methods. It has no `IntoR` impl: for a lazy vector inside another
+/// value use [`Altrep`].
+///
+/// ```no_run
+/// use miniextendr_api::{DataFrameRow, Lazy, miniextendr};
+/// #[derive(DataFrameRow)]
+/// pub struct Reading { id: i32, value: f64 }
+///
+/// #[miniextendr(noexport)]
+/// pub fn readings(n: i32) -> Lazy<Vec<Reading>> {
+///     Lazy((0..n).map(|id| Reading { id, value: f64::from(id) }).collect())
+/// }
 /// ```
-pub type Lazy<T> = Altrep<T>;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[repr(transparent)]
+pub struct Lazy<T>(pub T);
 
-impl<T> Altrep<T> {
-    /// Create a new ALTREP marker wrapper.
-    #[inline]
-    pub fn new(value: T) -> Self {
-        Altrep(value)
+/// Choose the representation used by [`Lazy<T>`](Lazy) and
+/// `#[miniextendr(prefer = "lazy")]`.
+///
+/// A vector becomes [`Altrep<Self>`](Altrep). Projectable `DataFrameRow`
+/// values become a rooted [`DataFrame`](crate::DataFrame) whose columns share
+/// the original rows. Use [`crate::IntoDataFrame`] for eager conversion.
+/// `Kind` is inferred: a downstream derive uses the local row type as its
+/// dispatch key so that its `Vec<Row>` impl can coexist with vector owners.
+///
+/// ```no_run
+/// use miniextendr_api::{DataFrame, DataFrameRow, IntoLazy};
+/// #[derive(DataFrameRow)]
+/// struct Reading { id: i32, label: Option<String> }
+/// let rows = vec![Reading { id: 1, label: None }];
+/// let frame: DataFrame = rows.into_lazy().unwrap();
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no lazy R conversion",
+    note = "use an ALTREP vector or a DataFrameRow with projectable fields; use IntoDataFrame for eager rows or NamedListBuilder for mixed columns"
+)]
+pub trait IntoLazy<Kind>: Sized {
+    /// A deferred vector owner or a rooted projected frame.
+    type Output: IntoR<Error = std::convert::Infallible>;
+
+    /// Move the source without reading its elements or projecting into temporary vectors.
+    fn into_lazy(self) -> Result<Self::Output, crate::DataFrameError>;
+
+    // Keep the output projection here: an unsupported export should diagnose
+    // IntoLazy at the return type, not a second, unrelated IntoR bound.
+    #[doc(hidden)]
+    fn into_lazy_sexp(self) -> Result<crate::SEXP, crate::DataFrameError> {
+        self.into_lazy().map(IntoR::into_sexp)
     }
+}
 
-    /// Unwrap and return the inner value.
-    #[inline]
-    pub fn into_inner(self) -> T {
-        self.0
-    }
+#[diagnostic::do_not_recommend]
+impl<T: IntoRAltrep> IntoLazy<crate::altrep_sexp::AltrepSexp> for T {
+    type Output = Altrep<Self>;
 
-    /// Convert to R ALTREP and wrap in [`AltrepSexp`](crate::altrep_sexp::AltrepSexp) (`!Send + !Sync`).
-    ///
-    /// This creates the ALTREP SEXP and wraps it in an `AltrepSexp` that
-    /// prevents the result from being sent to non-R threads. Use this when
-    /// you need to keep the ALTREP vector in Rust code and want compile-time
-    /// thread safety guarantees.
-    ///
-    /// For returning directly to R from `#[miniextendr]` functions, use
-    /// `Altrep<T>` as the return type (which implements `IntoR`) or call
-    /// `.into_sexp()` / `.into_sexp_altrep()` instead.
-    pub fn into_altrep_sexp(self) -> crate::altrep_sexp::AltrepSexp
-    where
-        T: IntoRAltrep,
-    {
-        crate::altrep_sexp::AltrepSexp::try_wrap(self.into_sexp())
-            .expect("IntoRAltrep must produce an ALTREP vector")
+    fn into_lazy(self) -> Result<Self::Output, crate::DataFrameError> {
+        Ok(Altrep(self))
     }
 }
 
@@ -142,6 +193,7 @@ where
     Box<T>: IntoRAltrep,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = <Altrep<Box<T>> as IntoR>::OUTLIVES_CALL;
 
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Altrep(self.into_boxed_inner()).try_into_sexp()
@@ -159,28 +211,14 @@ impl<T> From<T> for Altrep<T> {
     }
 }
 
-impl<T: ?Sized> std::ops::Deref for Altrep<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T: ?Sized> std::ops::DerefMut for Altrep<T> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 /// Convert `Altrep<T>` to R using ALTREP representation.
 ///
 /// This creates an ALTREP object where the data stays in Rust and is
 /// provided to R on-demand through ALTREP callbacks.
 impl<T: IntoRAltrep> IntoR for Altrep<T> {
     type Error = std::convert::Infallible;
+    // R reads the owner after the call in any case.
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -203,7 +241,7 @@ where
 {
     fn into_sexp_altrep(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = crate::externalptr::ExternalPtr::new(self);
+        let ext_ptr = crate::externalptr::ExternalPtr::new(self.into_storage());
         let data1 = ext_ptr.as_sexp();
         // Protect data1 across new_altrep — it may allocate and trigger GC.
         unsafe {
@@ -216,7 +254,8 @@ where
     }
     unsafe fn into_sexp_altrep_unchecked(self) -> crate::SEXP {
         let cls = <T as crate::altrep::RegisterAltrep>::get_or_init_class();
-        let ext_ptr = unsafe { crate::externalptr::ExternalPtr::new_unchecked(self) };
+        let ext_ptr =
+            unsafe { crate::externalptr::ExternalPtr::new_unchecked(self.into_storage()) };
         let data1 = ext_ptr.as_sexp();
         unsafe {
             crate::sys::Rf_protect_unchecked(data1);
@@ -228,23 +267,6 @@ where
     }
 }
 
-/// Convert `AltrepSexp` to R by returning the inner SEXP.
-///
-/// This allows `AltrepSexp` to be used as a return type from `#[miniextendr]`
-/// functions, transparently passing the ALTREP SEXP back to R.
-impl IntoR for crate::altrep_sexp::AltrepSexp {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        // Safety: returning to R which is always the main thread context
-        unsafe { self.as_raw() }
-    }
-}
 // endregion
 
 #[cfg(test)]

@@ -1,0 +1,11 @@
+error: `#[derive(Altrep)]` reads its elements from a field of the struct, and `ByNumber` has none it can read: give it one of `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Cow<'static, [T]>`, an `Rc` or `Arc` of `[T]` or `Vec<T>`, `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`, or a `BTreeMap`, `HashMap` or `IndexMap` with `String` keys, or implement the ALTREP traits yourself and add `#[altrep(manual)]`
+ --> tests/ui/derive_altrep_map_key.rs:6:8
+  |
+6 | struct ByNumber(BTreeMap<u32, i32>);
+  |        ^^^^^^^^
+
+error: `field = "counts"` names a `BTreeMap<char, i32>` field; `#[derive(AltrepInteger)]` reads `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Cow<'static, [T]>`, an `Rc` or `Arc` of `[T]` or `Vec<T>`, `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`, or a `BTreeMap`, `HashMap` or `IndexMap` with `String` keys
+ --> tests/ui/derive_altrep_map_key.rs:9:18
+  |
+9 | #[altrep(field = "counts")]
+  |                  ^^^^^^^^

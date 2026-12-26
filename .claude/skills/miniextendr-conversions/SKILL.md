@@ -72,9 +72,10 @@ default for these types — no attribute is needed.
 
 **Strict mode** — activated via `#[miniextendr(strict)]` on the function.
 Large integer types (`i64`, `u64`, `isize`, `usize`) are restricted to
-`INTSXP` and `REALSXP` only; `RAWSXP` and `LGLSXP` are rejected, by the R
-guard before later arguments are evaluated (`'x' must be numeric`) and by the
-reader for a `.Call()` that skips the guard. On output,
+`INTSXP` and `REALSXP` only; `RAWSXP` and `LGLSXP` are rejected before later
+arguments are evaluated (`'x' must be a single whole number: got logical`; an
+R guard in a method says `'x' must be numeric`), and by the reader for a
+`.Call()` that skips the wrapper. On output,
 values that do not fit in i32 cause a panic (which becomes an R error via the
 framework's error transport) instead of silently widening to `REALSXP`. Strict
 mode is implemented in `miniextendr-api/src/strict.rs`. Its readers read a
@@ -149,8 +150,7 @@ By default, `i64`, `u64`, `isize`, and `usize` use smart widening on output:
 - `i32::MIN` is always excluded from `INTSXP` because it is `NA_integer_`
 
 With `#[miniextendr(strict)]`, out-of-range values panic instead of widening
-to `REALSXP`. The strict helpers are in `miniextendr-api/src/strict.rs`:
-`checked_into_sexp_i64`, `checked_into_sexp_u64`, and the vector variants.
+to `REALSXP`. In Rust, use `SEXP::try_from(Strict(value))` to receive a conversion error instead.
 
 ### 128-bit integers travel as text
 
@@ -222,7 +222,9 @@ Do you need NA-awareness?
       No (vector)?
         Vec<i32>, Vec<f64>, Vec<u8>, Vec<bool>, Vec<String>, Vec<RLogical>
         Vec<Option<T>> for NA-aware variants
-        &[T] for borrowed read-only slices (no copying)
+        &[T] for borrowed read-only slices (no copying; materializes ALTREP)
+        RVector<T> to read on demand or in blocks (ALTREP stays lazy), and
+        RVector<RObject> for a list (miniextendr-api/src/rvector.rs)
     Is it a JSON object (serde_json feature)?
       → serde_json::Map<String, serde_json::Value> for a named list,
         serde_json::Value for any R value. A whole double is a float there
@@ -277,9 +279,7 @@ so a new Arrow type is added there once. See `docs/ARROW.md`.
   used internally by the coerce-mode `TryFromSexp` impls.
 - `miniextendr-api/src/difftime.rs` — the shared `difftime` conversions of the
   duration types.
-- `miniextendr-api/src/strict.rs` — `checked_into_sexp_i64`,
-  `checked_into_sexp_u64`, `checked_into_sexp_isize`, `checked_into_sexp_usize`,
-  and their vector variants.
+- `miniextendr-api/src/strict.rs` — `TryFrom` for checked integers and strict return writers.
 - `miniextendr-api/src/exact_numbers.rs` — `i128` and `u128` as text.
 - `docs/CONVERSION_MATRIX.md` — the authoritative R type × Rust type
   reference table covering all three modes in both directions.

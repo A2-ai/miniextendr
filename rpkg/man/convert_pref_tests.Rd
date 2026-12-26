@@ -13,11 +13,10 @@
 \alias{attr_prefer_externalptr}
 \alias{attr_prefer_native}
 \alias{struct_prefer_native}
+\alias{pref_optional_list}
+\alias{pref_checked_native}
+\alias{pref_optional_ptr}
 \alias{pref_rows_as_data_frame}
-\alias{wrapped_as_list}
-\alias{wrapped_as_ptr}
-\alias{wrapped_as_native}
-\alias{wrapped_as_data_frame}
 \title{Prefer list conversion when multiple IntoR paths exist}
 \usage{
 hybrid_as_list(x)
@@ -42,22 +41,16 @@ attr_prefer_native(x)
 
 struct_prefer_native(x)
 
+pref_optional_list(x)
+
+pref_checked_native(x)
+
+pref_optional_ptr(x)
+
 pref_rows_as_data_frame()
-
-wrapped_as_list(x)
-
-wrapped_as_ptr(x)
-
-wrapped_as_native(x)
-
-wrapped_as_data_frame(id, label)
 }
 \arguments{
 \item{x}{An integer stored in the wrapped value.}
-
-\item{id}{Integer column.}
-
-\item{label}{Character column.}
 }
 \description{
 Wraps a type implementing ExternalPtr, IntoList, and RNativeType with \code{AsList} to force VECSXP.
@@ -84,16 +77,8 @@ Regression fixture for #1283: a struct carrying
 \verb{#[miniextendr(prefer = "native")]} returned bare from a fn converts
 via \code{AsRNative} to a length-1 integer vector.
 
-Wraps a \verb{Vec<Row>} in \code{AsDataFrame} to force a \code{data.frame} return without making
+Returns rows as a \code{data.frame} without making
 that the row type's default representation. A build failure surfaces in R as an error.
-
-\code{value.wrap_list()} is \code{AsList(value)}.
-
-\code{value.wrap_external_ptr()} is \code{AsExternalPtr(value)}.
-
-\code{value.wrap_r_native()} is \code{AsRNative(value)}.
-
-\code{rows.wrap_data_frame()} is \code{AsDataFrame(rows)}.
 }
 \examples{
 hybrid_as_list(1L)
@@ -108,8 +93,4 @@ attr_prefer_externalptr(1L)
 attr_prefer_native(1L)
 struct_prefer_native(3L)
 pref_rows_as_data_frame()
-wrapped_as_list(1L)
-wrapped_as_ptr(1L)
-wrapped_as_native(1L)
-wrapped_as_data_frame(1:2, c("a", "b"))
 }

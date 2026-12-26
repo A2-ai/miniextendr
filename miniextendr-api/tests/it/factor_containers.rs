@@ -59,6 +59,54 @@ enum Color {
     Blue,
 }
 
+#[test]
+fn factor_regions_keep_source_positions_and_skip_unrequested_invalid_codes() {
+    use miniextendr_api::{RVector, sys};
+    r_test_utils::with_r_thread(|| unsafe {
+        let mut codes = [1; 600];
+        codes[0] = 9;
+        codes[255] = 0;
+        codes[256] = i32::R_NA;
+        codes[513] = 0;
+        let factor = OwnedProtect::new(build_factor_with_levels(&codes, &["Red", "Green", "Blue"]));
+        let x = factor.get();
+        let required = RVector::<Color>::try_from_sexp(x).unwrap();
+        let optional = RVector::<Option<Color>>::try_from_sexp(x).unwrap();
+        assert_eq!(
+            optional.try_copy(256..258).unwrap(),
+            [None, Some(Color::Red)]
+        );
+        let errors = required.try_copy(1..).unwrap_err().r_reason(false);
+        assert_eq!(
+            errors,
+            "code 0 is not a level of the factor (elements 256, 514); NA is not allowed (element 257)"
+        );
+        assert_eq!(
+            optional.try_copy(1..).unwrap_err().r_reason(false),
+            "code 0 is not a level of the factor (elements 256, 514)"
+        );
+        for (eager, reader) in [
+            (
+                Vec::<Color>::try_from_sexp(x).unwrap_err(),
+                Vec::try_from(&required).unwrap_err(),
+            ),
+            (
+                Vec::<Option<Color>>::try_from_sexp(x).unwrap_err(),
+                Vec::try_from(&optional).unwrap_err(),
+            ),
+        ] {
+            assert_eq!(eager.r_reason(false), reader.r_reason(false));
+        }
+        let compact =
+            OwnedProtect::new(miniextendr_api::expression::r_eval_str_global("1:600").unwrap());
+        assert_eq!(
+            FactorCodes::try_from_sexp(compact.get()).unwrap().0[599],
+            Some(600)
+        );
+        assert!(sys::DATAPTR_OR_NULL(compact.get()).is_null());
+    });
+}
+
 /// Interaction factor: levels `Small.Red`, `Small.Green`, ... (outer slowest).
 #[derive(Copy, Clone, Debug, PartialEq, RFactor)]
 #[r_factor(interaction = ["Red", "Green", "Blue"])]
@@ -311,12 +359,21 @@ fn lazy_enum_vec_keeps_the_allocation_and_round_trips_without_copy_or_clone() {
         assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
         assert_eq!(x.get().integer_elt(0), 2);
         assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
+        let vector = miniextendr_api::RVector::<Rank>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(vector.try_with_slice(|s| s.as_ptr()).unwrap(), original);
+        assert!(sys::DATAPTR_OR_NULL(x.get()).is_null());
         let ranks = <[Rank; 2]>::try_from_sexp(x.get()).unwrap();
         let eager = OwnedProtect::new(ranks.as_slice().into_sexp());
         assert_eq!(ranks, [Rank::Silver, Rank::Gold]);
         assert_eq!(codes_and_levels(eager.get()).0, [2, 1]);
         let y = OwnedProtect::new(ranks.into_sexp_unchecked());
         assert_eq!(codes_and_levels(y.get()).1, ["Gold", "Silver"]);
+
+        x.get().set_integer_elt(0, 1);
+        assert_eq!(vector.get(0).unwrap(), Rank::Gold);
+        vector
+            .try_with_slice(|s| assert_eq!(s, [Rank::Gold, Rank::Gold]))
+            .unwrap();
 
         let modes = vec![Speed::Fast, Speed::Slow];
         let ptr = modes.as_ptr();
@@ -333,8 +390,48 @@ fn lazy_enum_vec_keeps_the_allocation_and_round_trips_without_copy_or_clone() {
         let eager = OwnedProtect::new(modes.as_slice().into_sexp());
         assert_eq!(modes, [Speed::Fast, Speed::Slow]);
         assert_eq!(eager.get().string_elt_str(0), Some("Fast"));
+        let vector = miniextendr_api::RVector::<Speed>::try_from_sexp(x.get()).unwrap();
+        assert_eq!(vector.try_with_slice(|s| s.as_ptr()).unwrap(), ptr);
+        x.get().set_string_elt(0, eager.get().string_elt(1));
+        vector
+            .try_with_slice(|s| assert_eq!(s, [Speed::Slow, Speed::Slow]))
+            .unwrap();
         let empty = OwnedProtect::new(Vec::<Rank>::new().into_sexp_altrep());
         assert_eq!(codes_and_levels(empty.get()).1, ["Gold", "Silver"]);
         assert_eq!(<[Rank; 0]>::try_from_sexp(empty.get()).unwrap(), []);
+    });
+}
+
+#[test]
+fn factor_payload_and_levels_survive_gc_during_direct_encoding() {
+    use miniextendr_api::factor::{FactorOptionVec, FactorVec, UnitEnumFactor};
+
+    #[derive(Debug, PartialEq)]
+    struct Level(i32);
+    impl UnitEnumFactor for Level {
+        const FACTOR_LEVELS: &'static [&'static str] = &["low", "high", "unused"];
+        fn to_factor_index(&self) -> i32 {
+            unsafe { miniextendr_api::sys::R_gc() };
+            self.0
+        }
+        fn from_factor_index(code: i32) -> Option<Self> {
+            (1..=3).contains(&code).then_some(Self(code))
+        }
+    }
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(FactorVec(vec![Level(2), Level(1)]).into_sexp());
+        assert_eq!(
+            FactorVec::<Level>::try_from_sexp(x.get()).unwrap().0,
+            [Level(2), Level(1)]
+        );
+        let y = OwnedProtect::new(
+            FactorOptionVec(vec![Some(Level(1)), None, Some(Level(2))]).into_sexp(),
+        );
+        assert_eq!(
+            FactorOptionVec::<Level>::try_from_sexp(y.get()).unwrap().0,
+            [Some(Level(1)), None, Some(Level(2))]
+        );
+        assert_eq!(y.get().get_levels().string_elt_str(2), Some("unused"));
     });
 }

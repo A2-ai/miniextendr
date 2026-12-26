@@ -149,6 +149,7 @@ where
     [T; N]: tinyvec::Array<Item = T>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -168,6 +169,7 @@ where
     [T; N]: tinyvec::Array<Item = T>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -212,6 +214,7 @@ where
     [T; N]: tinyvec::Array<Item = T>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -262,6 +265,7 @@ where
     [T; N]: tinyvec::Array<Item = T>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -407,6 +411,7 @@ where
     [Coerced<T, R>; N]: tinyvec::Array<Item = Coerced<T, R>>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -429,6 +434,7 @@ where
     [Coerced<T, R>; N]: tinyvec::Array<Item = Coerced<T, R>>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
