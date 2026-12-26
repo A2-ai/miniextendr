@@ -165,3 +165,30 @@ fn scoped_reads_keep_the_original_bytes_across_gc_and_replacement() {
         assert_eq!(words.get(0).unwrap(), "replaced");
     });
 }
+
+#[test]
+fn indexed_string_failures_are_batched_for_borrowed_and_owned_reads() {
+    use miniextendr_api::{RVector, SexpError, TryFromSexp};
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<String>::try_indexed_fn(5, |i| match i {
+            1 | 3 => Err("unavailable"),
+            _ => Ok(format!("value {i}")),
+        })
+        .unwrap();
+        let scope = unsafe { ProtectScope::new() };
+        let root = unsafe { scope.protect(x.as_sexp()) };
+        for err in [
+            Vec::<String>::try_from_sexp(root.get()).unwrap_err(),
+            Vec::<Option<String>>::try_from_sexp(root.get()).unwrap_err(),
+            Vec::<&str>::try_from_root(root).unwrap_err(),
+            Vec::<Option<Cow<str>>>::try_from_root(root).unwrap_err(),
+        ] {
+            let SexpError::Elements { error, index } = err else {
+                panic!("{err}")
+            };
+            assert_eq!(index, [2, 4]);
+            assert_eq!(error.r_reason(false), "unavailable (elements 2, 4)");
+        }
+        assert_eq!(x.get(4).unwrap(), "value 4");
+    });
+}

@@ -2829,28 +2829,9 @@ where
 #[inline]
 pub(crate) fn map_strsxp_with<U>(
     sexp: SEXP,
-    mut map: impl FnMut(SEXP /* charsxp */, usize) -> Result<U, SexpError>,
+    map: impl FnMut(SEXP /* charsxp */, usize) -> Result<U, SexpError>,
 ) -> Result<Vec<U>, SexpError> {
-    let actual = sexp.type_of();
-    if actual != SEXPTYPE::STRSXP {
-        return Err(SexpTypeError {
-            expected: SEXPTYPE::STRSXP,
-            actual,
-        }
-        .into());
-    }
-
-    let len = sexp.len();
-    let mut result = Vec::with_capacity(len);
-    let mut errors = ElementErrors::default();
-    for i in 0..len {
-        let charsxp = sexp.string_elt(i as crate::R_xlen_t);
-        match map(charsxp, i) {
-            Ok(value) => result.push(value),
-            Err(e) => errors.push(i, e),
-        }
-    }
-    errors.into_result(result, "element")
+    collect_children(sexp, SEXPTYPE::STRSXP, "element", Vec::with_capacity, map)
 }
 
 /// Shared scalar-STRSXP prologue: type-check + `len == 1` + `string_elt(0)`.
@@ -3752,26 +3733,75 @@ pub(crate) fn map_vecsxp_batched_as<U, C: Extend<U>>(
     make: impl FnOnce(usize) -> C,
     mut read: impl FnMut(SEXP) -> Result<U, SexpError>,
 ) -> Result<C, SexpError> {
+    collect_children(sexp, SEXPTYPE::VECSXP, position, make, |child, _| {
+        read(child)
+    })
+}
+
+/// Traverse a character vector or list without exposing the mapper to an
+/// unrooted ALTREP child. The temporary root lasts until the next lookup;
+/// readers returning borrows retain their own roots in the caller's scope.
+#[inline]
+fn collect_children<U, C: Extend<U>>(
+    sexp: SEXP,
+    expected: SEXPTYPE,
+    position: &str,
+    make: impl FnOnce(usize) -> C,
+    mut read: impl FnMut(SEXP, usize) -> Result<U, SexpError>,
+) -> Result<C, SexpError> {
     let actual = sexp.type_of();
-    if actual != SEXPTYPE::VECSXP {
-        return Err(SexpTypeError {
-            expected: SEXPTYPE::VECSXP,
-            actual,
-        }
-        .into());
+    if actual != expected {
+        return Err(SexpTypeError { expected, actual }.into());
     }
-    let indices = 0..sexp.xlength();
-    let mut values = make(indices.len());
     let mut errors = ElementErrors::default();
-    values.extend(indices.enumerate().filter_map(|(i, index)| {
-        match read(sexp.vector_elt(index)) {
-            Ok(value) => Some(value),
-            Err(e) => {
-                errors.push(i, e);
-                None
-            }
+    let mut convert = |i, value: Result<SEXP, String>| match value
+        .map_err(SexpError::InvalidValue)
+        .and_then(|v| read(v, i))
+    {
+        Ok(value) => Some(value),
+        Err(e) => {
+            errors.push(i, e);
+            None
         }
-    }));
+    };
+    let mut values;
+    if sexp.is_altrep() {
+        // SAFETY: the source and one replaceable child slot are protected
+        // across every callback. Only the accessor runs inside the boundary:
+        // an R exit unwinds the collection, a provider error is one bad row.
+        let scope = unsafe { crate::gc_protect::ProtectScope::new() };
+        let (slot, n) = unsafe {
+            scope.protect_raw(sexp);
+            let slot = scope.protect_with_index(SEXP::nil());
+            (
+                slot,
+                crate::unwind_protect::call_r_callback(|| sexp.xlength())?,
+            )
+        };
+        let indices = 0..n;
+        values = make(indices.len());
+        for (i, index) in indices.enumerate() {
+            // SAFETY: index is in bounds. Install the exact callback result
+            // in the slot before leaving the R exit boundary.
+            let value = unsafe {
+                crate::unwind_protect::call_r_callback(|| {
+                    crate::rvector::child(sexp, index, true).map(|child| slot.set(child))
+                })?
+            };
+            values.extend(convert(i, value));
+        }
+    } else {
+        let indices = 0..sexp.xlength();
+        values = make(indices.len());
+        values.extend(indices.enumerate().filter_map(|(i, index)| {
+            let child = if expected == SEXPTYPE::STRSXP {
+                sexp.string_elt(index)
+            } else {
+                sexp.vector_elt(index)
+            };
+            convert(i, Ok(child))
+        }));
+    }
     errors.into_result(values, position)
 }
 

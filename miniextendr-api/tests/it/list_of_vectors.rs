@@ -289,3 +289,25 @@ fn test_strict_vec_option_vec_in_range() {
     assert_eq!(row(list, 1).1, SEXPTYPE::NILSXP);
     assert_eq!(int_row(list, 2), Vec::<i32>::new());
 }
+
+#[test]
+fn indexed_list_errors_and_bad_children_share_outer_row_positions() {
+    use miniextendr_api::{RObject, RVector, SexpError, TryFromSexp};
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<RObject>::try_indexed_fn(5, |i| match i {
+            1 | 3 => Err("unavailable"),
+            2 => Ok(RObject::try_from_sexp("not an integer".into_sexp()).unwrap()),
+            _ => Ok(RObject::try_from_sexp(42_i32.into_sexp()).unwrap()),
+        })
+        .unwrap();
+        let err = Vec::<Vec<i32>>::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [2, 3, 4]);
+        let msg = error.r_reason(false);
+        assert!(msg.contains("unavailable (rows 2, 4)"), "{msg}");
+        assert!(msg.contains("(row 3)"), "{msg}");
+        assert!(x.get(4).is_ok());
+    });
+}
