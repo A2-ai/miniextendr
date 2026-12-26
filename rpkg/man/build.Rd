@@ -3,6 +3,9 @@
 \name{build}
 \alias{build}
 \title{The \code{build()} generic}
+\usage{
+build(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

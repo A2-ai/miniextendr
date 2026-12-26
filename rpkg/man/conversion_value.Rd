@@ -3,6 +3,9 @@
 \name{conversion_value}
 \alias{conversion_value}
 \title{The \code{conversion_value()} generic}
+\usage{
+conversion_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

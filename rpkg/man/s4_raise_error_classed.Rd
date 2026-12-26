@@ -3,6 +3,9 @@
 \name{s4_raise_error_classed}
 \alias{s4_raise_error_classed}
 \title{The \code{s4_raise_error_classed()} generic}
+\usage{
+s4_raise_error_classed(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

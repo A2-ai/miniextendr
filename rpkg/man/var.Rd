@@ -3,6 +3,9 @@
 \name{var}
 \alias{var}
 \title{The \code{var()} generic}
+\usage{
+var(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

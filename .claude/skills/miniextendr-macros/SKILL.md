@@ -146,7 +146,7 @@ package library during the build. It calls
 
 1. Emits the `.miniextendr_raise_condition` helper (hard-coded preamble).
 2. Iterates `collect_r_wrappers()`: reads `MX_R_WRAPPERS`, deduplicates, sorts by
-   `RWrapperPriority`, and topologically sorts S7 classes parent-before-child.
+   `RWrapperPriority`, and topologically sorts S7 classes after the classes they name.
 3. Performs post-processing: replaces `.__MX_MATCH_ARG_CHOICES_*` placeholders
    with actual enum choices, `.__MX_CLASS_REF_*__` with resolved R class names,
    and `.__MX_S7_SIDECAR_PROP_DOCS_*__` with `@prop` roxygen lines.

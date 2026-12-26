@@ -71,7 +71,8 @@ test_that("a group generic method names the operator's call", {
 })
 
 test_that("an rbind() / cbind() method names the user's call (#2162)", {
-  # R's `do_bind` calls the method as `rbind(deparse.level, ...)`.
+  # R calls the method as `rbind(deparse.level, ...)`, and since 4.7 as
+  # `rbind(...)`, with `.Generic` bound.
   x <- mx_rec()
   e <- caught(rbind(x, x))
   expect_s3_class(e, "rust_error")
@@ -88,6 +89,24 @@ test_that("an rbind() / cbind() method names the user's call (#2162)", {
   e <- caught(rbind.mx_rec(x, x))
   expect_equal(conditionCall(e), quote(rbind.mx_rec(x, x)))
   expect_s3_checks_clean()
+})
+
+test_that("a bind method's call is the user's also when R binds .Generic", {
+  # What R 4.7 does, on any R: the helper a condition reads the call from.
+  frame_call <- miniextendr:::.miniextendr_frame_call
+  bound <- function(generic) {
+    function(...) {
+      .Generic <- generic
+      frame_call(environment())
+    }
+  }
+  registerS3method("rbind", "mx_bound", bound("rbind"), envir = baseenv())
+  registerS3method("cbind", "mx_bound", bound("cbind"), envir = baseenv())
+  x <- structure(1, class = "mx_bound")
+  expect_equal(rbind(x, x), quote(rbind(x, x)))
+  expect_equal(cbind(x, 1, deparse.level = 0), quote(cbind(x, 1, deparse.level = 0)))
+  bind_rows <- function(a) rbind(a, a)
+  expect_equal(bind_rows(x), quote(rbind(a, a)))
 })
 
 # endregion

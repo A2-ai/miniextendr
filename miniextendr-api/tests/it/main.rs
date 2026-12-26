@@ -56,6 +56,7 @@ pub mod altrep_list_iterator;
 pub mod altrep_missing_values;
 pub mod altrep_native_logical;
 pub mod altrep_optional;
+pub mod altrep_region_fill;
 pub mod altrep_reload;
 pub mod altrep_shared_slices;
 pub mod altrep_sparse_iter;
@@ -176,6 +177,10 @@ const SEPARATE: &[(&str, &str)] = &[
         "runs alone under `--features blas-lapack`, which links R's BLAS and LAPACK",
     ),
     ("engine_options", "starts R itself, in interactive mode"),
+    (
+        "class_references",
+        "a package of its own: checks the wrapper writer's verdict on its registry",
+    ),
     (
         "log_install",
         "installs a `log` logger of its own, which a process can do once",

@@ -3,6 +3,9 @@
 \name{optional_string}
 \alias{optional_string}
 \title{The \code{optional_string()} generic}
+\usage{
+optional_string(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

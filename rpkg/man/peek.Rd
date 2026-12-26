@@ -3,6 +3,9 @@
 \name{peek}
 \alias{peek}
 \title{The \code{peek()} generic}
+\usage{
+peek(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

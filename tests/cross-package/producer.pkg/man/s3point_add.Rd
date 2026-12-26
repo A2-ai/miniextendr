@@ -3,6 +3,9 @@
 \name{s3point_add}
 \alias{s3point_add}
 \title{The \code{s3point_add()} generic}
+\usage{
+s3point_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

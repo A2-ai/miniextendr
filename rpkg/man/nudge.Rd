@@ -3,6 +3,9 @@
 \name{nudge}
 \alias{nudge}
 \title{The \code{nudge()} generic}
+\usage{
+nudge(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -1530,7 +1530,9 @@ block defines the class (the constructor and S7 properties go there), every
 block's doc comment documents the class (one `@title`, page tags on the
 defining block), every block spells the same class settings (the class system
 with its options, `class`, `internal` / `noexport`, `@noRd` /
-`@keywords internal`), and no two blocks bind one member; see
+`@keywords internal`) and the same parent class (or
+[`RSubclass`](#the-parent-class-by-type-or-by-name) names it for the type),
+and no two blocks bind one member; see
 [Multiple Impl Blocks](CLASS_SYSTEMS.md#multiple-impl-blocks).
 
 ### R6-Specific Options
@@ -1562,6 +1564,54 @@ For a hand-written parent with required constructor arguments, supply the
 complete R argument list with `s7(parent = "pkg::Base", parent_args = "label = 'child'")`.
 The argument expressions can use `.ptr` for both a new object and a returned
 Rust pointer. See [S7 subclass constructors](CLASS_SYSTEMS.md#s7-subclass-constructors) for examples.
+
+### The Parent Class, by Type or by Name
+
+An R6 or S7 class has two ways to name its parent. `RSubclass` names the
+parent's Rust type:
+
+```rust
+use miniextendr_api::{ExternalPtr, RSubclass, miniextendr};
+
+#[miniextendr(s7)]
+impl Circle { /* ... */ }
+
+impl RSubclass for Circle {
+    type Parent = Shape;
+}
+```
+
+The attribute names it in a string:
+
+```rust
+#[miniextendr(s7(parent = "Shape"))]     // R6: r6(inherit = "Shape")
+impl Circle { /* ... */ }
+```
+
+Both write the same R code, `Circle <- S7::new_class("Circle", parent = Shape,
+...)`, and both use the parent's R name when its impl block renames it with
+`class = "..."`.
+
+| | `RSubclass` | `parent = "..."` / `inherit = "..."` |
+|---|---|---|
+| Misspelled or renamed parent | compile error | warning during the install, which then fails (S7), or an error from the first `$new()` (R6) |
+| Type with several impl blocks | stated once | repeated on each block |
+| Parent from another package (`"pkg::Base"`), or written by hand in R | no, it is not a Rust type of this package | yes |
+| Parent type less visible than the child | no, Rust refuses it | yes |
+
+`RSubclass` is a plain Rust impl without an attribute. It can be in any module.
+It also takes `s7(parent_args = "...")`, which stays an attribute because it is
+R code.
+
+- Both forms on one type must name the same class. The string may be the
+  parent's Rust name or its R name. If they differ, the install stops with an
+  error that names the impl block and the `RSubclass` impl.
+- The parent needs an impl block of the same class system. Without one, the
+  install stops too.
+- On a type with an `env`, `s3`, `s4` or `vctrs` impl block, `RSubclass` is a
+  compile error, because these classes have no parent option.
+- On a type without a `#[miniextendr]` impl block, `RSubclass` does nothing in
+  R.
 
 ### S3, S4 and env Options
 

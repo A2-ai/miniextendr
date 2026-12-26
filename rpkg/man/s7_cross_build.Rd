@@ -3,6 +3,9 @@
 \name{s7_cross_build}
 \alias{s7_cross_build}
 \title{The \code{s7_cross_build()} generic}
+\usage{
+s7_cross_build(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{formals_echo_self}
 \alias{formals_echo_self}
 \title{The \code{formals_echo_self()} generic}
+\usage{
+formals_echo_self(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
