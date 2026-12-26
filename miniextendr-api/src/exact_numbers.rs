@@ -60,7 +60,7 @@ macro_rules! exact_number {
                     Vec::<$crate::from_r::ParsedRStr<$ty>>::try_from_sexp(sexp)
                         .map(|v| v.into_iter().map(|v| v.0).collect())
                 } else {
-                    $crate::strict::read_numbers(sexp, $crate::strict::required)
+                    $crate::strict::read_numbers(sexp, ::std::convert::identity)
                 }
             }
         }
@@ -75,7 +75,7 @@ macro_rules! exact_number {
                     Vec::<Option<$crate::from_r::ParsedRStr<$ty>>>::try_from_sexp(sexp)
                         .map(|v| v.into_iter().map(|v| v.map(|v| v.0)).collect())
                 } else {
-                    $crate::strict::read_numbers(sexp, Ok)
+                    $crate::strict::read_numbers(sexp, Some)
                 }
             }
         }

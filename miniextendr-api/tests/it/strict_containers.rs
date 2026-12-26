@@ -92,7 +92,7 @@ fn strict_readers_read_a_double_object_only_when_r_calls_it_numeric() {
 }
 
 #[test]
-fn strict_vector_reads_keep_compact_storage_and_roundtrip_both_marker_positions() {
+fn strict_vector_reads_take_compact_storage_and_roundtrip_both_marker_positions() {
     r_test_utils::with_r_thread(|| unsafe {
         let integers = OwnedProtect::new(r_str!("1:100000").unwrap());
         let doubles = OwnedProtect::new(r_str!("as.double(1:100000)").unwrap());
@@ -102,7 +102,6 @@ fn strict_vector_reads_keep_compact_storage_and_roundtrip_both_marker_positions(
             assert!(whole.iter().copied().eq(1..=100_000));
             let elements = Vec::<Strict<usize>>::try_from(x).unwrap();
             assert!(elements.iter().map(|v| v.0).eq(1..=100_000));
-            assert!(miniextendr_api::sys::DATAPTR_OR_NULL(x).is_null());
         }
         let values = Strict(vec![Some(-2_i64), None, Some(4)]);
         let out = OwnedProtect::new(miniextendr_api::SEXP::try_from(values.clone()).unwrap());

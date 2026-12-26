@@ -290,6 +290,20 @@ fn refuse_non_numeric_object(sexp: SEXP) -> Result<(), SexpError> {
     )))
 }
 
+/// Convert the only slot of a vector. `NA` is an error of its own.
+#[inline]
+fn strict_scalar<S: IsNA + TryCoerce<T>, T>(value: S, sexp_type: SEXPTYPE) -> Result<T, SexpError>
+where
+    S::Error: std::fmt::Display,
+{
+    if value.is_na() {
+        return Err(crate::from_r::SexpNaError { sexp_type }.into());
+    }
+    value
+        .try_coerce()
+        .map_err(|e| SexpError::InvalidValue(e.to_string()))
+}
+
 /// Decode one physical slot. NA and ordinary NaN are distinct.
 fn strict_slot<S: IsNA + TryCoerce<T>, T>(value: S) -> Result<Option<T>, SexpError>
 where
@@ -305,17 +319,23 @@ where
 }
 
 /// The caller checks the storage type and excludes factors or nonnumeric objects.
-/// No R call runs while a slice of ordinary storage is borrowed.
+/// No R call runs while a slice of ordinary storage is borrowed. `store` gives
+/// `None` to refuse a missing value.
 fn strict_slots<S, T, U>(
     x: SEXP,
-    store: impl Fn(Option<T>) -> Result<U, SexpError>,
+    store: impl Fn(Option<T>) -> Option<U>,
 ) -> Result<Vec<U>, SexpError>
 where
-    S: IsNA + TryCoerce<T>,
+    S: Copy + IsNA + TryCoerce<T>,
     S::Error: std::fmt::Display,
 {
-    let decode = |slot: S| strict_slot(slot).and_then(&store);
-    if x.is_altrep() {
+    let decode = |slot: S| {
+        store(strict_slot(slot)?).ok_or_else(|| SexpError::InvalidValue(NA_NOT_ALLOWED.to_owned()))
+    };
+    // A Rust producer reports each failing slot and needs no buffer. R's own
+    // compact vectors can't fail and are cheaper to read as a slice.
+    // SAFETY: data1 of a live ALTREP vector, compared by type only.
+    if x.is_altrep() && unsafe { x.altrep_data1_raw() }.is_external_ptr() {
         // SAFETY: root the source across both length and region callbacks.
         let _root = unsafe { OwnedProtect::new(x) };
         let len = unsafe { crate::unwind_protect::call_r_callback(|| x.len())? };
@@ -324,37 +344,62 @@ where
     // SAFETY: ordinary vector of S slots, rooted by the caller.
     let slice = unsafe { x.as_slice::<S>() };
     let mut values = Vec::with_capacity(slice.len());
-    let mut errors = crate::from_r::ElementErrors::default();
-    for (i, &slot) in slice.iter().enumerate() {
-        match decode(slot) {
-            Ok(value) => values.push(value),
-            Err(error) => errors.push(i, error),
+    for &slot in slice {
+        // `decode` without its error, which is larger than the value.
+        let value = if slot.is_na() {
+            Some(None)
+        } else {
+            slot.try_coerce().ok().map(Some)
+        };
+        match value.and_then(&store) {
+            Some(value) => values.push(value),
+            None => return Err(strict_failures(slice, decode)),
         }
     }
-    errors.into_result(values, "element")
+    Ok(values)
+}
+
+/// Every failure of a slice that has one. Apart from the loop above, so that a
+/// valid vector pays for no diagnostics.
+#[cold]
+#[inline(never)]
+fn strict_failures<S: Copy, U>(
+    slice: &[S],
+    decode: impl Fn(S) -> Result<U, SexpError>,
+) -> SexpError {
+    let mut errors = crate::from_r::ElementErrors::default();
+    for (i, &slot) in slice.iter().enumerate() {
+        if let Err(error) = decode(slot) {
+            errors.push(i, error);
+        }
+    }
+    errors
+        .into_result((), "element")
+        .expect_err("the caller saw a failure")
 }
 
 /// Read one number: an integer or a double R calls numeric, of length 1 and
 /// not `NA`. Shared by `Strict<T>` and the types of
 /// [`exact_numbers`](crate::exact_numbers).
+#[inline]
 pub(crate) fn read_number<T>(x: SEXP) -> Result<T, SexpError>
 where
     i32: TryCoerce<T, Error: std::fmt::Display>,
     f64: TryCoerce<T, Error: std::fmt::Display>,
 {
     let actual = x.type_of();
-    let value = match actual {
-        SEXPTYPE::INTSXP => strict_slot(i32::try_from_sexp(x)?)?,
+    match actual {
+        SEXPTYPE::INTSXP => strict_scalar(i32::try_from_sexp(x)?, actual),
         SEXPTYPE::REALSXP => {
             refuse_non_numeric_object(x)?;
-            strict_slot(f64::try_from_sexp(x)?)?
+            strict_scalar(f64::try_from_sexp(x)?, actual)
         }
-        _ => return Err(strict_type_error(actual)),
-    };
-    value.ok_or_else(|| crate::from_r::SexpNaError { sexp_type: actual }.into())
+        _ => Err(strict_type_error(actual)),
+    }
 }
 
 /// [`read_number`], with `None` for `NULL` and an `NA` of any type.
+#[inline]
 pub(crate) fn read_optional_number<T>(x: SEXP) -> Result<Option<T>, SexpError>
 where
     i32: TryCoerce<T, Error: std::fmt::Display>,
@@ -372,10 +417,11 @@ where
 }
 
 /// Read every element as [`read_number`] reads one and report the failing
-/// ones together. `store` decides what a missing element is.
+/// ones together. `store` gives `None` to refuse a missing element.
+#[inline]
 pub(crate) fn read_numbers<T, U>(
     x: SEXP,
-    store: impl Fn(Option<T>) -> Result<U, SexpError>,
+    store: impl Fn(Option<T>) -> Option<U>,
 ) -> Result<Vec<U>, SexpError>
 where
     i32: TryCoerce<T, Error: std::fmt::Display>,
@@ -394,11 +440,6 @@ where
     }
 }
 
-/// A missing element where the type cannot hold one.
-pub(crate) fn required<T>(value: Option<T>) -> Result<T, SexpError> {
-    value.ok_or_else(|| SexpError::InvalidValue(NA_NOT_ALLOWED.to_owned()))
-}
-
 // endregion
 
 // region: Direct checked conversion of marked values
@@ -409,6 +450,7 @@ macro_rules! strict_value {
         impl TryFrom<SEXP> for Strict<Vec<$value>> {
             type Error = SexpError;
 
+            #[inline]
             fn try_from(x: SEXP) -> Result<Self, Self::Error> {
                 read_numbers::<$base, _>(x, $store).map(Strict)
             }
@@ -481,6 +523,7 @@ macro_rules! strict_values {
         impl TryFrom<SEXP> for Strict<$t> {
             type Error = SexpError;
 
+            #[inline]
             fn try_from(x: SEXP) -> Result<Self, Self::Error> {
                 read_number(x).map(Strict)
             }
@@ -489,13 +532,14 @@ macro_rules! strict_values {
         impl TryFrom<SEXP> for Strict<Option<$t>> {
             type Error = SexpError;
 
+            #[inline]
             fn try_from(x: SEXP) -> Result<Self, Self::Error> {
                 read_optional_number(x).map(Strict)
             }
         }
 
-        strict_value!($t, $t, required, Some);
-        strict_value!($t, Option<$t>, Ok, std::convert::identity);
+        strict_value!($t, $t, std::convert::identity, Some);
+        strict_value!($t, Option<$t>, Some, std::convert::identity);
     };
 }
 
