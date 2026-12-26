@@ -80,28 +80,15 @@ c$get()
 ### Builders and S3 methods for an R6 class
 
 For a builder called `counter()`, give the builder an explicit
-`#' @rdname counter-builder`. Otherwise `counter.Rd` and `Counter.Rd`
-can overwrite each other on a case-insensitive filesystem. Check that
-both `?counter` and `?Counter` work in the installed package.
+`#' @rdname counter-builder`: `counter.Rd` and `Counter.Rd` overwrite each
+other on a case-insensitive filesystem.
 
-Use a standalone S3 method when an R generic needs to reach the Rust
-implementation. The method can borrow the same instance as `$get()`.
+A standalone function is an S3 method of the class with
+`#[miniextendr(s3(generic = "format", class = "Counter"))]`. It borrows the
+same instance as `$get()`: `pub fn format_counter(x: &Counter, _dots: ...) -> String`.
 
-<!-- docs-examples-check: counter -->
-```rust
-/// Format a counter.
-/// @param x A counter.
-/// @param ... Unused.
-#[miniextendr(s3(generic = "format", class = "Counter"))]
-pub fn format_counter(x: &Counter, _dots: ...) -> String {
-    format!("Counter({})", x.get())
-}
-```
-
-For choices on an impl method, use a method attribute such as
-`#[miniextendr(choices(mode = "fast, slow"))]`. For an ordinary default
-use `#[miniextendr(defaults(size = "10L"))]`. Check the generated constructor
-or method formals before adding a second layer of defaults in R.
+On an impl method, `#[miniextendr(choices(mode = "fast, slow"))]` gives choices
+and `#[miniextendr(defaults(size = "10L"))]` an ordinary default.
 
 ## How receivers map
 
@@ -119,32 +106,25 @@ same object twice where one borrow is mutable raises an error of class
 one element at a time for a list that may repeat an object.
 
 The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
-with the class system), else a receiver-less `new` returning `Self` or
-`ExternalPtr<Self>`, else the type's one receiver-less method returning bare
-`Self` whatever its name. The others are static factories. Several
-such methods and no `new` or marker is an error: mark one. A constructor not
-named `new` keeps its own name as a static method too (`Type$from_value()`
-next to `Type$new()`). A type with no such method (its factories return
-`Result<Self, E>` or `Option<Self>`) has no constructor: R6's `Type$new()` and
-S7's `Type()` raise an error without a `.ptr`, and env, S3, S4 and vctrs
-define none (no `Type$new`, `new_type()` or `Type()`), so a package can write
-its own. The build warns (MXL121) when nothing returns the type at all.
+with the class system), else a receiver-less `new`, else the type's one
+receiver-less method returning bare `Self`. The others are static factories.
+Several such methods and no `new` or marker is an error. A constructor not named
+`new` is a static method under its own name too. A type without one (its
+factories return `Result<Self, E>` or `Option<Self>`) has no constructor: R6's
+`Type$new()` and S7's `Type()` raise an error, and the other systems define
+none, so a package can write its own.
 
-A type's methods can be split over several `impl` blocks: they are merged into
-one class. Keep the constructor in one block, and repeat the class options
-(`#[miniextendr(r6)]`, `class = "..."`, `internal`, `@noRd`, ...) on every
-block. Each block's doc comment adds to the class docs, the constructor's block
-first; give the class one `@title`, and put `@name` / `@rdname` on the
-constructor's block. The install stops with an error naming the blocks
-otherwise.
+Several `impl` blocks of a type are merged into one class. Keep the constructor
+in one block, with the class's one `@title` and any `@name` / `@rdname`, and
+repeat the class options (`#[miniextendr(r6)]`, `class = "..."`, `internal`,
+`@noRd`, ...) on every block. Otherwise the install stops with an error naming
+the blocks.
 
 ## What the generated code already handles (don't re-do it)
 
-- **Constructor error propagation**: a `panic!` in `new()` becomes a proper R
-  error. The generated constructors validate the low-level result before
-  wrapping it — if you hand-write an R constructor around a `.Call`, you lose
-  that guard and a panicking constructor silently yields a corrupt object.
-  Prefer the generated constructors.
+- **Constructor error propagation**: a `panic!` in `new()` becomes an R error.
+  Prefer the generated constructor: one written by hand around a `.Call` loses
+  that check, and a panic then silently yields a corrupt object.
 - **S7 parent ordering**: parent classes are emitted before children in the
   wrappers file automatically. A parent written by hand in R
   (`s7(parent = "Shape")`, `Shape <- S7::new_class("Shape", abstract = TRUE)`)
@@ -221,40 +201,22 @@ several Rust types.
 
 ## Conversions with `as.<class>()`
 
-`as.character(x)`, `as.data.frame(x)` and the like have two forms that write
-the same R method. Use one of them per target:
-
 ```rust
-#[miniextendr(r6)]
-impl Counter {
-    /// The count as text.
-    #[miniextendr(as = "character")]
-    pub fn text(&self) -> String {
-        self.value.to_string()
-    }
-}
-
 #[miniextendr]
-impl RCoerceInteger for Counter {
-    /// The count.
-    fn as_integer(&self) -> Result<i32, RCoerceError> {
-        Ok(self.value)
+impl RCoerceCharacter for Counter {
+    /// The count as text.
+    fn as_character(&self) -> Result<String, RCoerceError> {
+        Ok(self.value.to_string())
     }
 }
 ```
 
-- The trait form can be in any module and takes a plain `#[miniextendr]` for
-  every class system. It writes the S3 method only. The attribute's method is
-  an ordinary method of the class too (`counter$text()`).
-- The trait's method takes `&self` alone and returns `Result<T, RCoerceError>`.
-  Use the attribute for further R arguments or another return type.
-- Targets: `data.frame`, `list`, `character`, `numeric` (also `double`),
-  `integer`, `logical`, `matrix`, `array`, `vector`, `Date`, `POSIXct`,
-  `complex`, `raw`, `environment`, `function`, `ts`, `tibble`, `data.table`,
-  with the traits `RCoerceDataFrame`, `RCoerceList`, ... in the prelude.
-- The methods for `tibble` and `data.table` register when that package loads.
-  Add it to `Suggests` or `Imports` if the method uses it.
-- vctrs classes have neither form: write `vctrs::vec_cast()` methods.
+This writes `as.character()` for the class, in every class system but vctrs
+(write `vctrs::vec_cast()` methods there). `#[miniextendr(as = "character")]` on
+a method of the class does the same; the method stays an ordinary one too and
+can take further R arguments. Use one form per target. There is a target and an
+`RCoerce*` trait for each `as.*()` generic of base R that finds methods, and for
+`ts`, `tibble` and `data.table`.
 
 ## Export control
 
@@ -271,12 +233,10 @@ impl RCoerceInteger for Counter {
 - **Forgetting the rebuild**: class shape changes (new method, renamed
   property) need `minirextendr::miniextendr_build()`, which regenerates the
   wrappers, refreshes NAMESPACE and `man/`, then installs.
-- **Holding references across mutations**: the R object is a pointer to the
-  Rust value. `obj2 <- obj` aliases the same Rust state in every class system
-  (external-pointer semantics), even in "value-semantics" systems like S4/S7.
-  Provide an explicit `clone`/copy method if callers need independent copies.
-- **Panics in methods** become R errors — fine and intended. But a panic
-  mid-mutation leaves the Rust struct in whatever state it reached; design
-  mutating methods to validate before mutating.
+- **Holding references across mutations**: `obj2 <- obj` aliases the same Rust
+  value in every class system, S4 and S7 included. Provide an explicit
+  `clone`/copy method if callers need independent copies.
+- **Panics in methods** become R errors, but a panic halfway leaves the struct
+  in whatever state it reached. Validate before mutating.
 
 Full manual (class systems chapter): https://a2-ai.github.io/miniextendr
