@@ -30,8 +30,8 @@ use crate::into_r::{IntoR, IntoRAltrep};
 ///
 /// The marker deliberately does not dereference to its owner. Otherwise, when
 /// an owner has no ALTREP implementation, method lookup can silently select
-/// the owner's eager conversion. Access the value through `.0` or call
-/// [`into_inner`](Self::into_inner) to remove the marker explicitly.
+/// the owner's eager conversion. Use `.0` to take the owner back, or convert to
+/// [`crate::AltrepSexp`] with `try_into()` to keep a rooted R vector.
 ///
 /// ```compile_fail
 /// use miniextendr_api::{Altrep, IntoR};
@@ -148,32 +148,6 @@ impl<T: IntoRAltrep> IntoLazy<crate::altrep_sexp::AltrepSexp> for T {
     }
 }
 
-impl<T> Altrep<T> {
-    /// Unwrap and return the inner value.
-    #[inline]
-    pub fn into_inner(self) -> T {
-        self.0
-    }
-
-    /// Convert to R ALTREP and wrap in [`AltrepSexp`](crate::altrep_sexp::AltrepSexp) (`!Send + !Sync`).
-    ///
-    /// This creates the ALTREP SEXP and wraps it in an `AltrepSexp` that
-    /// prevents the result from being sent to non-R threads. Use this when
-    /// you need to keep the ALTREP vector in Rust code and want compile-time
-    /// thread safety guarantees.
-    ///
-    /// For returning directly to R from `#[miniextendr]` functions, use
-    /// `Altrep<T>` as the return type (which implements `IntoR`) or call
-    /// `.into_sexp()` / `.into_sexp_altrep()` instead.
-    pub fn into_altrep_sexp(self) -> crate::altrep_sexp::AltrepSexp
-    where
-        T: IntoRAltrep,
-    {
-        crate::altrep_sexp::AltrepSexp::try_wrap(self.into_sexp())
-            .expect("IntoRAltrep must produce an ALTREP vector")
-    }
-}
-
 impl<T: ?Sized> Altrep<T> {
     /// Remove a boxed marker without copying or reallocating its contents.
     ///
@@ -267,23 +241,6 @@ where
     }
 }
 
-/// Convert `AltrepSexp` to R by returning the inner SEXP.
-///
-/// This allows `AltrepSexp` to be used as a return type from `#[miniextendr]`
-/// functions, transparently passing the ALTREP SEXP back to R.
-impl IntoR for crate::altrep_sexp::AltrepSexp {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-    fn into_sexp(self) -> crate::SEXP {
-        // Safety: returning to R which is always the main thread context
-        unsafe { self.as_raw() }
-    }
-}
 // endregion
 
 #[cfg(test)]

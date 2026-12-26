@@ -48,6 +48,6 @@ pub fn is_mxsmoke_int_altrep(x: miniextendr_api::AltrepSexp) -> bool {
     let vector = Vec::<i32>::get_or_init_class();
     let range = std::ops::Range::<i32>::get_or_init_class();
     // SAFETY: the wrapper runs on R's main thread and keeps x live for the call.
-    unsafe { vector.inherits(x.as_raw()) || range.inherits(x.as_raw()) }
+    unsafe { vector.inherits(x.as_sexp()) || range.inherits(x.as_sexp()) }
 }
 RUST

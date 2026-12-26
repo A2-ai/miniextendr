@@ -2033,17 +2033,6 @@ pub trait IntoRAltrep {
     {
         self.into_sexp_altrep()
     }
-
-    /// Create an `Altrep<Self>` wrapper.
-    ///
-    /// This returns the wrapper explicitly, allowing you to store it or
-    /// further process it before conversion.
-    fn into_altrep(self) -> Altrep<Self>
-    where
-        Self: Sized,
-    {
-        Altrep(self)
-    }
 }
 
 // endregion

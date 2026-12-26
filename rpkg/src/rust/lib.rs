@@ -969,18 +969,16 @@ pub fn lazy_squares(n: i32) -> SEXP {
         .into_sexp_altrep()
 }
 
-/// Example: Using into_altrep() to store wrapper
+/// Return a boxed integer slice to R as ALTREP.
 ///
 /// @param n Length of the vector.
 /// @export
-#[miniextendr]
-pub fn boxed_data_altrep(n: i32) -> SEXP {
-    use miniextendr_api::IntoRAltrep;
+#[miniextendr(prefer = "lazy")]
+pub fn boxed_data_altrep(n: i32) -> Box<[i32]> {
     if n < 0 {
         panic!("boxed_data_altrep: n must be >= 0");
     }
-    let data = (0..n).collect::<Vec<i32>>().into_boxed_slice();
-    data.into_altrep().into_sexp()
+    (0..n).collect()
 }
 // endregion
 

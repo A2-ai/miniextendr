@@ -405,6 +405,18 @@ pub fn gc_stress_vec_option_borrowed() {
     let _ = str_slice_opt.into_sexp();
 }
 
+/// The checked handle is the only root between creation and return.
+#[miniextendr(noexport)]
+pub fn gc_stress_altrep_handle() -> miniextendr_api::AltrepSexp {
+    use miniextendr_api::{Altrep, AltrepSexp, TryFromSexp};
+    let x = AltrepSexp::try_from(Altrep(vec![Some(7), None, Some(i32::MIN)])).unwrap();
+    let held = AltrepSexp::try_from_sexp(x.as_sexp()).unwrap();
+    drop(x);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(held.as_sexp().real_elt(2), f64::from(i32::MIN));
+    held
+}
+
 /// Exercise the string ALTREP element cache (data2) under GC pressure.
 ///
 /// Fills the cache one slot at a time through `Elt`, writes a value and an NA

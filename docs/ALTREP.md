@@ -1562,8 +1562,9 @@ pub fn boxed_ints(n: i32) -> SEXP {
 `Altrep(owner).into_sexp()` requires an ALTREP implementation. For example,
 `Altrep(42_i32).into_sexp()` does not compile: use `42_i32.into_sexp()` for
 an ordinary R scalar or `Altrep([42_i32]).into_sexp()` for a one-element
-ALTREP vector. Use `marker.0` to access the Rust value or `marker.into_inner()`
-to take it back before conversion.
+ALTREP vector. Use `marker.0` to take back the Rust value before conversion.
+To keep the R object across allocations, use a [rooted ALTREP handle](ALTREP_SEXP.md)
+instead of retaining the raw `SEXP` returned by `into_sexp()`.
 
 ### Static Slices (`&'static [T]`)
 
