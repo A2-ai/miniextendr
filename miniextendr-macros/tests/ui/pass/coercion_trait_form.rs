@@ -123,7 +123,7 @@ macro_rules! list_of {
         #[miniextendr]
         impl miniextendr_api::RCoerceList for $ty {
             fn as_list(&self) -> Result<List, miniextendr_api::RCoerceError> {
-                Ok(List::from_values(vec![self.$field.clone()]))
+                Ok(miniextendr_api::IntoList::into_list(vec![self.$field.clone()]))
             }
         }
     };
@@ -185,7 +185,7 @@ impl Odd {
 
     #[miniextendr(as = "list")]
     pub fn plain(&self) -> List {
-        List::from_values(self.values.clone())
+        miniextendr_api::IntoList::into_list(self.values.clone())
     }
 
     #[miniextendr(as = "raw")]
