@@ -330,10 +330,7 @@ impl Source {
         len: usize,
     ) -> Option<Result<(), SexpError>> {
         let x = self.0;
-        if !x.is_altrep()
-            || !unsafe { x.altrep_data2_raw() }.is_nil()
-            || !unsafe { x.altrep_data1_raw() }.is_external_ptr()
-        {
+        if !is_map(x) || !unsafe { x.altrep_data2_raw() }.is_nil() {
             return None;
         }
         crate::altrep_bridge::guarded_altrep_r_call(|| {
@@ -351,16 +348,13 @@ impl Source {
         })
     }
 
-    // Rule out compact sequences and published buffers before entering the
-    // two callback guards. Only with_map proves class and slot identity.
+    // Rule out every other class and published buffers before entering the
+    // two callback guards: an edit would pay for them again at each element.
     // SAFETY: the caller roots x. A callback can replace a wrapper's inner
     // vector, so keep that rooted independently throughout the visit.
     unsafe fn try_producer(x: SEXP, visit: &mut dyn FnMut(&Self)) -> Result<(), SexpError> {
         let inner = unsafe { super::unwrapped(x) };
-        if inner.is_altrep()
-            && unsafe { inner.altrep_data2_raw() }.is_nil()
-            && unsafe { inner.altrep_data1_raw() }.is_external_ptr()
-        {
+        if is_map(inner) && unsafe { inner.altrep_data2_raw() }.is_nil() {
             let root = unsafe { OwnedProtect::new(inner) };
             let callback = std::cell::Cell::new(Some(visit));
             // Mirror the R accessor and ALTREP callback boundaries. Only
@@ -674,6 +668,15 @@ impl<S, F: Fn(SEXP, usize, &mut [S], &mut Report<'_>) + 'static> Fill<S> for F {
 
 macro_rules! mapped {
     ($($class:ident, $reader:ident, $derive:ident, $data:ident, $out:ty, $elt:ty, $slot:ty;)+) => {
+        // The class check of with_map, without entering the class's reader.
+        fn is_map(x: SEXP) -> bool {
+            x.is_altrep()
+                && ($(
+                    x.type_of() == <$out as RNativeType>::SEXP_TYPE
+                        && unsafe { $class::get_or_init_class().inherits(x) }
+                )||+)
+        }
+
         // A map reads its source only until it has a cache. Borrow preflight
         // and fused evaluation must follow exactly the same edges.
         // SAFETY: the caller roots x throughout the visit and while using
