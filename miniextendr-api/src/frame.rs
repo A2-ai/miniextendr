@@ -135,8 +135,8 @@ pub enum Storage {
     LogicalOrInteger,
     /// A numeric integer or double, logical or raw.
     Numeric,
-    /// Integer, double, logical or raw, whatever its class: what a coerced
-    /// `RVector` reads.
+    /// An integer that is not a factor, or a double, logical or raw of any
+    /// class: what a coerced `RVector` reads.
     AnyNumeric,
     /// A numeric integer or double: a strict reader's scalar.
     StrictNumeric,
@@ -217,7 +217,8 @@ impl Storage {
                 | Storage::StrictNumeric
                 | Storage::Whole
                 | Storage::StrictWhole
-                | Storage::IntegerOrDouble,
+                | Storage::IntegerOrDouble
+                | Storage::AnyNumeric,
                 INTSXP,
             ) if factor() => return Err(Refusal::Factor),
             // An object's class can deny that its integer or double is a
