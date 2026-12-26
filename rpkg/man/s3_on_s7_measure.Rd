@@ -3,6 +3,9 @@
 \name{s3_on_s7_measure}
 \alias{s3_on_s7_measure}
 \title{The \code{s3_on_s7_measure()} generic}
+\usage{
+s3_on_s7_measure(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
