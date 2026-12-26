@@ -294,7 +294,7 @@ JSON string serialization via `serde_json`. Implies `serde`.
 
 **Provides:**
 - `RSerialize` / `RDeserialize` traits (JSON-based)
-- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling` configuration ([below](#json-options))
+- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling`, `DataFrameHandling` configuration ([below](#json-options))
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
 - `serde_json::Map<String, JsonValue>` as an argument and a return type for a
@@ -316,12 +316,51 @@ use the defaults.
 | `na` | `NA` | `NaHandling::Null` | `Error`, `String("NA".into())` |
 | `nan` | `NaN` | `SpecialFloatHandling::Error` | `Null`, `String` (`"NaN"`) |
 | `inf` | `Inf`, `-Inf` | `SpecialFloatHandling::Error` | `Null`, `String` (`"Infinity"`, `"-Infinity"`) |
-| `factor` | factors | `FactorHandling::Label` | `Index` (the 1-based code) |
+| `factor` | factors | `FactorHandling::Label` | `Index` (the 1-based code), `Error` |
 | `whole_number` | whole doubles such as `5` | `WholeNumberHandling::Float` (`5.0`) | `Integer` (`5`) |
+| `data_frame` | data frames | `DataFrameHandling::Columns` (`{"id":["a","b"]}`) | `Rows` (`[{"id":"a"},{"id":"b"}]`) |
 
 `JsonOptions::strict()` makes `NA` an error too, and `permissive()` makes `NaN`
-and the infinities `null`. Both keep the defaults of `factor` and
-`whole_number`.
+and the infinities `null`. Both keep the other defaults.
+
+R has no scalars, so a vector of length one is a single value: `"a"` is `"a"`,
+and `c("a", "b")` is `["a","b"]`. `I()` marks a vector that is an array for any
+length, as in jsonlite: `I("a")` is `["a"]`. The columns of a data frame are
+always arrays, for one row too.
+
+An error inside a list or a data frame says where the value is, the way R code
+reaches it:
+
+```text
+entry 'visits[[2]]$dose': NA is not allowed
+entry 'subjects$weight': NA is not allowed (elements 2, 5)
+```
+
+These options read a configuration of any shape, such as a plan whose fields
+only the engine behind the package knows. Tables become lists of records, and
+what the plan cannot hold is refused with its place:
+
+```rust
+use miniextendr_api::from_r::SexpError;
+use miniextendr_api::serde_impl::{
+    DataFrameHandling, FactorHandling, JsonOptions, json_object_from_sexp_with, serde_json,
+};
+use miniextendr_api::{SEXP, miniextendr};
+
+#[miniextendr]
+pub fn plan_json(plan: SEXP) -> Result<String, SexpError> {
+    let opts = JsonOptions::strict()
+        .factor(FactorHandling::Error)
+        .data_frame(DataFrameHandling::Rows);
+    let plan = json_object_from_sexp_with(plan, &opts)?;
+    Ok(serde_json::Value::Object(plan).to_string())
+}
+```
+
+```r
+plan_json(list(times = I(0), arms = data.frame(id = c("a", "b"), dose = c(1, 2))))
+#> [1] "{\"arms\":[{\"dose\":1.0,\"id\":\"a\"},{\"dose\":2.0,\"id\":\"b\"}],\"times\":[0.0]}"
+```
 
 A number typed in R without `L` is a double, so by default an R user's `5`
 reaches JSON code as `5.0`: `value.as_u64()` is `None`, and

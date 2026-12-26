@@ -97,6 +97,7 @@ pub mod iterator_adapters;
 pub mod iterator_reader;
 pub mod iterator_states;
 pub mod jiff;
+pub mod json_data_frames;
 pub mod json_object;
 pub mod json_whole_numbers;
 pub mod language_alloc;

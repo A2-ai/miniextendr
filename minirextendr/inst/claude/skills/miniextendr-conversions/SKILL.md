@@ -122,7 +122,10 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   double becomes a JSON float (`5` is `5.0`). To get integers, take a `SEXP` and
   read it with `json_object_from_sexp_with` or `json_from_sexp_with` and
   `JsonOptions::new().whole_number(WholeNumberHandling::Integer)`, all in
-  `miniextendr_api::serde_impl`.
+  `miniextendr_api::serde_impl`. A nested list whose shape only the Rust side
+  knows reads the same way: `data_frame(DataFrameHandling::Rows)` gives one
+  object per row, `I(5)` stays an array, and an error names the place of the
+  value (`entry 'visits[[2]]$dose': NA is not allowed`).
 - For a value R only stores and passes back, return and accept
   `miniextendr_api::serde::Exact<T>`. It keeps any serde value, including
   128-bit integers inside a struct and maps with keys that are not strings. R code must keep the `serde` attributes on it,
