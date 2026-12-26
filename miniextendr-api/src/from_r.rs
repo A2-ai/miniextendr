@@ -2843,6 +2843,10 @@ pub(crate) fn map_strsxp_with<U>(
         .into());
     }
 
+    if sexp.is_altrep() {
+        return collect_lazy_children(sexp, "element", Vec::with_capacity, map);
+    }
+
     let len = sexp.len();
     let mut result = Vec::with_capacity(len);
     let mut errors = ElementErrors::default();
@@ -3643,6 +3647,14 @@ impl BatchedErrors {
         self.finish(SexpError::InvalidValue(message))
     }
 
+    /// Switch a value-only batch to reason-based reporting when a later
+    /// read fails before producing a value. Only the displayed prefix changes.
+    pub(crate) fn describe_values(&mut self, what: &str) {
+        for value in &mut self.listed {
+            *value = format!("{what} value(s): {value:?}");
+        }
+    }
+
     /// The message behind [`into_value_error`](Self::into_value_error).
     fn value_message(&self, what: &str) -> String {
         use std::fmt::Write;
@@ -3776,6 +3788,9 @@ pub(crate) fn map_vecsxp_batched_as<U, C: Extend<U>>(
         }
         .into());
     }
+    if sexp.is_altrep() {
+        return collect_lazy_children(sexp, position, make, |child, _| read(child));
+    }
     let indices = 0..sexp.xlength();
     let mut values = make(indices.len());
     let mut errors = ElementErrors::default();
@@ -3789,6 +3804,133 @@ pub(crate) fn map_vecsxp_batched_as<U, C: Extend<U>>(
         }
     }));
     errors.into_result(values, position)
+}
+
+/// Convert each child of a lazy character vector or list, whose source can
+/// refuse one element. A reader that returns a borrow retains its own root in
+/// the caller's scope.
+fn collect_lazy_children<U, C: Extend<U>>(
+    sexp: SEXP,
+    position: &str,
+    make: impl FnOnce(usize) -> C,
+    mut read: impl FnMut(SEXP, usize) -> Result<U, SexpError>,
+) -> Result<C, SexpError> {
+    // SAFETY: a conversion's live argument, on R's thread.
+    let scope = unsafe { crate::gc_protect::ProtectScope::new() };
+    let children = LazyChildren::open(&scope, sexp)?;
+    let mut values = make(children.len());
+    let mut errors = ElementErrors::default();
+    children.visit(|i, child| {
+        match child
+            .map_err(SexpError::InvalidValue)
+            .and_then(|child| read(child, i))
+        {
+            Ok(value) => values.extend(Some(value)),
+            Err(e) => errors.push(i, e),
+        }
+    })?;
+    errors.into_result(values, position)
+}
+
+/// The children of a lazy character vector or list, read in order. An R exit
+/// from the source unwinds the walk; one of our own lazy vectors can refuse one
+/// element instead.
+///
+/// Every callback into R has a boundary, which costs more than reading a
+/// string. Text from any other source (R's `as.character(1:n)` is lazy too)
+/// can't refuse one element, so it is read in blocks, one boundary each. The
+/// first comes with the length.
+pub(crate) struct LazyChildren<'a> {
+    sexp: SEXP,
+    len: crate::R_xlen_t,
+    /// Roots the block, or the child being visited.
+    slot: crate::gc_protect::ReprotectSlot<'a>,
+    block: Option<SEXP>,
+}
+
+impl<'a> LazyChildren<'a> {
+    const BLOCK: crate::R_xlen_t = 256;
+
+    /// `scope` keeps `sexp` rooted, which must be live.
+    pub(crate) fn open(
+        scope: &'a crate::gc_protect::ProtectScope,
+        sexp: SEXP,
+    ) -> Result<Self, SexpError> {
+        let text = sexp.type_of() == SEXPTYPE::STRSXP;
+        // SAFETY: the source and one replaceable slot are protected, and the
+        // block is in the slot before anything else allocates.
+        unsafe {
+            scope.protect_raw(sexp);
+            let slot = scope.protect_with_index(SEXP::nil());
+            let (len, block) = crate::unwind_protect::call_r_callback(|| {
+                let len = sexp.xlength();
+                let block = (text && len > 0 && !crate::rvector::refuses_elements(sexp))
+                    .then(|| slot.set(SEXP::alloc_strsxp(len.min(Self::BLOCK))));
+                if let Some(block) = block {
+                    Self::fill(block, sexp, 0..len.min(Self::BLOCK));
+                }
+                (len, block)
+            })?;
+            Ok(Self {
+                sexp,
+                len,
+                slot,
+                block,
+            })
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        (0..self.len).len()
+    }
+
+    /// SAFETY: inside an R exit boundary, with both vectors rooted, the range
+    /// in bounds and no longer than the block.
+    unsafe fn fill(block: SEXP, sexp: SEXP, range: std::ops::Range<crate::R_xlen_t>) {
+        for (k, index) in range.enumerate() {
+            unsafe {
+                block.set_string_elt_unchecked(k.cast_signed(), sexp.string_elt_unchecked(index));
+            }
+        }
+    }
+
+    /// Hand every child to `visit`, or the reason why the source refused it.
+    /// A child stays rooted until `visit` returns.
+    pub(crate) fn visit(
+        self,
+        mut visit: impl FnMut(usize, Result<SEXP, String>),
+    ) -> Result<(), SexpError> {
+        use crate::unwind_protect::call_r_callback;
+
+        let Self {
+            sexp,
+            len,
+            slot,
+            block,
+        } = self;
+        for (i, index) in (0..len).enumerate() {
+            let child = if let Some(block) = block {
+                let k = index % Self::BLOCK;
+                // SAFETY: as in `open`; the block has every slot below `k`.
+                unsafe {
+                    if k == 0 && index > 0 {
+                        let range = index..len.min(index + Self::BLOCK);
+                        call_r_callback(|| Self::fill(block, sexp, range.start..range.end))?;
+                    }
+                    Ok(block.string_elt_unchecked(k))
+                }
+            } else {
+                // SAFETY: as in `open`, and the index is in bounds.
+                unsafe {
+                    call_r_callback(|| {
+                        crate::rvector::child(sexp, index, true).map(|child| slot.set(child))
+                    })?
+                }
+            };
+            visit(i, child);
+        }
+        Ok(())
+    }
 }
 
 /// ` (element <k>)` for one 0-based `index`: the position suffix of a single

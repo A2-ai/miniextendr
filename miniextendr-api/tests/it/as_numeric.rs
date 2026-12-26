@@ -183,6 +183,100 @@ fn only_referenced_altrep_levels_are_read() {
     });
 }
 
+#[test]
+fn factor_errors_keep_all_row_positions() {
+    use miniextendr_api::{AsIntegerVec, RVector};
+    use std::{cell::Cell, rc::Rc};
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let count = reads.clone();
+        let labels = RVector::<String>::try_indexed_fn(3, move |i| {
+            count.set(count.get() + 1);
+            match i {
+                0 => Ok("42".to_owned()),
+                1 => Err("unreadable level"),
+                _ => Ok("bad".to_owned()),
+            }
+        })
+        .unwrap();
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let x = RVector::indexed_fn(1026, |i| match i {
+            0 | 1024 => 2,
+            2 => 4,
+            3 | 1025 => 3,
+            _ => 1,
+        })
+        .unwrap();
+        x.as_sexp().set_levels(labels.as_sexp());
+        x.as_sexp().set_class(class.get());
+        let err = AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [1, 3, 4, 1025, 1026]);
+        let msg = error.r_reason(false);
+        assert!(msg.contains("unreadable level (elements 1, 1025)"), "{msg}");
+        assert!(msg.contains("malformed factor: code 4"), "{msg}");
+        assert!(
+            msg.contains(r#"non-integer value(s): "bad" (elements 4, 1026)"#),
+            "{msg}"
+        );
+        assert_eq!(reads.get(), 3);
+        assert_eq!(labels.get(0).unwrap(), "42");
+
+        let err =
+            vec_of(r#"structure(c(4L, 2L, 0L, 1L, 2L), levels = c("1", "bad"), class = "factor")"#)
+                .unwrap_err();
+        let SexpError::Elements { index, .. } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [1, 2, 3, 5]);
+    });
+}
+
+#[test]
+fn mixed_altstring_failures_are_bounded_and_keep_all_indices() {
+    use miniextendr_api::RVector;
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<String>::try_indexed_fn(1026, |i| match i {
+            0 | 1024 => Err("unavailable"),
+            1 | 1025 => Ok("oops".to_owned()),
+            _ => Ok("42".to_owned()),
+        })
+        .unwrap();
+        let err = AsNumericVec::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [1, 2, 1025, 1026]);
+        let msg = error.r_reason(false);
+        assert!(msg.contains("unavailable (elements 1, 1025)"), "{msg}");
+        assert!(
+            msg.contains(r#"non-numeric value(s): "oops" (elements 2, 1026)"#),
+            "{msg}"
+        );
+        assert_eq!(x.get(1023).unwrap(), "42");
+
+        let x = RVector::<String>::try_indexed_fn(25, |i| {
+            if i % 2 == 0 {
+                Ok(format!("bad{i}"))
+            } else {
+                Err("unavailable")
+            }
+        })
+        .unwrap();
+        let err = AsNumericVec::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, (1..=25).collect::<Vec<_>>());
+        let msg = error.r_reason(false);
+        assert!(msg.ends_with("; and 15 more"), "{msg}");
+        assert!(!msg.contains("bad10"), "{msg}");
+    });
+}
+
 fn failures_are_batched() {
     let msg = invalid_message(vec_of(r#"c("1", "n/a", "3", "4", "<0.1")"#).unwrap_err());
     assert_eq!(

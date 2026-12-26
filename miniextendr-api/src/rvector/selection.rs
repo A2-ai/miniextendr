@@ -902,34 +902,60 @@ selected_pointer!(
     set_vector_elt
 );
 
+/// The lazy vector above that `x` is or wraps: these can refuse one element
+/// and still give the others. `None` for any other vector.
+/// SAFETY: `x` is a rooted character or list vector, on R's thread.
+unsafe fn refusing(x: SEXP) -> Option<SEXP> {
+    use crate::altrep::RegisterAltrep;
+    if !x.is_altrep() {
+        return None;
+    }
+    // Only R's wrappers hold a vector of their own type. Asking a class for
+    // its name costs more than reading an element, so do it for those alone.
+    let data = unsafe { x.altrep_data1_raw() };
+    let kind = x.type_of();
+    let inner = if data.is_external_ptr() {
+        x
+    } else if data.type_of() == kind {
+        unsafe { super::unwrapped(x) }
+    } else {
+        return None;
+    };
+    if !inner.is_altrep() || !unsafe { inner.altrep_data1_raw() }.is_external_ptr() {
+        return None;
+    }
+    let class = if kind == SEXPTYPE::STRSXP {
+        SelectedStrings::get_or_init_class()
+    } else {
+        SelectedList::get_or_init_class()
+    };
+    unsafe { class.inherits(inner) }.then_some(inner)
+}
+
+/// Whether [`child`] can refuse single elements of `x`. Any other class
+/// answers or raises an R error, so a caller can read many in one boundary.
+/// SAFETY: as for `child`.
+pub(crate) unsafe fn refuses_elements(x: SEXP) -> bool {
+    unsafe { refusing(x) }.is_some()
+}
+
 // SAFETY: x is a rooted character or list vector, i is in bounds. Call
 // inside an R exit boundary and protect the result before allocating.
 pub(crate) unsafe fn child(x: SEXP, i: R_xlen_t, batch: bool) -> Result<SEXP, String> {
-    use crate::altrep::RegisterAltrep;
     let text = x.type_of() == SEXPTYPE::STRSXP;
-    if x.is_altrep() {
-        let inner = unsafe { super::unwrapped(x) };
-        if inner.is_altrep() && unsafe { inner.altrep_data1_raw() }.is_external_ptr() {
-            let root = unsafe { OwnedProtect::new(inner) };
-            let class = if text {
-                SelectedStrings::get_or_init_class()
+    if let Some(inner) = unsafe { refusing(x) } {
+        let root = unsafe { OwnedProtect::new(inner) };
+        // Keep the child rooted through deferred condition handlers just
+        // like the scalar ALTREP trampoline, even for an uncached child.
+        return crate::altrep_bridge::guarded_altrep_r_call(|| {
+            let child = if text {
+                SelectedStrings::read(root.get(), i, batch)
             } else {
-                SelectedList::get_or_init_class()
+                SelectedList::read(root.get(), i, batch)
             };
-            if unsafe { class.inherits(inner) } {
-                // Keep the child rooted through deferred condition handlers just
-                // like the scalar ALTREP trampoline, even for an uncached child.
-                return crate::altrep_bridge::guarded_altrep_r_call(|| {
-                    let child = if text {
-                        SelectedStrings::read(root.get(), i, batch)
-                    } else {
-                        SelectedList::read(root.get(), i, batch)
-                    };
-                    child.map(|value| unsafe { OwnedProtect::new(value) })
-                })
-                .map(|child| child.get());
-            }
-        }
+            child.map(|value| unsafe { OwnedProtect::new(value) })
+        })
+        .map(|child| child.get());
     }
     Ok(if text {
         x.string_elt(i)

@@ -184,3 +184,56 @@ fn scoped_reads_keep_the_original_bytes_across_gc_and_replacement() {
         assert_eq!(words.get(0).unwrap(), "replaced");
     });
 }
+
+#[test]
+fn indexed_string_failures_are_batched_for_borrowed_and_owned_reads() {
+    use miniextendr_api::{RVector, SexpError, TryFromSexp};
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<String>::try_indexed_fn(5, |i| match i {
+            1 | 3 => Err("unavailable"),
+            _ => Ok(format!("value {i}")),
+        })
+        .unwrap();
+        let scope = unsafe { ProtectScope::new() };
+        let root = unsafe { scope.protect(x.as_sexp()) };
+        for err in [
+            Vec::<String>::try_from_sexp(root.get()).unwrap_err(),
+            Vec::<Option<String>>::try_from_sexp(root.get()).unwrap_err(),
+            Vec::<&str>::try_from_root(root).unwrap_err(),
+            Vec::<Option<Cow<str>>>::try_from_root(root).unwrap_err(),
+        ] {
+            let SexpError::Elements { error, index } = err else {
+                panic!("{err}")
+            };
+            assert_eq!(index, [2, 4]);
+            assert_eq!(error.r_reason(false), "unavailable (elements 2, 4)");
+        }
+        assert_eq!(x.get(4).unwrap(), "value 4");
+    });
+}
+
+/// R's own lazy text can't refuse one element, so it is read in blocks.
+#[test]
+fn deferred_text_is_read_across_blocks() {
+    use miniextendr_api::expression::r_eval_str;
+    use miniextendr_api::{AsNumericVec, OwnedProtect, SexpExt, TryFromSexp};
+    r_test_utils::with_r_thread(|| unsafe {
+        let global = miniextendr_api::sys::R_GlobalEnv;
+        for n in [1, 2, 255, 256, 257, 1000] {
+            let text = format!("as.character(c(NA, seq_len({})))", n - 1);
+            let x = OwnedProtect::new(r_eval_str(&text, global).unwrap());
+            assert!(x.get().is_altrep());
+            let words = Vec::<Option<String>>::try_from_sexp(x.get()).unwrap();
+            let numbers = AsNumericVec::try_from_sexp(x.get()).unwrap().0;
+            assert_eq!((words.len(), numbers.len()), (n, n));
+            for (i, (word, number)) in words.iter().zip(&numbers).enumerate() {
+                let expected = (i > 0).then(|| i.to_string());
+                assert_eq!(*word, expected);
+                assert_eq!(*number, expected.map(|v| v.parse().unwrap()));
+            }
+        }
+        let x = OwnedProtect::new(r_eval_str("as.character(c(0.5, 1:999))", global).unwrap());
+        let err = miniextendr_api::AsIntegerVec::try_from_sexp(x.get()).unwrap_err();
+        assert!(err.to_string().contains("\"0.5\" (element 1)"), "{err}");
+    });
+}

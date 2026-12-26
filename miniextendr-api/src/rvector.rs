@@ -14,7 +14,7 @@ pub use map::MapElement;
 pub(crate) use map::{Codec, Physical, Report, read_strided, with_map};
 pub use scoped::ScopedElement;
 pub use selection::IndexRange;
-pub(crate) use selection::{Rows, child, selected_list};
+pub(crate) use selection::{Rows, child, refuses_elements, selected_list};
 pub use string::RString;
 
 use std::{
