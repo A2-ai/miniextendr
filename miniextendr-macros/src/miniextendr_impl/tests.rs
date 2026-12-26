@@ -13121,7 +13121,8 @@ fn literal_choice_labels_in_method_wrappers() {
 #[test]
 fn lifecycle_stages_keep_the_class_exports() {
     let exports = |class_system: ClassSystem, item: syn::ItemImpl| -> Vec<String> {
-        generate_class_wrapper(&parse_impl(class_system, item))
+        generate_class_wrapper(&mut parse_impl(class_system, item))
+            .0
             .render()
             .lines()
             .filter(|line| {
