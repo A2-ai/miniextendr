@@ -53,4 +53,15 @@ impl Read for Blanket {
 #[miniextendr(env)]
 impl Read for Blanket {}
 
+/// A marked element type, returned: the wrapper unwraps the elements first.
+#[miniextendr]
+pub fn strict_elements(x: Vec<Strict<i64>>) -> Vec<Strict<i64>> {
+    x
+}
+
+#[miniextendr]
+pub fn strict_optional_elements(x: Vec<Strict<Option<u64>>>) -> Vec<Strict<Option<u64>>> {
+    x
+}
+
 fn main() {}
