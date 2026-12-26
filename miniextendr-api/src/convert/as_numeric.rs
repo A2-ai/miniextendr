@@ -2,6 +2,7 @@
 //! `as.numeric()` reads it, from numbers, text, or factor labels. The reading
 //! rules are documented on [`AsNumericVec`].
 
+use crate::from_r::TryFromSexpCoerced;
 use crate::from_r::{
     BatchedErrors, SexpError, SexpLengthError, SexpNaError, SexpTypeError, TryFromSexp,
     charsxp_to_cow_lossy, checked_is_factor, impl_option_try_from_sexp, map_strsxp_with,
@@ -9,7 +10,10 @@ use crate::from_r::{
 };
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
+use crate::rvector::{Codec, Physical, Provider, Report};
+use crate::unwind_protect::call_r_callback;
 use crate::{IsNA, RLogical, SEXP, SEXPTYPE, SexpExt};
+use crate::{RObject, RVector};
 
 // region: Marker types
 
@@ -278,6 +282,128 @@ impl_option_into_r_null!(AsDenseNumericVec);
 // endregion
 
 // region: SEXP dispatch
+
+impl RObject {
+    /// Read numbers lazily using the rules of [`AsNumericVec`], including
+    /// R's numeric syntax, missing tokens and factor labels rather than codes.
+    /// Input type errors are immediate; invalid values fail only when read.
+    /// The result is a plain numeric vector, without the input's attributes.
+    pub fn parse_numeric(&self) -> Result<RVector<Option<f64>>, SexpError> {
+        RVector::try_from(&self.parsed::<f64>()?)
+    }
+
+    /// Read integers lazily using the rules of [`crate::AsIntegerVec`].
+    /// NaN is missing; fractions and values outside the nonmissing R integer
+    /// range (including `i32::MIN`) fail at the requested positions.
+    pub fn parse_integer(&self) -> Result<RVector<Option<i32>>, SexpError> {
+        RVector::try_from(&self.parsed::<i32>()?)
+    }
+
+    // Produce native slots first: the integer reader rejects i32::MIN, so
+    // it never needs the double storage of general Option<i32> maps.
+    fn parsed<T>(&self) -> Result<RVector<T>, SexpError>
+    where
+        T: ReadNumber + Physical + Codec<Raw = T>,
+        RVector<T>: TryFromSexpCoerced,
+    {
+        let x = self.as_sexp();
+        let actual = x.type_of();
+        check_type::<T>(actual)?;
+        if actual == SEXPTYPE::REALSXP && T::STORAGE == SEXPTYPE::INTSXP {
+            return Ok(self.vector::<f64>()?.try_map(|v| {
+                T::from_number(v)
+                    .map(|value| value.unwrap_or(T::R_NA))
+                    .map_err(|Refused| format!("{} value: {v}", T::REFUSED))
+            }));
+        }
+        // SAFETY: self roots the integer input through the class check.
+        let factor = actual == SEXPTYPE::INTSXP && unsafe { checked_is_factor(x)? };
+        if !factor && actual != SEXPTYPE::STRSXP {
+            return RVector::try_from_sexp_coerced(x);
+        }
+
+        // Keep the original levels even if a Length or Elt callback replaces
+        // the attribute. Both dependencies must be visible to R and to the
+        // borrow check, not captured by the Rust closure.
+        let pair;
+        let source = if factor {
+            let levels = factor_levels(x)?;
+            pair = unsafe { OwnedProtect::new(call_r_callback(|| SEXP::alloc_list(2))?) };
+            pair.get().set_vector_elt(0, x);
+            pair.get().set_vector_elt(1, levels.get());
+            pair.get()
+        } else {
+            x
+        };
+        let len = unsafe { call_r_callback(|| x.len())? };
+        let fill = move |source: SEXP, start: usize, dst: &mut [T], report: &mut Report<'_>| {
+            let labels = if factor { source.vector_elt(1) } else { source };
+            let label = |row: usize, code: Option<i32>| {
+                let check = || {
+                    let n = labels.len();
+                    if let Some(code) = code {
+                        level_index(code, n).ok_or_else(|| {
+                            SexpError::InvalidValue(format!(
+                                "malformed factor: code {code} is outside levels 1..={n}"
+                            ))
+                        })
+                    } else if row < n {
+                        Ok(row)
+                    } else {
+                        Err(SexpError::InvalidValue(
+                            "vector shortened after admission".into(),
+                        ))
+                    }
+                };
+                with_label(labels, check, true, |ch| {
+                    parse_charsxp::<T>(ch)
+                        .map(|v| v.unwrap_or(T::R_NA))
+                        .map_err(|Refused| {
+                            // SAFETY: with_label retains this exact CHARSXP.
+                            let text = unsafe { charsxp_to_cow_lossy(ch) };
+                            SexpError::InvalidValue(format!("{} value: {text:?}", T::REFUSED))
+                        })
+                })?
+                .map_err(SexpError::InvalidValue)?
+            };
+            if factor {
+                // Repeated runs cost one parse. Retain neither an unbounded
+                // table nor stale values between separate requests.
+                let mut last = None;
+                let read =
+                    |i, code: Result<i32, SexpError>, slot: &mut T| match code.and_then(|code| {
+                        if code.is_na() {
+                            return Ok(T::R_NA);
+                        }
+                        if let Some((previous, value)) = last
+                            && code == previous
+                        {
+                            return Ok(value);
+                        }
+                        let value = label(i, Some(code))?;
+                        last = Some((code, value));
+                        Ok(value)
+                    }) {
+                        Ok(v) => *slot = v,
+                        Err(e) => report.push(i, e),
+                    };
+                // SAFETY: the pair roots the INTSXP. Visit its physical codes
+                // over the admitted range, not a semantic integer conversion.
+                unsafe { <i32 as Provider>::visit(source.vector_elt(0), start, dst, read) };
+            } else {
+                for (offset, slot) in dst.iter_mut().enumerate() {
+                    let i = start + offset;
+                    match label(i, None) {
+                        Ok(v) => *slot = v,
+                        Err(e) => report.push(i, e),
+                    }
+                }
+            }
+        };
+        // SAFETY: self or pair roots the source until the map takes it over.
+        Ok(unsafe { T::mapped(source, len, fill) })
+    }
+}
 
 /// What a reading marker stores: `f64` for [`AsNumeric`], `i32` for
 /// [`AsInteger`](super::AsInteger). The reader below is shared; only the step

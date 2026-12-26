@@ -1373,6 +1373,37 @@ it reads back unchanged, so a `#[miniextendr]` trait method can take one as a
 parameter (the trait ABI converts each argument both ways). Returning `.0`
 stays the idiom for a function.
 
+### Parsing only the positions you need
+
+For a sparse read, take an `RObject` and call `parse_numeric()` or
+`parse_integer()`. They return `RVector<Option<f64>>` and
+`RVector<Option<i32>>` respectively. The rules are those of `AsNumericVec`
+and `AsIntegerVec`, not Rust's `str::parse` or numeric storage `coerce`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, SexpError};
+
+fn last_number(input: RObject) -> Result<Option<f64>, SexpError> {
+    let numbers = input.parse_numeric()?;
+    match numbers.len().checked_sub(1) {
+        Some(i) => numbers.get(i),
+        None => Ok(None),
+    }
+}
+```
+
+An unsupported input type fails immediately. Invalid values fail when read:
+`get` can skip an invalid earlier value, and `try_copy` reports all failures
+in the requested range at their original one-based positions. Use the eager
+markers to validate the entire argument before entering the function.
+
+The result has no names, class or dimensions. A parsed factor retains its
+codes and the levels vector present at admission. Missing codes require no
+label lookup. Within a read, runs of equal codes reuse a successful parse;
+no lookup table proportional to the number of levels is built. The source
+provider can still do its own caching or materialization.
+
 ### Integers from text, factors, or numbers (`AsInteger`)
 
 `AsIntegerVec` (and the length-1 `AsInteger`) are `AsNumericVec`'s integer

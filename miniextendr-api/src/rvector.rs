@@ -10,6 +10,7 @@ mod string;
 #[cfg(all(test, not(miri)))]
 mod tests;
 pub use lazy::LazyElement;
+pub(crate) use lazy::Provider;
 pub use map::MapElement;
 pub(crate) use map::{Codec, Physical, Report, read_strided, with_map};
 pub use scoped::ScopedElement;
