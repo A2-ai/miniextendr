@@ -950,17 +950,20 @@ fn json_object_preserves_unique_list_keys() {
     use miniextendr_api::expression::r_eval_str_global;
     use miniextendr_api::serde_impl::JsonValue;
     r_test_utils::with_r_thread(|| unsafe {
-        for (src, key) in [
-            ("list(x = 1L, x = 2L)", "x"),
-            ("setNames(list(1L, 2L), c(NA_character_, 'V1'))", "V1"),
-            ("list(nested = setNames(list(1L, 2L), c('', '')))", ""),
+        for (src, reason) in [
+            ("list(x = 1L, x = 2L)", "duplicate name 'x'"),
+            (
+                "setNames(list(1L, 2L), c(NA_character_, 'V1'))",
+                "duplicate name 'V1'",
+            ),
+            (
+                "list(nested = setNames(list(1L, 2L), c('', '')))",
+                "entry 'nested': duplicate name ''",
+            ),
         ] {
             let input = OwnedProtect::new(r_eval_str_global(src).unwrap());
-            let result = JsonValue::try_from_sexp(input.get());
-            assert!(
-                matches!(&result, Err(SexpError::DuplicateName(name)) if name == key),
-                "{src}: {result:?}"
-            );
+            let error = JsonValue::try_from_sexp(input.get()).unwrap_err();
+            assert_eq!(error.r_reason(true), reason, "{src}");
         }
         let src = "setNames(list(1L, 2L, 3L), c('', NA_character_, 'last'))";
         let input = OwnedProtect::new(r_eval_str_global(src).unwrap());
