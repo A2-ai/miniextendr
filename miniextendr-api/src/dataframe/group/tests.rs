@@ -86,3 +86,115 @@ fn real_key_label_and_order() {
     assert_eq!(values[3], f64::INFINITY);
     assert!(values[4].is_nan());
 }
+
+#[test]
+fn malformed_factor_codes_report_every_bad_row() {
+    crate::tests::with_r_thread(|| {
+        let x = crate::r_str!(
+            "structure(list(
+            g = structure(c(1L, 0L, 3L, NA_integer_, -2L, 0L),
+                          levels = c('a', 'b'), class = 'factor'),
+            y = 1:6), class = 'data.frame', row.names = 1:6)"
+        )
+        .unwrap();
+        let frame = unsafe { crate::OwnedProtect::new(x) };
+        let df = DataFrame::from_sexp(frame.get()).unwrap();
+        for cols in [&["g"][..], &["g", "y"][..]] {
+            let Err(DataFrameError::Conversion(message)) = df.group_by_multi(cols) else {
+                panic!("expected a factor conversion error");
+            };
+            assert_eq!(
+                message,
+                "cannot group by column 'g': factor code 0 outside 1..=2 (rows 2, 6); factor code 3 outside 1..=2 (row 3); factor code -2 outside 1..=2 (row 5)"
+            );
+        }
+    });
+}
+
+#[test]
+fn factor_groups_keep_unused_levels_and_missing_codes() {
+    crate::tests::with_r_thread(|| {
+        let x =
+            crate::r_str!("factor(c('b', NA, 'a', 'b'), levels = c('b', 'unused', 'a'))").unwrap();
+        let factor = unsafe { crate::OwnedProtect::new(x) };
+        assert_eq!(
+            factor_groups(factor.get(), "g").unwrap(),
+            vec![
+                (GroupKey::Str("b".into()), vec![0, 3]),
+                (GroupKey::Str("unused".into()), vec![]),
+                (GroupKey::Str("a".into()), vec![2]),
+                (GroupKey::Na, vec![1]),
+            ]
+        );
+    });
+}
+
+#[test]
+fn factor_na_level_and_missing_codes_share_one_trailing_group() {
+    crate::tests::with_r_thread(|| {
+        let x = crate::r_str!(
+            "structure(c(2L, NA_integer_, 1L, 2L, NA_integer_),
+            levels = c('b', NA_character_, 'unused'), class = 'factor')"
+        )
+        .unwrap();
+        let factor = unsafe { crate::OwnedProtect::new(x) };
+        assert_eq!(
+            factor_groups(factor.get(), "g").unwrap(),
+            vec![
+                (GroupKey::Str("b".into()), vec![2]),
+                (GroupKey::Str("unused".into()), vec![]),
+                (GroupKey::Na, vec![0, 1, 3, 4]),
+            ]
+        );
+        let x = crate::r_str!("addNA(factor(character()))").unwrap();
+        let empty = unsafe { crate::OwnedProtect::new(x) };
+        assert_eq!(
+            factor_groups(empty.get(), "g").unwrap(),
+            vec![(GroupKey::Na, vec![])]
+        );
+    });
+}
+
+#[test]
+fn malformed_factor_levels_are_not_row_numbers() {
+    crate::tests::with_r_thread(|| {
+        let x = crate::r_str!(
+            r#"local({
+            bad <- rawToChar(as.raw(255L))
+            Encoding(bad) <- 'bytes'
+            structure(c(2L, 1L, 0L), levels = c('a', bad), class = 'factor')
+        })"#
+        )
+        .unwrap();
+        let factor = unsafe { crate::OwnedProtect::new(x) };
+        let err = factor_groups(factor.get(), "g").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "cannot group by column 'g': factor code 0 outside 1..=2 (row 3); marked as bytes, not text (level 2)"
+        );
+
+        let x = crate::r_str!("structure(1L, levels = 1:2, class = 'factor')").unwrap();
+        let factor = unsafe { crate::OwnedProtect::new(x) };
+        let err = factor_groups(factor.get(), "g").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "cannot group by column 'g': factor levels must be character"
+        );
+    });
+}
+
+#[test]
+fn factor_groups_decode_deferred_labels_and_keep_level_order() {
+    crate::tests::with_r_thread(|| {
+        let x = crate::r_str!(
+            "structure(c(10L, 1L, 10L),
+            levels = as.character(1:10), class = 'factor')"
+        )
+        .unwrap();
+        let factor = unsafe { crate::OwnedProtect::new(x) };
+        let groups = factor_groups(factor.get(), "g").unwrap();
+        assert_eq!(groups.len(), 10);
+        assert_eq!(groups[0], (GroupKey::Str("1".into()), vec![1]));
+        assert_eq!(groups[9], (GroupKey::Str("10".into()), vec![0, 2]));
+    });
+}

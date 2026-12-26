@@ -3698,7 +3698,7 @@ impl BatchedErrors {
         self.position_message("element")
     }
 
-    fn position_message(&self, position: &str) -> String {
+    pub(crate) fn position_message(&self, position: &str) -> String {
         debug_assert!(!self.index.is_empty(), "batching zero conversion errors");
         let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
         for (index, reason) in self.index.iter().zip(&self.listed) {
