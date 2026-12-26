@@ -10,7 +10,7 @@ use miniextendr_api::gc_protect::OwnedProtect;
 use miniextendr_api::protect_headroom::{
     protect_stack_depth, protect_stack_size, with_protect_headroom,
 };
-use miniextendr_api::{List, SEXP, miniextendr, sys};
+use miniextendr_api::{BuiltList, NamedList, SEXP, miniextendr, sys};
 
 // region: The harness from R
 
@@ -60,18 +60,18 @@ pub fn protect_headroom_faulty(n: i32) -> i32 {
 
 // region: Builders with no fixture sized by an argument elsewhere
 
-/// `List::from_values` of `n` integers.
+/// Collect a list of `n` integers.
 /// @param n Number of elements.
 #[miniextendr(noexport)]
-pub fn protect_headroom_list_from_values(n: i32) -> List {
-    List::from_values((0..n).collect::<Vec<i32>>())
+pub fn protect_headroom_list_from_values(n: i32) -> BuiltList {
+    (0..n).collect()
 }
 
-/// `List::from_pairs` of `n` named integers.
+/// Collect a list of `n` named integers.
 /// @param n Number of elements.
 #[miniextendr(noexport)]
-pub fn protect_headroom_list_from_pairs(n: i32) -> List {
-    List::from_pairs((0..n).map(|i| (format!("n{i}"), i)).collect::<Vec<_>>())
+pub fn protect_headroom_list_from_pairs(n: i32) -> NamedList {
+    (0..n).map(|i| (format!("n{i}"), i)).collect()
 }
 
 /// A map of `n` entries, returned as a named list.

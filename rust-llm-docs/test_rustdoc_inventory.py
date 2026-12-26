@@ -108,16 +108,31 @@ class InventoryOrderingTests(unittest.TestCase):
             for primitive in ("u8", "u16", "u32")
         ]
         records = [
-            impl_item(index, "TryFromSexp", for_type, "manual.rs", index)
+            impl_item(index, "From", for_type, "manual.rs", index)
             for index, for_type in enumerate(vec_types + box_types, start=1)
         ]
         forward = {str(record["id"]): record for record in records}
         reverse = {str(record["id"]): record for record in reversed(records)}
 
-        self.assertEqual(
-            run_renderer("rustdoc_manual_vs_macro.py", forward),
-            run_renderer("rustdoc_manual_vs_macro.py", reverse),
-        )
+        report = run_renderer("rustdoc_manual_vs_macro.py", forward)
+        self.assertIn("`Vec<_>`: 3 single", report)
+        self.assertEqual(report, run_renderer("rustdoc_manual_vs_macro.py", reverse))
+
+    def test_comparison_distinguishes_repeated_and_unknown_locations(self):
+        records = {
+            str(i): impl_item(i, "From", path_type("std::collections::VecDeque", {"generic": f"T{i}"}), "a.rs", line)
+            for i, line in enumerate([4, 4, 8, 8, 8, 8, 8, 8])
+        }
+        records["3"]["crate_id"] = 1
+        records["4"]["inner"]["impl"]["blanket_impl"] = {"generic": "T"}
+        records["5"]["inner"]["impl"]["is_synthetic"] = True
+        records["6"]["span"] = records["7"]["span"] = None
+        report = run_renderer("rustdoc_manual_vs_macro.py", records)
+        self.assertIn("5 local impls, 2 known source locations", report)
+        self.assertIn("`VecDeque<_>`: 1 single, 2 at repeated locations", report)
+        self.assertIn("a.rs:8", report)
+        self.assertNotIn("hand-rolled", report)
+        self.assertIn("No shape meets the comparison threshold.", report)
 
 
 if __name__ == "__main__":

@@ -54,3 +54,24 @@ test_that("ALTREP owner sidecars survive allocation-triggered collection", {
   expect_identical(tag, list("a", 1:3))
   expect_identical(y, c(1L, 0L, 3:8))
 })
+
+test_that("nested readers keep their own sources through GC and release cycles", {
+  finalized <- new.env(parent = emptyenv())
+  finalized$done <- FALSE
+  on_collect <- function(x) finalized$done <- TRUE
+  local({
+    link <- new.env(parent = emptyenv())
+    reg.finalizer(link, on_collect)
+    source <- structure(c(9L, 3L, 1L), link = link)
+    inner <- miniextendr:::make_sidecar_altrep(source)
+    outer <- miniextendr:::make_sidecar_altrep(inner)
+    link$outer <- outer
+    gc()
+    expect_identical(outer[[2L]], 3L)
+    expect_identical(sum(outer), 13L)
+    expect_false(finalized$done)
+  })
+  gc()
+  gc()
+  expect_true(finalized$done)
+})

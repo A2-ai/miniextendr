@@ -7,7 +7,7 @@
 //! live here.
 
 use miniextendr_api::dots::Dots;
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, List, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, List, miniextendr};
 
 // region: standalone functions
 
@@ -44,7 +44,7 @@ pub struct MxDotsRow {
     s3(generic = "as.data.frame", class = "mx_dots_fit"),
     dots = empty(allow = ["row.names", "optional", "stringsAsFactors", "validRN"])
 )]
-pub fn as_data_frame_mx_dots_fit(x: List, _dots: ...) -> BuiltDataFrame {
+pub fn as_data_frame_mx_dots_fit(x: List, _dots: ...) -> DataFrame {
     let estimate: f64 = x.get_named("estimate").unwrap_or(f64::NAN);
     vec![MxDotsRow { estimate }]
         .into_dataframe()

@@ -1,68 +1,30 @@
 //! ALTREP owners with `#[r_data] Sidecar<T>` fields, for `test-altrep-sidecar.R`.
-use miniextendr_api::altrep_data::{
-    AltIntegerData, AltrepLen, cached_numeric_dataptr, materialize_altrep_data2,
-    materialized_altrep_data2,
-};
+use miniextendr_api::altrep_data::{AltIntegerData, AltrepLen};
 use miniextendr_api::altrep_registration::RegisterAltrep;
-use miniextendr_api::altrep_traits::{AltInteger, AltVec, Altrep};
 use miniextendr_api::externalptr::Sidecar;
-use miniextendr_api::{R_xlen_t, RNativeType, SEXP, SexpExt, miniextendr};
+use miniextendr_api::{RNativeType, SEXP, SexpExt, miniextendr};
 
-// region: low-level callbacks reading a sidecar
+// region: high-level callbacks reading a sidecar
 
-/// Integers read from an R vector that the data1 owner roots in a sidecar.
+/// Integers read from an R vector that the owner roots in a sidecar.
 #[derive(miniextendr_api::AltrepInteger)]
-#[altrep(manual, no_lowlevel)]
+#[altrep(reader = SidecarReader)]
 pub struct SidecarVector {
     #[r_data(ref)]
     values: Sidecar<SEXP>,
 }
 
-impl SidecarVector {
-    fn source(x: SEXP) -> SEXP {
-        if let Some(cache) = unsafe { materialized_altrep_data2(x) } {
-            return cache;
-        }
-        let owner = unsafe { miniextendr_api::altrep_data1_as_unchecked::<Self>(x) }
-            .expect("SidecarVector data1 owner");
-        Self::values(&owner)
+impl AltrepLen for SidecarReader<'_> {
+    fn altrep_len(&self) -> usize {
+        SidecarVector::values(&self.owner).len()
     }
 }
 
-impl Altrep for SidecarVector {
-    fn length(x: SEXP) -> R_xlen_t {
-        R_xlen_t::try_from(Self::source(x).len()).unwrap()
+impl AltIntegerData for SidecarReader<'_> {
+    fn elt(&self, i: usize) -> i32 {
+        i32::elt(SidecarVector::values(&self.owner), i.try_into().unwrap())
     }
 }
-
-impl AltInteger for SidecarVector {
-    const HAS_ELT: bool = true;
-    fn elt(x: SEXP, i: R_xlen_t) -> i32 {
-        i32::elt(Self::source(x), i)
-    }
-}
-
-impl AltVec for SidecarVector {
-    const HAS_DATAPTR: bool = true;
-    fn dataptr(x: SEXP, writable: bool) -> *mut core::ffi::c_void {
-        // Never expose the sidecar's possibly shared vector as writable.
-        // Once copied, data2 is authoritative for length and element reads.
-        unsafe {
-            cached_numeric_dataptr::<i32>(x, writable)
-                .unwrap_or_else(|| materialize_altrep_data2::<i32>(x, writable))
-        }
-    }
-    const HAS_DATAPTR_OR_NULL: bool = true;
-    fn dataptr_or_null(x: SEXP) -> *const core::ffi::c_void {
-        unsafe {
-            materialized_altrep_data2(x).map_or(core::ptr::null(), |cache| {
-                miniextendr_api::sys::DATAPTR_RO(cache)
-            })
-        }
-    }
-}
-
-miniextendr_api::impl_inferbase_integer!(SidecarVector);
 
 /// An ALTREP view of the integer vector `values`, which it keeps alive.
 #[miniextendr(noexport)]

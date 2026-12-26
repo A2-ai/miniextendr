@@ -5,7 +5,7 @@ use miniextendr_api::miniextendr;
 
 #[miniextendr]
 pub fn pick(#[miniextendr(choices("fast", "slow"))] mode: miniextendr_api::Unchecked<String>) -> String {
-    mode.into_inner()
+    mode.0
 }
 
 fn main() {}

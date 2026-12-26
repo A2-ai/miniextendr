@@ -145,6 +145,7 @@ mod adapter_traits_tests;
 mod aho_corasick_adapter_tests;
 mod alias_fixtures;
 mod all_equal_tests;
+mod altrep_collection_tests;
 mod altrep_condition_tests;
 mod altrep_container_tests;
 mod altrep_iterator_tests;
@@ -408,6 +409,7 @@ mod roxygen_carry_tests;
 mod roxygen_no_page_links_tests;
 mod roxygen_prose_links_tests;
 mod roxygen_rustdoc_links_tests;
+mod rvector_tests;
 mod s3_call_tests;
 mod s3_nonsyntactic_tests;
 mod s3_replacement_tests;
@@ -1001,18 +1003,16 @@ pub fn lazy_squares(n: i32) -> SEXP {
         .into_sexp_altrep()
 }
 
-/// Example: Using into_altrep() to store wrapper
+/// Return a boxed integer slice to R as ALTREP.
 ///
 /// @param n Length of the vector.
 /// @export
-#[miniextendr]
-pub fn boxed_data_altrep(n: i32) -> SEXP {
-    use miniextendr_api::IntoRAltrep;
+#[miniextendr(prefer = "lazy")]
+pub fn boxed_data_altrep(n: i32) -> Box<[i32]> {
     if n < 0 {
         panic!("boxed_data_altrep: n must be >= 0");
     }
-    let data = (0..n).collect::<Vec<i32>>().into_boxed_slice();
-    data.into_altrep().into_sexp()
+    (0..n).collect()
 }
 // endregion
 
@@ -1023,11 +1023,12 @@ pub fn boxed_data_altrep(n: i32) -> SEXP {
 /// @param n Length of the vector.
 /// @export
 #[miniextendr]
-pub fn bench_vec_copy(n: i32) -> Vec<i32> {
+pub fn bench_vec_copy(n: i32) -> SEXP {
     if n < 0 {
         panic!("n must be >= 0");
     }
-    vec![0; n as usize] // Uses IntoR - copies to R
+    // This benchmark must always copy, even with the package threshold.
+    vec![0; usize::try_from(n).unwrap()].into_sexp()
 }
 
 /// Create a vector of given size using ALTREP zero-copy
@@ -1040,7 +1041,7 @@ pub fn bench_vec_altrep(n: i32) -> SEXP {
     if n < 0 {
         panic!("n must be >= 0");
     }
-    vec![0; n as usize].into_sexp_altrep() // Zero-copy
+    vec![0; usize::try_from(n).unwrap()].into_sexp_altrep() // Zero-copy
 }
 // endregion
 
