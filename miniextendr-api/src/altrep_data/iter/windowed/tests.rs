@@ -73,3 +73,30 @@ fn an_exhausted_source_is_never_polled_again() {
     assert_eq!(state.get_element(2), None);
     assert!(catch_unwind(AssertUnwindSafe(|| state.get_element(0))).is_err());
 }
+
+#[test]
+fn a_window_limits_retention_not_read_ahead() {
+    let source = std::iter::once(10).chain(std::iter::once_with(|| panic!("read ahead")));
+    let state = WindowedIterState::new(source, 2, usize::MAX);
+    assert_eq!(state.get_element(0), Some(10));
+    assert_eq!(state.get_element(0), Some(10));
+    assert_eq!(state.get_element(2), None);
+    let empty = WindowedIterState::new(std::iter::empty::<i32>(), 0, usize::MAX);
+    assert!(empty.materialize_all().is_empty());
+}
+
+#[test]
+fn slides_preserve_the_overlap_even_across_a_wrap() {
+    let calls = std::cell::Cell::new(0);
+    let source = (0..100).inspect(|_| calls.set(calls.get() + 1));
+    let state = WindowedIterState::new(source, 100, 3);
+    for i in [0usize, 2, 3, 5, 6, 8, 20, 21, 99] {
+        for j in (i.saturating_sub(2)..=i).rev() {
+            assert_eq!(state.get_element(j), Some(j));
+            assert_eq!(calls.get(), i + 1);
+        }
+        assert!(state.cursor.borrow().values.len() <= 3);
+    }
+    assert!(state.cursor.borrow().iter.is_none());
+    assert!(catch_unwind(AssertUnwindSafe(|| state.get_element(96))).is_err());
+}

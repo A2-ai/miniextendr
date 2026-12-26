@@ -10,5 +10,5 @@ boxed_data_altrep(n)
 \item{n}{Length of the vector.}
 }
 \description{
-Example: Using into_altrep() to store wrapper
+Return a boxed integer slice to R as ALTREP.
 }

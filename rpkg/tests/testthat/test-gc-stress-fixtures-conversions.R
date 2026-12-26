@@ -131,7 +131,7 @@ test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctortur
 # These two predate the gc_stress_ naming convention (#430), so the dynamic
 # sweep below does not enumerate them — exercise them explicitly, with the
 # structure assertions the sweep can't make.
-test_that("List::from_values / from_pairs string fixtures survive gctorture", {
+test_that("collecting strings into BuiltList and NamedList survives gctorture", {
   skip_gc_stress_if_disabled()
   # Exercise the first and repeated construction of the same strings.
   for (i in seq_len(2L)) {

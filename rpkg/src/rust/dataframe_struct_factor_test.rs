@@ -1,7 +1,7 @@
 //! Struct `as_factor` columns: both assembly paths and readers (#2025).
 
 use crate::dataframe_bounds_test::{ReadInner, ReadLevel, ReadRow};
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, SEXP, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, SEXP, miniextendr};
 
 // ReadLevel is neither Clone, Copy nor Default.
 #[derive(DataFrameRow)]
@@ -66,7 +66,7 @@ pub fn factor_rows(empty: bool) -> Vec<FactorRow> {
 /// Build named, tuple, nested, expanded, tagged, optional and enum-variant
 /// struct factor columns.
 #[miniextendr]
-pub fn df_struct_factor(shape: &str, empty: bool) -> BuiltDataFrame {
+pub fn df_struct_factor(shape: &str, empty: bool) -> DataFrame {
     let rows = factor_rows(empty);
     match shape {
         "named" => rows.into_dataframe().unwrap(),
@@ -125,7 +125,7 @@ pub fn df_struct_factor(shape: &str, empty: bool) -> BuiltDataFrame {
 
 /// Read struct factor columns back into owned, non-Clone enum values.
 #[miniextendr]
-pub fn df_struct_factor_roundtrip(df: SEXP, shape: &str) -> Result<BuiltDataFrame, String> {
+pub fn df_struct_factor_roundtrip(df: SEXP, shape: &str) -> Result<DataFrame, String> {
     match shape {
         "named" => FactorRow::try_from_dataframe(df)?.into_dataframe(),
         "nested" => ReadRow::try_from_dataframe(df)?.into_dataframe(),
@@ -140,7 +140,7 @@ pub fn df_struct_factor_roundtrip(df: SEXP, shape: &str) -> Result<BuiltDataFram
 /// Parallel readers retain the same non-Clone factor semantics.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn df_struct_factor_roundtrip_par(df: SEXP, shape: &str) -> Result<BuiltDataFrame, String> {
+pub fn df_struct_factor_roundtrip_par(df: SEXP, shape: &str) -> Result<DataFrame, String> {
     match shape {
         "named" => FactorRow::try_from_dataframe_par(df)?.into_dataframe_par(),
         "nested" => ReadRow::try_from_dataframe_par(df)?.into_dataframe_par(),

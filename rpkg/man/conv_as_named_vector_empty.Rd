@@ -7,5 +7,5 @@
 conv_as_named_vector_empty()
 }
 \description{
-Return test: empty \code{AsNamedVector} -> R empty named double vector.
+Return an empty named double vector.
 }

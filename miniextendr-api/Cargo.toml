@@ -253,7 +253,7 @@ strict-default = ["miniextendr-macros/strict-default"]
 coerce-default = ["miniextendr-macros/coerce-default"]
 r6-default = ["miniextendr-macros/r6-default"]
 s7-default = ["miniextendr-macros/s7-default"]
-## Drop the R-side type checks by default crate-wide. Forwards to
+## Drop the type guards that wrappers run in R by default crate-wide. Forwards to
 ## miniextendr-macros/no-preconditions-default.
 ## Orthogonal to strict-default and coerce-default (not a mutex pair).
 no-preconditions-default = ["miniextendr-macros/no-preconditions-default"]

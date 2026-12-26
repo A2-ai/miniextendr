@@ -609,11 +609,10 @@ impl ReceiverKind {
 /// Defaults cannot be specified for `self` parameters (compile error).
 #[derive(Debug)]
 pub struct ParsedMethod {
-    /// Return-type visibility marker (#1213): `Some(true)` for
-    /// `-> Invisible<T>`, `Some(false)` for `-> Visible<T>`. The marker is
-    /// peeled from [`Self::sig`] at parse time, so every return-shape
-    /// predicate sees `T`; the C wrapper unwraps the newtype before conversion.
-    pub visibility_marker: Option<bool>,
+    /// The return-type markers (`-> Invisible<T>`, #1213, and its siblings).
+    /// They are peeled from [`Self::sig`] at parse time, so every return-shape
+    /// predicate sees `T`; the C wrapper unwraps the value before conversion.
+    pub(crate) markers: crate::type_inspect::ReturnMarkers,
     /// Explicit target class wrapping, shared by marker and attribute spellings.
     pub return_wrap: Option<crate::return_wrap::ReturnWrap>,
     /// The method's name (e.g., `new`, `get`, `set_value`).
@@ -839,6 +838,9 @@ pub struct MethodAttrs {
     pub serde_error: Option<crate::miniextendr_fn::SerdeErrorSpec>,
     /// Serialize the complete return value through `AsSerialize<T>`.
     pub serialize: bool,
+    /// Explicit conversion of the successful return value.
+    pub return_pref: crate::miniextendr_fn::ReturnPref,
+    pub return_pref_span: Option<proc_macro2::Span>,
     /// Explicit return class system (`wrap = "r6"` and siblings).
     pub wrap: Option<ClassSystem>,
     /// Parameter defaults from `#[miniextendr(defaults(param = "value", ...))]`
@@ -2135,6 +2137,12 @@ impl ParsedMethod {
                 } else if meta.path.is_ident("wrap") {
                     let value: syn::LitStr = meta.value()?.parse()?;
                     method_attrs.wrap = Some(crate::return_wrap::parse_system(&value)?);
+                } else if meta.path.is_ident("prefer") {
+                    if method_attrs.return_pref_span.replace(meta.path.span()).is_some() {
+                        return Err(meta.error("duplicate `prefer`"));
+                    }
+                    let value: syn::LitStr = meta.value()?.parse()?;
+                    method_attrs.return_pref = crate::miniextendr_fn::ReturnPref::parse(&value)?;
                 } else if meta.path.is_ident("serialize") {
                     method_attrs.serialize = true;
                 } else if meta.path.is_ident("serde_error") {
@@ -2183,46 +2191,8 @@ impl ParsedMethod {
 
                     method_attrs.as_coercion = Some(coercion_type);
                 } else if meta.path.is_ident("lifecycle") {
-                    // lifecycle = "stage" or lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    if meta.input.peek(syn::Token![=]) {
-                        // lifecycle = "stage"
-                        let _: syn::Token![=] = meta.input.parse()?;
-                        let value: syn::LitStr = meta.input.parse()?;
-                        let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                            .ok_or_else(|| {
-                                syn::Error::new(
-                                    value.span(),
-                                    "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                                )
-                            })?;
-                        method_attrs.lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                    } else {
-                        // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                        let mut spec = crate::lifecycle::LifecycleSpec::default();
-                        meta.parse_nested_meta(|inner| {
-                            let key = inner.path.get_ident()
-                                .ok_or_else(|| inner.error("expected identifier"))?
-                                .to_string();
-                            let _: syn::Token![=] = inner.input.parse()?;
-                            let value: syn::LitStr = inner.input.parse()?;
-                            match key.as_str() {
-                                "stage" => {
-                                    spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                        .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                                }
-                                "when" => spec.when = Some(value.value()),
-                                "what" => spec.what = Some(value.value()),
-                                "with" => spec.with = Some(value.value()),
-                                "details" => spec.details = Some(value.value()),
-                                "id" => spec.id = Some(value.value()),
-                                _ => return Err(inner.error(
-                                    "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                                )),
-                            }
-                            Ok(())
-                        })?;
-                        method_attrs.lifecycle = Some(spec);
-                    }
+                    method_attrs.lifecycle =
+                        Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
                 } else if meta.path.is_ident("vctrs") {
                     // vctrs protocol method: vctrs(format), vctrs(vec_proxy), etc.
                     meta.parse_nested_meta(|inner| {
@@ -2351,7 +2321,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -2488,39 +2458,28 @@ impl ParsedMethod {
         let dots_ident = crate::miniextendr_fn::find_dots_param(&item.sig.inputs)?;
         let has_dots = dots_ident.is_some();
 
-        // Parameter markers (`Checked<T>` / `Unchecked<T>`, #1566; `NonNa<T>`):
-        // peeled from the signature the codegen sees (the re-emitted impl
-        // keeps them), and merged with the method's `preconditions(p)` /
-        // `no_preconditions(p)`, which a marker must not contradict, and
-        // `no_na(p)`.
-        let param_markers = crate::miniextendr_fn::collect_param_markers(&item.sig.inputs)?;
-        for arg in &item.sig.inputs {
-            let syn::FnArg::Typed(pt) = arg else {
+        // Keep the emitted method intact. Only the wrapper sees the peeled
+        // types; record each rebinding while merging the parameter's policy.
+        let mut peeled_sig = item.sig.clone();
+        let mut param_markers = Vec::new();
+        for arg in &mut peeled_sig.inputs {
+            let syn::FnArg::Typed(pt) = arg else { continue };
+            let (markers, inner) = crate::type_inspect::peel_param_markers(&pt.ty)?;
+            if markers.is_empty() {
                 continue;
-            };
+            }
             let syn::Pat::Ident(pat_ident) = pt.pat.as_ref() else {
                 continue;
             };
             let name = crate::naming::ident_name(&pat_ident.ident);
-            let Some((_, markers)) = param_markers.iter().find(|(n, _)| *n == name) else {
-                continue;
-            };
-            let entry = method_attrs.per_param.entry(name.clone()).or_default();
-            entry.conversion.merge_markers(markers, &pt.ty)?;
-            entry.preconditions = crate::miniextendr_fn::merge_param_policy(
-                markers,
-                entry.preconditions,
-                &name,
-                true,
-                &pt.ty,
-            )?;
-            // `NonNa<T>` is the method's `no_na(p)` written in the type.
-            if markers.contains(&crate::type_inspect::ParamMarker::NonNa) {
-                entry.checks.no_na = true;
-            }
+            method_attrs
+                .per_param
+                .entry(name.clone())
+                .or_default()
+                .merge_markers(&markers, &name, true, &pt.ty)?;
+            *pt.ty = inner.into_owned();
+            param_markers.push((name, markers));
         }
-        let mut peeled_sig = item.sig.clone();
-        peeled_sig.inputs = crate::miniextendr_fn::peeled_inputs(&item.sig.inputs, &param_markers)?;
 
         // `dots = typed_list!(...)` sugar: inject the `dots_typed` binding at the
         // top of the method body, reusing the shared helper that the standalone-fn
@@ -2619,13 +2578,20 @@ impl ParsedMethod {
             }
         }
 
-        // Extract lifecycle from #[deprecated] attribute if not already set via #[miniextendr(lifecycle = ...)]
-        if method_attrs.lifecycle.is_none() {
-            method_attrs.lifecycle = item
-                .attrs
-                .iter()
-                .find_map(crate::lifecycle::parse_rust_deprecated);
-        }
+        // Return markers (#1213): validated and recorded here, stripped from the
+        // signature the codegen sees below.
+        let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
+        let other_result_option = method_attrs
+            .serialize
+            .then_some("serialize")
+            .or(method_attrs.serde_error.is_some().then_some("serde_error"));
+        method_attrs.unwrap_in_r =
+            markers.unwrap_in_r(method_attrs.unwrap_in_r, other_result_option)?;
+        method_attrs.lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+            markers.lifecycle,
+            method_attrs.lifecycle.take(),
+            &item.attrs,
+        )?;
 
         // Auto-convert regular doc comments to @description for all class systems
         let mut doc_tags =
@@ -2653,16 +2619,17 @@ impl ParsedMethod {
             &peeled_sig.inputs,
             &param_markers,
             &param_defaults,
+            method_attrs.coerce,
             method_attrs
                 .match_arg_span
                 .unwrap_or_else(|| item.sig.ident.span()),
         )?;
 
-        // The RNG guard (#2002): a `&RngGuard` parameter needs `rng` and takes
-        // no option, which the method-level forms would name.
-        crate::miniextendr_fn::check_rng_guard_params(
+        // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on and
+        // takes no option, which the method-level forms would name.
+        method_attrs.rng = crate::miniextendr_fn::manages_rng(
             &peeled_sig.inputs,
-            method_attrs.rng,
+            method_attrs.rng.then_some(true),
             |name| method_attrs.per_param.contains_key(name) || param_defaults.contains_key(name),
         )?;
 
@@ -2698,8 +2665,6 @@ impl ParsedMethod {
             }
         }
 
-        // Return-visibility marker (#1213): validate, record, and strip it from
-        // the signature the codegen sees (whose parameters are already peeled).
         let mut sig = Self::sig_without_env(&peeled_sig);
         // The RNG guard leaves the signature every R-side consumer and the
         // argument conversion see; the C wrapper puts the guard back in the
@@ -2716,19 +2681,8 @@ impl ParsedMethod {
                 })
                 .collect();
         }
-        let visibility_marker = match &item.sig.output {
-            syn::ReturnType::Type(_, ty) => {
-                if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return") {
-                    return Err(err);
-                }
-                let (marker, peeled) =
-                    crate::type_inspect::peel_return_visibility(&item.sig.output);
-                sig.output = peeled;
-                marker
-            }
-            syn::ReturnType::Default => None,
-        };
-        if let (Some(marker), Some(attr)) = (visibility_marker, method_attrs.force_invisible)
+        sig.output = peeled_output;
+        if let (Some(marker), Some(attr)) = (markers.invisible, method_attrs.force_invisible)
             && marker != attr
         {
             return Err(syn::Error::new_spanned(
@@ -2747,7 +2701,7 @@ impl ParsedMethod {
         }
         sig.output = crate::type_inspect::serialize_return_type(&output, method_attrs.serialize);
         Ok(ParsedMethod {
-            visibility_marker,
+            markers,
             return_wrap,
             ident: item.sig.ident.clone(),
             env,
@@ -3128,7 +3082,8 @@ impl ParsedMethod {
     /// option. Methods are visible by default, including the receiver-returning
     /// chainable tails.
     pub fn is_invisible(&self) -> bool {
-        self.visibility_marker
+        self.markers
+            .invisible
             .or(self.method_attrs.force_invisible)
             .unwrap_or(false)
     }
@@ -3269,7 +3224,7 @@ impl ParsedImpl {
                     fn_item.sig.ident.span(),
                 )?;
                 if method.method_attrs.serde_error.is_some()
-                    && !crate::return_type_analysis::output_is_result(&fn_item.sig.output)
+                    && !crate::return_type_analysis::output_is_result(&method.sig.output)
                 {
                     return Err(syn::Error::new(
                         fn_item.sig.ident.span(),
@@ -4039,14 +3994,13 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         && !matches!(method.env, ReceiverKind::Value)
         && (method.returns_result_self_ref() || method.returns_option_self_ref());
 
-    // Generate call expression. A visibility marker (`Invisible<T>` /
-    // `Visible<T>`, #1213) is a transparent newtype around the real return:
-    // unwrap it (`.0`) before the conversion, which was analysed on the inner
+    // Generate call expression. The return markers (`Invisible<T>`, #1213) come
+    // off the value before the conversion, which was analysed on the inner
     // type (`method.sig.output` is already peeled).
     let unwrap_marker = |call: TokenStream| -> TokenStream {
         let call = crate::type_inspect::prepare_return_value(
             crate::miniextendr_fn::resolve_call(&method.sig, call),
-            method.visibility_marker,
+            &method.markers,
             method.method_attrs.serialize,
         );
         match &method.return_wrap {
@@ -4128,6 +4082,24 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         )
     };
 
+    let attrs = &method.method_attrs;
+    let (return_pref, return_pref_span) = match attrs
+        .return_pref
+        .with_marker(attrs.return_pref_span, &method.sig.output)
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error(),
+    };
+    let return_handling = match crate::apply_return_pref(
+        return_handling,
+        return_pref,
+        return_pref_span,
+        attrs.serialize || attrs.unwrap_in_r || method.return_wrap.is_some(),
+    ) {
+        Ok(handling) => handling,
+        Err(error) => return error.into_compile_error(),
+    };
+
     // Build the context using the builder
     let mut builder = CWrapperContext::builder(method_ident.clone(), c_ident)
         .r_name(method.r_method_name())
@@ -4137,6 +4109,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         .post_conversion(post_conversion)
         .call_expr(call_expr)
         .return_handling(return_handling)
+        .return_pref(return_pref)
         .err_parts(crate::c_wrapper_builder::ErrPartsMode::from_spec(
             method
                 .method_attrs
@@ -4816,6 +4789,8 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
         }
         let value = syn::Ident::new(value, proc_macro2::Span::call_site());
 
+        // The trait returns the bare `Result`, without the method's markers.
+        let call = method.markers.unwrap(quote!(self.#user_method_ident()));
         impls.push(quote! {
             #(#cfg_attrs)*
             impl ::miniextendr_api::r_coerce::#trait_ident for #type_ident {
@@ -4823,7 +4798,7 @@ pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream
                     ::miniextendr_api::#value,
                     ::miniextendr_api::r_coerce::RCoerceError,
                 > {
-                    self.#user_method_ident()
+                    #call
                 }
             }
         });

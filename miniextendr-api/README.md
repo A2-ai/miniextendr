@@ -231,7 +231,7 @@ Default features:
 | `connections` | Experimental custom R connection framework. |
 | `indicatif` | Progress bars routed through R connections/the console. Requires `nonapi` and `connections`. |
 | `vctrs` | Access to the vctrs C API and the `#[derive(Vctrs)]` proc macro. |
-| `no-preconditions-default` | Makes generated wrappers drop their R-side type checks by default (`preconditions` keeps them per item). |
+| `no-preconditions-default` | Makes generated wrappers drop the type guards they run in R by default (`preconditions` keeps them per item). A standalone function whose types are checked in Rust is unaffected. |
 | `log` | Routes Rust `log` output to the R console during package init. |
 
 ### Proc-macro defaults

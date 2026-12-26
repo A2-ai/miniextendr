@@ -7,5 +7,5 @@
 conv_as_named_vector_array()
 }
 \description{
-Return test: \code{AsNamedVector} from fixed-size array -> R named double vector.
+Return a named double vector.
 }

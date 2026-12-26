@@ -1,32 +1,10 @@
-//! R `data.frame` views, rooted Rust-built handles, and conversion traits.
-//!
-//! [`DataFrame`] is a cheap `Copy` view over a validated `data.frame` SEXP;
-//! [`BuiltDataFrame`] is the owned, GC-rooted handle returned by every
-//! Rust-side constructor. Together they serve every direction:
-//!
-//! - **build** (Rust → R): [`IntoDataFrame::into_dataframe`] / `into_dataframe_par` (`feature = "rayon"`),
-//! - **read** (R → Rust): [`DataFrame::column`] / [`FromDataFrame::from_dataframe`],
-//! - **edit** (post-assembly): [`DataFrame::rename`] / [`DataFrame::drop`] / [`DataFrame::select`] / …
-//!   — the new-frame producers return an owned, GC-rooted [`BuiltDataFrame`] (#1247),
-//!   so constructor → edit chains stay rooted at every link.
-//!
-//! The trait family mirrors the crate's existing [`IntoR`] /
-//! [`TryFromSexp`] pair, specialised to the data-frame SEXP:
+//! One rooted R `data.frame` for input, construction, editing and return.
 //!
 //! ```ignore
-//! use miniextendr_api::dataframe::{DataFrame, IntoDataFrame, FromDataFrame};
-//!
-//! // Rust → R (returns an owned, GC-rooted `BuiltDataFrame` that `Deref`s to `DataFrame`)
-//! let df = rows.into_dataframe()?;          // sequential
-//! let df = rows.into_dataframe_par()?;      // parallel (feature = "rayon")
-//!
-//! // R → Rust
-//! let rows: Vec<Row> = Vec::<Row>::from_dataframe(df)?;
+//! let df = rows.into_dataframe()?;
+//! let rows: Vec<Row> = Vec::<Row>::from_dataframe(&df)?;
+//! let subset = df.select(&["id", "value"]);
 //! ```
-//!
-//! `DataFrame` implements `TryFromSexp` and `IntoR`, so caller-rooted views slot
-//! into `#[miniextendr]` argument and return conversion. `BuiltDataFrame` also
-//! implements `IntoR`; return rooted Rust-side constructor results directly.
 //!
 //! # One error contract
 //!
@@ -37,6 +15,7 @@
 use crate::from_r::{SexpClassError, SexpError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::list::{List, NamedList};
+use crate::rvector::{IndexRange, MapElement, Rows};
 use crate::typed_list::{TypedList, TypedListError, TypedListSpec, validate_list};
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 
@@ -77,11 +56,11 @@ pub enum DataFrameError {
     NoNames,
     /// Could not extract `nrow` from `row.names` attribute.
     BadRowNames(String),
-    /// Columns have unequal lengths (when promoting from a named list).
+    /// Columns have unequal row counts (when promoting from a named list).
     UnequalLengths {
-        /// First column length encountered.
+        /// First column row count.
         expected: usize,
-        /// Every mismatched column, in order, with its actual length.
+        /// Every mismatched column, in order, with its actual row count.
         columns: Vec<(String, usize)>,
     },
     /// A row could not be turned into named columns (e.g. unnamed list elements
@@ -337,49 +316,57 @@ impl From<crate::serde::RSerdeError> for DataFrameError {
 }
 // endregion
 
-// region: DataFrame — cheap, unrooted data.frame view
+// region: DataFrame
 
-/// A cheap `Copy` view over a validated R `data.frame`.
+/// A validated, rooted R `data.frame`. Cloning shares one [`crate::RObject`]
+/// root, not the columns' contents. Reading and editing borrow the frame;
+/// edits return independent handles. Returning it through [`IntoR`] hands R
+/// the same object without materializing its columns.
 ///
-/// The view carries no GC root. It is sound while an R `.Call` argument frame,
-/// a [`ProtectScope`](crate::ProtectScope), or an owning [`BuiltDataFrame`]
-/// keeps the SEXP reachable. Rust-side constructors never return this bare
-/// view; they return `BuiltDataFrame`.
-///
-/// # Building
-///
-/// Prefer the [`IntoDataFrame`] trait on your data (it returns an owned,
-/// GC-rooted [`BuiltDataFrame`] that `Deref`s to `DataFrame`):
-///
-/// ```ignore
-/// let df = rows.into_dataframe()?;
+/// ```compile_fail,E0277
+/// fn requires_copy<T: Copy>() {}
+/// requires_copy::<miniextendr_api::DataFrame>();
 /// ```
-///
-/// or the closure-fill `DataFrame::builder` for heterogeneous parallel column fill
-/// (`feature = "rayon"`).
-///
-/// # Reading
-///
-/// Wrap an incoming SEXP with [`DataFrame::from_sexp`] (or accept `DataFrame` directly as a
-/// `#[miniextendr]` argument), then pull typed columns with [`DataFrame::column`], or
-/// deserialize whole rows with [`FromDataFrame`].
-#[derive(Clone, Copy)]
-pub struct DataFrame {
-    sexp: SEXP,
+/// ```compile_fail,E0277
+/// fn requires_send<T: Send>() {}
+/// requires_send::<miniextendr_api::DataFrame>();
+/// ```
+#[derive(Clone)]
+pub struct DataFrame(crate::RObject);
+
+impl crate::RObject {
+    /// Validate frame metadata and share this object's existing root.
+    pub fn dataframe(&self) -> Result<DataFrame, DataFrameError> {
+        let sexp = self.as_sexp();
+        let stype = sexp.type_of();
+        if stype != SEXPTYPE::VECSXP {
+            return Err(DataFrameError::NotList(stype));
+        }
+        if !sexp.is_data_frame() {
+            return Err(DataFrameError::NotDataFrame);
+        }
+        if sexp.get_names().is_nil() {
+            return Err(DataFrameError::NoNames);
+        }
+        extract_nrow(sexp)?;
+        Ok(DataFrame(self.clone()))
+    }
+}
+
+impl From<DataFrame> for crate::RObject {
+    fn from(frame: DataFrame) -> Self {
+        frame.0
+    }
 }
 
 impl DataFrame {
-    /// Wrap an already-built `data.frame` SEXP without re-validation.
-    ///
-    /// Used by the column assemblers, which produce a well-formed `data.frame` by
-    /// construction.
+    /// Take a root immediately, without revalidating a freshly assembled frame.
     ///
     /// # Safety
-    ///
-    /// `sexp` must be a VECSXP with the `data.frame` class and consistent `row.names`.
-    #[inline]
+    /// Run on R's thread. `sexp` must be a live, well-formed `data.frame`.
+    #[doc(hidden)]
     pub unsafe fn from_built_sexp(sexp: SEXP) -> Self {
-        Self { sexp }
+        Self(crate::RObject::root(sexp))
     }
 
     /// Wrap an existing R `data.frame` SEXP, validating it.
@@ -394,69 +381,64 @@ impl DataFrame {
     ///
     /// Returns [`DataFrameError`] if validation fails.
     pub fn from_sexp(sexp: SEXP) -> Result<Self, DataFrameError> {
-        let stype = sexp.type_of();
-        if stype != SEXPTYPE::VECSXP {
-            return Err(DataFrameError::NotList(stype));
-        }
-        if !sexp.is_data_frame() {
-            return Err(DataFrameError::NotDataFrame);
-        }
-        // Require a names attribute (columns must be named).
-        let list = unsafe { List::from_raw(sexp) };
-        NamedList::new(list).ok_or(DataFrameError::NoNames)?;
-        // Confirm nrow is extractable.
-        extract_nrow(sexp)?;
-        Ok(Self { sexp })
+        crate::RObject::root(sexp).dataframe()
     }
 
     // region: Read API (R → Rust column / row access)
 
-    /// Get a column by name, converting to type `T`.
+    /// Read the first column with this nonempty name. Stop at the first match;
+    /// no index is built and later names are not requested.
     ///
-    /// Returns `None` if the column name is not found or conversion fails.
-    ///
-    /// `T` may be a vector/collection target (`Vec<f64>`, `Vec<i32>`,
-    /// `Vec<String>`, …) — the natural shape for a column — or a scalar for a
-    /// length-1 column. The conversion error is discarded (that is what makes
-    /// this return `Option`), so `T::Error` is unconstrained; use
-    /// [`column_raw`](Self::column_raw) when you need the error.
-    #[inline]
-    pub fn column<T>(self, name: &str) -> Option<T>
+    /// `Ok(None)` means absent. A present column keeps the converter's error.
+    /// Choose [`RVector<T>`](crate::RVector) to keep the column independently
+    /// rooted without decoding its elements, or `Vec<T>` for an owned copy.
+    pub fn column<T>(&self, name: &str) -> Result<Option<T>, T::Error>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
-        self.named_list().get(name)
+        if !name.is_empty()
+            && let Some((i, _)) = self.as_list().text_names().find(|&(_, s)| s == name)
+        {
+            return self.column_index(usize::try_from(i).expect("nonnegative list position"));
+        }
+        Ok(None)
     }
 
-    /// Get a column by 0-based index, converting to type `T`.
-    ///
-    /// As with [`column`](Self::column), `T` may be a vector/collection or a
-    /// scalar target type; the conversion error is discarded.
-    #[inline]
-    pub fn column_index<T>(self, idx: usize) -> Option<T>
+    /// Read a column by zero-based index without visiting its name. Out of
+    /// bounds is `Ok(None)`; an incompatible column is `Err`.
+    pub fn column_index<T>(&self, idx: usize) -> Result<Option<T>, T::Error>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
-        let idx_isize: isize = idx.try_into().ok()?;
-        self.named_list().get_index(idx_isize)
+        if idx >= self.ncol() {
+            return Ok(None);
+        }
+        // An ALTLIST can return a fresh child. Keep it alive while the
+        // converter allocates, including when it acquires its own root.
+        let i = isize::try_from(idx).expect("index below XLENGTH");
+        let child = unsafe { crate::OwnedProtect::new(self.as_sexp().vector_elt(i)) };
+        T::try_from_sexp(child.get()).map(Some)
     }
 
-    /// Get the raw SEXP for a column by name.
+    /// Get the raw SEXP of the first matching column, without rooting it.
     #[inline]
-    pub fn column_raw(self, name: &str) -> Option<SEXP> {
-        self.named_list().get_raw(name)
+    pub fn column_raw(&self, name: &str) -> Option<SEXP> {
+        if name.is_empty() {
+            return None;
+        }
+        self.as_list().get_named_sexp(name)
     }
 
     /// Number of rows.
     #[inline]
-    pub fn nrow(self) -> usize {
-        extract_nrow(self.sexp).unwrap_or(0)
+    pub fn nrow(&self) -> usize {
+        extract_nrow(self.as_sexp()).unwrap_or(0)
     }
 
     /// Number of columns.
     #[inline]
-    pub fn ncol(self) -> usize {
-        self.sexp.len()
+    pub fn ncol(&self) -> usize {
+        self.as_sexp().len()
     }
 
     /// Collect column names in column order, each read with its own encoding
@@ -470,8 +452,8 @@ impl DataFrame {
     /// (elements 2, 4)`). Refuse the frame with it rather than defaulting it
     /// away: `unwrap_or_default()` would read a frame with one such name as a
     /// frame with no names, and shift every other name off its column.
-    pub fn names(self) -> Result<Vec<String>, SexpError> {
-        let names_sexp = self.sexp.get_names();
+    pub fn names(&self) -> Result<Vec<String>, SexpError> {
+        let names_sexp = self.as_sexp().get_names();
         if names_sexp.is_nil() {
             return Ok(Vec::new());
         }
@@ -481,39 +463,33 @@ impl DataFrame {
 
     /// Check whether a column name exists.
     #[inline]
-    pub fn contains_column(self, name: &str) -> bool {
-        self.named_list().contains(name)
+    pub fn contains_column(&self, name: &str) -> bool {
+        !name.is_empty() && self.as_list().text_names().any(|(_, s)| s == name)
     }
 
     /// Validate the data frame's column types against a [`TypedListSpec`].
     pub fn validate<'spec>(
-        self,
+        &self,
         spec: &'spec TypedListSpec<'_>,
     ) -> Result<TypedList<'spec>, TypedListError> {
-        validate_list(unsafe { List::from_raw(self.sexp) }, spec)
+        validate_list(self.as_list(), spec)
     }
     // endregion
 
     // region: Conversions
 
-    /// Get the underlying [`List`].
+    /// Borrow the underlying [`List`] view. Keep the frame alive while using it.
     #[inline]
-    pub fn as_list(self) -> List {
-        unsafe { List::from_raw(self.sexp) }
+    pub fn as_list(&self) -> List {
+        unsafe { List::from_raw(self.as_sexp()) }
     }
 
-    /// Get the underlying SEXP.
+    /// Get the underlying SEXP. Keep the frame alive while using it.
     #[inline]
-    pub fn as_sexp(self) -> SEXP {
-        self.sexp
+    pub fn as_sexp(&self) -> SEXP {
+        self.0.as_sexp()
     }
 
-    /// Build the `NamedList` index for O(1) column-by-name access.
-    #[inline]
-    fn named_list(self) -> NamedList {
-        NamedList::new(unsafe { List::from_raw(self.sexp) })
-            .expect("DataFrame always carries a names attribute")
-    }
     // endregion
 
     // region: Post-assembly editing (absorbed from the old serde columnar assembler)
@@ -521,7 +497,7 @@ impl DataFrame {
     /// Rename the first column named `from`. Returns a rooted frame and leaves
     /// the input untouched. See [`drop`](Self::drop) for the grouping rule.
     #[must_use]
-    pub fn rename(self, from: &str, to: &str) -> BuiltDataFrame {
+    pub fn rename(&self, from: &str, to: &str) -> DataFrame {
         let mut found = false;
         self.edit_names(|name| {
             if !found && name == from {
@@ -536,15 +512,15 @@ impl DataFrame {
     /// Strip a prefix from matching column names, with the same rooting and
     /// grouping behavior as [`rename`](Self::rename).
     #[must_use]
-    pub fn strip_prefix(self, prefix: &str) -> BuiltDataFrame {
+    pub fn strip_prefix(&self, prefix: &str) -> DataFrame {
         self.edit_names(|name| name.strip_prefix(prefix).map(str::to_owned))
     }
 
-    fn edit_names(self, mut edit: impl FnMut(&str) -> Option<String>) -> BuiltDataFrame {
+    fn edit_names(&self, mut edit: impl FnMut(&str) -> Option<String>) -> DataFrame {
         unsafe {
-            let names = self.sexp.get_names();
+            let names = self.as_sexp().get_names();
             if names == SEXP::nil() {
-                return BuiltDataFrame::adopt(self);
+                return self.clone();
             }
             let n = names.xlength();
             let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(n));
@@ -562,15 +538,15 @@ impl DataFrame {
                 }
             }
             if !changed {
-                return BuiltDataFrame::adopt(self);
+                return self.clone();
             }
             let frame = crate::OwnedProtect::new(SEXP::alloc_list(n));
             for i in 0..n {
-                frame.set_vector_elt(i, self.sexp.vector_elt(i));
+                frame.set_vector_elt(i, self.as_sexp().vector_elt(i));
             }
             frame.set_names(*new_names);
-            copy_frame_attrs(self.sexp, *frame, true);
-            BuiltDataFrame::adopt_sexp(*frame)
+            copy_frame_attrs(self.as_sexp(), *frame, true);
+            DataFrame::from_built_sexp(*frame)
         }
     }
 
@@ -593,26 +569,22 @@ impl DataFrame {
     ///
     /// # Rooting
     ///
-    /// Returns an owned, GC-rooted [`BuiltDataFrame`] (#1247): the result frame
-    /// is rooted before this method returns, so holding it across R allocations
-    /// is safe by construction. The no-op path re-roots the input frame (each
-    /// `BuiltDataFrame` releases exactly its own root — `R_PreserveObject`
-    /// entries stack, so re-rooting an already-rooted SEXP is sound).
-    ///
-    /// The input view must be reachable when calling (the usual [`DataFrame`]
-    /// view contract: an R `.Call` argument frame, a
-    /// [`ProtectScope`](crate::ProtectScope), or a live [`BuiltDataFrame`]).
+    /// A no-op shares the input root. Otherwise the result acquires its own
+    /// root before temporary protection is released.
     #[must_use]
-    pub fn drop(self, col: &str) -> BuiltDataFrame {
+    pub fn drop(&self, col: &str) -> DataFrame {
         unsafe {
-            let names_sexp = self.sexp.get_names();
+            let names_sexp = self.as_sexp().get_names();
             if names_sexp == SEXP::nil() {
-                return BuiltDataFrame::adopt(self);
+                return self.clone();
             }
             let ncol = names_sexp.xlength();
-            let drop_idx = (0..ncol).find(|&i| col_name(names_sexp, i) == Some(col));
+            let drop_idx = self
+                .as_list()
+                .text_names()
+                .find_map(|(i, s)| (s == col).then_some(i));
             let Some(drop_idx) = drop_idx else {
-                return BuiltDataFrame::adopt(self);
+                return self.clone();
             };
 
             let new_ncol = ncol - 1;
@@ -624,18 +596,15 @@ impl DataFrame {
                 if i == drop_idx {
                     continue;
                 }
-                new_list.set_vector_elt(j, self.sexp.vector_elt(i));
+                new_list.set_vector_elt(j, self.as_sexp().vector_elt(i));
                 new_names.set_string_elt(j, names_sexp.string_elt(i));
                 j += 1;
             }
 
             new_list.set_names(*new_names);
-            copy_frame_attrs(self.sexp, *new_list, true);
+            copy_frame_attrs(self.as_sexp(), *new_list, true);
 
-            // Root the new frame before the OwnedProtect guards drop:
-            // `adopt_sexp` preserves first (protecting `new_list` across its own
-            // cons-cell allocation), the guards UNPROTECT after — no gap.
-            BuiltDataFrame::adopt_sexp(*new_list)
+            DataFrame::from_built_sexp(*new_list)
         }
     }
 
@@ -647,20 +616,22 @@ impl DataFrame {
     ///
     /// # Rooting
     ///
-    /// Returns an owned, GC-rooted [`BuiltDataFrame`] — see
+    /// Returns an owned, GC-rooted [`DataFrame`] — see
     /// [`drop`](Self::drop)'s rooting note (#1247).
     #[must_use]
-    pub fn select(self, cols: &[&str]) -> BuiltDataFrame {
+    pub fn select(&self, cols: &[&str]) -> DataFrame {
         unsafe {
-            let names_sexp = self.sexp.get_names();
+            let names_sexp = self.as_sexp().get_names();
             if names_sexp == SEXP::nil() {
-                return BuiltDataFrame::adopt(self);
+                return self.clone();
             }
-            let ncol = names_sexp.xlength();
-
             let indices: Vec<isize> = cols
                 .iter()
-                .filter_map(|&want| (0..ncol).find(|&i| col_name(names_sexp, i) == Some(want)))
+                .filter_map(|&want| {
+                    self.as_list()
+                        .text_names()
+                        .find_map(|(i, s)| (s == want).then_some(i))
+                })
                 .collect();
 
             let new_ncol: isize = indices.len().try_into().expect("ncol overflow");
@@ -669,15 +640,15 @@ impl DataFrame {
 
             for (j, &src_idx) in indices.iter().enumerate() {
                 let j_r: isize = j.try_into().expect("index overflow");
-                new_list.set_vector_elt(j_r, self.sexp.vector_elt(src_idx));
+                new_list.set_vector_elt(j_r, self.as_sexp().vector_elt(src_idx));
                 new_names.set_string_elt(j_r, names_sexp.string_elt(src_idx));
             }
 
             new_list.set_names(*new_names);
-            copy_frame_attrs(self.sexp, *new_list, true);
+            copy_frame_attrs(self.as_sexp(), *new_list, true);
 
             // Root before the guards drop (see `drop` for the ordering argument).
-            BuiltDataFrame::adopt_sexp(*new_list)
+            DataFrame::from_built_sexp(*new_list)
         }
     }
 
@@ -732,150 +703,154 @@ impl DataFrame {
     ///
     /// # PROTECT discipline
     ///
-    /// Allocates new column vectors (and `dim` / `dimnames` for matrix columns)
-    /// while the output list is `OwnedProtect`ed, rooting each new column in it
-    /// before the next allocation.
+    /// Nonempty columns are ALTREP views sharing one immutable selection.
+    /// Each view retains its own source, not the frame. Contiguous selections
+    /// project names lazily; arbitrary row lists gather names and repair repeats.
+    /// Use `RVector::try_copy_to_r` to detach a
+    /// native result that should not retain the source.
     ///
     /// # Rooting
     ///
-    /// Returns an owned, GC-rooted [`BuiltDataFrame`] — see
+    /// Returns an owned, GC-rooted [`DataFrame`] — see
     /// [`drop`](Self::drop)'s rooting note (#1247).
     ///
     /// # Panics
     ///
     /// Panics if a row index is outside the frame.
     #[must_use]
-    pub fn select_rows(self, idx: &[usize]) -> BuiltDataFrame {
-        let nrow = self.nrow();
-        assert!(idx.iter().all(|&row| row < nrow), "row index out of bounds");
+    pub fn select_rows(&self, idx: &[usize]) -> DataFrame {
+        let rows = Rows::checked(idx, self.nrow()).unwrap_or_else(|e| panic!("{e}"));
         unsafe {
-            let out = select_frame_rows(self.sexp, idx);
-            // Root before the guard drops (see `drop` for the ordering argument).
-            BuiltDataFrame::adopt_sexp(*out)
+            let out = select_frame_rows(self.as_sexp(), &rows);
+            DataFrame::from_built_sexp(*out)
         }
     }
 
-    fn check_column_rows(self, name: &str, column: SEXP) {
+    /// Select regularly spaced rows with `rev`, `skip`, `take` and `step_by`.
+    /// The closure runs once on `0..self.nrow()`. All columns use the same
+    /// positions, including the first dimension of matrix and array columns.
+    /// Regular projections of valid frames keep character row names lazy: a
+    /// stride cannot repeat a row. Other attributes follow [`Self::select_rows`].
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{DataFrame, SexpError};
+    /// fn newest(frame: &DataFrame) -> Result<DataFrame, SexpError> {
+    ///     frame.project_rows(|rows| rows.rev().step_by(2).take(100))
+    /// }
+    /// ```
+    pub fn project_rows<I: IndexRange>(
+        &self,
+        positions: impl FnOnce(std::ops::Range<usize>) -> I,
+    ) -> Result<Self, SexpError> {
+        let rows = Rows::project(self.nrow(), positions)?;
+        // SAFETY: the validated endpoints bound every selected row.
+        unsafe {
+            let out = select_frame_rows(self.as_sexp(), &rows);
+            Ok(Self::from_built_sexp(*out))
+        }
+    }
+
+    /// Scan one native or nullable column once, keeping the rows for which
+    /// `keep` returns true. The predicate need not be `'static`. Selected
+    /// columns share their positions and read values on demand, as in
+    /// [`Self::select_rows`]. A missing column or a non-rowwise key is an error.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{DataFrame, SexpError};
+    /// fn positive(frame: &DataFrame) -> Result<DataFrame, SexpError> {
+    ///     frame.filter_rows("score", |v: &Option<f64>| v.is_some_and(|x| x > 0.0))
+    /// }
+    /// ```
+    pub fn filter_rows<T: MapElement>(
+        &self,
+        name: &str,
+        keep: impl FnMut(&T) -> bool,
+    ) -> Result<Self, SexpError> {
+        let key = self
+            .column::<crate::RVector<T>>(name)?
+            .ok_or_else(|| format!("no column named {name:?}"))?;
+        if key.len() != self.nrow() {
+            return Err(format!("column {name:?} must contain one value per row").into());
+        }
+        let rows = Rows::matching(&key, keep)?;
+        // SAFETY: every position was selected from a key of exactly nrow values.
+        unsafe {
+            let out = select_frame_rows(self.as_sexp(), &rows);
+            Ok(DataFrame::from_built_sexp(*out))
+        }
+    }
+
+    /// Place `column` first, replacing the first occurrence of `name` if present.
+    /// Existing R vectors keep their storage, attributes and laziness. The
+    /// incoming value is protected immediately, including a fresh raw SEXP.
+    /// See [`drop`](Self::drop) for the grouping rule.
+    ///
+    /// # Panics
+    /// Panics unless the column is a vector with `self.nrow()` rows (R's `NROW`).
+    #[must_use]
+    pub fn prepend_column(&self, name: &str, column: impl IntoR) -> Self {
+        self.insert_column(name, column.into_sexp(), true)
+    }
+
+    /// Replace the first column named `name`, or append it. The original frame
+    /// is unchanged. See [`prepend_column`](Self::prepend_column) for storage
+    /// and [`drop`](Self::drop) for the grouping rule.
+    ///
+    /// # Panics
+    /// Panics unless the column is a vector with `self.nrow()` rows (R's `NROW`).
+    #[must_use]
+    pub fn with_column(&self, name: &str, column: impl IntoR) -> Self {
+        self.insert_column(name, column.into_sexp(), false)
+    }
+
+    fn insert_column(&self, name: &str, column: SEXP, first: bool) -> Self {
+        // NROW can call R before the new list is allocated.
+        let column = unsafe { crate::OwnedProtect::new(column) };
         assert!(column.is_vector(), "column {name:?} must be a vector");
-        let rows = if !column.is_object() && column.get_dim().is_nil() {
-            column.len()
-        } else {
-            // NROW uses the first dimension of an array and honors class methods
-            // such as dim.data.frame and length.POSIXlt.
-            unsafe {
-                crate::expression::RCall::from_cstr(c"NROW")
-                    .quoted_arg(column)
-                    .eval_base_as::<usize>()
-            }
-            .unwrap_or_else(|e| panic!("cannot determine the row count of column {name:?}: {e}"))
-        };
+        let rows = column_rows(&column)
+            .unwrap_or_else(|e| panic!("cannot determine the row count of column {name:?}: {e}"));
         let expected = self.nrow();
         assert!(
             rows == expected,
             "column {name:?} has {rows} rows, expected {expected}"
         );
-    }
-
-    /// Insert a column at index 0 (leftmost), removing any same-named column first.
-    ///
-    /// Keeps the frame's attributes and its dplyr grouping, unless `name`
-    /// replaces a grouping column; see [`drop`](Self::drop)'s frame-attribute
-    /// note.
-    ///
-    /// # Rooting
-    ///
-    /// Returns an owned, GC-rooted [`BuiltDataFrame`] — see
-    /// [`drop`](Self::drop)'s rooting note (#1247). `column` must be kept
-    /// reachable by the caller (e.g. under an
-    /// [`OwnedProtect`](crate::OwnedProtect)) across this call — the new frame
-    /// is allocated before `column` is stored into it.
-    ///
-    /// # Panics
-    ///
-    /// Panics unless `column` is a vector with exactly `self.nrow()` rows
-    /// (as measured by R's `NROW`). A scalar supplies one row.
-    #[must_use]
-    pub fn prepend_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
-        self.check_column_rows(name, column);
-        // `drop` returns a rooted handle, so the intermediate frame survives the
-        // allocations below (pre-#1247 this was an unrooted view — a latent UAF
-        // window inside this very method).
-        let cleaned = self.drop(name);
+        let source = self.as_sexp();
+        let names = source.get_names();
+        let n = source.xlength();
+        let old = self
+            .as_list()
+            .text_names()
+            .find_map(|(i, s)| (s == name).then_some(i));
+        let len = n + isize::from(old.is_none());
+        let target = if first { 0 } else { old.unwrap_or(n) };
+        // SAFETY: both inputs are rooted. Skip the replaced column entirely,
+        // including when it is a lazy list element. Only the result is built.
         unsafe {
-            let names_sexp = cleaned.as_sexp().get_names();
-            let ncol = if names_sexp == SEXP::nil() {
-                0
-            } else {
-                names_sexp.xlength()
-            };
-
-            let new_ncol = ncol + 1;
-            let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
-            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-
-            new_list.set_vector_elt(0, column);
-            new_names.set_string_elt(0, SEXP::charsxp(name));
-
-            for i in 0..ncol {
-                new_list.set_vector_elt(i + 1, cleaned.as_sexp().vector_elt(i));
-                new_names.set_string_elt(i + 1, names_sexp.string_elt(i));
+            let out = crate::OwnedProtect::new(SEXP::alloc_list(len));
+            let labels = crate::OwnedProtect::new(SEXP::alloc_strsxp(len));
+            out.set_vector_elt(target, *column);
+            labels.set_string_elt(
+                target,
+                match old {
+                    Some(i) => names.string_elt(i),
+                    None => SEXP::charsxp(name),
+                },
+            );
+            let retained = (0..n).filter(|&i| Some(i) != old);
+            for (i, j) in retained.zip((0..len).filter(|&j| j != target)) {
+                out.set_vector_elt(j, source.vector_elt(i));
+                labels.set_string_elt(j, names.string_elt(i));
             }
-
-            new_list.set_names(*new_names);
-            copy_frame_attrs(cleaned.as_sexp(), *new_list, true);
-
-            // Root before the guards (and `cleaned`) drop — see `drop` for the
-            // ordering argument.
-            BuiltDataFrame::adopt_sexp(*new_list)
-        }
-    }
-
-    /// Upsert a column: replace the column named `name` if it exists, else append.
-    ///
-    /// Both paths build a rooted frame and preserve the input. Replacing a
-    /// grouping column with different storage drops stale group keys and row
-    /// indices (see [`drop`](Self::drop)). The caller must keep `column`
-    /// reachable across this call.
-    ///
-    /// # Panics
-    ///
-    /// Panics unless `column` is a vector with exactly `self.nrow()` rows
-    /// (as measured by R's `NROW`). A scalar supplies one row.
-    #[must_use]
-    pub fn with_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
-        self.check_column_rows(name, column);
-        unsafe {
-            let names_sexp = self.sexp.get_names();
-            if names_sexp == SEXP::nil() {
-                return BuiltDataFrame::adopt(self);
-            }
-            let ncol = names_sexp.xlength();
-            let existing = (0..ncol).find(|&i| col_name(names_sexp, i) == Some(name));
-            let index = existing.unwrap_or(ncol);
-            let new_ncol = ncol + isize::from(existing.is_none());
-            let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
-            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-            for i in 0..ncol {
-                new_list.set_vector_elt(i, self.sexp.vector_elt(i));
-                new_names.set_string_elt(i, names_sexp.string_elt(i));
-            }
-            new_list.set_vector_elt(index, column);
-            if existing.is_none() {
-                new_names.set_string_elt(index, SEXP::charsxp(name));
-            }
-
-            new_list.set_names(*new_names);
-            copy_frame_attrs(self.sexp, *new_list, true);
-
-            // Root before the guards drop (see `drop` for the ordering argument).
-            BuiltDataFrame::adopt_sexp(*new_list)
+            out.set_names(*labels);
+            copy_frame_attrs(source, *out, true);
+            Self::from_built_sexp(*out)
         }
     }
     // endregion
 
     // region: builder (ex-RDataFrameBuilder, #768)
 
-    /// Start a closure-per-column builder yielding a rooted [`BuiltDataFrame`].
+    /// Start a closure-per-column builder yielding a rooted [`DataFrame`].
     ///
     /// The heterogeneous-column analogue of `with_r_matrix`: each column buffer is R memory
     /// filled by a per-column closure. Available regardless of the `rayon` feature (#1055);
@@ -896,18 +871,7 @@ impl DataFrame {
 }
 // endregion
 
-// region: column-name helper + frame-attribute copy
-
-/// Read the i-th column name from a STRSXP names vector, as a name lookup
-/// reads it ([`crate::list::text_name`]): a Latin-1 name is translated, and
-/// `NA` or a name that is not text (marked as bytes) is `None`, which no
-/// lookup matches.
-///
-/// # Safety
-/// `names_sexp` must be a valid STRSXP with at least `i + 1` elements.
-unsafe fn col_name(names_sexp: SEXP, i: isize) -> Option<&'static str> {
-    crate::list::text_name(names_sexp.string_elt(i))
-}
+// region: row selection and frame attributes
 
 /// The body of [`DataFrame::select_rows`]: row-subset the data.frame VECSXP
 /// `frame` at the 0-based rows `idx`. Shared with packed data.frame columns.
@@ -919,7 +883,7 @@ unsafe fn col_name(names_sexp: SEXP, i: isize) -> Option<&'static str> {
 ///
 /// R main thread; `frame` is a data.frame list whose columns all have at least
 /// `max(idx) + 1` rows.
-unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
+unsafe fn select_frame_rows(frame: SEXP, idx: &Rows) -> crate::OwnedProtect {
     use crate::SexpExt as _;
 
     unsafe {
@@ -955,8 +919,14 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 
         let row_names = frame.get_row_names();
         if row_names.type_of() == SEXPTYPE::STRSXP {
-            let selected = crate::OwnedProtect::new(crate::convert::gather_column(row_names, idx));
-            if crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0 {
+            let row_names = crate::OwnedProtect::new(row_names);
+            let selected = idx.values(*row_names, 0, 1);
+            // A filter visits distinct rows, even when sparse enough to store
+            // as an index list. Don't force labels just to prove that again.
+            let may_repeat =
+                matches!(idx, Rows::Indexed(pos) if pos.windows(2).any(|p| p[0] >= p[1]));
+            if !may_repeat || crate::sys::Rf_any_duplicated(*selected, crate::Rboolean::FALSE) == 0
+            {
                 new_list.set_row_names(*selected);
             } else {
                 let call = crate::RCall::from_cstr(c"make.unique").arg(*selected);
@@ -980,7 +950,7 @@ unsafe fn select_frame_rows(frame: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 /// # Safety
 ///
 /// R main thread; `col` is a valid column with at least `max(idx) + 1` rows.
-unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
+unsafe fn select_column_rows(col: SEXP, idx: &Rows) -> crate::OwnedProtect {
     use crate::SexpExt as _;
 
     unsafe {
@@ -990,22 +960,7 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
 
         let dim = col.get_dim();
         if dim.type_of() != SEXPTYPE::INTSXP || dim.xlength() == 0 {
-            // A plain vector or list column: a row is an element.
-            let out = crate::OwnedProtect::new(crate::convert::gather_column(col, idx));
-            // Every attribute except names/dim/dimnames, as `vctrs::vec_slice()`
-            // does: `class` and `levels` (factor, Date), `tzone` (POSIXct), `units`
-            // (difftime), labels, and anything else a package keeps on a column.
-            // Base `[` would drop the last kind on an unclassed column; a row
-            // subset should not change a column's meaning.
-            out.copy_most_attrib(col);
-            // Element names are per row, so they are subset with the values.
-            let col_names = col.get_names();
-            if col_names != SEXP::nil() {
-                let new_names =
-                    crate::OwnedProtect::new(crate::convert::gather_column(col_names, idx));
-                out.set_names(*new_names);
-            }
-            return out;
+            return idx.column(col);
         }
 
         // A matrix or array column: a row is one index of the first dimension,
@@ -1017,19 +972,14 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
         // product can overflow even though there are no elements to copy.
         let nrow = usize::try_from(dims[0])
             .unwrap_or_else(|_| crate::error!("negative first array dimension"));
-        let trailing = if idx.is_empty() {
+        let trailing = if idx.len() == 0 {
             0
         } else {
             col.len()
                 .checked_div(nrow)
                 .unwrap_or_else(|| crate::error!("cannot select rows from an array with no rows"))
         };
-        let flat: Vec<usize> = (0..trailing)
-            .flat_map(|k| idx.iter().map(move |&row| row + k * nrow))
-            .collect();
-
-        let out = crate::OwnedProtect::new(crate::convert::gather_column(col, &flat));
-        out.copy_most_attrib(col);
+        let out = idx.gather(col, nrow, trailing);
 
         {
             let (new_dim, dim_vals) = crate::into_r::alloc_r_vector::<i32>(dims.len());
@@ -1047,9 +997,7 @@ unsafe fn select_column_rows(col: SEXP, idx: &[usize]) -> crate::OwnedProtect {
             let new_dimnames = crate::OwnedProtect::new(SEXP::alloc_list(n));
             let row_names = crate::OwnedProtect::new(dimnames.vector_elt(0));
             if *row_names != SEXP::nil() {
-                // Unprotected until the `set_vector_elt` right after, which does
-                // not allocate.
-                new_dimnames.set_vector_elt(0, crate::convert::gather_column(*row_names, idx));
+                new_dimnames.set_vector_elt(0, idx.values(*row_names, 0, 1).get());
             }
             for i in 1..n {
                 new_dimnames.set_vector_elt(i, dimnames.vector_elt(i));
@@ -1113,32 +1061,18 @@ unsafe fn grouping_columns_kept(from: SEXP, to: SEXP) -> bool {
             return false;
         }
         (0..vars.xlength())
-            .map(|i| col_name(vars, i))
+            .map(|i| crate::list::text_name(vars.string_elt(i)))
             .filter(|&var| var != Some(".rows"))
             .all(|var| {
                 let Some(var) = var else { return false };
-                match (column_named(from, var), column_named(to, var)) {
+                match (
+                    List::from_raw(from).get_named_sexp(var),
+                    List::from_raw(to).get_named_sexp(var),
+                ) {
                     (Some(before), Some(after)) => before == after,
                     _ => false,
                 }
             })
-    }
-}
-
-/// The first column of the data.frame list `frame` named `name`.
-///
-/// # Safety
-///
-/// R main thread; `frame` is a list.
-unsafe fn column_named(frame: SEXP, name: &str) -> Option<SEXP> {
-    unsafe {
-        let names = frame.get_names();
-        if names == SEXP::nil() {
-            return None;
-        }
-        (0..names.xlength())
-            .find(|&i| col_name(names, i) == Some(name))
-            .map(|i| frame.vector_elt(i))
     }
 }
 
@@ -1154,7 +1088,12 @@ unsafe fn ungroup_frame(to: SEXP) {
         // Still attached to (and so rooted by) `to` until `set_class` below.
         let class = to.get_class();
         let kept: Vec<isize> = (0..class.xlength())
-            .filter(|&i| !matches!(col_name(class, i), Some("grouped_df" | "rowwise_df")))
+            .filter(|&i| {
+                !matches!(
+                    crate::list::text_name(class.string_elt(i)),
+                    Some("grouped_df" | "rowwise_df")
+                )
+            })
             .collect();
         let new_class = crate::OwnedProtect::new(SEXP::alloc_strsxp(
             isize::try_from(kept.len()).expect("class length fits isize"),
@@ -1174,6 +1113,8 @@ unsafe fn ungroup_frame(to: SEXP) {
 
 impl TryFromSexp for DataFrame {
     type Error = SexpError;
+    const NATIVE_BORROW: Option<crate::from_r::NativeBorrow> =
+        <crate::RObject as TryFromSexp>::NATIVE_BORROW;
 
     // As an `Either` arm, a data frame refuses nothing under `no_na`: its
     // cells may be missing, and reading them is the function's own business.
@@ -1203,7 +1144,7 @@ impl TryFromSexp for DataFrame {
     }
 }
 
-/// `NULL` → `None`; any other value converts as a [`DataFrame`] (same view,
+/// `NULL` → `None`; any other value converts as a [`DataFrame`] (same object,
 /// attributes and `NA` cells, same error) and becomes `Some`.
 ///
 /// Concrete rather than left to the newtype blanket `Option<T>` impl
@@ -1258,202 +1199,10 @@ impl TryFromSexp for Option<DataFrame> {
 
 impl IntoR for DataFrame {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
+
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.sexp)
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        Ok(self.sexp)
-    }
-    #[inline]
-    fn into_sexp(self) -> SEXP {
-        self.sexp
-    }
-}
-// endregion
-
-// region: BuiltDataFrame — owned, GC-rooted, Rust-constructed data.frame
-
-/// An owned, GC-rooted `data.frame` **built on the Rust side**.
-///
-/// [`DataFrame`] is a cheap `Copy` *view* over a bare SEXP with no root of its
-/// own — sound only while something else keeps the SEXP reachable (an R `.Call`
-/// argument frame roots R-supplied frames; a surrounding
-/// [`ProtectScope`](crate::ProtectScope) roots transients). A frame that Rust
-/// *constructs* has no such external root, so holding the bare view across any R
-/// allocation is a latent use-after-free (issue #1128): the GC reclaims the
-/// frame, and a freed-but-intact read passes tests silently until the slot is
-/// reused.
-///
-/// `BuiltDataFrame` is the return type of every Rust-side constructor
-/// ([`IntoDataFrame::into_dataframe`], `SerdeRowBuilder::finish`,
-/// [`DataFrame::builder`]`().build()`, the serde `*_to_dataframe` verbs,
-/// [`NamedList::as_data_frame`]), and the partition type inside the split verbs'
-/// [`DataFrameShape`] ([`IntoDataFrameSplit::into_dataframe_split`], #1750; the
-/// serde `vec_to_dataframe_split` / `result_to_dataframe`, #1265). It roots the
-/// frame with a [`Preserved`](crate::Preserved) handle (`R_PreserveObject` on
-/// construction, `R_ReleaseObject` on drop), so holding it across allocations
-/// is safe by construction. It [`Deref`](std::ops::Deref)s to
-/// [`DataFrame`], so every read/edit method keeps working unchanged; hand the
-/// frame back to R with [`IntoR::into_sexp`] — or just return it from a
-/// `#[miniextendr]` fn, which converts it through [`IntoR`] transparently.
-///
-/// Not `Copy`/`Clone` (each root is released exactly once) and not `Send`
-/// (R's precious list is R-main-thread state).
-///
-/// # Editing (chains stay rooted, #1247)
-///
-/// The new-frame editing methods ([`DataFrame::drop`], [`DataFrame::select`],
-/// [`DataFrame::select_rows`], [`DataFrame::prepend_column`],
-/// [`DataFrame::with_column`]) also return `BuiltDataFrame`, and this type
-/// carries inherent forwards for the whole editing set, so
-/// `rows.into_dataframe()?.drop("x").select(&["y"])` is rooted at every link.
-///
-/// # Residual
-///
-/// The cheap view can still be *smuggled* across allocations by hand:
-/// dereferencing (`*built`) copies out an unrooted `DataFrame` view that
-/// dangles once the handle drops. That is an opt-in footgun, not the
-/// constructor/editing path this type makes safe.
-pub struct BuiltDataFrame {
-    view: DataFrame,
-    /// Roots `view`'s frame for as long as the handle lives.
-    root: crate::Preserved,
-}
-
-impl BuiltDataFrame {
-    /// Root an already-built `data.frame` SEXP and take ownership of the root.
-    ///
-    /// # Safety
-    ///
-    /// Must run on the R main thread. `sexp` must be a well-formed `data.frame`
-    /// VECSXP. Rooting is immediate (see [`Preserved::new`](crate::Preserved::new)),
-    /// so a freshly-assembled unprotected SEXP is safe to pass directly.
-    #[inline]
-    pub unsafe fn adopt_sexp(sexp: SEXP) -> Self {
-        // SAFETY: as documented on this fn.
-        unsafe { Self::from_root(crate::Preserved::new(sexp)) }
-    }
-
-    /// Root a [`DataFrame`] view, taking ownership of a fresh root.
-    ///
-    /// Rooting an already-rooted frame is sound: `R_PreserveObject` entries
-    /// stack (the precious list is a cons list, duplicates allowed), and each
-    /// `BuiltDataFrame` releases exactly the one entry it added.
-    ///
-    /// # Safety
-    ///
-    /// Must run on the R main thread. `df` must wrap a well-formed, still-live
-    /// `data.frame` VECSXP (reachable at the moment of the call).
-    #[inline]
-    pub unsafe fn adopt(df: DataFrame) -> Self {
-        // SAFETY: as documented on this fn.
-        unsafe { Self::adopt_sexp(df.as_sexp()) }
-    }
-
-    /// Take over an existing root of a frame.
-    ///
-    /// # Safety
-    ///
-    /// `root` holds a well-formed `data.frame` VECSXP.
-    #[inline]
-    pub(crate) unsafe fn from_root(root: crate::Preserved) -> Self {
-        Self {
-            // SAFETY: caller guarantees `root` holds a well-formed data.frame VECSXP.
-            view: unsafe { DataFrame::from_built_sexp(root.as_sexp()) },
-            root,
-        }
-    }
-
-    // region: editing forwards (#1247) — keep chains rooted at every link
-    //
-    // These consume the handle (`self` stays alive until the tail expression
-    // has produced — and rooted — the result, so the input frame is reachable
-    // throughout the edit; its root is then released with no allocation in
-    // between). Plain `Deref` would instead copy out the view and return the
-    // view method's result, rooted or not.
-
-    /// Remove a column by name — see [`DataFrame::drop`].
-    ///
-    /// Inherent forward: consumes this handle and returns the rooted result.
-    #[must_use]
-    pub fn drop(self, col: &str) -> BuiltDataFrame {
-        (*self).drop(col)
-    }
-
-    /// Keep only the named columns — see [`DataFrame::select`].
-    #[must_use]
-    pub fn select(self, cols: &[&str]) -> BuiltDataFrame {
-        (*self).select(cols)
-    }
-
-    /// Keep only the given rows — see [`DataFrame::select_rows`].
-    #[must_use]
-    pub fn select_rows(&self, idx: &[usize]) -> BuiltDataFrame {
-        (**self).select_rows(idx)
-    }
-
-    /// Insert a column at index 0 — see [`DataFrame::prepend_column`].
-    ///
-    /// `column` must be kept reachable by the caller across this call.
-    #[must_use]
-    pub fn prepend_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
-        (*self).prepend_column(name, column)
-    }
-
-    /// Upsert a column — see [`DataFrame::with_column`].
-    ///
-    /// `column` must be kept reachable by the caller across this call.
-    #[must_use]
-    pub fn with_column(self, name: &str, column: SEXP) -> BuiltDataFrame {
-        (*self).with_column(name, column)
-    }
-
-    /// Rename a column — see [`DataFrame::rename`].
-    #[must_use]
-    pub fn rename(self, from: &str, to: &str) -> BuiltDataFrame {
-        (*self).rename(from, to)
-    }
-
-    /// Strip a prefix from column names — see [`DataFrame::strip_prefix`].
-    #[must_use]
-    pub fn strip_prefix(self, prefix: &str) -> BuiltDataFrame {
-        (*self).strip_prefix(prefix)
-    }
-    // endregion
-}
-
-impl std::ops::Deref for BuiltDataFrame {
-    type Target = DataFrame;
-    #[inline]
-    fn deref(&self) -> &DataFrame {
-        &self.view
-    }
-}
-
-/// Releases the root and hands the frame over, unprotected, as
-/// [`DataFrame::as_sexp`] / [`IntoR::into_sexp`] do: the caller (typically the
-/// `.Call` return path) takes over protection. `R_ReleaseObject` does not
-/// allocate, so no GC can run between the release and the return.
-impl IntoR for BuiltDataFrame {
-    type Error = std::convert::Infallible;
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.root.into_sexp())
-    }
-    unsafe fn try_into_sexp_unchecked(self) -> Result<SEXP, Self::Error> {
-        Ok(self.root.into_sexp())
-    }
-    #[inline]
-    fn into_sexp(self) -> SEXP {
-        self.root.into_sexp()
-    }
-}
-
-impl std::fmt::Debug for BuiltDataFrame {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BuiltDataFrame")
-            .field("nrow", &self.nrow())
-            .field("ncol", &self.ncol())
-            .finish()
+        self.0.try_into_sexp()
     }
 }
 // endregion
@@ -1475,21 +1224,21 @@ impl std::fmt::Debug for BuiltDataFrame {
 /// # Parallel fast path
 ///
 /// `into_dataframe_par` (present only with
-/// `feature = "rayon"`) produces the **same** [`BuiltDataFrame`] as
+/// `feature = "rayon"`) produces the **same** [`DataFrame`] as
 /// [`into_dataframe`](IntoDataFrame::into_dataframe). It defaults to the sequential path, so
 /// every implementor gets a correct `_par` for free; `#[derive(DataFrameRow)]` row types
 /// override it for owned and borrowed rows. Workers receive each owned row
 /// by value or share each borrowed row by reference. Column assembly and
 /// R allocation stay on R's main thread.
 pub trait IntoDataFrame: Sized {
-    /// Convert this value into an owned, GC-rooted [`BuiltDataFrame`].
-    fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError>;
+    /// Convert this value into an owned, GC-rooted [`DataFrame`].
+    fn into_dataframe(self) -> Result<DataFrame, DataFrameError>;
 
     /// Parallel column fill (`feature = "rayon"`). Same result as `into_dataframe()`.
     ///
     /// Defaults to the sequential path; overridden by the derive for a real parallel fill.
     #[cfg(feature = "rayon")]
-    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
+    fn into_dataframe_par(self) -> Result<DataFrame, DataFrameError> {
         self.into_dataframe()
     }
 }
@@ -1506,11 +1255,11 @@ pub trait IntoDataFrame: Sized {
 /// sequential reader; the derive overrides it with the #765 off-main-thread row assembly.
 pub trait FromDataFrame: Sized {
     /// Read rows back out of a [`DataFrame`].
-    fn from_dataframe(df: DataFrame) -> Result<Self, DataFrameError>;
+    fn from_dataframe(df: &DataFrame) -> Result<Self, DataFrameError>;
 
     /// Parallel row read (`feature = "rayon"`). Same result as `from_dataframe()`.
     #[cfg(feature = "rayon")]
-    fn from_dataframe_par(df: DataFrame) -> Result<Self, DataFrameError> {
+    fn from_dataframe_par(df: &DataFrame) -> Result<Self, DataFrameError> {
         Self::from_dataframe(df)
     }
 }
@@ -1548,7 +1297,7 @@ pub trait FromDataFrame: Sized {
 ///
 /// # GC discipline (rooted by construction, #1750)
 ///
-/// Every partition is an owned, GC-rooted [`BuiltDataFrame`], so the result can
+/// Every partition is an owned, GC-rooted [`DataFrame`], so the result can
 /// be held across R allocations (building another frame, calling back into R)
 /// before it is returned or converted; there is no convert-immediately
 /// contract. The [`IntoR`] conversion assembles the named list and releases
@@ -1569,7 +1318,7 @@ pub trait IntoDataFrameSplit: Sized {
 /// boundary (`Vec<Row>` ↔ R `data.frame`). In particular `from_rows_par`
 /// (`feature = "rayon"`) builds the **pure-Rust companion** in parallel —
 /// `IntoDataFrame::into_dataframe_par` cannot, since it yields an R-backed
-/// [`BuiltDataFrame`] rather than the companion.
+/// [`DataFrame`] rather than the companion.
 ///
 /// The derive implements this on the companion type; call `CompanionType::from_rows(rows)`.
 /// `Row` is a type parameter (not an associated type) so the derive can implement it for a
@@ -1733,7 +1482,7 @@ impl<T> SameColumn<T> for T {
 /// Internal engine that turns a value into a `data.frame`-shaped [`List`].
 ///
 /// This was the historical public `convert::IntoDataFrame` (`-> List`). It is now an internal
-/// engine: the public [`IntoDataFrame`] (`-> Result<BuiltDataFrame, _>`) and the enum-flatten
+/// engine: the public [`IntoDataFrame`] (`-> Result<DataFrame, _>`) and the enum-flatten
 /// codegen both delegate to it. Not part of the public verb surface.
 #[doc(hidden)]
 pub trait ColumnSource {
@@ -1851,7 +1600,7 @@ macro_rules! __dataframe_row_when_rayon {
 /// trait on the local `Row` type (legal — `Row` is local), and `miniextendr_api`
 /// carries the blanket [`IntoDataFrame`] / [`FromDataFrame`] impls for `Vec<T: DataFrameRowConvert>`
 /// below (legal — `IntoDataFrame` is local *here*). Users still call the public
-/// `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(df)?` verbs.
+/// `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(&df)?` verbs.
 ///
 /// `#[derive(DataFrameRow)]` implements it; it is not implemented by hand. A
 /// `Vec<Row>` that has no data.frame conversion means `Row` lacks the derive.
@@ -1865,17 +1614,20 @@ pub trait DataFrameRowConvert: Sized {
         Self::rows_into_dataframe(rows)
     }
 
-    /// Read a row vector out of a [`DataFrame`]. `None` means this row shape has no reader
-    /// (scalar, column-expansion, and struct-flatten struct shapes do; tagged enum shapes with
-    /// reader-capable fields do too; tagless/map-column/coerced/skip/`as_list` enum shapes and
-    /// opaque-map shapes do not); the blanket surfaces that as a clear error.
-    fn rows_from_dataframe(_df: DataFrame) -> Option<Result<Vec<Self>, DataFrameError>> {
-        None
+    /// Read the columns of an already validated frame. Write-only shapes
+    /// keep this default, including when nested in a readable row.
+    fn rows_from_dataframe(_df: &DataFrame) -> Result<Vec<Self>, String> {
+        Err(
+            "this DataFrameRow shape has no R→Rust reader (struct shapes with scalar/expansion/\
+             struct-flatten fields do; tagged enum shapes with reader-capable fields do; \
+             tagless/map-column/coerced/skip/as_list enum shapes and opaque-map shapes do not)"
+                .into(),
+        )
     }
 
     /// Parallel reader (defaults to the sequential reader).
     #[cfg(feature = "rayon")]
-    fn rows_from_dataframe_par(df: DataFrame) -> Option<Result<Vec<Self>, DataFrameError>> {
+    fn rows_from_dataframe_par(df: &DataFrame) -> Result<Vec<Self>, String> {
         Self::rows_from_dataframe(df)
     }
 }
@@ -1885,18 +1637,18 @@ pub trait DataFrameRowConvert: Sized {
 /// from ordinary NaN, and a list cell is missing only when it is NULL.
 #[doc(hidden)]
 pub fn read_optional_rows<T: DataFrameRowConvert>(
-    df: DataFrame,
+    df: &DataFrame,
 ) -> Result<Vec<Option<T>>, DataFrameError> {
     let n = df.nrow();
     let mut present = vec![false; n];
     let mut ragged = Vec::new();
-    for j in 0..df.sexp.xlength() {
-        let col = df.sexp.vector_elt(j);
+    for j in 0..df.as_sexp().xlength() {
+        let col = df.as_sexp().vector_elt(j);
         // Check before probing or gathering. A data.frame can be malformed
         // even if its row.names are valid.
         if col.len() != n {
             let name = df
-                .sexp
+                .as_sexp()
                 .get_names()
                 .string_elt_str(j)
                 .unwrap_or_default()
@@ -1928,7 +1680,7 @@ pub fn read_optional_rows<T: DataFrameRowConvert>(
     // Read even an empty dense frame, so all-None input still checks the
     // inner schema and reports unsupported readers. Keep the handle rooted.
     let dense = df.select_rows(&indices);
-    let rows = Vec::<T>::from_dataframe(*dense)?;
+    let rows = Vec::<T>::from_dataframe(&dense)?;
     if rows.len() != indices.len() {
         return Err(DataFrameError::Conversion(format!(
             "nested reader returned {} rows for {} present values",
@@ -1943,44 +1695,25 @@ pub fn read_optional_rows<T: DataFrameRowConvert>(
     Ok(out)
 }
 
-/// Error returned by `Vec::<Row>::from_dataframe` when the row shape has no R→Rust reader.
-fn no_reader_error() -> DataFrameError {
-    DataFrameError::Conversion(
-        "this DataFrameRow shape has no R→Rust reader (struct shapes with scalar/expansion/\
-         struct-flatten fields do; tagged enum shapes with reader-capable fields do; \
-         tagless/map-column/coerced/skip/as_list enum shapes and opaque-map shapes do not)"
-            .to_string(),
-    )
-}
-
 impl<T: DataFrameRowConvert> IntoDataFrame for Vec<T> {
-    fn into_dataframe(self) -> Result<BuiltDataFrame, DataFrameError> {
-        // `rows_into_dataframe` returns the freshly-built frame as a bare view;
-        // root it immediately (no allocation between the `?` and `adopt`) so the
-        // returned handle owns its GC root.
-        // SAFETY: builds SEXPs → runs on the R main thread.
-        Ok(unsafe { BuiltDataFrame::adopt(T::rows_into_dataframe(self)?) })
+    fn into_dataframe(self) -> Result<DataFrame, DataFrameError> {
+        T::rows_into_dataframe(self)
     }
 
     #[cfg(feature = "rayon")]
-    fn into_dataframe_par(self) -> Result<BuiltDataFrame, DataFrameError> {
-        // SAFETY: as in `into_dataframe` above.
-        Ok(unsafe { BuiltDataFrame::adopt(T::rows_into_dataframe_par(self)?) })
+    fn into_dataframe_par(self) -> Result<DataFrame, DataFrameError> {
+        T::rows_into_dataframe_par(self)
     }
 }
 
 impl<T: DataFrameRowConvert> FromDataFrame for Vec<T> {
-    fn from_dataframe(df: DataFrame) -> Result<Self, DataFrameError> {
-        // No input root here: an R-supplied frame is rooted by R's `.Call`
-        // argument frame, and a Rust-built frame is rooted by the caller's
-        // `BuiltDataFrame`, which outlives the call (#1128). The reader's own
-        // sub-frame allocations stay protected by their internal guards.
-        T::rows_from_dataframe(df).unwrap_or_else(|| Err(no_reader_error()))
+    fn from_dataframe(df: &DataFrame) -> Result<Self, DataFrameError> {
+        T::rows_from_dataframe(df).map_err(DataFrameError::Conversion)
     }
 
     #[cfg(feature = "rayon")]
-    fn from_dataframe_par(df: DataFrame) -> Result<Self, DataFrameError> {
-        T::rows_from_dataframe_par(df).unwrap_or_else(|| Err(no_reader_error()))
+    fn from_dataframe_par(df: &DataFrame) -> Result<Self, DataFrameError> {
+        T::rows_from_dataframe_par(df).map_err(DataFrameError::Conversion)
     }
 }
 
@@ -2015,7 +1748,11 @@ pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
     let row_names = sexp.get_row_names();
 
     if row_names.is_nil() {
-        return nrow_from_first_column(sexp);
+        return if sexp.xlength() == 0 {
+            Ok(0)
+        } else {
+            column_rows(&unsafe { crate::OwnedProtect::new(sexp.vector_elt(0)) })
+        };
     }
 
     let rn_type = row_names.type_of();
@@ -2038,82 +1775,40 @@ pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
     }
 }
 
-/// Fall back: extract nrow from the length of the first column.
-fn nrow_from_first_column(sexp: SEXP) -> Result<usize, DataFrameError> {
-    let ncol = sexp.xlength();
-    if ncol == 0 {
-        return Ok(0);
+/// R's NROW counts the first axis, not all cells. Ordinary vectors and
+/// arrays need only metadata; classed columns can override dim or length.
+fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
+    if !column.is_object() {
+        let dim = column.get_dim();
+        return if dim.is_nil() {
+            Ok(column.len())
+        } else {
+            usize::try_from(dim.integer_elt(0))
+                .map_err(|_| DataFrameError::Conversion("invalid first dimension".into()))
+        };
     }
-    let first_col = sexp.vector_elt(0);
-    if first_col == SEXP::nil() {
-        return Ok(0);
+    unsafe {
+        crate::expression::RCall::from_cstr(c"NROW")
+            .quoted_arg(column.get())
+            .eval_base_as::<usize>()
     }
-    let len = first_col.xlength();
-    if let Ok(n) = usize::try_from(len) {
-        Ok(n)
-    } else {
-        Err(DataFrameError::BadRowNames(
-            "first column has negative length".to_string(),
-        ))
-    }
+    .map_err(|e| DataFrameError::Conversion(e.to_string()))
 }
 // endregion
 
 // region: NamedList / List → DataFrame promotion
 
-/// Validate that all columns in a NamedList have equal length, returning the common length.
-pub(crate) fn validate_equal_lengths(named: &NamedList) -> Result<usize, DataFrameError> {
-    let list = named.as_list();
-    let n = list.len();
-
-    if n == 0 {
-        return Ok(0);
-    }
-
-    let first_col = list.as_sexp().vector_elt(0);
-    let expected: usize = first_col.len();
-
-    let names_sexp = list.names();
-    let mut columns = Vec::new();
-    for i in 1..n {
-        let col = list.as_sexp().vector_elt(i);
-        let col_len: usize = col.len();
-        if col_len != expected {
-            let column = if let Some(names) = names_sexp {
-                // SAFETY: an element of the list's names attribute; NA maps
-                // to `None`.
-                unsafe { crate::from_r::charsxp_to_string_lossy(names.string_elt(i)) }
-                    .unwrap_or_else(|| format!("column {}", i))
-            } else {
-                format!("column {}", i)
-            };
-
-            columns.push((column, col_len));
-        }
-    }
-
-    if columns.is_empty() {
-        Ok(expected)
-    } else {
-        Err(DataFrameError::UnequalLengths { expected, columns })
-    }
-}
-
 impl NamedList {
     /// Promote this named list to a [`DataFrame`].
     ///
-    /// Validates equal column lengths, sets the `data.frame` class, and adds compact integer
+    /// Validates equal row counts (R’s `NROW`), sets the `data.frame` class, and adds compact integer
     /// `row.names`.
     ///
     /// # Errors
     ///
-    /// Returns [`DataFrameError::UnequalLengths`] if columns differ in length.
-    pub fn as_data_frame(&self) -> Result<BuiltDataFrame, DataFrameError> {
-        let nrow = validate_equal_lengths(self)?;
-        self.as_list().set_data_frame_class();
-        self.as_list().set_row_names_int(nrow);
-        // SAFETY: R main thread; the list is now a well-formed data.frame VECSXP.
-        Ok(unsafe { BuiltDataFrame::adopt_sexp(self.as_list().as_sexp()) })
+    /// Returns [`DataFrameError::UnequalLengths`] if columns differ in row count.
+    pub fn as_data_frame(&self) -> Result<DataFrame, DataFrameError> {
+        self.as_list().as_data_frame()
     }
 }
 
@@ -2122,10 +1817,41 @@ impl List {
     ///
     /// # Errors
     ///
-    /// Returns [`DataFrameError`] if the list has no names or columns differ in length.
-    pub fn as_data_frame(self) -> Result<BuiltDataFrame, DataFrameError> {
-        let named = NamedList::new(self).ok_or(DataFrameError::NoNames)?;
-        named.as_data_frame()
+    /// Returns [`DataFrameError`] if the list has no names or columns differ in row count.
+    pub fn as_data_frame(self) -> Result<DataFrame, DataFrameError> {
+        let object = crate::RObject::root(self.as_sexp());
+        let names = self.names().ok_or(DataFrameError::NoNames)?;
+        let n = self.len();
+        // An ALTREP list can return a fresh child. Keep only the current
+        // column protected, including across class dispatch in NROW.
+        let rows = |i| {
+            let column = unsafe { crate::OwnedProtect::new(self.as_sexp().vector_elt(i)) };
+            column_rows(&column)
+        };
+        let expected = if n == 0 { 0 } else { rows(0)? };
+        let mut columns = Vec::new();
+        for i in 1..n {
+            let len = rows(i)?;
+            if len != expected {
+                // SAFETY: the list's names are rooted with the object.
+                let name = unsafe { crate::from_r::charsxp_to_string_lossy(names.string_elt(i)) }
+                    .unwrap_or_else(|| format!("column {i}"));
+                columns.push((name, len));
+            }
+        }
+        if !columns.is_empty() {
+            return Err(DataFrameError::UnequalLengths { expected, columns });
+        }
+        i32::try_from(expected)
+            .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
+        self.set_data_frame_class();
+        if expected == 0 {
+            self.as_sexp()
+                .set_row_names(unsafe { SEXP::alloc(SEXPTYPE::INTSXP, 0) });
+        } else {
+            self.set_row_names_int(expected);
+        }
+        Ok(DataFrame(object))
     }
 }
 // endregion

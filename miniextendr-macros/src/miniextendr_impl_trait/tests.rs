@@ -141,7 +141,7 @@ fn make_test_method(name: &str, has_self: bool) -> TraitMethod {
         inherited_signature: false,
         ident,
         sig,
-        invisible: None,
+        markers: Default::default(),
         has_self,
         is_mut: false,
         coerce: false,
@@ -683,10 +683,10 @@ fn test_s7_trait_impl_void_shortcut_returns_self() {
     let mut quiet = make_test_method("hush", true);
     quiet.sig = syn::parse_quote!(fn hush(&mut self));
     quiet.is_mut = true;
-    quiet.invisible = Some(true);
+    quiet.markers.invisible = Some(true);
     // `-> Invisible<i32>`: the converted value is returned invisibly.
     let mut peek = make_test_method("peek", true);
-    peek.invisible = Some(true);
+    peek.markers.invisible = Some(true);
     let result = render_trait_r_wrapper(
         &type_ident,
         &trait_name,

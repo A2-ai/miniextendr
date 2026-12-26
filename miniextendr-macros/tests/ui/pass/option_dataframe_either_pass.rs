@@ -48,7 +48,8 @@ pub fn optional_frame_arm(
 // The impls exist for any arms that convert, and forward the inner metadata.
 const _: () = assert!(<Option<Either<String, Vec<String>>> as TryFromSexp>::CHARACTER_ONLY);
 const _: () = assert!(!<Option<DataFrame> as TryFromSexp>::CHARACTER_ONLY);
-const _: () = assert!(<Option<DataFrame> as TryFromSexp>::NATIVE_BORROW.is_none());
+// A rooted frame can read a column while another argument borrows it mutably.
+const _: () = assert!(<Option<DataFrame> as TryFromSexp>::NATIVE_BORROW.is_some());
 
 #[derive(ExternalPtr)]
 pub struct Grid;
