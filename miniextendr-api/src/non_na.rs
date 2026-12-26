@@ -18,7 +18,7 @@
 //! /// body as `""`, as it would for a plain `String`.
 //! #[miniextendr]
 //! pub fn greet(name: NonNa<String>) -> String {
-//!     format!("hello {}", name.unwrap())
+//!     format!("hello {}", *name)
 //! }
 //! ```
 //!
@@ -87,21 +87,6 @@ impl<T> NonNa<T> {
     /// The value.
     #[inline]
     pub fn into_inner(self) -> T {
-        self.0
-    }
-
-    /// The value; the same as [`into_inner`](Self::into_inner). It never
-    /// panics: a `NonNa` always holds one.
-    #[inline]
-    pub fn unwrap(self) -> T {
-        self.0
-    }
-}
-
-impl<T: Copy> NonNa<T> {
-    /// A copy of the value, as `NonZero::get` gives one.
-    #[inline]
-    pub fn get(self) -> T {
         self.0
     }
 }

@@ -700,11 +700,15 @@ impl ParamMarker {
     /// holding an `NA` before converting it.
     pub(crate) fn wrap(self, value: &syn::Ident) -> proc_macro2::TokenStream {
         match self {
-            Self::Checked => quote::quote!(::miniextendr_api::Checked::__mx_from_inner(#value)),
-            Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked::__mx_from_inner(#value)),
+            Self::Checked => quote::quote!(::miniextendr_api::Checked(#value)),
+            Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked(#value)),
             Self::Strict { present: false } => quote::quote!(::miniextendr_api::Strict(#value)),
             Self::StrictElements => {
-                quote::quote!(::miniextendr_api::Strict::__mx_wrap_elements(#value))
+                quote::quote!(::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+                    ::core::iter::Iterator::map(
+                        ::core::iter::IntoIterator::into_iter(#value), ::miniextendr_api::Strict,
+                    ),
+                ))
             }
             Self::Lax { present: false } => quote::quote!(::miniextendr_api::Lax(#value)),
             Self::Strict { present: true } => {

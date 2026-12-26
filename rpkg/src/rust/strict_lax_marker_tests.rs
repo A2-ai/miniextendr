@@ -23,7 +23,7 @@ pub fn policy_flags(
 
 #[miniextendr(noexport, no_strict, no_coerce)]
 pub fn policy_omitted(x: Missing<Strict<i64>>, y: Missing<Lax<i32>>) -> i64 {
-    x.map(Strict::into_inner).unwrap_or(10) + i64::from(y.map(Lax::into_inner).unwrap_or(20))
+    x.map(|Strict(value)| value).unwrap_or(10) + i64::from(y.map(|Lax(value)| value).unwrap_or(20))
 }
 
 #[miniextendr(noexport, no_strict)]
@@ -33,7 +33,7 @@ pub fn policy_optional(x: Strict<Option<i64>>) -> Strict<Option<i64>> {
 
 #[miniextendr(noexport, no_strict)]
 pub fn policy_optional_vec(#[miniextendr(strict)] x: Vec<Option<u64>>) -> Strict<Vec<Option<u64>>> {
-    Strict::new(x)
+    Strict(x)
 }
 
 #[miniextendr(noexport, no_strict)]
@@ -133,7 +133,7 @@ impl PolicyProbe {
 
     #[miniextendr(coerce, no_strict, formal(x = "wide.values"))]
     pub fn checked_elements(&self, x: Checked<Vec<Strict<i64>>>) -> Vec<Strict<i64>> {
-        x.into_inner()
+        x.0
     }
 
     /// The impl's `strict`: logical and raw storage stop the wrapper before

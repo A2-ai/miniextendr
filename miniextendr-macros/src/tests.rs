@@ -1265,8 +1265,8 @@ fn param_marker_rebind_follows_the_last_statement() {
         .with_no_na("n".into(), None);
     let pat = |tokens: proc_macro2::TokenStream| -> syn::PatType { syn::parse2(tokens).unwrap() };
     let sexp: syn::Ident = syn::parse_quote!(arg_0);
-    let rebind_s = "let s = :: miniextendr_api :: Checked :: __mx_from_inner (s) ;";
-    let rebind_n = "let n = :: miniextendr_api :: Unchecked :: __mx_from_inner (n) ;";
+    let rebind_s = "let s = :: miniextendr_api :: Checked (s) ;";
+    let rebind_n = "let n = :: miniextendr_api :: Unchecked (n) ;";
 
     let main = builder.build_conversion(&pat(quote::quote!(s: &str)), &sexp);
     assert_eq!(main.last().unwrap().to_string(), rebind_s);

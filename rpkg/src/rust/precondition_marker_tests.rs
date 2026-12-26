@@ -28,7 +28,7 @@ pub fn pm_checked(n: Checked<i32>, tol: f64) -> f64 {
 /// @param xs Values.
 #[miniextendr(noexport)]
 pub fn pm_unchecked(factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-    xs.into_inner().into_iter().map(|x| x * factor).collect()
+    xs.0.into_iter().map(|x| x * factor).collect()
 }
 
 /// The per-parameter keyword spelling of `pm_checked`: the same R wrapper.
@@ -90,14 +90,14 @@ pub fn pm_non_na_sum(xs: NonNa<Vec<f64>>) -> f64 {
 /// @param name A name.
 #[miniextendr(noexport)]
 pub fn pm_non_na_name(name: NonNa<String>) -> String {
-    name.unwrap()
+    name.into_inner()
 }
 
 /// `Unchecked` drops the type check; the `NonNa` check stays.
 /// @param xs Values without NA.
 #[miniextendr(noexport)]
 pub fn pm_unchecked_non_na(xs: Unchecked<NonNa<Vec<i32>>>) -> i32 {
-    xs.into_inner().iter().sum()
+    xs.iter().sum()
 }
 
 /// A borrowed slice: the C wrapper's check runs before the rooted borrow.
@@ -177,7 +177,7 @@ impl PmR6 {
     /// `by` holds no NA: a method's `NonNa` is its `no_na(by)`.
     /// @param by An offset.
     pub fn offset(&self, by: NonNa<f64>) -> f64 {
-        f64::from(self.seed) + by.get()
+        f64::from(self.seed) + *by
     }
 }
 

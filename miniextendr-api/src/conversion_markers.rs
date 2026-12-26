@@ -59,18 +59,6 @@ macro_rules! conversion_marker {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         pub struct $name<T>(pub T);
 
-        impl<T> $name<T> {
-            /// Wrap the given value.
-            pub const fn new(value: T) -> Self {
-                Self(value)
-            }
-
-            /// Take the wrapped value.
-            pub fn into_inner(self) -> T {
-                self.0
-            }
-        }
-
         impl<T> std::ops::Deref for $name<T> {
             type Target = T;
 
@@ -89,17 +77,3 @@ conversion_marker!(
     /// Use the coercing conversion for this argument.
     Lax
 );
-
-impl<T> Strict<T> {
-    /// Rebind a checked input vector to the generated signature.
-    #[doc(hidden)]
-    pub fn __mx_wrap_elements(values: Vec<T>) -> Vec<Self> {
-        values.into_iter().map(Self).collect()
-    }
-
-    /// Hand a marked return vector to the same check as an outer marker.
-    #[doc(hidden)]
-    pub fn __mx_unwrap_elements(values: Vec<Self>) -> Vec<T> {
-        values.into_iter().map(Self::into_inner).collect()
-    }
-}
