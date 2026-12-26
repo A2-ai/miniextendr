@@ -536,7 +536,7 @@ fn named_list_first_occurrence_wins() {
     r_test_utils::with_r_thread(|| {
         let (_g, list) = r_list(r#"setNames(list(1, 2, 3, 4), c("a", "b", "a", ""))"#);
         let named = NamedList::new(list).expect("list has names");
-        assert_eq!(named.get::<f64>("a"), Some(1.0));
+        assert_eq!(named.get::<f64>("a").unwrap(), Some(1.0));
         assert_eq!(named.get_raw("a").and_then(|s| s.as_real()), Some(1.0));
         assert_eq!(named.named_len(), 2);
         assert_eq!(named.len(), 4);
