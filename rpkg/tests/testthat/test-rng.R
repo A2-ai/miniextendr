@@ -182,6 +182,29 @@ test_that("a guard draw advances .Random.seed", {
   expect_false(identical(before, get(".Random.seed", envir = globalenv())))
 })
 
+test_that("a guard parameter alone saves the state on every path, as rng does", {
+  after <- function(draw, end) {
+    set.seed(42)
+    tryCatch(draw(3L, end), error = function(e) NULL)
+    runif(2L)
+  }
+  set.seed(42)
+  stream <- runif(5L)
+  for (draw in list(
+    miniextendr:::rng_guard_alone,
+    miniextendr:::rng_guard_and_option
+  )) {
+    set.seed(42)
+    expect_identical(draw(3L, "value"), stream[1:3])
+    for (end in c("value", "err", "panic")) {
+      expect_identical(after(draw, end), stream[4:5], info = end)
+    }
+    expect_error(draw(3L, "err"), "err after the draws", class = "rust_error")
+    expect_error(draw(3L, "panic"), "panic after the draws", class = "rust_error")
+  }
+  expect_named(formals(miniextendr:::rng_guard_alone), c("n", "end"))
+})
+
 test_that("the guard parameter is no R formal", {
   expect_identical(names(formals(rng_uniform)), "n")
   expect_identical(names(formals(rng_normal)), "n")

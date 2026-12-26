@@ -252,6 +252,8 @@ condition → `stop()`) or as a value: `Ok(v)` reaches R as `v` and `Err(e)` as
 fn fallible() -> Result<i32, String> { Ok(42) }
 ```
 
+`-> AsResult<i32, String>` says the same in the return type.
+
 ## Resolution Order
 
 For each option, the resolution is:

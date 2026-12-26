@@ -12,6 +12,7 @@ VisibilityCounter R6 Class
     \item \href{#method-VisibilityCounter-initialize}{\code{VisibilityCounter$new()}}
     \item \href{#method-VisibilityCounter-tick}{\code{VisibilityCounter$tick()}}
     \item \href{#method-VisibilityCounter-tick_quietly}{\code{VisibilityCounter$tick_quietly()}}
+    \item \href{#method-VisibilityCounter-add_parsed}{\code{VisibilityCounter$add_parsed()}}
     \item \href{#method-VisibilityCounter-tick_attr}{\code{VisibilityCounter$tick_attr()}}
     \item \href{#method-VisibilityCounter-add}{\code{VisibilityCounter$add()}}
     \item \href{#method-VisibilityCounter-add_quietly}{\code{VisibilityCounter$add_quietly()}}
@@ -59,6 +60,25 @@ VisibilityCounter R6 Class
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
     \preformatted{VisibilityCounter$tick_quietly()}
+    \if{html}{\out{</div>}}
+  }
+}
+
+\if{html}{\out{<hr>}}
+\if{html}{\out{<a id="method-VisibilityCounter-add_parsed"></a>}}
+\if{latex}{\out{\hypertarget{method-VisibilityCounter-add_parsed}{}}}
+\subsection{\code{VisibilityCounter$add_parsed()}}{
+  The marker inside a \code{Result}: chainable and silent, and \verb{?} works.
+  \subsection{Usage}{
+    \if{html}{\out{<div class="r">}}
+    \preformatted{VisibilityCounter$add_parsed(by)}
+    \if{html}{\out{</div>}}
+  }
+  \subsection{Arguments}{
+    \if{html}{\out{<div class="arguments">}}
+    \describe{
+      \item{\code{by}}{Text of the number to add.}
+    }
     \if{html}{\out{</div>}}
   }
 }

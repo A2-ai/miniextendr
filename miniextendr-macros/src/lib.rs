@@ -515,7 +515,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// ## Attributes
 ///
 /// - `#[miniextendr(invisible)]` / `#[miniextendr(visible)]` — control return visibility
-///   (identical to an `Invisible<T>` / `Visible<T>` return type; the two must agree).
+///   (identical to an `Invisible<T>` / `Visible<T>` return type, or the marker inside a
+///   `Result`, `Option` or `Nullable`; the two must agree).
 ///   Only unit-`NULL` returns are invisible by default; receiver-returning
 ///   method tails are visible unless marked (#1213).
 /// - `#[miniextendr(check_interrupt)]` — check for a user interrupt once, before the
@@ -529,8 +530,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///   borrowing an external value. Methods also accept `#[miniextendr(coerce(param))]`, and
 ///   trait implementations inherit the declaration's choice. A function, impl or crate-wide
 ///   `coerce` never changes how a reference is read
-/// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after;
-///   a `&RngGuard` parameter (no R argument) receives the guard to draw from
+/// - `#[miniextendr(rng)]` — load R's RNG state before the body and save it after.
+///   A `&RngGuard` parameter (no R argument) receives the guard to draw from, and
+///   asks for the same without the attribute
 /// - `#[miniextendr(rng(seed = <param>))]` — `rng`, plus the seed contract of
 ///   `stats::simulate()` in the R wrapper (#2198), for standalone functions and
 ///   `s3(...)` methods. `<param>` names the seed parameter by its Rust name.
@@ -546,6 +548,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///   (requires the API `serde` feature); composes with return visibility markers
 /// - `#[miniextendr(strict)]` — reject lossy conversions for i64/u64/isize/usize
 /// - `#[miniextendr(unwrap_in_r)]` — return `Result<T, E>` to R without unwrapping
+///   (identical to an `AsResult<T, E>` return type)
 /// - `#[miniextendr(serde_error(tag = "kind", prefix = "pkg_", skip("detail"), rename(old = "new")))]` —
 ///   options for the serde-classed `Err` arm. The path itself is automatic under the
 ///   API crate's `serde` feature for every `Result<T, E>` with `E: Serialize + Display`.
@@ -589,7 +592,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
 /// | `r_on_exit = "..."`, `r_on_exit(expr = "...", add = true, after = false)` | Register wrapper cleanup with R's `on.exit()`. |
 /// | `doc = "..."` | Use these lines as the wrapper's roxygen text. |
-/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. |
+/// | `lifecycle = "deprecated"`, `lifecycle(stage = "deprecated", when = "0.4.0", with = "new_fn()")` | Document the lifecycle stage and generate its R signal. The return types `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>` and `Defunct<T>` and Rust's `#[deprecated]` name a stage too; next to one of them `lifecycle(...)` needs no `stage`. |
 ///
 /// ## Parameter attributes
 ///
@@ -991,17 +994,19 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Extract references to parsed components
     let rust_ident = parsed.ident();
     let all_inputs = parsed.inputs();
-    // Return-visibility markers (`Invisible<T>` / `Visible<T>`, #1213) are
-    // peeled here so every later analysis sees the inner type; the marker's
-    // decision is folded in below, next to the attribute form.
-    let (visibility_marker, peeled_output) = {
-        let output = parsed.output();
-        if let syn::ReturnType::Type(_, ty) = output
-            && let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return")
-        {
-            return err.into_compile_error().into();
-        }
-        crate::type_inspect::peel_return_visibility(output)
+    // The return markers (`Invisible<T>`, #1213, and its siblings) are peeled
+    // here so every later analysis sees the inner type; their decisions are
+    // folded in below, next to the attribute forms.
+    let (markers, peeled_output) = match crate::type_inspect::ReturnMarkers::peel(parsed.output()) {
+        Ok(peeled) => peeled,
+        Err(err) => return err.into_compile_error().into(),
+    };
+    let other_result_option = serialize
+        .then_some("serialize")
+        .or(serde_error.is_some().then_some("serde_error"));
+    let unwrap_in_r = match markers.unwrap_in_r(unwrap_in_r, other_result_option) {
+        Ok(unwrap_in_r) => unwrap_in_r,
+        Err(err) => return err.into_compile_error().into(),
     };
     if let Err(error) = conversion_policy::strict_return(&peeled_output, serialize, false) {
         return error.into_compile_error().into();
@@ -1187,13 +1192,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     {
         return err.into_compile_error().into();
     }
-    // The RNG guard (#2002): a `&RngGuard` parameter needs `rng`, whose
+    // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on, and the
     // wrapper passes the guard it holds; it is no R formal either.
-    if let Err(err) =
-        miniextendr_fn::check_rng_guard_params(all_inputs, rng, |name| parsed.has_param_attrs(name))
-    {
-        return err.into_compile_error().into();
-    }
+    let rng =
+        match miniextendr_fn::manages_rng(all_inputs, rng, |name| parsed.has_param_attrs(name)) {
+            Ok(rng) => rng,
+            Err(err) => return err.into_compile_error().into(),
+        };
     let r_inputs: syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]> = all_inputs
         .iter()
         .filter(|arg| match arg {
@@ -1368,7 +1373,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // Marker (`Invisible<T>` / `Visible<T>`) > attribute (`invisible` /
     // `visible`) > shape default (unit-`NULL` returns are invisible).
     let is_invisible_return_type = match crate::type_inspect::resolve_visibility(
-        visibility_marker,
+        markers.invisible,
         force_invisible,
         return_type_analysis::returns_invisibly(output, unwrap_in_r),
         syn::spanned::Spanned::span(parsed.output()),
@@ -1430,14 +1435,14 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     }
 
     // Build the call expression: rust_ident(rust_input_1, rust_input_2, ...).
-    // A visibility marker is a transparent newtype: unwrap it so the return
-    // conversion works on the inner value (the analysis above saw the inner type).
+    // The return markers come off the value too, so the return conversion works
+    // on the type the analysis above saw.
     let fn_call_expr = crate::type_inspect::prepare_return_value(
         miniextendr_fn::resolve_call(
             &parsed.item().sig,
             quote::quote! { #rust_ident(#(#rust_inputs),*) },
         ),
-        visibility_marker,
+        &markers,
         serialize,
     );
     let fn_call_expr = match &return_wrap {
@@ -1883,12 +1888,11 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .into();
     }
 
-    // Determine lifecycle: explicit attr > #[deprecated] extraction
-    let lifecycle_spec = lifecycle.or_else(|| {
-        attrs
-            .iter()
-            .find_map(crate::lifecycle::parse_rust_deprecated)
-    });
+    let lifecycle_spec =
+        match lifecycle::LifecycleSpec::resolve(markers.lifecycle, lifecycle, attrs) {
+            Ok(spec) => spec,
+            Err(err) => return err.into_compile_error().into(),
+        };
 
     // Inject lifecycle badge into roxygen tags if present
     if let Some(ref spec) = lifecycle_spec {

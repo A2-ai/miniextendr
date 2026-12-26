@@ -968,6 +968,45 @@ marker) and `` `Invisible<T>` / `Visible<T>` mark the return type only ``
 (a marker as a parameter type). See
 [MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#return-visibility-markers-and-defaults).
 
+### A type of your own with the name of a return marker
+
+"`Experimental<f64>` has the name of a miniextendr return marker, but is another
+type". A macro sees the text of a type and not the type. `#[miniextendr]` reads these names
+in a return type as its own markers, around the whole type or around the value of a
+`Result`, `Option` or `Nullable`: `Invisible`, `Visible`, `Experimental`,
+`Superseded`, `SoftDeprecated`, `Defunct` (with one type argument) and `AsResult`
+(with two). A type of your own with one of these names is taken for the marker. Name
+it through an alias, which the macro doesn't look into, or rename it:
+
+```rust
+type Trial = crate::Experimental<f64>;
+
+#[miniextendr]
+pub fn trial() -> Trial { /* ... */ }
+```
+
+As a parameter type the names are free, apart from `Invisible<T>` and `Visible<T>`.
+
+### "the return type says this function is experimental, and its `lifecycle` option that it is superseded"
+
+The [stage marker](LIFECYCLE.md#when-two-places-name-a-stage) and the attribute name two
+stages. Remove one, or make them agree. The same family: `` a function has one
+lifecycle stage, and the return type names experimental and superseded `` (two
+markers), and `` `#[deprecated]` says this item is deprecated, and its return type
+that it is experimental `` (also for the `lifecycle` option, and for superseded).
+
+### "`lifecycle(...)` names no stage, so its details have nothing to describe"
+
+`lifecycle(when = "0.4.0", with = "new_fn()")` gives a version and a replacement, but
+the function doesn't say which stage they belong to. Add `stage = "..."`, return a
+marker such as `SoftDeprecated<T>`, or put `#[deprecated]` on the function.
+
+### "`AsResult<T, E>` returns the `Result` to R as a value and raises nothing, so it cannot be combined with `serialize`"
+
+`AsResult<T, E>` is the return-type form of `unwrap_in_r`, and refuses the same
+options: `serialize` converts the whole `Result` itself, and `serde_error(...)` classes
+a condition that is never raised.
+
 ### "`f` defines the `$<-` method of `Class`, which `s3(r_data_accessors)` generates for the `#[r_data]` fields"
 
 Both `s3(r_data_accessors)` and `s4(r_data_accessors)` generate `$`, `[[`, `$<-`
@@ -1133,6 +1172,12 @@ The seed contract gives the result a `seed` attribute, and a function
 returning `()` (or `Result<(), E>`, `Option<()>`, `Invisible<()>`) returns
 `NULL`. Return the simulated values, or use plain `rng`. Reported with the
 other `rng(seed = ..)` problems of the function at once.
+
+### "a `&RngGuard` parameter makes the wrapper load R's RNG state, and `rng = false` says not to"
+
+The parameter is the type form of the `rng` option, so the two contradict each
+other. Drop `rng = false` to draw from the guard, or the parameter if the
+function doesn't draw.
 
 ### "`rng(seed = ..)` is for standalone functions and their `s3(...)` methods, not an impl method"
 
