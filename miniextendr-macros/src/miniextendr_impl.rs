@@ -838,6 +838,9 @@ pub struct MethodAttrs {
     pub serde_error: Option<crate::miniextendr_fn::SerdeErrorSpec>,
     /// Serialize the complete return value through `AsSerialize<T>`.
     pub serialize: bool,
+    /// Explicit conversion of the successful return value.
+    pub return_pref: crate::miniextendr_fn::ReturnPref,
+    pub return_pref_span: Option<proc_macro2::Span>,
     /// Explicit return class system (`wrap = "r6"` and siblings).
     pub wrap: Option<ClassSystem>,
     /// Parameter defaults from `#[miniextendr(defaults(param = "value", ...))]`
@@ -2134,6 +2137,12 @@ impl ParsedMethod {
                 } else if meta.path.is_ident("wrap") {
                     let value: syn::LitStr = meta.value()?.parse()?;
                     method_attrs.wrap = Some(crate::return_wrap::parse_system(&value)?);
+                } else if meta.path.is_ident("prefer") {
+                    if method_attrs.return_pref_span.replace(meta.path.span()).is_some() {
+                        return Err(meta.error("duplicate `prefer`"));
+                    }
+                    let value: syn::LitStr = meta.value()?.parse()?;
+                    method_attrs.return_pref = crate::miniextendr_fn::ReturnPref::parse(&value)?;
                 } else if meta.path.is_ident("serialize") {
                     method_attrs.serialize = true;
                 } else if meta.path.is_ident("serde_error") {
@@ -2312,7 +2321,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -2449,39 +2458,28 @@ impl ParsedMethod {
         let dots_ident = crate::miniextendr_fn::find_dots_param(&item.sig.inputs)?;
         let has_dots = dots_ident.is_some();
 
-        // Parameter markers (`Checked<T>` / `Unchecked<T>`, #1566; `NonNa<T>`):
-        // peeled from the signature the codegen sees (the re-emitted impl
-        // keeps them), and merged with the method's `preconditions(p)` /
-        // `no_preconditions(p)`, which a marker must not contradict, and
-        // `no_na(p)`.
-        let param_markers = crate::miniextendr_fn::collect_param_markers(&item.sig.inputs)?;
-        for arg in &item.sig.inputs {
-            let syn::FnArg::Typed(pt) = arg else {
+        // Keep the emitted method intact. Only the wrapper sees the peeled
+        // types; record each rebinding while merging the parameter's policy.
+        let mut peeled_sig = item.sig.clone();
+        let mut param_markers = Vec::new();
+        for arg in &mut peeled_sig.inputs {
+            let syn::FnArg::Typed(pt) = arg else { continue };
+            let (markers, inner) = crate::type_inspect::peel_param_markers(&pt.ty)?;
+            if markers.is_empty() {
                 continue;
-            };
+            }
             let syn::Pat::Ident(pat_ident) = pt.pat.as_ref() else {
                 continue;
             };
             let name = crate::naming::ident_name(&pat_ident.ident);
-            let Some((_, markers)) = param_markers.iter().find(|(n, _)| *n == name) else {
-                continue;
-            };
-            let entry = method_attrs.per_param.entry(name.clone()).or_default();
-            entry.conversion.merge_markers(markers, &pt.ty)?;
-            entry.preconditions = crate::miniextendr_fn::merge_param_policy(
-                markers,
-                entry.preconditions,
-                &name,
-                true,
-                &pt.ty,
-            )?;
-            // `NonNa<T>` is the method's `no_na(p)` written in the type.
-            if markers.contains(&crate::type_inspect::ParamMarker::NonNa) {
-                entry.checks.no_na = true;
-            }
+            method_attrs
+                .per_param
+                .entry(name.clone())
+                .or_default()
+                .merge_markers(&markers, &name, true, &pt.ty)?;
+            *pt.ty = inner.into_owned();
+            param_markers.push((name, markers));
         }
-        let mut peeled_sig = item.sig.clone();
-        peeled_sig.inputs = crate::miniextendr_fn::peeled_inputs(&item.sig.inputs, &param_markers)?;
 
         // `dots = typed_list!(...)` sugar: inject the `dots_typed` binding at the
         // top of the method body, reusing the shared helper that the standalone-fn
@@ -2621,6 +2619,7 @@ impl ParsedMethod {
             &peeled_sig.inputs,
             &param_markers,
             &param_defaults,
+            method_attrs.coerce,
             method_attrs
                 .match_arg_span
                 .unwrap_or_else(|| item.sig.ident.span()),
@@ -4083,6 +4082,24 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         )
     };
 
+    let attrs = &method.method_attrs;
+    let (return_pref, return_pref_span) = match attrs
+        .return_pref
+        .with_marker(attrs.return_pref_span, &method.sig.output)
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error(),
+    };
+    let return_handling = match crate::apply_return_pref(
+        return_handling,
+        return_pref,
+        return_pref_span,
+        attrs.serialize || attrs.unwrap_in_r || method.return_wrap.is_some(),
+    ) {
+        Ok(handling) => handling,
+        Err(error) => return error.into_compile_error(),
+    };
+
     // Build the context using the builder
     let mut builder = CWrapperContext::builder(method_ident.clone(), c_ident)
         .r_name(method.r_method_name())
@@ -4092,6 +4109,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         .post_conversion(post_conversion)
         .call_expr(call_expr)
         .return_handling(return_handling)
+        .return_pref(return_pref)
         .err_parts(crate::c_wrapper_builder::ErrPartsMode::from_spec(
             method
                 .method_attrs

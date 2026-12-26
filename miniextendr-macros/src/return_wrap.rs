@@ -245,7 +245,7 @@ impl ReturnWrap {
     /// `Option<Class>`, the one wrapped shape without an `IntoR` impl for its
     /// `Option` (the orphan rule refuses one in the class's crate): the C wrapper
     /// converts the payload and gives `NULL` for `None`
-    /// (`ReturnHandling::OptionClassPayload`).
+    /// (`ReturnHandling::OptionPayload`).
     pub(crate) fn is_optional_class(&self) -> bool {
         self.containers == [Container::Option]
     }

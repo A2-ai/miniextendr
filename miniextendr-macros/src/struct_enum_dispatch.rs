@@ -12,7 +12,7 @@
 //! | Syntax | Result |
 //! |---|---|
 //! | `#[miniextendr]` / `#[miniextendr(externalptr)]` on struct | ExternalPtr |
-//! | `#[miniextendr(list)]` on struct | IntoList + TryFromList + PreferList |
+//! | `#[miniextendr(list)]` on struct | IntoList + TryFromList + PreferList + TryFromSexp |
 //! | `#[miniextendr(dataframe)]` on struct | DataFrameRow (companion has IntoR) |
 //! | `#[miniextendr(prefer = "list" / "dataframe" / "externalptr")]` on struct | Same as the explicit mode |
 //! | `#[miniextendr(prefer = "native")]` on struct | ExternalPtr without its IntoR + PreferRNativeType |
@@ -185,7 +185,7 @@ pub fn expand_struct_or_enum(
 /// - ALTREP attrs (`class`/`base`): compile error with migration guidance
 ///   (ALTREP via `#[miniextendr]` is removed — use the `#[derive(Altrep*)]`
 ///   family)
-/// - `list` mode: `#[derive(IntoList, TryFromList, PreferList)]`
+/// - `list` mode: `#[derive(IntoList, TryFromList, PreferList)]` plus direct list input
 /// - `dataframe` mode: `#[derive(DataFrameRow)]` (the companion gets `IntoR`)
 /// - Default or explicit `externalptr`: `ExternalPtr`
 /// - `prefer = "native"`: `ExternalPtr` (without the `IntoExternalPtr` marker,
@@ -279,6 +279,14 @@ fn expand_struct(
     // Calling their implementations directly would leave unclaimed helpers on
     // the struct; stripping them would hide options from other derives.
     if effective_list {
+        // Only list mode chooses lists for input. A standalone TryFromList can
+        // coexist with a different TryFromSexp implementation on the same type.
+        let name = &item_struct.ident;
+        let mut generics = item_struct.generics.clone();
+        generics.make_where_clause().predicates.push(syn::parse_quote!(
+            Self: ::core::convert::TryFrom<::miniextendr_api::List, Error = ::miniextendr_api::from_r::SexpError>
+        ));
+        let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
         return quote::quote! {
             #[derive(
                 ::miniextendr_api::IntoList,
@@ -286,6 +294,16 @@ fn expand_struct(
                 ::miniextendr_api::PreferList,
             )]
             #item_struct
+
+            impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #where_clause {
+                ::miniextendr_api::owned_sexp!();
+                type Error = ::miniextendr_api::from_r::SexpError;
+
+                fn try_from_sexp(sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, Self::Error> {
+                    let list = <::miniextendr_api::List as ::miniextendr_api::TryFromSexp>::try_from_sexp(sexp)?;
+                    <Self as ::core::convert::TryFrom<::miniextendr_api::List>>::try_from(list)
+                }
+            }
         }
         .into();
     }

@@ -70,7 +70,7 @@ pub fn read_number(text: String) -> Result<SoftDeprecated<Invisible<f64>>, std::
 }
 ```
 
-From Rust, a marker derefs to its value, and `into_inner()` or `.0` takes it out.
+From Rust, a marker derefs to its value, and `.0` takes it out.
 
 The macro recognises a marker by its name. A type alias hides it, and the
 function then doesn't compile, since a marker has no conversion of its own. A type

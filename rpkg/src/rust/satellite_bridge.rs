@@ -10,8 +10,8 @@ use miniextendr_api::serde::{
 #[cfg(feature = "serde_json")]
 use miniextendr_api::serde::{AsJson, FromJson};
 use miniextendr_api::{
-    BuiltDataFrame, DataFrame, DataFrameError, DataFrameShape, ExternalPtr, FromDataFrame,
-    MatchArg, SEXP, miniextendr,
+    DataFrame, DataFrameError, DataFrameShape, ExternalPtr, FromDataFrame, MatchArg, SEXP,
+    miniextendr,
 };
 
 // A package supplies the rows and chooses the R names. Preserve each
@@ -25,7 +25,7 @@ macro_rules! miniextendr_serde_bridge {
     }) => {
         $(#[$df_attr])*
         #[miniextendr $(($df_opt))?]
-        pub fn $df() -> Result<BuiltDataFrame, String> {
+        pub fn $df() -> Result<DataFrame, String> {
             vec_to_dataframe::<$row>(&$rows()).map_err(|e| e.to_string())
         }
 
@@ -100,7 +100,7 @@ pub fn satellite_reading_results(
     df: DataFrame,
     #[miniextendr(match_arg)] shape: ReadingResultShape,
 ) -> Result<DataFrameShape, DataFrameError> {
-    let readings = SerdeRows::<satellite::Reading>::from_dataframe(df)?;
+    let readings = SerdeRows::<satellite::Reading>::from_dataframe(&df)?;
     let results: Vec<_> = readings
         .into_inner()
         .into_iter()
@@ -120,7 +120,7 @@ pub fn satellite_reading_results(
 
 #[cfg(feature = "rayon")]
 #[miniextendr(noexport)]
-pub fn satellite_readings_parallel() -> Result<BuiltDataFrame, RSerdeError> {
+pub fn satellite_readings_parallel() -> Result<DataFrame, RSerdeError> {
     miniextendr_api::serde::par_iter_to_dataframe(satellite::sample_readings(), None)
 }
 
@@ -135,12 +135,12 @@ fn station_sites() -> impl Iterator<Item = (i32, satellite::Site)> {
 }
 
 #[miniextendr(noexport)]
-pub fn satellite_sites_btree() -> Result<BuiltDataFrame, RSerdeError> {
+pub fn satellite_sites_btree() -> Result<DataFrame, RSerdeError> {
     map_to_dataframe(&station_sites().collect(), "id")
 }
 
 #[miniextendr(noexport)]
-pub fn satellite_sites_hashmap() -> Result<BuiltDataFrame, RSerdeError> {
+pub fn satellite_sites_hashmap() -> Result<DataFrame, RSerdeError> {
     hashmap_to_dataframe(&station_sites().collect(), "id")
 }
 

@@ -55,7 +55,7 @@ use miniextendr_api::{IntoR, OwnedProtect};
 // Root the fresh column across `with_column`'s internal allocations
 // (caller contract). INTSXP of NA_integer_.
 let na_integer = unsafe { OwnedProtect::new(vec![Option::<i32>::None; nrow].into_sexp()) };
-df.with_column("stored_size", *na_integer) // returns an owned, GC-rooted BuiltDataFrame
+df.with_column("stored_size", *na_integer) // returns an owned, GC-rooted DataFrame
 ```
 
 This pattern is already described in the issue body for `stored_size: Option<u64>`.

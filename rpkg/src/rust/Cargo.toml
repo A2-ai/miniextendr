@@ -7,6 +7,7 @@ publish = false
 # Leading prose links target Rust items. Put R links in explicit roxygen tags.
 [package.metadata.miniextendr]
 roxygen_prose_links = "strip"
+altrep_min_bytes = 131_072
 
 # Make this a standalone workspace (prevents inheriting from parent).
 # `satellite/` is a path dependency with its own sealed workspace — exclude it
@@ -105,6 +106,7 @@ full = [
 ]
 
 [dependencies]
+rustversion = "1.0"
 miniextendr-api = { git = "https://github.com/A2-ai/miniextendr" }
 log = { version = "0.4", optional = true }
 borsh = { version = "1", default-features = false, features = ["derive", "std"], optional = true }

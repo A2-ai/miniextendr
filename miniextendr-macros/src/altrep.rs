@@ -6,9 +6,10 @@
 //!
 //! # Usage
 //!
-//! `#[derive(Altrep)]` reads a struct's slice field, and the element type
-//! picks the R vector (an `RFactor` enum makes a factor, `String` a
-//! character vector, `i32` an integer vector R reads in place, ...):
+//! `#[derive(Altrep)]` reads its elements from a field of the struct (a slice
+//! or a standard collection), and the element type picks the R vector (an
+//! `RFactor` enum makes a factor, `String` a character vector, `i32` an
+//! integer vector, ...):
 //! ```ignore
 //! #[derive(Altrep)]
 //! struct Dice<const N: usize>([Die; N]);
@@ -32,7 +33,7 @@
 //! // Family derived from AltrepInteger — generates Altrep, AltVec, AltInteger, InferBase.
 //! ```
 
-use crate::altrep_derive::shape::{self, Selector};
+use crate::altrep_derive::shape::{self, Selector, SliceField, SliceStorage};
 use quote::quote;
 
 /// Generates full ALTREP registration for a data struct.
@@ -47,20 +48,46 @@ use quote::quote;
 /// named `class_name` and the parameters (`Dice_5`), through
 /// `generic_altrep_class`.
 ///
-/// `slice` is set for a `#[derive(Altrep)]` slice owner, whose conversion
-/// gives the new vector its element's attributes (a factor's `levels` and
-/// `class`).
+/// `field` is the struct field the vector reads, if the derive found one: a
+/// snapshot field gets no `Mut` accessor, a walked one keeps the struct in
+/// an `Indexed`, and a map one names the vector. `element_attributes` is set
+/// for `#[derive(Altrep)]`, whose element type may bring attributes (a
+/// factor's `levels` and `class`).
 pub(crate) fn generate_direct_altrep_registration(
     input: &syn::DeriveInput,
     class_name: Option<&syn::LitStr>,
-    slice: bool,
-    snapshot: bool,
+    field: Option<&SliceField>,
+    element_attributes: bool,
     register_reader: bool,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let ident = &input.ident;
     let visibility = &input.vis;
     let generics = &input.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+    // The type R's callbacks read from data1: `Self`, or the index over it.
+    // A walked struct has an external pointer of its own inside the index,
+    // which `Ref` hands out like any other struct's.
+    let walked = field.is_some_and(SliceField::walked);
+    let (owner, stored, source) = if walked {
+        (
+            quote! { ::miniextendr_api::altrep_data::Indexed<Self> },
+            quote! { ::miniextendr_api::altrep_data::Indexed<#ident #ty_generics> },
+            quote! { ptr.borrow().source.same_object() },
+        )
+    } else {
+        (
+            quote! { Self },
+            quote! { #ident #ty_generics },
+            quote! { ptr },
+        )
+    };
+    let into_storage = walked.then(|| {
+        quote! {
+            fn into_storage(self) -> impl ::miniextendr_api::TypedExternal {
+                <#owner as ::core::convert::From<Self>>::from(self)
+            }
+        }
+    });
     let (class_name, span) = class_name.map_or_else(
         || (crate::naming::ident_name(ident), ident.span()),
         |name| (name.value(), name.span()),
@@ -130,7 +157,7 @@ pub(crate) fn generate_direct_altrep_registration(
             syn::GenericParam::Lifetime(_) => quote! {},
         });
         quote! {
-            ::miniextendr_api::altrep::generic_altrep_class::<Self>(|| {
+            ::miniextendr_api::altrep::generic_altrep_class::<#owner>(|| {
                 let mut __mx_name = ::std::string::String::from(#class_name);
                 #(
                     ::std::string::String::push(&mut __mx_name, '_');
@@ -145,32 +172,40 @@ pub(crate) fn generate_direct_altrep_registration(
                 ::miniextendr_api::altrep::ClassCell::new();
             CLASS.get_or_init(move || {
                 let cls = unsafe {
-                    <#ident as ::miniextendr_api::altrep_data::InferBase>::make_class(
+                    <#owner as ::miniextendr_api::altrep_data::InferBase>::make_class(
                         <#ident as ::miniextendr_api::altrep::AltrepClass>::CLASS_NAME.as_ptr(),
                         ::miniextendr_api::AltrepPkgName::as_ptr(),
                     )
                 };
                 unsafe {
-                    <#ident as ::miniextendr_api::altrep_data::InferBase>::install_methods(cls);
+                    <#owner as ::miniextendr_api::altrep_data::InferBase>::install_methods(cls);
                 }
                 cls
             })
         }
     };
 
-    // A slice owner's new vector takes its element's attributes (a factor's
-    // `levels` and `class`). The ALTREP holds data1, so only it is protected.
-    let attributes = slice.then(|| {
+    // The attributes of a new vector: its element's (a factor's `levels` and
+    // `class`) and a map's names. The ALTREP holds data1, so only it is
+    // protected.
+    let element_attributes = element_attributes.then(|| {
+        quote! { ::miniextendr_api::altrep_data::set_slice_altrep_attributes::<#owner>(altrep) }
+    });
+    let names = field
+        .is_some_and(|field| field.storage == SliceStorage::Map)
+        .then(|| quote! { ::miniextendr_api::altrep_data::set_map_altrep_names::<Self>(altrep) });
+    let attributes = (element_attributes.is_some() || names.is_some()).then(|| {
+        let setters = element_attributes.iter().chain(&names);
         quote! {
             unsafe fn init_attributes(altrep: ::miniextendr_api::SEXP) {
-                unsafe { ::miniextendr_api::altrep_data::set_slice_altrep_attributes::<Self>(altrep) };
+                #(unsafe { #setters };)*
             }
         }
     });
 
     // Snapshots may share the same immutable data1 across R duplicates.
     // Never hand out a safe mutable accessor to that source.
-    let mutable_accessor = (!snapshot).then(|| quote! {
+    let mutable_accessor = (!field.is_some_and(SliceField::snapshot)).then(|| quote! {
         #[doc = #mut_doc]
         #visibility struct #mut_ident #impl_generics (::miniextendr_api::externalptr::ExternalPtr<#ident #ty_generics>) #where_clause;
 
@@ -226,7 +261,7 @@ pub(crate) fn generate_direct_altrep_registration(
         impl #impl_generics ::miniextendr_api::altrep::AltrepClass for #ident #ty_generics #where_clause {
             const CLASS_NAME: &'static ::core::ffi::CStr = #class_cstr;
             const BASE: ::miniextendr_api::altrep::RBase =
-                <#ident #ty_generics as ::miniextendr_api::altrep_data::InferBase>::BASE;
+                <#owner as ::miniextendr_api::altrep_data::InferBase>::BASE;
         }
 
         // RegisterAltrep — class registration via InferBase
@@ -236,6 +271,7 @@ pub(crate) fn generate_direct_altrep_registration(
             fn get_or_init_class() -> ::miniextendr_api::sys::altrep::R_altrep_class_t {
                 #get_or_init_class
             }
+            #into_storage
             #attributes
         }
 
@@ -279,8 +315,8 @@ pub(crate) fn generate_direct_altrep_registration(
                     });
                 }
 
-                match unsafe { ::miniextendr_api::altrep_data1_as::<#ident #ty_generics>(sexp) } {
-                    ::core::option::Option::Some(ptr) => ::core::result::Result::Ok(#ref_ident(ptr)),
+                match unsafe { ::miniextendr_api::altrep_data1_as::<#stored>(sexp) } {
+                    ::core::option::Option::Some(ptr) => ::core::result::Result::Ok(#ref_ident(#source)),
                     ::core::option::Option::None => ::core::result::Result::Err(::miniextendr_api::SexpTypeError {
                         expected: SEXPTYPE::EXTPTRSXP,
                         actual: ::miniextendr_api::SexpExt::type_of(&sexp),
@@ -303,13 +339,14 @@ pub(crate) fn generate_direct_altrep_registration(
 
 /// Entry point for `#[derive(Altrep)]`.
 ///
-/// Reads the length and elements from the struct's slice field (`[T; N]`,
-/// `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`;
-/// `#[altrep(field = "name")]` picks one of several, a tuple index works),
-/// and implements the hidden
-/// `AltrepSlice` for it: miniextendr-api's impls over `AltrepSlice` give the
-/// low-level ALTREP traits, with the R vector type chosen by the element's
-/// `AltrepElement` impl. Then the registration, as for the family derives.
+/// Reads the length and elements from the struct's field of a kind listed in
+/// [`shape::FIELD_KINDS`] (`#[altrep(field = "name")]` picks one of several,
+/// a tuple index works), and implements the hidden `AltrepSlice` for it:
+/// miniextendr-api's impls over `AltrepSlice` give the low-level ALTREP
+/// traits, with the R vector type chosen by the element's `AltrepElement`
+/// impl. A field without positions (a list, set or map) implements `Walk`
+/// instead, which the api's `Indexed` turns into an `AltrepSlice`. Then the
+/// registration, as for the family derives.
 ///
 /// `#[altrep(manual)]` generates the registration only (TypedExternal,
 /// AltrepClass, RegisterAltrep, IntoR, linkme entry, Ref/Mut accessor
@@ -319,7 +356,7 @@ pub(crate) fn generate_direct_altrep_registration(
 ///
 /// ```ignore
 /// #[altrep(class = "CustomName")]  // override ALTREP class name (default: struct name)
-/// #[altrep(field = "values")]      // the slice field, when there are several
+/// #[altrep(field = "values")]      // the field to read, when there are several
 /// #[altrep(manual)]                // registration only
 /// ```
 pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
@@ -380,23 +417,18 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
                  traits yourself: use one",
             ));
         }
-        return generate_direct_altrep_registration(
-            &input,
-            class_name.as_ref(),
-            false,
-            false,
-            true,
-        );
+        return generate_direct_altrep_registration(&input, class_name.as_ref(), None, false, true);
     }
 
     let Some(slice) = shape::slice_field(&input, field.as_ref(), "Altrep")? else {
         return Err(syn::Error::new(
             input.ident.span(),
             format!(
-                "`#[derive(Altrep)]` reads a struct's slice field, and `{}` has none: give it a \
-                 {} field, or implement the ALTREP traits yourself and add `#[altrep(manual)]`",
+                "`#[derive(Altrep)]` reads its elements from a field of the struct, and `{}` has none \
+                 it can read: give it one of {}, or implement the ALTREP traits yourself and add \
+                 `#[altrep(manual)]`",
                 input.ident,
-                shape::SLICE_KINDS
+                shape::FIELD_KINDS
             ),
         ));
     };
@@ -411,7 +443,33 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let elem = &slice.elem;
+    if slice.walked() {
+        return generate_walked(
+            &input,
+            class_name.as_ref(),
+            &slice,
+            &quote! { #elem },
+            &quote! { ::miniextendr_api::altrep_data::AltrepElement::altrep_value(value) },
+        );
+    }
     let values = slice.values();
+    let reads = if slice.storage == SliceStorage::Deque {
+        quote! {
+            fn source_slice(&self) -> ::core::option::Option<&[#elem]> {
+                ::core::option::Option::None
+            }
+
+            fn altrep_slice(&self) -> ::miniextendr_api::altrep_data::SliceValues<'_, #elem> {
+                ::miniextendr_api::altrep_data::SliceValues::Deque(#values)
+            }
+        }
+    } else {
+        quote! {
+            fn source_slice(&self) -> ::core::option::Option<&[#elem]> {
+                ::core::option::Option::Some(#values)
+            }
+        }
+    };
     let values_mut = match slice.values_mut() {
         Some(values_mut) => quote! { ::core::option::Option::Some(#values_mut) },
         None => quote! { ::core::option::Option::None },
@@ -422,9 +480,7 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
             type Element = #elem;
             const SNAPSHOT: bool = #snapshot;
 
-            fn source_slice(&self) -> ::core::option::Option<&[#elem]> {
-                ::core::option::Option::Some(#values)
-            }
+            #reads
 
             fn altrep_slice_mut(&mut self) -> ::core::option::Option<&mut [#elem]> {
                 #values_mut
@@ -434,12 +490,68 @@ pub fn derive_altrep(mut input: syn::DeriveInput) -> syn::Result<proc_macro2::To
     let registration = generate_direct_altrep_registration(
         &input,
         class_name.as_ref(),
+        Some(&slice),
         true,
-        slice.snapshot(),
         false,
     )?;
     Ok(quote! {
         #slice_impl
+        #registration
+    })
+}
+
+/// The derives over a field that has no element `i`: a list, set or map.
+///
+/// The api reads such a struct through `Indexed`, so the derive only says how
+/// to walk the field, in its own order: the elements, and a map's keys as the
+/// names. `element` picks the R vector (`AltrepElement`), and `r_value` is
+/// the R value of the element `value`, a `&T`.
+pub(crate) fn generate_walked(
+    input: &syn::DeriveInput,
+    class_name: Option<&syn::LitStr>,
+    field: &SliceField,
+    element: &proc_macro2::TokenStream,
+    r_value: &proc_macro2::TokenStream,
+) -> syn::Result<proc_macro2::TokenStream> {
+    let ident = &input.ident;
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let member = &field.member;
+    let walk = |part: proc_macro2::TokenStream,
+                element: &proc_macro2::TokenStream,
+                entry: proc_macro2::TokenStream,
+                r_value: &proc_macro2::TokenStream| {
+        quote! {
+            impl #impl_generics ::miniextendr_api::altrep_data::Walk<#part> for #ident #ty_generics #where_clause {
+                type Element = #element;
+
+                fn walk(&self) -> impl ::core::iter::ExactSizeIterator<
+                    Item = ::miniextendr_api::altrep_data::ValueOf<'_, Self::Element>,
+                > {
+                    ::core::iter::Iterator::map(
+                        ::core::iter::IntoIterator::into_iter(&self.#member),
+                        |#entry| #r_value,
+                    )
+                }
+            }
+        }
+    };
+    let elements = quote! { ::miniextendr_api::altrep_data::Elements };
+    let walks = if field.storage == SliceStorage::Map {
+        let values = walk(elements, element, quote! { (_, value) }, r_value);
+        let names = walk(
+            quote! { ::miniextendr_api::altrep_data::Names },
+            &quote! { ::std::string::String },
+            quote! { (key, _) },
+            &quote! { ::core::option::Option::Some(::std::string::String::as_str(key)) },
+        );
+        quote! { #values #names }
+    } else {
+        walk(elements, element, quote! { value }, r_value)
+    };
+    let registration =
+        generate_direct_altrep_registration(input, class_name, Some(field), true, false)?;
+    Ok(quote! {
+        #walks
         #registration
     })
 }

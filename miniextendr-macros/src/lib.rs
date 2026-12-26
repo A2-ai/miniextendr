@@ -522,9 +522,10 @@ pub(crate) fn build_dots_validation_stmt(
 /// - `#[miniextendr(check_interrupt)]` — check for a user interrupt once, before the
 ///   arguments are converted and the body runs
 /// - `#[miniextendr(coerce)]` — widen the R types a parameter accepts (`i32`, `f64`, `bool` and
-///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`, each also
-///   under `Missing<..>`); also usable per-parameter, where a type it cannot widen is a compile
-///   error
+///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`). For
+///   `i32`, `f64` and `bool`, `RVector<T>` and `RVector<Option<T>>` convert on access
+///   rather than validating all elements up front. Each form works under `Missing<..>`.
+///   Also usable per parameter, where a type it cannot widen is a compile error.
 /// - `#[miniextendr(coerce)]` on a custom reference parameter (`&T` / `&mut T`, or an
 ///   `Option` / `Nullable` of either) — read it through its own `TryFromSexp` instead of
 ///   borrowing an external value. Methods also accept `#[miniextendr(coerce(param))]`, and
@@ -588,6 +589,9 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `preconditions`, `no_preconditions` | Keep or drop the type guards the function's wrapper runs in R. A wrapper that passes its frame has its types checked in Rust and has none. Individual parameters can override this. |
 /// | `no_coerce`, `no_strict` | Turn off the corresponding crate-wide conversion default for this function. |
 /// | `prefer = "list"` | Choose the return conversion. Other values are `"externalptr"`, `"native"` (also `"vector"`) and `"auto"`. |
+/// | `prefer = "named_list"` | Collect `(key, value)` pairs into an R list, preserving order and duplicate names. Accepts owned or borrowed pairs, including `Some` and `Ok` payloads. |
+/// | `prefer = "named_vector"` | Return pairs as a named atomic R vector, preserving order and duplicates. Accepts the same outer shapes as `named_list`. |
+/// | `prefer = "lazy"` | Move a supported owner into ALTREP or project a vector of rows into lazy columns. Works on functions and inherent methods, including `Some` and `Ok` payloads. |
 /// | `wrap = "r6"` | Return an object wrapped in the named class system. Also accepts `"env"`, `"s3"`, `"s4"`, `"s7"` and `"vctrs"`. |
 /// | `r_entry = "..."`, `r_post_checks = "..."` | Run R code at wrapper entry or after argument checks. |
 /// | `r_on_exit = "..."`, `r_on_exit(expr = "...", add = true, after = false)` | Register wrapper cleanup with R's `on.exit()`. |
@@ -626,7 +630,7 @@ pub(crate) fn build_dots_validation_stmt(
 ///     #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
 ///     #[miniextendr(default = "FALSE")] optional: bool,
 ///     _dots: ...
-/// ) -> BuiltDataFrame { /* ... */ }
+/// ) -> DataFrame { /* ... */ }
 /// // as.data.frame.fit <- function(x, row.names = NULL, optional = FALSE, ...)
 ///
 /// #[miniextendr(r6)]
@@ -867,7 +871,9 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// A bare struct derives [`ExternalPtr`](derive@ExternalPtr). `list` derives
 /// [`IntoList`](derive@IntoList), [`TryFromList`](derive@TryFromList) and
-/// [`PreferList`](derive@PreferList). `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
+/// [`PreferList`](derive@PreferList), and implements `TryFromSexp` through
+/// `TryFrom<List>` so the struct works as both an argument and a return value.
+/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
 /// Put derive helpers such as `#[into_list(class = "fit")]` or
 /// `#[dataframe(name = "FitFrame")]` below the matching struct attribute.
 /// A fieldless enum defaults to [`RFactor`](derive@RFactor). Use
@@ -952,7 +958,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         Err(err) => return err.into_compile_error().into(),
     };
 
-    let mut parsed = match syn::parse2::<MiniextendrFunctionParsed>(item) {
+    let mut parsed = match syn::parse2(item)
+        .and_then(|item| MiniextendrFunctionParsed::from_item(item, coerce_all))
+    {
         Ok(parsed) => parsed,
         Err(err) => return err.into_compile_error().into(),
     };
@@ -1459,6 +1467,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
 
     // Determine return handling: the rule methods share (`detect_return_handling`),
     // and unwrap_in_r (Result<T, E> → IntoR to pass result list to R).
+    let (return_pref, return_pref_span) = match return_pref.with_marker(return_pref_span, output) {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error().into(),
+    };
     let return_pref_is_set = !matches!(return_pref, crate::miniextendr_fn::ReturnPref::Auto);
     let fn_return_handling = if unwrap_in_r && crate::return_type_analysis::output_is_result(output)
     {
@@ -1482,11 +1494,12 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         c_wrapper_builder::ReturnHandling::IntoR
     } else {
         let auto = c_wrapper_builder::detect_return_handling(output, return_wrap.as_ref());
-        // Apply return_pref override: wraps the result in AsList/AsExternalPtr/AsRNative.
-        // Only applies to the plain IntoR variant — Option*/Result*/Unit/RawSexp/ExternalPtr
-        // variants have no bare T to wrap and now hard-error instead of silently ignoring
-        // prefer= (see apply_return_pref docstring).
-        match apply_return_pref(auto, return_pref, return_pref_span) {
+        match apply_return_pref(
+            auto,
+            return_pref,
+            return_pref_span,
+            serialize || unwrap_in_r || return_wrap.is_some() || abi.is_some(),
+        ) {
             Ok(handling) => handling,
             Err(err) => return err.into_compile_error().into(),
         }
@@ -1525,6 +1538,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             .output(output.clone())
             .call_expr(fn_call_expr)
             .return_handling(fn_return_handling)
+            .return_pref(return_pref)
             .err_parts(err_parts)
             .cfg_attrs(cfg_attrs.clone())
             .vis(vis.clone())
@@ -2369,91 +2383,45 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     expanded
 }
 
-/// Maps a `ReturnPref` attribute value onto an auto-detected `ReturnHandling`.
-///
-/// Only the plain `IntoR` variant has a bare `T` for `prefer=` to wrap, so it is the
-/// only variant substituted with its pref-specific counterpart
-/// (`AsListOf`/`AsExternalPtrOf`/`AsNativeOf`). Every other variant (`Unit`, `RawSexp`,
-/// `ExternalPtr`, `Option*`, `Result*`) has its own fixed SEXP-shape rule that
-/// `prefer=` cannot compose with — returning a compile error for those is better than
-/// silently dropping the attribute (see the BUG4 audit finding: `prefer = "list"` on an
-/// `Option<T>` return used to be accepted and silently ignored).
+/// A preference chooses the writer, never how to interpret an error.
+/// All explicit writers operate on the value inside one outer Option or Result.
 fn apply_return_pref(
-    auto: c_wrapper_builder::ReturnHandling,
-    pref: crate::miniextendr_fn::ReturnPref,
+    shape: c_wrapper_builder::ReturnHandling,
+    pref: miniextendr_fn::ReturnPref,
     pref_span: Option<proc_macro2::Span>,
+    fixed_transport: bool,
 ) -> syn::Result<c_wrapper_builder::ReturnHandling> {
-    use crate::miniextendr_fn::ReturnPref;
     use c_wrapper_builder::ReturnHandling;
-
-    let wrapped = match pref {
-        ReturnPref::Auto => return Ok(auto),
-        ReturnPref::List => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsListOf),
-            _ => None,
-        },
-        ReturnPref::ExternalPtr => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsExternalPtrOf),
-            _ => None,
-        },
-        ReturnPref::Native => match auto {
-            ReturnHandling::IntoR => Some(ReturnHandling::AsNativeOf),
-            _ => None,
-        },
-    };
-
-    wrapped.ok_or_else(|| {
-        let (pref_name, wrapper_name) = return_pref_names(pref);
-        let span = pref_span.unwrap_or_else(proc_macro2::Span::call_site);
-        syn::Error::new(
-            span,
-            format!(
-                "`prefer = \"{pref_name}\"` cannot be honored on this return type. \
-                 `prefer=` only applies to a function returning a plain `T: IntoR` value, \
-                 which it wraps in `{wrapper_name}` before conversion. This function's return \
-                 type falls into a different codegen category ({}) with its own fixed \
-                 SEXP-shape rule, so there is no plain `T` for `prefer=` to wrap. Remove \
-                 `prefer=`, or change the return type to a plain `T`.",
-                return_handling_category_description(&auto),
-            ),
-        )
-    })
-}
-
-/// Human-readable `(attribute value, wrapper type)` pair for a [`ReturnPref`](crate::miniextendr_fn::ReturnPref),
-/// used to phrase the `apply_return_pref` compile error.
-fn return_pref_names(pref: crate::miniextendr_fn::ReturnPref) -> (&'static str, &'static str) {
-    use crate::miniextendr_fn::ReturnPref;
-    match pref {
-        ReturnPref::Auto => ("auto", ""),
-        ReturnPref::List => ("list", "AsList"),
-        ReturnPref::ExternalPtr => ("externalptr", "AsExternalPtr"),
-        ReturnPref::Native => ("native", "AsRNative"),
+    use miniextendr_fn::ReturnPref;
+    let span = pref_span.unwrap_or_else(proc_macro2::Span::call_site);
+    if pref == ReturnPref::Auto {
+        return Ok(shape);
     }
-}
-
-/// Human-readable description of a [`ReturnHandling`](c_wrapper_builder::ReturnHandling)
-/// category, for the `apply_return_pref` compile error. Only describes the categories
-/// [`c_wrapper_builder::detect_return_handling`] can actually produce;
-/// the wildcard arm covers variants that never reach `apply_return_pref` as `auto`
-/// (`IntoR` itself, method-only `SelfHandle`, and the `As*Of` variants `apply_return_pref`
-/// produces as *output*, never takes as input).
-fn return_handling_category_description(rh: &c_wrapper_builder::ReturnHandling) -> &'static str {
-    use c_wrapper_builder::ReturnHandling;
-    match rh {
-        ReturnHandling::Unit => "the unit return type `()`",
-        ReturnHandling::RawSexp => "a raw `SEXP` return type",
-        ReturnHandling::ExternalPtr => {
-            "a `Self`-returning constructor, already converted via `ExternalPtr::new`"
+    if fixed_transport {
+        return Err(syn::Error::new(
+            span,
+            "`prefer` cannot be combined with `serialize`, `unwrap_in_r`, explicit class wrapping or an extern function",
+        ));
+    }
+    match shape {
+        ReturnHandling::IntoR | ReturnHandling::ResultIntoR | ReturnHandling::ResultNullOnErr => {
+            Ok(shape)
         }
-        ReturnHandling::OptionUnit => "`Option<()>`",
-        ReturnHandling::OptionSexp => "`Option<SEXP>`",
-        ReturnHandling::OptionIntoR | ReturnHandling::OptionClassPayload => "`Option<T>`",
-        ReturnHandling::ResultUnit => "`Result<(), E>`",
-        ReturnHandling::ResultSexp => "`Result<SEXP, E>`",
-        ReturnHandling::ResultIntoR => "`Result<T, E>`",
-        ReturnHandling::ResultNullOnErr => "`Result<T, ()>`",
-        _ => "this return type",
+        ReturnHandling::OptionIntoR => Ok(ReturnHandling::OptionPayload),
+        _ => Err(syn::Error::new(
+            span,
+            match pref {
+                ReturnPref::Lazy => {
+                    "`prefer = \"lazy\"` requires a vector owner or projectable rows, optionally inside Option or Result"
+                }
+                ReturnPref::NamedList | ReturnPref::NamedVector => {
+                    "`named_list` and `named_vector` require name/value pairs, optionally inside Option or Result"
+                }
+                _ => {
+                    "`prefer` requires a value, optionally inside Option or Result; unit, raw SEXP and class handles have fixed representations"
+                }
+            },
+        )),
     }
 }
 
@@ -2662,6 +2630,10 @@ pub fn r_ffi_checked(
 ///
 /// ```ignore
 /// impl RNativeType for UserId {
+///     type Storage = i32;
+///     fn from_storage(value: i32) -> Self { Self(value) }
+///     fn into_storage(self) -> i32 { self.0 }
+///
 ///     const SEXP_TYPE: SEXPTYPE = <i32 as RNativeType>::SEXP_TYPE;
 ///     const R_NA: Self = UserId(<i32 as RNativeType>::R_NA);
 ///
@@ -2768,8 +2740,26 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
     }
     let element_where_clause = &element_generics.where_clause;
 
+    let mut reader_generics = input.generics.clone();
+    reader_generics
+        .make_where_clause()
+        .predicates
+        .push(syn::parse_quote!(#inner_ty: ::miniextendr_api::RVectorElement));
+    let reader_where_clause = &reader_generics.where_clause;
+
     let expanded = quote::quote! {
         impl #impl_generics ::miniextendr_api::RNativeType for #name #ty_generics #where_clause {
+            type Storage = <#inner_ty as ::miniextendr_api::RNativeType>::Storage;
+            #[inline]
+            fn from_storage(value: Self::Storage) -> Self {
+                let val = <#inner_ty as ::miniextendr_api::RNativeType>::from_storage(value);
+                #elt_ctor
+            }
+            #[inline]
+            fn into_storage(self) -> Self::Storage {
+                <#inner_ty as ::miniextendr_api::RNativeType>::into_storage(self.#field)
+            }
+
             const SEXP_TYPE: ::miniextendr_api::SEXPTYPE =
                 <#inner_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
 
@@ -2810,6 +2800,35 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
                 unsafe {
                     <#inner_ty as ::miniextendr_api::RNativeType>::get_region(sexp, i, n, buf.cast())
                 }
+            }
+        }
+
+        // SAFETY: transparent over an already checked native element, with
+        // the same representation, scalar reads, and region ABI.
+        unsafe impl #impl_generics ::miniextendr_api::RVectorElement for #name #ty_generics #reader_where_clause {
+            fn collect_vector(items: impl ::core::iter::Iterator<Item = ::core::result::Result<Self, ::miniextendr_api::SexpError>>) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
+                ::miniextendr_api::RVector::collect_native(items)
+            }
+            fn __mx_edit(
+                source: &::miniextendr_api::RVector<Self>,
+                edit: &mut dyn ::core::ops::FnMut(Self) -> ::core::result::Result<Self, ::miniextendr_api::SexpError>,
+            ) -> ::core::result::Result<::miniextendr_api::RVector<Self>, ::miniextendr_api::SexpError> {
+                let inner = <#inner_ty as ::miniextendr_api::RVectorElement>::__mx_edit(
+                    &<::miniextendr_api::RVector<#inner_ty> as ::core::convert::TryFrom<_>>::try_from(source)?,
+                    &mut |val| edit(#elt_ctor).map(|value| value.#field),
+                )?;
+                ::core::convert::TryFrom::try_from(&inner)
+            }
+            const MAY_CALL_R: bool = <#inner_ty as ::miniextendr_api::RVectorElement>::MAY_CALL_R;
+            fn check(x: ::miniextendr_api::SEXP) -> ::core::result::Result<(), ::miniextendr_api::SexpError> {
+                <#inner_ty as ::miniextendr_api::RVectorElement>::check(x)
+            }
+            unsafe fn read(x: ::miniextendr_api::SEXP, i: isize, batch: bool) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
+                let val = unsafe { <#inner_ty as ::miniextendr_api::RVectorElement>::read(x, i, batch)? };
+                ::core::result::Result::Ok(#elt_ctor)
+            }
+            unsafe fn copy(v: &::miniextendr_api::RVector<Self>, range: ::core::ops::Range<usize>, stride: usize) -> ::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::SexpError> {
+                unsafe { v.copy_native_range(range, stride) }
             }
         }
 
@@ -3091,8 +3110,8 @@ pub fn derive_all_equal(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// # Attributes
 ///
 /// - `#[altrep(class = "Name")]` names the ALTREP class. The default is the struct name.
-/// - `#[altrep(field = "field_name")]` - Read length and elements from a slice field
-///   (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`); only needed with several
+/// - `#[altrep(field = "field_name")]` - Read length and elements from a slice or
+///   collection field, as [`Altrep`](derive@Altrep) lists them; only needed with several
 /// - `#[altrep(len = "field_name")]` - Specify length field (auto-detects "len" or "length")
 /// - `#[altrep(elt = "field_name")]` - For constant vectors, specify which field provides elements
 /// - `#[altrep(elt_delegate = "data")]` reads element `i` with `AltIntegerData::elt(&self.data, i)`.
@@ -3244,11 +3263,18 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
         .into()
 }
 
-/// Derive an ALTREP vector from a struct's slice field.
+/// Derive an ALTREP vector from a struct's slice or collection field.
 ///
-/// The struct has one field the derive reads as a slice (`[T; N]`,
-/// `Vec<T>`, `Box<[T]>`, `&'static [T]`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`;
-/// a tuple struct's `.0` works), and the element type picks the R vector:
+/// The struct has one field the derive reads (a tuple struct's `.0` works):
+///
+/// - a slice: `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`,
+///   `Cow<'static, [T]>`, or an `Rc`/`Arc` of `[T]` or `Vec<T>`
+/// - a collection: `VecDeque<T>`, `BinaryHeap<T>` (backing order),
+///   `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`
+/// - a map with `String` keys: `BTreeMap`, `HashMap`, `IndexMap`. The values
+///   are the elements and the keys the names.
+///
+/// The element type picks the R vector:
 ///
 /// | Element | R vector |
 /// |---|---|
@@ -3262,11 +3288,16 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// target) for the element and use the family derive
 /// ([`AltrepInteger`](derive@AltrepInteger), ...) instead.
 ///
-/// R writes through the pointer to an owned field of a native element; a
-/// `&'static [T]` field is copied before R writes. `Rc`/`Arc` fields are
-/// snapshots: R duplicates share the immutable source, never writable storage.
-/// The first pointer request, even read-only, creates a private R cache. Only
-/// the `Ref` accessor is generated; it sees the source, not later R writes.
+/// R writes through the pointer to an owned array, `Vec` or boxed slice of a
+/// native element; a `&'static [T]` field is copied before R writes. Every
+/// other field is a snapshot: R duplicates share the immutable source, never
+/// writable storage. The first pointer request, even read-only, creates a
+/// private R cache. Only the `Ref` accessor is generated; it sees the source,
+/// not later R writes.
+///
+/// A list, set or map has no element `i`. Its first element read walks the
+/// collection once and keeps the R values; the length needs no walk, and a
+/// map's keys become R strings only when R reads a name.
 ///
 /// Generic structs (const and type parameters) get one R class per
 /// instantiation, named by the
@@ -3279,7 +3310,7 @@ pub fn derive_altrep_list(input: proc_macro::TokenStream) -> proc_macro::TokenSt
 /// # Attributes
 ///
 /// - `#[altrep(class = "Name")]` — custom ALTREP class name (defaults to struct name)
-/// - `#[altrep(field = "name")]` — the slice field, when there are several (a tuple index works)
+/// - `#[altrep(field = "name")]` — the field to read, when there are several (a tuple index works)
 /// - `#[altrep(manual)]` — registration only, for a struct that implements
 ///   the low-level ALTREP traits itself
 ///
@@ -3319,7 +3350,12 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
         .into()
 }
 
-/// Derive `TryFromList` for a struct (R list → Rust).
+/// Implement `TryFrom<List, Error = SexpError>` for a struct (R list → Rust).
+///
+/// Use `Record::try_from(list)` or `let record: Record = list.try_into()?`.
+/// No miniextendr conversion trait import is needed. This derive alone does
+/// not choose the struct's input representation. Use `#[miniextendr(list)]`
+/// to accept the struct directly as an R argument.
 ///
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the
@@ -3525,14 +3561,14 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// - **Remote rows → R `data.frame`** with `remote` on a local definition `Def`
 ///   use `Def::from_remote(rows)` for a vector or `Def::from_remote_ref(&rows)`
-///   for a slice. Both return `Result<BuiltDataFrame, DataFrameError>`. The
+///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
 ///   ordinary conversions below still use the local definition.
-/// - **Rows → R `data.frame`**: `rows.into_dataframe()?` (owned, GC-rooted
-///   `BuiltDataFrame`) or `rows.wrap_data_frame()` (deferred `IntoR` wrapper);
-///   parallel variant `rows.into_dataframe_par()?`. From the `IntoDataFrame` /
-///   `AsDataFrameExt` traits (both re-exported from `miniextendr_api::prelude`).
-/// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(df)?` (parallel:
-///   `Vec::<Row>::from_dataframe_par(df)?`), from the `FromDataFrame` trait — or
+/// - **Rows → R `data.frame`**: `rows.into_dataframe()?` produces a rooted
+///   `DataFrame`. Use `rows.into_dataframe_par()?` for the parallel
+///   variant (both from `IntoDataFrame`), or `AsDataFrame(rows)` to defer
+///   conversion until the return to R.
+/// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(&df)?` (parallel:
+///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait — or
 ///   the one-call `Row::try_from_dataframe(sexp)` reader on the row type.
 /// - **Rows ↔ the pure-Rust columnar companion** (`<Row>DataFrame`, `Vec`-columns,
 ///   no R involved): the `ColumnarFrame` trait (in the prelude) —
