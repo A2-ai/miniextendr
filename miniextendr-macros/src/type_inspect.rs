@@ -704,7 +704,11 @@ impl ParamMarker {
             Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked(#value)),
             Self::Strict { present: false } => quote::quote!(::miniextendr_api::Strict(#value)),
             Self::StrictElements => {
-                quote::quote!(#value.into_iter().map(::miniextendr_api::Strict).collect::<::std::vec::Vec<_>>())
+                quote::quote!(::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+                    ::core::iter::Iterator::map(
+                        ::core::iter::IntoIterator::into_iter(#value), ::miniextendr_api::Strict,
+                    ),
+                ))
             }
             Self::Lax { present: false } => quote::quote!(::miniextendr_api::Lax(#value)),
             Self::Strict { present: true } => {

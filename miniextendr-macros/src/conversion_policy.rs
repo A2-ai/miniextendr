@@ -253,9 +253,12 @@ pub(crate) fn return_conversion(
     // the same checked conversion, including the diagnostic's type name.
     if let Some(vector) = strict_elements(ty).ok()? {
         let checked = crate::return_type_analysis::strict_conversion_for_type(&vector, result)?;
-        return Some(
-            quote!({ let #result = #result.into_iter().map(|value| value.0).collect(); #checked }),
-        );
+        return Some(quote!({
+            let #result = ::core::iter::Iterator::collect(::core::iter::Iterator::map(
+                ::core::iter::IntoIterator::into_iter(#result), |value| value.0,
+            ));
+            #checked
+        }));
     }
     let inner = layer(ty, "Strict")?;
     let checked = crate::return_type_analysis::strict_conversion_for_type(inner, result)?;
