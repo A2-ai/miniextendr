@@ -4394,6 +4394,41 @@ fn update_detaches_lazy_values_and_keeps_column_major_order_when_widening() {
 }
 
 #[test]
+fn nullable_integer_updates_keep_double_storage_and_every_attribute() {
+    r_test_utils::with_r_thread(|| {
+        // The edit's values must not decide whether a `Date` stays one.
+        for (value, expected) in [
+            (Some(3), "3"),
+            (Some(i32::MIN), "-2147483648"),
+            (None, "NA"),
+        ] {
+            let x = r("structure(c(a = 1, b = NA, c = 20000), class = 'Date', note = 'kept')");
+            let expected = r(&format!(
+                "structure(c(a = {expected}, b = NA, c = 20000), class = 'Date', note = 'kept')"
+            ));
+            let mut days = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+            days.update(|day| if day == Some(1) { value } else { day })
+                .unwrap();
+            assert!(days.as_sexp().is_identical(expected.get()), "{value:?}");
+        }
+        // The same through lazy storage, which is always double here.
+        let mut lazy = RVector::<i32>::try_from_sexp(r("1:3").get())
+            .unwrap()
+            .map(Some);
+        lazy.update(|v| v).unwrap();
+        assert!(lazy.as_sexp().is_identical(r("c(1, 2, 3)").get()));
+        // Integers widen only for a present minimum.
+        let x = r("structure(c(1L, NA), class = 'Date')");
+        let mut days = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+        days.update(|day| day.map(|day| day + 1)).unwrap();
+        let expected = r("structure(c(2L, NA), class = 'Date')");
+        assert!(days.as_sexp().is_identical(expected.get()));
+        days.update(|day| day.map(|_| i32::MIN)).unwrap();
+        assert!(days.as_sexp().is_identical(r("c(-2147483648, NA)").get()));
+    });
+}
+
+#[test]
 fn updates_keep_declared_factor_levels_but_never_tag_character_labels_as_factors() {
     #[derive(Debug, PartialEq, miniextendr_api::RFactor)]
     enum Shade {

@@ -577,9 +577,10 @@ to transfer the Rust allocation instead, collect into a `Vec` and return
 Collection and array generators use the element type for encoding. A `bool` becomes a logical,
 `Option<String>` uses `NA_character_` for `None`, and `RObject` builds a list.
 `MatchArg` writes canonical labels and `RFactor` writes codes with **all**
-declared levels, including for an empty iterator. As for lazy maps,
-`Option<i32>` always writes doubles: distinguishing `Some(i32::MIN)` from
-`None` never needs a prescan. Other non-native integers must fit non-missing
+declared levels, including for an empty iterator. `Option<i32>` writes integers,
+like `Vec<Option<i32>>`, and doubles only when a present `Some(i32::MIN)` has to
+stay distinct from `None`. A lazy map can't know that in advance, so it always
+declares doubles. Other non-native integers must fit non-missing
 R integer slots so the same reader can read them back. Use `f64` explicitly
 for wider numeric storage. Native slots keep their R sentinels. An ordinary
 NaN is not `NA_real_`.
@@ -672,8 +673,9 @@ list children. Use class-specific operations for data frames and S4 objects.
 When the R storage type stays the same, all attributes carry over, including
 unused levels and ordering for `RFactor`. The caller must maintain any
 class-specific constraints. When storage changes, only names, dimensions
-and dimension labels carry over: `Option<i32>` writes doubles even for an
-integer input, and `MatchArg` writes character labels even for a factor.
+and dimension labels carry over: `MatchArg` writes character labels even for a
+factor, and `Option<i32>` turns an integer input into doubles when an edit
+returns `Some(i32::MIN)`. A double input stays double, whatever the values.
 
 Use `map` instead for a lazy, replayable computation on supported types,
 or `RVector::from_results` to build a new vector without source attributes.

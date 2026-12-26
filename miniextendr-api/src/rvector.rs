@@ -825,9 +825,10 @@ impl<T: RVectorElement> RVector<T> {
     /// side effects or deep-copy list children.
     ///
     /// Equal storage types keep all attributes (shallow copy). When collection
-    /// changes storage (`Option<i32>` widens integers, `MatchArg` converts a
-    /// factor to labels), only names, dimensions and dimension labels carry
-    /// over. Use the class-specific interface for data frames and S4 objects.
+    /// changes storage (`Option<i32>` widens integers for a present `i32::MIN`,
+    /// `MatchArg` converts a factor to labels), only names, dimensions and
+    /// dimension labels carry over. Use the class-specific interface for data
+    /// frames and S4 objects.
     pub fn try_update(
         &mut self,
         mut edit: impl FnMut(T) -> Result<T, SexpError>,
@@ -1111,6 +1112,16 @@ pub unsafe trait RVectorElement: Sized + 'static {
     fn collect_vector(
         items: impl Iterator<Item = Result<Self, SexpError>>,
     ) -> Result<RVector<Self>, SexpError>;
+    /// Collect the values of an edited `source`. A type that chooses its storage
+    /// from the values keeps the source's if that holds every value: attributes
+    /// carry over only to the same storage.
+    #[doc(hidden)]
+    fn __mx_collect_edited(
+        _source: SEXP,
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError> {
+        Self::collect_vector(items)
+    }
     /// Build an ordinary vector, decoding and editing each readable value.
     #[doc(hidden)]
     fn __mx_edit(
@@ -1163,7 +1174,7 @@ macro_rules! edit_slots {
             if x.is_altrep() {
                 // No read-ahead: an edit can publish or replace the buffer.
                 // Resolve each slot afresh and release the producer before edit.
-                return RVector::from_results((0..source.len()).map(|i| {
+                let items = (0..source.len()).map(|i| {
                     let mut raw = [<$input as map::Codec>::Raw::R_NA];
                     // SAFETY: source roots the checked storage, i is in bounds.
                     let value = match unsafe { map::Rejected::try_producer(x, i, &mut raw)? } {
@@ -1171,10 +1182,11 @@ macro_rules! edit_slots {
                         None => source.get(i)?,
                     };
                     edit(value)
-                }));
+                });
+                return Self::__mx_collect_edited(x, items);
             }
             let mut block = [<$input as map::Codec>::Raw::R_NA; BLOCK];
-            RVector::from_results((0..source.len()).map(|i| {
+            let items = (0..source.len()).map(|i| {
                 let offset = i % BLOCK;
                 if offset == 0 {
                     let n = BLOCK.min(source.len() - i);
@@ -1182,7 +1194,8 @@ macro_rules! edit_slots {
                     unsafe { <$input as map::Codec>::fill(x, i, &mut block[..n])? };
                 }
                 edit(($decode)(<$input as map::Codec>::decode(block[offset])?)?)
-            }))
+            });
+            Self::__mx_collect_edited(x, items)
         }
     };
 }
@@ -1304,6 +1317,15 @@ unsafe impl RVectorElement for Option<i32> {
             }
         }
         Ok(out)
+    }
+    fn __mx_collect_edited(
+        source: SEXP,
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<RVector<Self>, SexpError> {
+        if source.type_of() == SEXPTYPE::REALSXP {
+            return RVector::encoded(items.map(|v| v.map(<Self as map::Codec>::encode)));
+        }
+        Self::collect_vector(items)
     }
     const MAY_CALL_R: bool = false;
     fn check(x: SEXP) -> Result<(), SexpError> {
