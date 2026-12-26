@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 053225e68c1e900e
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: fa2a15f7a9042844
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -80,21 +80,26 @@
 # Internal helper for recovering the generic call from an S3 method frame.
 .miniextendr_frame_call <- function(env) {
   frames <- sys.frames()
-  i <- length(frames)
+  i <- length(frames) - 1L
   while (i > 0L && !identical(frames[[i]], env)) i <- i - 1L
   if (i == 0L) return(NULL)
   call <- sys.call(i)
   generic <- env[[".Generic"]]
-  if (is.null(generic) && length(call) == 3L && identical(call[[2L]], quote(deparse.level)) && identical(call[[3L]], quote(...))) {
-    bind <- if (identical(call[[1L]], quote(rbind))) base::rbind else if (identical(call[[1L]], quote(cbind))) base::cbind
+  bind <- if (is.null(generic)) {
+    if (length(call) != 3L || !identical(call[[2L]], quote(deparse.level))) return(call)
+    call[[1L]]
+  } else if (!is.character(generic) || length(generic) != 1L) {
+    return(call)
+  } else switch(generic, rbind = quote(rbind), cbind = quote(cbind))
+  if (!is.null(bind)) {
     p <- sys.parents()[[i]]
-    if (!is.null(bind) && p > 0L && identical(sys.function(p), bind)) {
+    if (p > 0L && is.name(bind) && identical(sys.function(p), baseenv()[[as.character(bind)]])) {
       user <- sys.call(p)
-      user[[1L]] <- call[[1L]]
+      user[[1L]] <- bind
       return(user)
     }
+    if (is.null(generic)) return(call)
   }
-  if (!is.character(generic) || length(generic) != 1L) return(call)
   if (length(call) > 1L && identical(call[[2L]], quote(`*tmp*`))) {
     call[[2L]] <- as.name(names(formals(sys.function(i)))[[1L]])
   }

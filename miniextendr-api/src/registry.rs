@@ -3461,42 +3461,49 @@ const CALLER_CALL_HELPER: &str = r#"# Internal helper for resolving the call sup
 /// helper signals deferred conditions from the base namespace, where the
 /// preamble's binding is not visible.
 ///
-/// The frame is looked up among the live frames (`sys.frames()`), newest
-/// first, so the helper works from the method itself, from the raise helper
-/// the method calls, and from the deferred-condition path, which R runs from
-/// C while the method's `.Call()` is still on the stack (a `.Call` context
-/// is not a function frame, so the frame numbers line up). `.Generic` is
+/// The frame is looked up among the live frames (`sys.frames()`) from the one
+/// that called the helper outwards, so the helper works from the method
+/// itself, from the raise helper the method calls, and from the
+/// deferred-condition path, which R runs from C while the method's `.Call()`
+/// is still on the stack (a `.Call` context is not a function frame, so the
+/// frame numbers line up). `.Generic` is
 /// bound in the frame of a method R dispatched (`UseMethod()`, an internal
 /// generic such as `[[`, `NextMethod()`, a group generic such as `Ops`) and
 /// not in a method called by name, so a direct call keeps the method's name.
 /// For a replacement generic R's call is
 /// `` `$<-.cls`(`*tmp*`, name, value = <value>) ``: the result is the
 /// assignment as written, `x$name <- value`, which never deparses the value.
-/// `rbind()` and `cbind()` dispatch from C (`do_bind`) without binding
-/// `.Generic`, and call the method as `rbind(deparse.level, ...)`; when the
-/// method's caller is base's `rbind` / `cbind` closure, the result is that
-/// closure's call, the user's `rbind(x, y)` (#2162).
+/// `rbind()` and `cbind()` dispatch from C, and the method's own call is the
+/// one in their body: `rbind(deparse.level, ...)`, without `.Generic`, before
+/// R 4.7, and `rbind(...)`, with it, since. When the method's caller is base's
+/// `rbind` / `cbind` closure, the result is that closure's call, the user's
+/// `rbind(x, y)` (#2162).
 /// No comment inside: the text is inlined into another function. A macro,
 /// not a `const`, because `concat!` takes literals only.
 macro_rules! frame_call_helper_fn {
     () => {
         r#"function(env) {
   frames <- sys.frames()
-  i <- length(frames)
+  i <- length(frames) - 1L
   while (i > 0L && !identical(frames[[i]], env)) i <- i - 1L
   if (i == 0L) return(NULL)
   call <- sys.call(i)
   generic <- env[[".Generic"]]
-  if (is.null(generic) && length(call) == 3L && identical(call[[2L]], quote(deparse.level)) && identical(call[[3L]], quote(...))) {
-    bind <- if (identical(call[[1L]], quote(rbind))) base::rbind else if (identical(call[[1L]], quote(cbind))) base::cbind
+  bind <- if (is.null(generic)) {
+    if (length(call) != 3L || !identical(call[[2L]], quote(deparse.level))) return(call)
+    call[[1L]]
+  } else if (!is.character(generic) || length(generic) != 1L) {
+    return(call)
+  } else switch(generic, rbind = quote(rbind), cbind = quote(cbind))
+  if (!is.null(bind)) {
     p <- sys.parents()[[i]]
-    if (!is.null(bind) && p > 0L && identical(sys.function(p), bind)) {
+    if (p > 0L && is.name(bind) && identical(sys.function(p), baseenv()[[as.character(bind)]])) {
       user <- sys.call(p)
-      user[[1L]] <- call[[1L]]
+      user[[1L]] <- bind
       return(user)
     }
+    if (is.null(generic)) return(call)
   }
-  if (!is.character(generic) || length(generic) != 1L) return(call)
   if (length(call) > 1L && identical(call[[2L]], quote(`*tmp*`))) {
     call[[2L]] <- as.name(names(formals(sys.function(i)))[[1L]])
   }

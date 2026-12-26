@@ -1287,7 +1287,9 @@ jobs:
     name: R CMD check / macOS ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
-    timeout-minutes: 90
+    # The Intel runner takes about 1.6 times as long as the arm64 one, which
+    # needed 65 minutes in December 2026.
+    timeout-minutes: 150
     needs: changes
     strategy:
       fail-fast: false
@@ -1311,14 +1313,13 @@ jobs:
         with:
           lfs: true
 
+      # Not with Homebrew: it has no bottles for Intel macOS, so it would build
+      # just, and Rust and LLVM before it, from source until the job times out.
       - name: Install just
-        run: |
-          brew install just
-          echo "$(brew --prefix)/bin" >> "$GITHUB_PATH"
+        uses: taiki-e/install-action@just
 
       - name: Install autoconf
-        run: |
-          brew install autoconf
+        run: command -v autoconf || brew install autoconf
 
       # Gotcha 5: CRAN's macOS binary R is built against a specific Xcode SDK
       # (Xcode 16.2 for x86_64 / Xcode 26.0 for arm64) and deployment target
