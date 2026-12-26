@@ -3,6 +3,9 @@
 \name{retriever_name}
 \alias{retriever_name}
 \title{The \code{retriever_name()} generic}
+\usage{
+retriever_name(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

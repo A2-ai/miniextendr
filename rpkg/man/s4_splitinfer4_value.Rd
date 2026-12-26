@@ -3,6 +3,9 @@
 \name{s4_splitinfer4_value}
 \alias{s4_splitinfer4_value}
 \title{The \code{s4_splitinfer4_value()} generic}
+\usage{
+s4_splitinfer4_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

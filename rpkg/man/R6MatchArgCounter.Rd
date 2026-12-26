@@ -5,8 +5,12 @@
 \alias{R6MatchArgCounter$describe_level}
 \title{R6MatchArgCounter R6 Class}
 \description{
-Static method with a choices() param — validates the \code{choices(...)} path
+\code{R6MatchArgCounter$describe_level()}: Static method with a choices() param — validates the \code{choices(...)} path
 independently of the derived-enum path used by match_arg.
+
+\describe{
+\item{\code{level}}{One of "low", "medium", "high".}
+}
 }
 \section{Methods}{
 \subsection{Public methods}{

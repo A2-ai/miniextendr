@@ -3,6 +3,9 @@
 \name{s4_get_value}
 \alias{s4_get_value}
 \title{The \code{s4_get_value()} generic}
+\usage{
+s4_get_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

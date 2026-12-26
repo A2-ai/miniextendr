@@ -3,6 +3,9 @@
 \name{add_score}
 \alias{add_score}
 \title{The \code{add_score()} generic}
+\usage{
+add_score(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

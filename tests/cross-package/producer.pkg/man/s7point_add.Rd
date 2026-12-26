@@ -3,6 +3,9 @@
 \name{s7point_add}
 \alias{s7point_add}
 \title{The \code{s7point_add()} generic}
+\usage{
+s7point_add(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -1449,6 +1449,31 @@ fn test_resolve_generic_doc_markers_no_dots() {
     assert!(output.contains("@param x"));
 }
 
+/// `R CMD check --as-cran` reports a page with arguments and no usage section.
+#[test]
+fn generic_pages_have_the_usage_of_their_generic() {
+    for (kind, generic, dispatch, no_dots, usage) in [
+        ("S7", "area", "x", false, "area(x, ...)"),
+        ("S7", "total", "x", true, "total(x)"),
+        ("S7", "combine", "x,y", false, "combine(x, y, ...)"),
+        ("S4", "s4_get", "x", false, "s4_get(x, ...)"),
+        ("S7", "%cat%", "x", false, r"`\%cat\%`(x, ...)"),
+        ("S7", "[[", "_data", false, "`[[`(`_data`, ...)"),
+    ] {
+        let marker = format!(
+            ".__MX_GENERIC_DOC__(kind={kind:?}, generic={generic:?}, class=\"A\", export=true, \
+             dispatch={dispatch:?}, no_dots={no_dots})\n"
+        );
+        let output = resolve_generic_doc_markers(marker, &[]);
+        let lines: Vec<&str> = output.lines().collect();
+        let at = lines
+            .iter()
+            .position(|line| *line == format!("#' @usage {usage}"))
+            .unwrap_or_else(|| panic!("no usage {usage:?} in:\n{output}"));
+        assert!(lines[at + 1].starts_with("#' @param "), "{output}");
+    }
+}
+
 #[test]
 fn test_resolve_generic_doc_markers_s4() {
     let input = concat!(

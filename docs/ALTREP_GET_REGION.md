@@ -262,13 +262,12 @@ Fallback behavior around the table:
 - **Contiguous pointer available** (your `AltrepDataptr` returned `Some`, or a
   prior `dataptr` call materialized into `data2`): both paths short-circuit to
   direct memory; neither `elt` nor `get_region` is called.
-- **Materialization is elt-driven.** When R demands `DATAPTR` and your type
-  cannot provide a pointer, miniextendr materializes into `data2` by calling
-  R's `*_ELT` per element — a fast `get_region` does not accelerate that path.
-  If dense repeated access is the expected pattern, implement
-  `AltrepDataptr` (see [ALTREP.md § Materialization and
-  DATAPTR](ALTREP.md#materialization-and-dataptr)) instead of leaning on
-  regions.
+- **Materialization reads by region.** When R demands `DATAPTR` and your type
+  cannot provide a pointer, miniextendr fills `data2` through R's
+  `*_GET_REGION`, starting with one request for the whole vector. A fast
+  `get_region` therefore speeds up that path too. If it returns fewer elements,
+  the next request starts after them. If it returns 0, one element is read
+  with `elt`.
 - **Metadata beats iteration.** `sum`/`min`/`max`/`no_na`/`is_sorted`
   overrides answer the consumer *without* touching element data; provide them
   when O(1) answers exist, and `get_region` handles the consumers that must

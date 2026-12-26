@@ -3,6 +3,9 @@
 \name{check_value}
 \alias{check_value}
 \title{The \code{check_value()} generic}
+\usage{
+check_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

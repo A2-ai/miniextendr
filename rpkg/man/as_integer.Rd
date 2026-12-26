@@ -3,6 +3,9 @@
 \name{as_integer}
 \alias{as_integer}
 \title{The \code{as_integer()} generic}
+\usage{
+as_integer(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

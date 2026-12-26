@@ -3,6 +3,9 @@
 \name{split3_value}
 \alias{split3_value}
 \title{The \code{split3_value()} generic}
+\usage{
+split3_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

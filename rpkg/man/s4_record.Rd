@@ -3,6 +3,9 @@
 \name{s4_record}
 \alias{s4_record}
 \title{The \code{s4_record()} generic}
+\usage{
+s4_record(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
