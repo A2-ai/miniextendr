@@ -643,7 +643,9 @@ invalid choice. In both cases the field lists every failure. A nested list
 reports the failing outer positions. The field is an integer vector, or a
 double vector if a position exceeds R's integer range. A check that supplies
 its own `index` field keeps it. Checks on the whole argument, such as a
-wrong input type, do not add a position.
+wrong input type, do not add a position. Neither do the elements of a list
+entry read by name, whose positions count within the entry: the message has
+them, after the name (`entry 'doses': NA is not allowed (element 2)`).
 
 It classes failed return conversions too: every `IntoR::Error` implements
 `RConditionData`, so a failed conversion raises its message, classes and

@@ -1594,10 +1594,10 @@ use miniextendr_api::NamedList;
 /// Test `NamedList` O(1) lookup: retrieves "width" and "height" and returns their product.
 /// @param config Input named list with "width" and "height" entries.
 #[miniextendr]
-pub fn conv_named_list_get(config: NamedList) -> i32 {
-    let width: i32 = config.get("width").unwrap_or(0);
-    let height: i32 = config.get("height").unwrap_or(0);
-    width * height
+pub fn conv_named_list_get(config: NamedList) -> Result<i32, miniextendr_api::from_r::SexpError> {
+    let width: i32 = config.get("width")?.unwrap_or(0);
+    let height: i32 = config.get("height")?.unwrap_or(0);
+    Ok(width * height)
 }
 
 /// Test `NamedList::contains`: checks existence of "a", "b", and "missing".
