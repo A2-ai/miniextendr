@@ -123,6 +123,18 @@ fn altrep_decode(bencher: divan::Bencher, n: usize) {
     in_wrapper(|| {
         let v = owned_altrep(n);
         let v = miniextendr_api::RVector::<Option<f64>>::try_from_sexp(v.as_sexp()).unwrap();
-        bencher.bench_local(|| divan::black_box(&v).try_to_vec().unwrap());
+        bencher.bench_local(|| Vec::try_from(divan::black_box(&v)).unwrap());
     });
+}
+
+/// Read one element through a chain of lazy steps.
+#[divan::bench(args = [1usize, 10], sample_size = 1000)]
+fn lazy_steps_get(bencher: divan::Bencher, steps: usize) {
+    let mut v = (0..1000)
+        .map(|_| 1.0_f64)
+        .collect::<miniextendr_api::RVector<_>>();
+    for _ in 0..steps {
+        v = v.map(|x| x + 1.0);
+    }
+    bencher.bench_local(|| divan::black_box(&v).get(500).unwrap());
 }
