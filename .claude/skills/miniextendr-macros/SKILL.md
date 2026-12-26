@@ -216,6 +216,13 @@ consumer's outer `with_r_unwind_protect` guard, which applies `rust_*` class
 layering (issue #345). The `TAG_` / vtable / view machinery is the bridge to the
 miniextendr-externalptr and miniextendr-ffi skills.
 
+`#[miniextendr] impl X for T` expands to `X! { @impl { options } { impl } }`, a
+hidden macro exported under the trait's name, so an alias or a re-export of the
+trait works. For an `RCoerce*` trait that macro calls
+`__mx_coercion_impl_expand!` (`miniextendr-macros/src/coercion.rs`) and there is
+no vtable: the impl becomes the `as.<class>()` S3 method that
+`#[miniextendr(as = "...")]` writes.
+
 ## How it works
 
 ### Tracing `#[miniextendr] pub fn foo(x: i32) -> String`

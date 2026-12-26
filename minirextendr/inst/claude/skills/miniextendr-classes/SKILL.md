@@ -219,6 +219,43 @@ dual calling forms: `Counter$Describe$describe(obj)` and
 `obj$Describe$describe()`. This is how you share one method surface across
 several Rust types.
 
+## Conversions with `as.<class>()`
+
+`as.character(x)`, `as.data.frame(x)` and the like have two forms that write
+the same R method. Use one of them per target:
+
+```rust
+#[miniextendr(r6)]
+impl Counter {
+    /// The count as text.
+    #[miniextendr(as = "character")]
+    pub fn text(&self) -> String {
+        self.value.to_string()
+    }
+}
+
+#[miniextendr]
+impl RCoerceInteger for Counter {
+    /// The count.
+    fn as_integer(&self) -> Result<i32, RCoerceError> {
+        Ok(self.value)
+    }
+}
+```
+
+- The trait form can be in any module and takes a plain `#[miniextendr]` for
+  every class system. It writes the S3 method only. The attribute's method is
+  an ordinary method of the class too (`counter$text()`).
+- The trait's method takes `&self` alone and returns `Result<T, RCoerceError>`.
+  Use the attribute for further R arguments or another return type.
+- Targets: `data.frame`, `list`, `character`, `numeric` (also `double`),
+  `integer`, `logical`, `matrix`, `array`, `vector`, `Date`, `POSIXct`,
+  `complex`, `raw`, `environment`, `function`, `ts`, `tibble`, `data.table`,
+  with the traits `RCoerceDataFrame`, `RCoerceList`, ... in the prelude.
+- The methods for `tibble` and `data.table` register when that package loads.
+  Add it to `Suggests` or `Imports` if the method uses it.
+- vctrs classes have neither form: write `vctrs::vec_cast()` methods.
+
 ## Export control
 
 - Default: class and methods are exported.

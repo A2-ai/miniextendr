@@ -1413,6 +1413,9 @@ function or sidecar field, with its source position):
   [Multiple Impl Blocks](#multiple-impl-blocks): two blocks that each define
   the class, blocks with different class settings, or a member bound by two
   blocks.
+- **Two methods of a class for one `as.<class>()` generic**, written with
+  `as = "..."` or an `RCoerce*` impl
+  ([The two forms](R_COERCE.md#the-two-forms)).
 - **A generic and a plain binding of the same name.** The S3, S4 and S7
   generics that methods attach to are created inside `if (...)` guards. Several
   classes may declare the same generic so their methods share dispatch, but a

@@ -1,47 +1,21 @@
 # `as.<class>()` Coercion Methods
 
-This document describes how to implement R's `as.<class>()` coercion generics for Rust types using the `#[miniextendr(as = "...")]` attribute.
+R converts objects with generics such as `as.character()`, `as.list()` and
+`as.data.frame()`. A Rust type with an R class can have a method for each of
+them, written in one of two forms.
 
-## Overview
+## The two forms
 
-R has a standard pattern for type coercion using `as.<class>()` generics like `as.data.frame()`, `as.list()`, `as.character()`, etc. The `#[miniextendr(as = "...")]` attribute allows you to implement these methods for your Rust types, generating proper S3 method dispatching.
-
-## Quick Example
+The attribute, on a method of the class:
 
 ```rust
-use miniextendr_api::{miniextendr, List, ProtectScope, ListBuilder, IntoR};
-use miniextendr_api::r_coerce::RCoerceError;
-
-#[derive(ExternalPtr)]
-pub struct Person {
-    name: String,
-    age: i32,
-}
-
 #[miniextendr(s3)]
 impl Person {
     pub fn new(name: String, age: i32) -> Self {
         Self { name, age }
     }
 
-    /// Convert to data.frame
-    #[miniextendr(as = "data.frame")]
-    pub fn as_data_frame(&self) -> Result<List, RCoerceError> {
-        unsafe {
-            let scope = ProtectScope::new();
-            let builder = ListBuilder::new(&scope, 2);
-
-            builder.set(0, scope.protect_raw(vec![self.name.clone()].into_sexp()));
-            builder.set(1, scope.protect_raw(vec![self.age].into_sexp()));
-
-            Ok(builder.into_list()
-                .set_names_str(&["name", "age"])
-                .set_class_str(&["data.frame"])
-                .set_row_names_int(1))
-        }
-    }
-
-    /// Convert to character representation
+    /// Name and age as text.
     #[miniextendr(as = "character")]
     pub fn as_character(&self) -> Result<String, RCoerceError> {
         Ok(format!("{} (age {})", self.name, self.age))
@@ -49,37 +23,76 @@ impl Person {
 }
 ```
 
-This generates R S3 methods (`.Call()` symbols are prefixed with your crate's
-name — `mypkg` here — for webR cross-package uniqueness, see `docs/WEBR.md`):
+The trait, in an impl of its own, next to the class's impl block without that
+method:
 
-```r
-as.data.frame.Person <- function(x, ...) {
-    .Call(C_mypkg_Person__as_data_frame, .call = sys.call(), x)
-}
-
-as.character.Person <- function(x, ...) {
-    .Call(C_mypkg_Person__as_character, .call = sys.call(), x)
+```rust
+#[miniextendr]
+impl RCoerceCharacter for Person {
+    /// Name and age as text.
+    fn as_character(&self) -> Result<String, RCoerceError> {
+        Ok(format!("{} (age {})", self.name, self.age))
+    }
 }
 ```
 
-## Supported Coercion Types
+Both write the same R method, with the same help, export and errors. Only the
+name of the `.Call` routine differs (it starts with your crate's name, `mypkg`
+here):
 
-| `as = "..."` value | R Generic | Rust trait | Use Case |
-|--------------------|-----------|------------|----------|
-| `"data.frame"` | `as.data.frame()` | `RCoerceDataFrame` | Tabular data |
-| `"list"` | `as.list()` | `RCoerceList` | Named collections |
-| `"character"` | `as.character()` | `RCoerceCharacter` | String representation |
-| `"numeric"` or `"double"` | `as.numeric()` and `as.double()` | `RCoerceNumeric` | Double precision vector |
-| `"integer"` | `as.integer()` | `RCoerceInteger` | Integer vector |
-| `"logical"` | `as.logical()` | `RCoerceLogical` | Logical vector |
-| `"matrix"` | `as.matrix()` | `RCoerceMatrix` | Matrix representation |
-| `"vector"` | `as.vector()` | `RCoerceVector` | Generic vector |
-| `"Date"` | `as.Date()` | `RCoerceDate` | Date objects |
-| `"POSIXct"` | `as.POSIXct()` | `RCoercePOSIXct` | DateTime objects |
-| `"complex"` | `as.complex()` | `RCoerceComplex` | Complex numbers |
-| `"raw"` | `as.raw()` | `RCoerceRaw` | Raw bytes |
-| `"environment"` | `as.environment()` | `RCoerceEnvironment` | Environments |
-| `"function"` | `as.function()` | `RCoerceFunction` | Functions |
+```r
+as.character.Person <- function(x, ...) {
+  .Call(C_mypkg_Person__as_character, .call = sys.call(), x)
+}
+```
+
+```r
+as.character(new_person("Ada", 36L))
+#> [1] "Ada (age 36)"
+```
+
+The traits and `RCoerceError` are in `miniextendr_api::prelude`, at the crate
+root and in `miniextendr_api::r_coerce`.
+
+| | Attribute | Trait |
+|---|---|---|
+| Where | In an `#[miniextendr]` impl block of the class | Its own impl, in any module or file |
+| Options on the impl | Those of the class | `noexport`, `strict`, `no_strict`, `call = none`. The class's own impl block decides the class system, so a plain `#[miniextendr]` fits every class |
+| Return type | Anything `#[miniextendr]` can return | `Result<T, RCoerceError>` for any such `T` |
+| Further R arguments | Yes: `as.data.frame(x, row.names = NULL)` | No, the method takes `&self` alone |
+| Ordinary method of the class | Also written: `as_character(x)` or `person$as_character()` | Not written, only the `as.<class>()` method |
+| Rust code generic over the trait | Yes, if the method takes `&self` alone and returns `Result<T, RCoerceError>` | Yes |
+
+Use one form per target. Both for one target is a compile error ("conflicting
+implementations of trait `RCoerceCharacter`") when the attribute implements the
+trait too, and otherwise an error when the package is installed, naming both
+places.
+
+An `RCoerce*` impl without `#[miniextendr]` is for Rust code only and writes
+nothing in R.
+
+## Targets
+
+| `as = "..."` | Trait and method | R generic |
+|---|---|---|
+| `"data.frame"` | `RCoerceDataFrame::as_data_frame` | `as.data.frame()` |
+| `"list"` | `RCoerceList::as_list` | `as.list()` |
+| `"character"` | `RCoerceCharacter::as_character` | `as.character()` |
+| `"numeric"` or `"double"` | `RCoerceNumeric::as_numeric` | `as.numeric()` and `as.double()` |
+| `"integer"` | `RCoerceInteger::as_integer` | `as.integer()` |
+| `"logical"` | `RCoerceLogical::as_logical` | `as.logical()` |
+| `"matrix"` | `RCoerceMatrix::as_matrix` | `as.matrix()` |
+| `"array"` | `RCoerceArray::as_array` | `as.array()` |
+| `"vector"` | `RCoerceVector::as_vector` | `as.vector()` |
+| `"Date"` | `RCoerceDate::as_date` | `as.Date()` |
+| `"POSIXct"` | `RCoercePOSIXct::as_posixct` | `as.POSIXct()` |
+| `"complex"` | `RCoerceComplex::as_complex` | `as.complex()` |
+| `"raw"` | `RCoerceRaw::as_raw` | `as.raw()` |
+| `"environment"` | `RCoerceEnvironment::as_environment` | `as.environment()` |
+| `"function"` | `RCoerceFunction::as_function` | `as.function()` |
+| `"ts"` | `RCoerceTs::as_ts` | `stats::as.ts()` |
+| `"tibble"` | `RCoerceTibble::as_tibble` | `tibble::as_tibble()` |
+| `"data.table"` | `RCoerceDataTable::as_data_table` | `data.table::as.data.table()` |
 
 R uses one generic for `as.numeric()` and `as.double()`, so give a type only one
 of those two.
@@ -87,143 +100,106 @@ of those two.
 There is no `"factor"`: base R's `as.factor()` is not a generic and never looks for
 a method. Offer an ordinary method that returns the factor.
 
-## Error Handling
+### Generics of other packages
 
-The `RCoerceError` enum provides structured error types:
+The methods for `as.ts()`, `as_tibble()` and `as.data.table()` are registered
+lazily, as `S3method(tibble::as_tibble, Person)`: R registers them when the
+package with the generic loads, and your package loads without it. `R CMD check`
+doesn't ask you to declare that package for the registration alone. Add it to
+`Suggests` or `Imports` when your method or your tests use it, for example to
+build the tibble. See
+[Generics from a Suggests package](S3_METHODS.md#generics-from-a-suggests-package).
 
-```rust
-use miniextendr_api::r_coerce::RCoerceError;
+## Return types
 
-// Conversion not supported
-Err(RCoerceError::NotSupported {
-    from: "MyType",
-    to: "matrix",
-})
-
-// Invalid data prevents conversion
-Err(RCoerceError::InvalidData {
-    message: "columns have different lengths".into(),
-})
-
-// Precision loss during numeric conversion
-Err(RCoerceError::PrecisionLoss {
-    message: "value exceeds i32 range".into(),
-})
-
-// Custom error message
-Err(RCoerceError::Custom("something went wrong".into()))
-```
-
-Errors are automatically converted to R errors with the message from `Display`.
-
-## Return Types
-
-Methods can return various types:
+The value is converted as any other return value is:
 
 ```rust
-// Return SEXP directly
-#[miniextendr(as = "numeric")]
-pub fn as_numeric(&self) -> Result<SEXP, RCoerceError> { ... }
+#[miniextendr]
+impl RCoerceNumeric for Series {
+    /// The values.
+    fn as_numeric(&self) -> Result<Vec<f64>, RCoerceError> {
+        Ok(self.values.clone())
+    }
+}
 
-// Return List (for data.frame, list)
-#[miniextendr(as = "data.frame")]
-pub fn as_data_frame(&self) -> Result<List, RCoerceError> { ... }
+#[derive(Clone, DataFrameRow)]
+pub struct Observation {
+    day: i32,
+    value: f64,
+}
 
-// Return String (converted to character vector)
-#[miniextendr(as = "character")]
-pub fn as_character(&self) -> Result<String, RCoerceError> { ... }
-```
-
-## Creating data.frames
-
-Use `ListBuilder` for heterogeneous column types:
-
-```rust
-#[miniextendr(as = "data.frame")]
-pub fn as_data_frame(&self) -> Result<List, RCoerceError> {
-    unsafe {
-        let scope = ProtectScope::new();
-        let n_cols = 3;
-        let builder = ListBuilder::new(&scope, n_cols);
-
-        // String column
-        builder.set(0, scope.protect_raw(self.names.clone().into_sexp()));
-
-        // Numeric column
-        builder.set(1, scope.protect_raw(self.values.clone().into_sexp()));
-
-        // Integer column
-        builder.set(2, scope.protect_raw(self.counts.clone().into_sexp()));
-
-        let n_rows = self.names.len();
-        Ok(builder.into_list()
-            .set_names_str(&["name", "value", "count"])
-            .set_class_str(&["data.frame"])
-            .set_row_names_int(n_rows))
+#[miniextendr]
+impl RCoerceDataFrame for Series {
+    /// One row per observation.
+    fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> {
+        let rows: Vec<Observation> = self.observations.clone();
+        rows.into_dataframe()
+            .map_err(|e| RCoerceError::Custom(e.to_string()))
     }
 }
 ```
 
-## Class System Compatibility
+`SEXP` and `List` work as well, for a value you build by hand.
 
-The `as = "..."` attribute works with **all class systems** - S3, R6, S7, S4, env, and vctrs. R's `as.*()` generics dispatch based on the class attribute, which all miniextendr class systems set appropriately.
+R doesn't check what a method returns: `as.integer(x)` gives the user whatever
+your method gives. Return the type that the generic names.
+
+## Errors
+
+An `Err(RCoerceError)` is an R error with the message of the variant:
 
 ```rust
-// Works with any class system:
+// "cannot coerce Person to matrix"
+Err(RCoerceError::NotSupported { from: "Person", to: "matrix" })
 
-#[miniextendr(s3)]
-impl MyS3Type {
-    #[miniextendr(as = "data.frame")]
-    pub fn as_data_frame(&self) -> Result<List, RCoerceError> { ... }
-}
+// "invalid data: columns have different lengths"
+Err(RCoerceError::InvalidData { message: "columns have different lengths".into() })
 
-#[miniextendr(r6)]
-impl MyR6Type {
-    #[miniextendr(as = "list")]
-    pub fn as_list(&self) -> Result<List, RCoerceError> { ... }
-}
+// "precision loss: 300 doesn't fit in a byte"
+Err(RCoerceError::PrecisionLoss { message: "300 doesn't fit in a byte".into() })
 
-#[miniextendr(s7)]
-impl MyS7Type {
-    #[miniextendr(as = "character")]
-    pub fn as_character(&self) -> Result<String, RCoerceError> { ... }
-}
+// "something went wrong"
+Err("something went wrong".into())
+```
 
-#[miniextendr(env)]
-impl MyEnvType {
-    #[miniextendr(as = "data.frame")]
-    pub fn as_data_frame(&self) -> Result<List, RCoerceError> { ... }
+With the attribute the error can be any type that `#[miniextendr]` accepts.
+
+## Help and exports
+
+The doc comment on the method is its help. The method is on the class's help
+page unless it names another with `@rdname` or `@describeIn`, and it follows the
+class: a `noexport` class keeps it out of `NAMESPACE`, and `@noRd` on the class
+registers it without help. `#[miniextendr(noexport)]` or `@noRd` on a trait impl
+does so for this one method. A method kept out of `NAMESPACE` carries
+`@exportS3Method NULL`, so that roxygen2 doesn't report it as forgotten.
+
+## Class systems
+
+Both forms work with S3, env, R6, S4 and S7 classes.
+
+The class attribute of an S7 object has the package in it, `mypkg::Person`, so
+for an S7 class `NAMESPACE` gets a second entry under that name:
+`S3method(as.character, "mypkg::Person", as.character.Person)`. An S7 subclass
+written in R inherits the conversions of its parent, and its own win over them.
+
+A vctrs class has neither form: its objects are R vectors that hold no Rust
+value for `&self`. Write `vctrs::vec_cast()` methods for it, see
+[VCTRS.md](VCTRS.md).
+
+## In Rust code
+
+The traits have one signature each, so Rust code can be generic over them:
+
+```rust
+fn label<T: RCoerceCharacter>(x: &T) -> Result<impl IntoR, RCoerceError> {
+    x.as_character()
 }
 ```
 
-All of these generate proper S3 method wrappers that R can dispatch to.
+With a concrete type the return type is the one the impl names:
+`RCoerceCharacter::as_character(&person)?` is a `String` above.
 
-## Best Practices
-
-1. **Use `Result<T, RCoerceError>`** - Always return a Result to allow error handling
-2. **Validate data** - Check for inconsistencies before conversion
-3. **Document the conversion** - Add doc comments explaining what the conversion produces
-4. **Use appropriate return types** - Use `List` for data.frame/list, `SEXP` for vectors
-5. **Set proper attributes** - data.frames need class, names, and row.names
-
-## Traits (Optional)
-
-The `miniextendr_api::r_coerce` module has one trait per target, for Rust code
-that is generic over what a type converts to. The attribute implements it too,
-when the method has the trait's signature: `&self` alone, returning
-`Result<List, RCoerceError>` for `"data.frame"` and `"list"` and
-`Result<SEXP, RCoerceError>` for every other target. A method with more
-parameters or another return type, such as `Result<String, RCoerceError>`, gets
-its R method only. You can also implement a trait by hand:
-
-```rust
-use miniextendr_api::r_coerce::{RCoerceDataFrame, RCoerceError};
-
-impl RCoerceDataFrame for MyType {
-    fn as_data_frame(&self) -> Result<List, RCoerceError> {
-        // ...
-    }
-}
-```
-
-However, the `#[miniextendr(as = "...")]` attribute is the recommended approach as it generates the R wrappers automatically.
+An impl without `#[miniextendr]` should repeat the trait's own return type,
+`Result<impl IntoR, RCoerceError>`: rustc warns about a more specific one
+(`refining_impl_trait`). `#[miniextendr]` turns that warning off for its impl.

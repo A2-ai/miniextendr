@@ -326,6 +326,18 @@ are already declared by `#[miniextendr]` on the trait definition itself (in
 `MX_TRAIT_DISPATCH` and emits R-side trait wrappers at
 `RWrapperPriority::TraitImpl`. The wrapper shape is class-system-specific.
 
+The `RCoerce*` traits (`miniextendr_api::r_coerce`) are the exception:
+`#[miniextendr] impl RCoerceCharacter for Person` is the trait form of
+`#[miniextendr(as = "character")]` and writes `as.character.Person`, not a trait
+namespace. Both forms go through `generate_as_coercion_methods` in
+`miniextendr-macros/src/miniextendr_impl.rs`; the trait form starts in
+`miniextendr-macros/src/coercion.rs`, which also holds the table of targets. The
+impl can't see its class, so it registers three renderings (documented, `@noRd`,
+`noexport`) in `MX_TRAIT_IMPLS`, and `merge_class_blocks` in
+`miniextendr-api/src/registry.rs` picks one, fills in the class name and refuses
+two methods for one generic. An S7 class gets a second `S3method()` entry under
+`pkg::Class`, its objects' class attribute.
+
 True dual calling — a trait method callable *both* as `Type$Trait$method(obj)`
 and as `obj$Trait$method()` — is available only for the Env class system. For Env:
 

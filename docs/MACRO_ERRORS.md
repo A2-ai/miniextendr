@@ -302,6 +302,34 @@ impl MyType { /* ... */ }
 impl Display for MyType { /* ... */ }
 ```
 
+### Two `as.<class>()` methods for one generic
+
+A class has one method per R generic. `#[miniextendr(as = "character")]` and
+`#[miniextendr] impl RCoerceCharacter` for one type are both
+`as.character.<Class>`, so rustc reports "conflicting implementations of trait
+`RCoerceCharacter`" and points at both. If the attribute's method has a shape the
+trait doesn't (further parameters, another error type), the install stops
+instead, with "the R class of `Person` has 2 `as.character()` methods" and the
+two places. Remove one. `"numeric"`, `"double"` and `RCoerceNumeric` are all
+`as.double()`.
+
+### "`r6` cannot be set on an `RCoerceCharacter` impl"
+
+The impl block that defines the class decides its class system, its name and
+`internal`, so an `RCoerce*` impl takes a plain `#[miniextendr]`:
+
+```rust
+#[miniextendr(r6)]
+impl Person { /* ... */ }
+
+#[miniextendr]
+impl RCoerceCharacter for Person { /* ... */ }
+```
+
+Without such a block the type has no R class, and the install stops with "no
+`#[miniextendr]` impl block gives `Person` an R class to write it for". See
+[R_COERCE.md](R_COERCE.md).
+
 ### "`MyType` is not a type an `ExternalPtr` stores"
 
 Types used in `#[miniextendr]` impl blocks, and the `T` of a `&T` / `&mut T`

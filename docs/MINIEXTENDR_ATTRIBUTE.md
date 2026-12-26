@@ -1658,7 +1658,7 @@ impl Person {
 | `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for another package's generic whose first argument is not `x`. R's own generics (`summary(object, ...)`) are known; see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |
 | `no_dots` | S3/S4 with `generic`: no `...` after the parameters (`show(object)`, `length(x)`); S7: see below |
 | `class = "..."` | Override S3 class suffix |
-| `as = "..."` | Generate `as.<target>()` coercion method |
+| `as = "..."` | Generate `as.<target>()` coercion method; the trait form is `#[miniextendr] impl RCoerceCharacter for Person` (below) |
 | `defaults(p = "val")` | R-side parameter defaults (on `Missing<T>`, as `default = "..."` above) |
 | `check_interrupt` | Insert interrupt check |
 | `strict` / `no_strict` | Override checked integer conversion for this method |
@@ -1702,6 +1702,18 @@ are a compile error, since the second `setMethod()` would replace the first.
 Valid `as = "..."` targets: `data.frame`, `list`, `character`, `numeric`, `double`,
 `integer`, `logical`, `matrix`, `vector`, `Date`, `POSIXct`, `complex`,
 `raw`, `environment`, `function`, `tibble`, `data.table`, `array`, `ts`.
+Each has a trait that writes the same R method from an impl of its own:
+
+```rust
+#[miniextendr]
+impl RCoerceDataFrame for Person {
+    /// One row.
+    fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> { /* ... */ }
+}
+```
+
+The impl takes no class system, because the impl block of the class decides it.
+[R_COERCE.md](R_COERCE.md) compares the two forms and lists the traits.
 
 #### R6-Specific Method Attributes
 
