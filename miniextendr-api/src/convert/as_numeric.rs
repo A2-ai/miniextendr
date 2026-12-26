@@ -60,6 +60,9 @@ pub struct AsNumeric(pub Option<f64>);
 /// | factor | each *label* (`levels(x)[x]`) parsed as character, never the codes; code `NA` → `None` |
 /// | anything else (list, raw, complex, …) | [`SexpError::Type`] |
 ///
+/// With ALTREP factor levels only referenced labels are fetched. Repeated
+/// codes reuse the parsed number or rejection, including across code regions.
+///
 /// Character parsing follows R's `String2Real` (`RealFromString` in
 /// `src/main/coerce.c`):
 ///
@@ -328,32 +331,35 @@ pub(super) fn read_scalar<T: ReadNumber>(sexp: SEXP) -> Result<Option<T>, SexpEr
         SEXPTYPE::INTSXP => {
             let code = unsafe { native_scalar_elt::<i32>(sexp)? };
             if unsafe { checked_is_factor(sexp)? } {
-                read_scalar_text(factor_levels(sexp)?, Some(code), &mut rejected)?
+                let levels = factor_levels(sexp)?;
+                if code.is_na() {
+                    None
+                } else {
+                    with_label(levels, Some((code, 0)), |ch| {
+                        read_text(ch, 0, &mut rejected)
+                    })?
+                }
             } else {
                 read_integer(code)
             }
         }
         SEXPTYPE::LGLSXP => read_integer(unsafe { native_scalar_elt::<RLogical>(sexp)? }.to_i32()),
         // STRSXP: `check_type` admitted nothing else.
-        _ => read_scalar_text(sexp, None, &mut rejected)?,
+        _ => with_label(sexp, None, |ch| read_text(ch, 0, &mut rejected))?,
     };
     finish::<T, _>(value, rejected)
 }
 
-/// A scalar character vector, or the one label selected by a factor code.
-/// Even an ALTREP level vector only needs to supply that one element.
-fn read_scalar_text<T: ReadNumber>(
+/// Parse a scalar string or one factor label while the CHARSXP is rooted.
+fn with_label<U>(
     labels: SEXP,
-    code: Option<i32>,
-    rejected: &mut Rejected,
-) -> Result<Option<T>, SexpError> {
-    if code.is_some_and(|c| c.is_na()) {
-        return Ok(None);
-    }
+    code: Option<(i32, usize)>,
+    parse: impl FnOnce(SEXP) -> U,
+) -> Result<U, SexpError> {
     let read = || -> Result<SEXP, SexpError> {
         let n = labels.len();
         let k = match code {
-            Some(c) => level_index(c, 0, n)?,
+            Some((c, i)) => level_index(c, i, n)?,
             None if n == 1 => 0,
             None => {
                 return Err(SexpLengthError {
@@ -377,7 +383,7 @@ fn read_scalar_text<T: ReadNumber>(
     } else {
         read()?
     };
-    Ok(read_text(label, 0, rejected))
+    Ok(parse(label))
 }
 
 fn read_integer<T: ReadNumber>(v: i32) -> Option<T> {
@@ -452,7 +458,57 @@ fn read_numeric_with<T: ReadNumber, U>(
         })?,
         // SAFETY: this is a live INTSXP argument.
         SEXPTYPE::INTSXP if unsafe { checked_is_factor(sexp)? } => {
-            return read_factor_labels(sexp, store);
+            use std::collections::hash_map::{Entry, HashMap};
+
+            let levels = factor_levels(sexp)?;
+            // Ordinary levels are cheap to scan and index directly. ALTSTRING
+            // can run user code even for a label that no row ever references.
+            let dense = if levels.is_altrep() {
+                None
+            } else {
+                Some(map_strsxp_with(levels, |ch, _| Ok(parse_charsxp::<T>(ch)))?)
+            };
+            let mut sparse = HashMap::new();
+            read_native(sexp, |codes: &[i32], out| {
+                for &code in codes {
+                    let i = out.len();
+                    let value = if code.is_na() {
+                        None
+                    } else if let Some(parsed) = &dense {
+                        let k = level_index(code, i, parsed.len())?;
+                        parsed[k].as_ref().copied().unwrap_or_else(|Refused| {
+                            rejected.push(i, || {
+                                let ch = levels.string_elt(
+                                    isize::try_from(k).expect("level fits in R_xlen_t"),
+                                );
+                                unsafe { charsxp_to_cow_lossy(ch) }.into_owned()
+                            });
+                            None
+                        })
+                    } else {
+                        let cached = match sparse.entry(code) {
+                            Entry::Occupied(entry) => entry.into_mut(),
+                            Entry::Vacant(entry) => {
+                                entry.insert(with_label(levels, Some((code, i)), |ch| {
+                                    parse_charsxp::<T>(ch).map_err(|Refused| {
+                                        // SAFETY: the refused non-NA label is still rooted.
+                                        unsafe { charsxp_to_cow_lossy(ch) }.into_owned()
+                                    })
+                                })?)
+                            }
+                        };
+                        match cached {
+                            Ok(v) => *v,
+                            Err(label) => {
+                                rejected.push(i, || label.clone());
+                                None
+                            }
+                        }
+                    };
+                    out.push(store(value));
+                }
+                Ok(())
+            })?
         }
         SEXPTYPE::INTSXP => read_native(sexp, |values: &[i32], out| {
             out.extend(values.iter().map(|&v| store(read_integer(v))));
@@ -538,47 +594,6 @@ fn level_index(code: i32, index: usize, n: usize) -> Result<usize, SexpError> {
                 index + 1
             ))
         })
-}
-
-/// Read a factor by its labels: each level is parsed once, then every code
-/// looks its level up. Code `NA` is `None`; a code outside the levels is a
-/// malformed factor (R's `as.character()` refuses it too).
-fn read_factor_labels<T: ReadNumber, U>(
-    sexp: SEXP,
-    mut store: impl FnMut(Option<T>) -> U,
-) -> Result<Vec<U>, SexpError> {
-    let levels = factor_levels(sexp)?;
-    let parsed: Vec<Result<Option<T>, Refused>> =
-        map_strsxp_with(levels, |charsxp, _| Ok(parse_charsxp::<T>(charsxp)))?;
-
-    let mut rejected = Rejected::default();
-    let values = read_native(sexp, |codes: &[i32], out| {
-        for &code in codes {
-            if code.is_na() {
-                out.push(store(None));
-                continue;
-            }
-            let i = out.len();
-            let k = level_index(code, i, parsed.len())?;
-            match parsed[k] {
-                Ok(v) => out.push(store(v)),
-                Err(Refused) => {
-                    rejected.push(i, || level_label(levels, k));
-                    out.push(store(None));
-                }
-            }
-        }
-        Ok(())
-    })?;
-    finish::<T, _>(values, rejected)
-}
-
-/// The text of level `k` (0-based) of a factor's `levels` STRSXP.
-fn level_label(levels: SEXP, k: usize) -> String {
-    let charsxp = levels.string_elt(isize::try_from(k).expect("level index fits in R_xlen_t"));
-    // A rejected label is never `NA_character_` (that reads as `None`). One
-    // marked as bytes is shown lossily.
-    unsafe { charsxp_to_cow_lossy(charsxp) }.into_owned()
 }
 
 /// Return the values, or the one batched error naming every rejected element.
