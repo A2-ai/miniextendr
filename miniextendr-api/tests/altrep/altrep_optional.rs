@@ -100,7 +100,7 @@ fn optional_integers_follow_the_eager_rule_even_when_classes_alternate() {
                 assert!(sys::DATAPTR_OR_NULL(x).is_null());
             }
         }
-        let wide = Altrep([None, Some(i32::MIN)]).into_altrep_sexp();
+        let wide = miniextendr_api::AltrepSexp::try_from(Altrep([None, Some(i32::MIN)])).unwrap();
         let x = OwnedProtect::new(wide.into_sexp());
         let mut region = [0.0; 2];
         assert_eq!(sys::REAL_GET_REGION(x.get(), 0, 2, region.as_mut_ptr()), 2);

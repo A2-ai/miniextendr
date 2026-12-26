@@ -326,6 +326,30 @@ fn collecting_nullable_integers_widens_under_constant_headroom() {
 }
 
 #[test]
+fn checked_altrep_handles_use_constant_protect_headroom() {
+    with_r(|| {
+        under_headroom(|| {
+            let mut handles: Vec<_> = (0..N)
+                .map(|i| {
+                    let value = i32::try_from(i).unwrap();
+                    miniextendr_api::AltrepSexp::try_from(Altrep(vec![value])).unwrap()
+                })
+                .collect();
+            // Release alternate roots, then read the surviving objects after GC.
+            handles.retain(|x| x.as_sexp().integer_elt(0) % 2 == 1);
+            unsafe { sys::R_gc() };
+            assert_eq!(handles.len(), N / 2);
+            for (i, x) in handles.iter().enumerate() {
+                assert_eq!(
+                    x.as_sexp().integer_elt(0),
+                    i32::try_from(2 * i + 1).unwrap()
+                );
+            }
+        });
+    });
+}
+
+#[test]
 fn direct_native_generation_uses_constant_protect_headroom() {
     with_r(|| {
         let last = under_headroom(|| {

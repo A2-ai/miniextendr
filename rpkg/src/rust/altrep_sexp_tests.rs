@@ -104,6 +104,5 @@ pub extern "C-unwind" fn C_altrep_ensure_materialized_str(x: SEXP) -> SEXP {
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub extern "C-unwind" fn C_altrep_sexp_is_altrep(x: SEXP) -> SEXP {
-    let is_altrep = AltrepSexp::try_wrap(x).is_some();
-    is_altrep.into_sexp()
+    x.is_altrep().into_sexp()
 }

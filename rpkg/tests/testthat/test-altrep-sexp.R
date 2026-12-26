@@ -99,3 +99,9 @@ test_that("typed parameters auto-materialize ALTREP", {
   x <- 1:10
   expect_equal(altrep_sexp_materialize_int(x), 1:10)
 })
+
+test_that("a checked handle retains and returns the original ALTREP vector", {
+  x <- miniextendr:::gc_stress_altrep_handle()
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+  expect_identical(x, c(7, NA_real_, -2147483648))
+})
