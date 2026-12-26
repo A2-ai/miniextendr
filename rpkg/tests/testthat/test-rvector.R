@@ -581,3 +581,58 @@ test_that("projected maps retain their source under GC torture", {
   }
   with_gc_torture(run())
 })
+
+test_that("coerce reads numeric storage lazily and returns a plain vector", {
+  real <- miniextendr:::rvector_coerce_real
+  for (x in list(1:5, c(1L, NA_integer_), c(TRUE, NA, FALSE), as.raw(c(1, 255)),
+                 c(NA_real_, NaN, Inf), numeric(), c(label = 2), matrix(1:4, 2),
+                 matrix(as.double(1:4), 2), as.Date("2020-01-01"))) {
+    expect_identical(real(x), as.double(x))
+  }
+  expect_error(real(factor("1")))
+  expect_error(real("1"))
+  x <- miniextendr:::rarray_compact_matrix(500L, 500L, FALSE)
+  y <- real(x)
+  expect_null(dim(y))
+  expect_identical(y[[250000L]], 250000)
+  expect_false(miniextendr:::rarray_int_matrix_has_buffer(x))
+  expect_false(miniextendr:::rarray_matrix_has_buffer(y))
+})
+
+test_that("returned narrowing validates requested elements, including R reads", {
+  x <- miniextendr:::rvector_coerce_integer(c(0.5, 2, 3.25, NA_real_, -2147483648))
+  expect_identical(x[[2]], 2)
+  expect_error(x[[1]], "precision loss")
+  expect_error(sum(x), "elements 1, 3")
+  expect_identical(x[[4]], NA_real_)
+  expect_identical(x[[5]], -2147483648)
+  expect_identical(miniextendr:::rvector_coerce_present(c(1, 2)), 1:2)
+  expect_error(miniextendr:::rvector_coerce_present(c(1, NA)), "must not contain NA")
+  flag <- miniextendr:::rvector_coerce_flag(c(1L, 2L, 0L))
+  expect_true(flag[[1]])
+  expect_error(flag[[2]], "element 2")
+  expect_false(flag[[3]])
+  expect_error(miniextendr:::rvector_coerce_flag(c(TRUE, NA))[[2]], "NA")
+  flags <- miniextendr:::rvector_coerce_missing
+  expect_null(flags())
+  expect_identical(flags(c(1L, NA_integer_, 0L)), c(TRUE, NA, FALSE))
+})
+
+test_that("coerced vectors still borrow the original arguments", {
+  read <- miniextendr:::rvector_coerce_beside_slice
+  x <- c(1L, 2L)
+  expect_error(read(x, x), "independent vectors")
+  expect_error(read(miniextendr:::rvector_coerce_real(x), x), "independent vectors")
+  expect_identical(x, 1:2)
+  expect_identical(read(x, c(3L, 4L)), 1)
+})
+
+test_that("a lazy conversion retains the source across GC", {
+  skip_gc_stress_if_disabled()
+  gctorture(TRUE)
+  tryCatch({
+    x <- miniextendr:::gc_stress_rvector_coercion()
+    gc()
+    expect_identical(x, c(-2147483648, NA_real_, 11))
+  }, finally = gctorture(FALSE))
+})

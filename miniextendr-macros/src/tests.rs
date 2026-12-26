@@ -317,6 +317,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &defaults,
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("defaults(nargs = ..)")
@@ -328,6 +329,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(nargs)")
@@ -442,6 +444,7 @@ fn lazy_dots_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(rest)")
@@ -1365,8 +1368,8 @@ fn param_marker_rebind_follows_the_last_statement() {
         .with_no_na("n".into(), None);
     let pat = |tokens: proc_macro2::TokenStream| -> syn::PatType { syn::parse2(tokens).unwrap() };
     let sexp: syn::Ident = syn::parse_quote!(arg_0);
-    let rebind_s = "let s = :: miniextendr_api :: Checked :: __mx_from_inner (s) ;";
-    let rebind_n = "let n = :: miniextendr_api :: Unchecked :: __mx_from_inner (n) ;";
+    let rebind_s = "let s = :: miniextendr_api :: Checked (s) ;";
+    let rebind_n = "let n = :: miniextendr_api :: Unchecked (n) ;";
 
     let main = builder.build_conversion(&pat(quote::quote!(s: &str)), &sexp);
     assert_eq!(main.last().unwrap().to_string(), rebind_s);
@@ -2112,6 +2115,7 @@ fn method_level_inherits_hints() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("pkg_old is required and hinted")

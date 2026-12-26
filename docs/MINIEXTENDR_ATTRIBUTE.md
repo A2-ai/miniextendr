@@ -677,13 +677,13 @@ use miniextendr_api::{Checked, List, Unchecked, miniextendr};
 
 #[miniextendr(noexport)]
 pub fn fit_impl(data: List, n_iter: Checked<i32>, tol: f64) -> f64 {
-    let n = *n_iter;                            // or n_iter.into_inner()
+    let n = *n_iter;
     /* ... */
 }
 
 #[miniextendr]
 pub fn scale_by(#[miniextendr(no_na)] factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-    xs.into_inner().into_iter().map(|x| x * factor).collect()
+    xs.0.into_iter().map(|x| x * factor).collect()
 }
 ```
 
@@ -730,7 +730,7 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 
 | Attribute | Effect |
 |-----------|--------|
-| `coerce` | Auto-coerce R types (e.g., double → int) |
+| `coerce` | Convert numeric and logical inputs, eagerly for `Vec` or [on access for `RVector`](TYPE_CONVERSIONS.md#coercion-on-access) |
 | `no_coerce` | Reject type mismatches |
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |
@@ -821,7 +821,7 @@ use miniextendr_api::prelude::*;
 
 #[miniextendr(no_strict)]
 pub fn count(x: Strict<i64>, step: Lax<i32>) -> Strict<i64> {
-    Strict::new(*x + i64::from(*step))
+    Strict(*x + i64::from(*step))
 }
 ```
 
@@ -864,8 +864,12 @@ time. Both markers also refuse factor codes in Rust, even when R
 preconditions are disabled. See
 [what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
-In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
-and `SEXP::try_from(values)?` to write on R's main thread. Both return
+On R's main thread, `let Strict(values) = Strict::<Vec<i64>>::try_from(sexp)?;`
+reads a plain `Vec<i64>`. Use `Vec::<Strict<i64>>::try_from(sexp)?` instead
+to mark each element. Both forms also accept `Option<i64>` elements. Strict
+reads allocate the Rust vector but request ALTREP values in bounded regions
+rather than asking R for a contiguous copy. Write either marked vector with
+`SEXP::try_from(marked)?`. The conversions return
 `SexpError` on failure. The message lists the first ten one-based positions
 and counts further failures. A generated argument error also includes the
 parameter name. The direct `TryFrom` conversions also cover `Strict<T>`
@@ -1062,7 +1066,7 @@ pub fn total(xs: NonNa<Vec<f64>>) -> f64 {
 
 #[miniextendr]
 pub fn greet(name: NonNa<String>) -> String {
-    format!("hello {}", name.unwrap())   // NA_character_ never arrives as ""
+    format!("hello {}", *name)   // NA_character_ never arrives as ""
 }
 ```
 
@@ -1072,8 +1076,7 @@ meets the same refusal, on every conversion path (borrowed `&[f64]` / `&str`
 included). `NA` means what `anyNA()` counts: `NaN` is refused as well.
 
 `NonNa<T>` is `repr(transparent)` and has `Deref`, `AsRef` and `Borrow` to
-`T`, plus `into_inner()`, `unwrap()` (the same, never panics) and `get()` for
-a `Copy` value. It has no `DerefMut` / `AsMut`, which could write an `NA` into
+`T`. Use `*x` to copy a scalar or `x.into_inner()` to take ownership. It has no `DerefMut` / `AsMut`, which could write an `NA` into
 it. Outside a wrapper, `NonNa::new(value)` returns `None` for a value holding
 an `NA` (by `MaybeNa`, implemented for the scalars, strings, `Option` and
 vectors), and the `unsafe` `NonNa::new_unchecked` skips the check.

@@ -8,8 +8,7 @@
 //! These are the **lax** outbound impls — values in `(i32::MIN, i32::MAX]`
 //! become `INTSXP` and everything else silently widens to `REALSXP`, with
 //! precision loss above `2^53`. The strict alternative is
-//! [`crate::strict::checked_into_sexp_i64`] (and the `u64`/`isize`/`usize`
-//! siblings), reached via `#[miniextendr(strict)]` — those panic (→ R error)
+//! `#[miniextendr(strict)]` — the checked writers panic (→ R error)
 //! instead of widening. Failure mode of staying on the lax path with
 //! IDs/counters: collisions once values exceed `2^53` (≈ `9 × 10^15`).
 //!

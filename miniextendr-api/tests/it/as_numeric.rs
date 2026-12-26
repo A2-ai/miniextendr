@@ -126,6 +126,63 @@ fn factors_read_their_labels() {
     assert!(msg.contains("malformed factor"), "{msg}");
 }
 
+#[test]
+fn only_referenced_altrep_levels_are_read() {
+    use miniextendr_api::{AsDenseNumericVec, AsIntegerVec, RVector};
+    use std::{cell::Cell, rc::Rc};
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let count = reads.clone();
+        let levels = RVector::<String>::try_indexed_fn(10_000, move |i| {
+            count.set(count.get() + 1);
+            match i {
+                9999 => Ok("1e2".to_owned()),
+                7 => Ok("oops".to_owned()),
+                _ => Err("unreferenced level"),
+            }
+        })
+        .unwrap();
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let factor = |codes: RVector<i32>| {
+            codes.as_sexp().set_levels(levels.as_sexp());
+            codes.as_sexp().set_class(class.get());
+            codes
+        };
+        for n in [0, 3] {
+            let x = factor(RVector::indexed_fn(n, |_| i32::MIN).unwrap());
+            assert_eq!(
+                AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap().0,
+                vec![None; n]
+            );
+            assert_eq!(
+                AsNumericVec::try_from_sexp(x.as_sexp()).unwrap().0,
+                vec![None; n]
+            );
+        }
+        assert_eq!(reads.get(), 0);
+        let x = factor(RVector::indexed_fn(1025, |_| 10_000).unwrap());
+        assert_eq!(
+            AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap().0,
+            vec![Some(100); 1025]
+        );
+        assert_eq!(
+            AsDenseNumericVec::try_from_sexp(x.as_sexp()).unwrap().0,
+            vec![100.0; 1025]
+        );
+        assert_eq!(reads.get(), 1);
+        let x = factor(
+            RVector::indexed_fn(1025, |i| if i == 0 || i == 1024 { 8 } else { 10_000 }).unwrap(),
+        );
+        let msg = invalid_message(AsNumericVec::try_from_sexp(x.as_sexp()).unwrap_err());
+        assert_eq!(
+            msg,
+            r#"non-numeric value(s): "oops", "oops" (elements 1, 1025)"#
+        );
+        assert_eq!(reads.get(), 2);
+    });
+}
+
 fn failures_are_batched() {
     let msg = invalid_message(vec_of(r#"c("1", "n/a", "3", "4", "<0.1")"#).unwrap_err());
     assert_eq!(

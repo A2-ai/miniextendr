@@ -11,7 +11,7 @@ use miniextendr_api::altrep_traits::NA_INTEGER;
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::into_r::IntoR;
 use miniextendr_api::prelude::{SEXP, SexpExt};
-use miniextendr_api::{R_xlen_t, SEXPTYPE, strict};
+use miniextendr_api::{R_xlen_t, SEXPTYPE, Strict};
 
 /// `3_000_000_000` does not fit an R integer but is exact as a double.
 const BIG: usize = 3_000_000_000;
@@ -263,22 +263,19 @@ fn test_option_rows_and_option_vec() {
     );
 }
 
-/// The strict helpers build integer rows when every value fits (their panic
+/// Strict conversions build integer rows when every value fits (their panic
 /// paths, which run before any R allocation, are unit-tested in `strict.rs`).
 fn test_strict_vec_vec_usize_in_range() {
     let scope = unsafe { ProtectScope::new() };
     let rows: Vec<Vec<usize>> = vec![vec![1, 5, 9], vec![], vec![i32::MAX as usize]];
-    let list = unsafe { scope.protect_raw(strict::checked_vec_vec_usize_into_sexp(rows)) };
+    let list = unsafe { scope.protect_raw(SEXP::try_from(Strict(rows)).unwrap()) };
     assert_eq!(list.type_of(), SEXPTYPE::VECSXP);
     assert_eq!(int_row(list, 0), [1, 5, 9]);
     assert_eq!(int_row(list, 1), Vec::<i32>::new());
     assert_eq!(int_row(list, 2), [i32::MAX]);
 
     let i64_rows = unsafe {
-        scope.protect_raw(strict::checked_vec_vec_i64_into_sexp(vec![
-            vec![-1, 0],
-            vec![],
-        ]))
+        scope.protect_raw(SEXP::try_from(Strict(vec![vec![-1_i64, 0], vec![]])).unwrap())
     };
     assert_eq!(int_row(i64_rows, 0), [-1, 0]);
     assert_eq!(int_row(i64_rows, 1), Vec::<i32>::new());
@@ -287,7 +284,7 @@ fn test_strict_vec_vec_usize_in_range() {
 fn test_strict_vec_option_vec_in_range() {
     let scope = unsafe { ProtectScope::new() };
     let rows: Vec<Option<Vec<u64>>> = vec![Some(vec![3]), None, Some(vec![])];
-    let list = unsafe { scope.protect_raw(strict::checked_vec_option_vec_u64_into_sexp(rows)) };
+    let list = unsafe { scope.protect_raw(SEXP::try_from(Strict(rows)).unwrap()) };
     assert_eq!(int_row(list, 0), [3]);
     assert_eq!(row(list, 1).1, SEXPTYPE::NILSXP);
     assert_eq!(int_row(list, 2), Vec::<i32>::new());

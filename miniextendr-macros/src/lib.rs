@@ -521,9 +521,10 @@ pub(crate) fn build_dots_validation_stmt(
 /// - `#[miniextendr(check_interrupt)]` — check for a user interrupt once, before the
 ///   arguments are converted and the body runs
 /// - `#[miniextendr(coerce)]` — widen the R types a parameter accepts (`i32`, `f64`, `bool` and
-///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`, each also
-///   under `Missing<..>`); also usable per-parameter, where a type it cannot widen is a compile
-///   error
+///   the other numeric scalars, as `T`, `Vec<T>`, `Option<T>` or `Vec<Option<T>>`). For
+///   `i32`, `f64` and `bool`, `RVector<T>` and `RVector<Option<T>>` convert on access
+///   rather than validating all elements up front. Each form works under `Missing<..>`.
+///   Also usable per parameter, where a type it cannot widen is a compile error.
 /// - `#[miniextendr(coerce)]` on a custom reference parameter (`&T` / `&mut T`, or an
 ///   `Option` / `Nullable` of either) — read it through its own `TryFromSexp` instead of
 ///   borrowing an external value. Methods also accept `#[miniextendr(coerce(param))]`, and
@@ -947,7 +948,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         Err(err) => return err.into_compile_error().into(),
     };
 
-    let mut parsed = match syn::parse2::<MiniextendrFunctionParsed>(item) {
+    let mut parsed = match syn::parse2(item)
+        .and_then(|item| MiniextendrFunctionParsed::from_item(item, coerce_all))
+    {
         Ok(parsed) => parsed,
         Err(err) => return err.into_compile_error().into(),
     };

@@ -149,8 +149,7 @@ By default, `i64`, `u64`, `isize`, and `usize` use smart widening on output:
 - `i32::MIN` is always excluded from `INTSXP` because it is `NA_integer_`
 
 With `#[miniextendr(strict)]`, out-of-range values panic instead of widening
-to `REALSXP`. The strict helpers are in `miniextendr-api/src/strict.rs`:
-`checked_into_sexp_i64`, `checked_into_sexp_u64`, and the vector variants.
+to `REALSXP`. In Rust, use `SEXP::try_from(Strict(value))` to receive a conversion error instead.
 
 ### 128-bit integers travel as text
 
@@ -279,9 +278,7 @@ so a new Arrow type is added there once. See `docs/ARROW.md`.
   used internally by the coerce-mode `TryFromSexp` impls.
 - `miniextendr-api/src/difftime.rs` — the shared `difftime` conversions of the
   duration types.
-- `miniextendr-api/src/strict.rs` — `checked_into_sexp_i64`,
-  `checked_into_sexp_u64`, `checked_into_sexp_isize`, `checked_into_sexp_usize`,
-  and their vector variants.
+- `miniextendr-api/src/strict.rs` — `TryFrom` for checked integers and strict return writers.
 - `miniextendr-api/src/exact_numbers.rs` — `i128` and `u128` as text.
 - `docs/CONVERSION_MATRIX.md` — the authoritative R type × Rust type
   reference table covering all three modes in both directions.
