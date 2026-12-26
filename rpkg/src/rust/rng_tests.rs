@@ -2,7 +2,8 @@
 //!
 //! Tests for:
 //! - `#[miniextendr(rng)]` on standalone functions, drawing from the
-//!   `&RngGuard` parameter the wrapper fills (no R argument, #2002)
+//!   `&RngGuard` parameter the wrapper fills (no R argument, #2002), and the
+//!   parameter without the option, which means the same
 //! - the same on impl methods, one class per class system
 //! - Manual RNG management with `RngGuard` and `with_rng`
 
@@ -47,6 +48,34 @@ pub fn rng_with_interrupt(n: i32, rng: &RngGuard) -> Vec<f64> {
     (0..n).map(|_| rng.unif_rand()).collect()
 }
 
+// endregion
+
+// region: The guard parameter without the `rng` option
+
+/// Draw through a guard parameter alone, and fail afterwards on request: the
+/// state is saved on every path, as under `rng`.
+/// @param n Number of draws.
+/// @param end How to end: "value", "err" or "panic".
+#[miniextendr(noexport)]
+pub fn rng_guard_alone(n: i32, rng: &RngGuard, end: String) -> Result<Vec<f64>, String> {
+    finish_draws((0..n).map(|_| rng.unif_rand()).collect(), &end)
+}
+
+/// The twin with the option.
+/// @param n Number of draws.
+/// @param end How to end: "value", "err" or "panic".
+#[miniextendr(rng, noexport)]
+pub fn rng_guard_and_option(n: i32, rng: &RngGuard, end: String) -> Result<Vec<f64>, String> {
+    finish_draws((0..n).map(|_| rng.unif_rand()).collect(), &end)
+}
+
+fn finish_draws(draws: Vec<f64>, end: &str) -> Result<Vec<f64>, String> {
+    match end {
+        "err" => Err("err after the draws".to_string()),
+        "panic" => panic!("panic after the draws"),
+        _ => Ok(draws),
+    }
+}
 // endregion
 
 // region: Manual RNG management tests
@@ -110,8 +139,7 @@ impl RngSampler {
         (0..n).map(|_| rng.unif_rand()).collect()
     }
 
-    /// Sample n normal values.
-    #[miniextendr(rng)]
+    /// Sample n normal values: the guard parameter needs no option.
     fn sample_normal(&self, rng: &RngGuard, n: i32) -> Vec<f64> {
         (0..n).map(|_| rng.norm_rand()).collect()
     }

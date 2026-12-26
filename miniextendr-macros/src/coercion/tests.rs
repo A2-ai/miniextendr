@@ -422,9 +422,14 @@ fn the_attribute_implements_the_trait_where_it_can() {
             "RCoerceCharacter",
             "RCoerceLogical",
             "RCoerceTibble",
-            "RCoerceRaw"
+            "RCoerceRaw",
+            "RCoerceNumeric"
         ],
         "{impls}"
+    );
+    assert!(
+        impls.contains("ReturnMarker :: __mx_into_value"),
+        "the marker stays on the value: {impls}"
     );
     assert!(
         impls.contains("Result < impl :: miniextendr_api :: IntoR ,"),

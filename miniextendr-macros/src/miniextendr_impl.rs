@@ -609,11 +609,10 @@ impl ReceiverKind {
 /// Defaults cannot be specified for `self` parameters (compile error).
 #[derive(Debug)]
 pub struct ParsedMethod {
-    /// Return-type visibility marker (#1213): `Some(true)` for
-    /// `-> Invisible<T>`, `Some(false)` for `-> Visible<T>`. The marker is
-    /// peeled from [`Self::sig`] at parse time, so every return-shape
-    /// predicate sees `T`; the C wrapper unwraps the newtype before conversion.
-    pub visibility_marker: Option<bool>,
+    /// The return-type markers (`-> Invisible<T>`, #1213, and its siblings).
+    /// They are peeled from [`Self::sig`] at parse time, so every return-shape
+    /// predicate sees `T`; the C wrapper unwraps the value before conversion.
+    pub(crate) markers: crate::type_inspect::ReturnMarkers,
     /// Explicit target class wrapping, shared by marker and attribute spellings.
     pub return_wrap: Option<crate::return_wrap::ReturnWrap>,
     /// The method's name (e.g., `new`, `get`, `set_value`).
@@ -953,6 +952,9 @@ pub struct ParsedImpl {
     pub cfg_attrs: Vec<syn::Attribute>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     /// R6 parent class name for inheritance (e.g., `"ParentClass"`).
     /// Propagated from [`ImplAttrs::r6_inherit`].
     pub r6_inherit: Option<String>,
@@ -1033,6 +1035,9 @@ pub struct ImplAttrs {
     pub class_name: Option<String>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     // endregion
     // region: R6-specific configuration
     /// R6 parent class for inheritance.
@@ -1136,6 +1141,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut class_system_span: Option<(&str, proc_macro2::Span)> = None;
         let mut class_name = None;
         let mut vctrs_attrs = VctrsAttrs::default();
+        let mut vctrs_written = crate::vctrs_payload::Written::default();
         let mut r6_inherit = None;
         let mut r6_portable = None;
         let mut r6_cloneable = None;
@@ -1247,10 +1253,12 @@ impl syn::parse::Parse for ImplAttrs {
                                     .value()
                                     .parse()
                                     .map_err(|e| syn::Error::new(value.span(), e))?;
+                                vctrs_written.kind = Some((vctrs_attrs.kind, "kind", value));
                             }
                             "base" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.base = Some(value.value());
+                                vctrs_written.base = Some(value);
                             }
                             "inherit_base_type" => {
                                 let value: syn::LitBool = content.parse()?;
@@ -1259,6 +1267,7 @@ impl syn::parse::Parse for ImplAttrs {
                             "ptype" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.ptype = Some(value.value());
+                                vctrs_written.ptype = Some(value);
                             }
                             "abbr" => {
                                 let value: syn::LitStr = content.parse()?;
@@ -1640,6 +1649,7 @@ impl syn::parse::Parse for ImplAttrs {
             class_system,
             class_name,
             vctrs_attrs,
+            vctrs_written,
             r6_inherit,
             r6_portable,
             r6_cloneable,
@@ -2149,46 +2159,8 @@ impl ParsedMethod {
                     method_attrs.as_coercion = Some(crate::coercion::parse_target(&value)?);
                     method_attrs.as_coercion_span = Some((meta.path.span(), value.span()));
                 } else if meta.path.is_ident("lifecycle") {
-                    // lifecycle = "stage" or lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    if meta.input.peek(syn::Token![=]) {
-                        // lifecycle = "stage"
-                        let _: syn::Token![=] = meta.input.parse()?;
-                        let value: syn::LitStr = meta.input.parse()?;
-                        let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                            .ok_or_else(|| {
-                                syn::Error::new(
-                                    value.span(),
-                                    "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                                )
-                            })?;
-                        method_attrs.lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                    } else {
-                        // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                        let mut spec = crate::lifecycle::LifecycleSpec::default();
-                        meta.parse_nested_meta(|inner| {
-                            let key = inner.path.get_ident()
-                                .ok_or_else(|| inner.error("expected identifier"))?
-                                .to_string();
-                            let _: syn::Token![=] = inner.input.parse()?;
-                            let value: syn::LitStr = inner.input.parse()?;
-                            match key.as_str() {
-                                "stage" => {
-                                    spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                        .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                                }
-                                "when" => spec.when = Some(value.value()),
-                                "what" => spec.what = Some(value.value()),
-                                "with" => spec.with = Some(value.value()),
-                                "details" => spec.details = Some(value.value()),
-                                "id" => spec.id = Some(value.value()),
-                                _ => return Err(inner.error(
-                                    "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                                )),
-                            }
-                            Ok(())
-                        })?;
-                        method_attrs.lifecycle = Some(spec);
-                    }
+                    method_attrs.lifecycle =
+                        Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
                 } else if meta.path.is_ident("vctrs") {
                     // vctrs protocol method: vctrs(format), vctrs(vec_proxy), etc.
                     meta.parse_nested_meta(|inner| {
@@ -2585,13 +2557,20 @@ impl ParsedMethod {
             }
         }
 
-        // Extract lifecycle from #[deprecated] attribute if not already set via #[miniextendr(lifecycle = ...)]
-        if method_attrs.lifecycle.is_none() {
-            method_attrs.lifecycle = item
-                .attrs
-                .iter()
-                .find_map(crate::lifecycle::parse_rust_deprecated);
-        }
+        // Return markers (#1213): validated and recorded here, stripped from the
+        // signature the codegen sees below.
+        let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
+        let other_result_option = method_attrs
+            .serialize
+            .then_some("serialize")
+            .or(method_attrs.serde_error.is_some().then_some("serde_error"));
+        method_attrs.unwrap_in_r =
+            markers.unwrap_in_r(method_attrs.unwrap_in_r, other_result_option)?;
+        method_attrs.lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+            markers.lifecycle,
+            method_attrs.lifecycle.take(),
+            &item.attrs,
+        )?;
 
         // Auto-convert regular doc comments to @description for all class systems
         let mut doc_tags =
@@ -2624,11 +2603,11 @@ impl ParsedMethod {
                 .unwrap_or_else(|| item.sig.ident.span()),
         )?;
 
-        // The RNG guard (#2002): a `&RngGuard` parameter needs `rng` and takes
-        // no option, which the method-level forms would name.
-        crate::miniextendr_fn::check_rng_guard_params(
+        // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on and
+        // takes no option, which the method-level forms would name.
+        method_attrs.rng = crate::miniextendr_fn::manages_rng(
             &peeled_sig.inputs,
-            method_attrs.rng,
+            method_attrs.rng.then_some(true),
             |name| method_attrs.per_param.contains_key(name) || param_defaults.contains_key(name),
         )?;
 
@@ -2664,8 +2643,6 @@ impl ParsedMethod {
             }
         }
 
-        // Return-visibility marker (#1213): validate, record, and strip it from
-        // the signature the codegen sees (whose parameters are already peeled).
         let mut sig = Self::sig_without_env(&peeled_sig);
         // The RNG guard leaves the signature every R-side consumer and the
         // argument conversion see; the C wrapper puts the guard back in the
@@ -2682,19 +2659,8 @@ impl ParsedMethod {
                 })
                 .collect();
         }
-        let visibility_marker = match &item.sig.output {
-            syn::ReturnType::Type(_, ty) => {
-                if let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return") {
-                    return Err(err);
-                }
-                let (marker, peeled) =
-                    crate::type_inspect::peel_return_visibility(&item.sig.output);
-                sig.output = peeled;
-                marker
-            }
-            syn::ReturnType::Default => None,
-        };
-        if let (Some(marker), Some(attr)) = (visibility_marker, method_attrs.force_invisible)
+        sig.output = peeled_output;
+        if let (Some(marker), Some(attr)) = (markers.invisible, method_attrs.force_invisible)
             && marker != attr
         {
             return Err(syn::Error::new_spanned(
@@ -2713,7 +2679,7 @@ impl ParsedMethod {
         }
         sig.output = crate::type_inspect::serialize_return_type(&output, method_attrs.serialize);
         Ok(ParsedMethod {
-            visibility_marker,
+            markers,
             return_wrap,
             ident: item.sig.ident.clone(),
             env,
@@ -3100,7 +3066,8 @@ impl ParsedMethod {
     /// option. Methods are visible by default, including the receiver-returning
     /// chainable tails.
     pub fn is_invisible(&self) -> bool {
-        self.visibility_marker
+        self.markers
+            .invisible
             .or(self.method_attrs.force_invisible)
             .unwrap_or(false)
     }
@@ -3241,7 +3208,7 @@ impl ParsedImpl {
                     fn_item.sig.ident.span(),
                 )?;
                 if method.method_attrs.serde_error.is_some()
-                    && !crate::return_type_analysis::output_is_result(&fn_item.sig.output)
+                    && !crate::return_type_analysis::output_is_result(&method.sig.output)
                 {
                     return Err(syn::Error::new(
                         fn_item.sig.ident.span(),
@@ -3371,6 +3338,7 @@ impl ParsedImpl {
             )),
             cfg_attrs,
             vctrs_attrs: attrs.vctrs_attrs,
+            vctrs_written: attrs.vctrs_written,
             r6_inherit: attrs.r6_inherit,
             r6_portable: attrs.r6_portable,
             r6_cloneable: attrs.r6_cloneable,
@@ -4011,14 +3979,13 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         && !matches!(method.env, ReceiverKind::Value)
         && (method.returns_result_self_ref() || method.returns_option_self_ref());
 
-    // Generate call expression. A visibility marker (`Invisible<T>` /
-    // `Visible<T>`, #1213) is a transparent newtype around the real return:
-    // unwrap it (`.0`) before the conversion, which was analysed on the inner
+    // Generate call expression. The return markers (`Invisible<T>`, #1213) come
+    // off the value before the conversion, which was analysed on the inner
     // type (`method.sig.output` is already peeled).
     let unwrap_marker = |call: TokenStream| -> TokenStream {
         let call = crate::type_inspect::prepare_return_value(
             crate::miniextendr_fn::resolve_call(&method.sig, call),
-            method.visibility_marker,
+            &method.markers,
             method.method_attrs.serialize,
         );
         match &method.return_wrap {
@@ -5399,6 +5366,13 @@ pub fn expand_impl(
         None
     };
 
+    // A vctrs block that leaves out `kind`, `base` or `ptype` has one
+    // rendering per payload type.
+    let (payload_items, renderings) = match vctrs_class::payload(&mut parsed) {
+        Ok(payload) => payload,
+        Err(e) => return e.into_compile_error().into(),
+    };
+
     // The R wrapper, in the parts the wrapper writer merges per type (#1776).
     let class = generate_class_wrapper(&mut parsed);
     let parent_name = parsed
@@ -5434,12 +5408,12 @@ pub fn expand_impl(
                        defines: &[String]| {
         // A part that names the parent is picked when the block compiles, by
         // whether the type has one; only the picked text is in the binary.
+        let literal = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
         let r_part = |part: fn(&ClassWrapper) -> &Vec<String>| {
-            let literal = |class| crate::r_wrapper_raw_literal(&part(class).join("\n"), &formals);
-            let text = literal(class);
+            let text = literal(part(class));
             match subclass {
                 Some(subclass) if part(subclass) != part(class) => {
-                    let with_parent = literal(subclass);
+                    let with_parent = literal(part(subclass));
                     quote! {
                         match __MX_PARENT {
                             ::core::option::Option::Some(_) => #with_parent,
@@ -5450,7 +5424,10 @@ pub fn expand_impl(
                 _ => text,
             }
         };
-        let head = r_part(|class| &class.head);
+        // Only a vctrs class has a rendering per payload type, and it has no
+        // parent.
+        let head = crate::vctrs_payload::pick(&renderings, |(head, _)| literal(head))
+            .unwrap_or_else(|| r_part(|class| &class.head));
         let class_docs = r_part(|class| &class.class_docs);
         let class_doc_lines = r_part(|class| &class.class_doc_lines);
         let members = r_part(|class| &class.members);
@@ -5493,7 +5470,11 @@ pub fn expand_impl(
         );
     // The read-only form takes the standalone setters away too (#2268).
     let read_only_fields = field_syntax && parsed.r_data_accessors == RDataAccessors::ReadOnly;
-    let settings = parsed.class_settings();
+    let settings = crate::vctrs_payload::pick(&renderings, |(_, settings)| quote!(#settings))
+        .unwrap_or_else(|| {
+            let settings = parsed.class_settings();
+            quote!(#settings)
+        });
     let parts = class_parts(&class, &parsed.class_definitions());
     let constructor = parsed
         .constructor()
@@ -5585,6 +5566,7 @@ pub fn expand_impl(
 
         #(#cfg_attrs)*
         const _: () = {
+            #payload_items
             // The parent `RSubclass` gives the type, if it does: the inherent
             // constant, else the one of the trait imported here.
             const __MX_PARENT: ::core::option::Option<fn() -> &'static ::core::primitive::str> = {

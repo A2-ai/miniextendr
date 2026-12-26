@@ -31,38 +31,22 @@ test_that("Nullable<i32> takes NULL, NA and an integer, as Option<i32> does", {
   expect_identical(nullable(3L), "3")
 })
 
-test_that("Nullable<i32> refuses a string with Option<i32>'s R-side check", {
+test_that("Nullable<i32> refuses a string in Option<i32>'s words", {
   e <- expect_refused_alike(
     miniextendr:::nullable_arg_i32,
     miniextendr:::option_arg_i32,
     "a"
   )
-  expect_identical(conditionMessage(e), "'x' must be NULL or integer")
+  expect_identical(conditionMessage(e), "'x' must be NULL or a single integer: got character")
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "x")
-  # The R-side check caught it: no Rust type.
-  expect_null(e$rust_type)
-  for (x in list(1.5, 1:2, TRUE, c(NA, NA))) {
-    # A logical value other than a plain `NA` is no integer to either check.
-    expect_refused_alike(miniextendr:::nullable_arg_i32, miniextendr:::option_arg_i32, x)
-  }
-})
-
-test_that("without the R-side check, the Rust conversion words it as Option<i32>", {
-  nullable <- miniextendr:::nullable_arg_i32_unchecked
-  option <- miniextendr:::option_arg_i32_unchecked
-  for (x in list(NULL, NA_integer_, NA, 3L)) {
-    expect_identical(nullable(x), option(x))
-  }
-  expect_identical(nullable(NA), "none")
-  for (x in list("a", 1.5, 1:2, TRUE, c(NA, NA))) {
-    e <- expect_refused_alike(nullable, option, x)
-    expect_match(conditionMessage(e), "^'x' must be NULL or a single integer: ")
-    expect_identical(e$kind, "conversion")
-  }
-  e <- caught(nullable("a"))
   expect_identical(e$rust_type, "Nullable<i32>")
-  expect_identical(caught(option("a"))$rust_type, "Option<i32>")
+  expect_identical(caught(miniextendr:::option_arg_i32("a"))$rust_type, "Option<i32>")
+  for (x in list(1.5, 1:2, TRUE, c(NA, NA))) {
+    # A logical value other than a plain `NA` is no integer to either.
+    e <- expect_refused_alike(miniextendr:::nullable_arg_i32, miniextendr:::option_arg_i32, x)
+    expect_match(conditionMessage(e), "^'x' must be NULL or a single integer: ")
+  }
 })
 
 test_that("Nullable<String> and Nullable<Vec<i32>> read as their Option twins", {
@@ -95,7 +79,7 @@ test_that("Nullable<String> and Nullable<Vec<i32>> read as their Option twins", 
     miniextendr:::option_arg_i32_vec,
     c(1, 2)
   )
-  expect_identical(conditionMessage(e), "'x' must be NULL or an integer vector")
+  expect_identical(conditionMessage(e), "'x' must be NULL or integer: got numeric")
 })
 
 test_that("Missing<Nullable<i32>> tells an omitted argument from NULL", {

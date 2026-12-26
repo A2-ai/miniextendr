@@ -1159,7 +1159,8 @@ impl's static methods or consts land in its `TypeName$Trait` namespace
 (#2264, #2289). An abstract S7
 class (`s7(abstract)`) keeps S7's own refusal to construct it. A vctrs class
 without a constructor gets its vectors from `vctrs::new_vctr()`
-(`new_rcrd()`, `new_list_of()`) with `class = "TypeName"`.
+(`new_rcrd()`, `new_list_of()`) with `class = "TypeName"`, and has to name its
+`kind` and `base` in the attribute, since no Rust type says them.
 When nothing creates the type, neither a constructor nor a `#[miniextendr]`
 function or method returning it, nor code of the crate building an
 `ExternalPtr<TypeName>` itself (e.g. a wrapper's hand-written `IntoR`), the
@@ -1389,8 +1390,9 @@ install with an error naming the blocks:
   `class = "..."`, `internal` / `noexport`, and the `@noRd` /
   `@keywords internal` tags. These decide how every block's methods are
   generated, documented and exported, so each block spells them; the class
-  docs have them once. `strict` and `preconditions` are per-block method
-  defaults and may differ.
+  docs have them once. The `kind`, `base` and `ptype` of a vctrs class count as
+  spelled when the constructor's return type says them, in whichever block it
+  is. `strict` and `preconditions` are per-block method defaults and may differ.
 - **The blocks agree on the parent class** (`s7(parent = "...")`,
   `r6(inherit = "...")`): each block names it, or `impl RSubclass for Type`
   names it once for all of them.

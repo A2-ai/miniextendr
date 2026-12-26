@@ -583,12 +583,12 @@ fn generate_concrete_vtable_shims(
         // Generate method call using fully-qualified syntax to avoid ambiguity
         // with generic trait paths like `RExtend<i32>::method()` where `<` would
         // be parsed as a comparison operator in expression position.
-        // A visibility marker (`Invisible<T>`, #1213) is a transparent newtype
-        // around the real return; `method.sig.output` is already peeled, so
-        // unwrap it here before the conversion below.
+        // `method.sig.output` is already without its return markers
+        // (`Invisible<T>`, #1213), so take them off the value here, before the
+        // conversion below.
         let unwrap_marker = |call: TokenStream| -> TokenStream {
             let call =
-                crate::type_inspect::prepare_return_value(call, method.invisible, method.serialize);
+                crate::type_inspect::prepare_return_value(call, &method.markers, method.serialize);
             match &method.return_wrap {
                 Some(wrap) => wrap.prepare_value(call),
                 None => call,
@@ -967,15 +967,16 @@ pub(super) fn extract_methods(
                 doc_tags = crate::roxygen::declaration_roxygen_tags(&declared.attrs);
             }
 
-            // Validate and peel a return-visibility marker (#1213): the
-            // codegen sees the inner type, `.0` unwraps the value.
-            if let syn::ReturnType::Type(_, ty) = &method.sig.output
-                && let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return")
-            {
-                return Err(err);
-            }
-            let (invisible, output) =
-                crate::type_inspect::peel_return_visibility(&method.sig.output);
+            // Validate and peel the return markers (#1213): the codegen sees
+            // the inner type.
+            let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&method.sig.output)?;
+            let unwrap_in_r =
+                markers.unwrap_in_r(attrs.unwrap_in_r, attrs.serialize.then_some("serialize"))?;
+            let lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+                markers.lifecycle,
+                attrs.lifecycle,
+                &method.attrs,
+            )?;
             crate::conversion_policy::strict_return(&output, attrs.serialize, true)?;
             let (return_wrap, output) = crate::return_wrap::resolve(&output, attrs.wrap)?;
             if return_wrap
@@ -987,7 +988,7 @@ pub(super) fn extract_methods(
                     "ConvertTo/ConvertFrom require an inherent S7 impl method",
                 ));
             }
-            if return_wrap.is_some() && (attrs.serialize || attrs.unwrap_in_r) {
+            if return_wrap.is_some() && (attrs.serialize || unwrap_in_r) {
                 return Err(syn::Error::new_spanned(
                     &method.sig.output,
                     "explicit class wrapping cannot be combined with serialize or unwrap_in_r",
@@ -999,13 +1000,13 @@ pub(super) fn extract_methods(
                 inherited_signature: false,
                 ident: method.sig.ident.clone(),
                 sig,
-                invisible,
+                markers,
                 has_self,
                 is_mut,
                 coerce: attrs.coerce,
                 check_interrupt: attrs.check_interrupt,
                 rng: attrs.rng,
-                unwrap_in_r: attrs.unwrap_in_r,
+                unwrap_in_r,
                 serialize: attrs.serialize,
                 return_wrap,
                 param_defaults: attrs.defaults,
@@ -1013,7 +1014,7 @@ pub(super) fn extract_methods(
                 skip: attrs.skip,
                 r_name: attrs.r_name,
                 strict: attrs.strict,
-                lifecycle: attrs.lifecycle,
+                lifecycle,
                 r_entry: attrs.r_entry,
                 r_post_checks: attrs.r_post_checks,
                 r_on_exit: attrs.r_on_exit,
@@ -1295,45 +1296,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                     Ok(())
                 })?;
             } else if meta.path.is_ident("lifecycle") {
-                if meta.input.peek(syn::Token![=]) {
-                    // lifecycle = "stage"
-                    let _: syn::Token![=] = meta.input.parse()?;
-                    let value: syn::LitStr = meta.input.parse()?;
-                    let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                        .ok_or_else(|| {
-                            syn::Error::new(
-                                value.span(),
-                                "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                            )
-                        })?;
-                    lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                } else {
-                    // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    let mut spec = crate::lifecycle::LifecycleSpec::default();
-                    meta.parse_nested_meta(|inner| {
-                        let key = inner.path.get_ident()
-                            .ok_or_else(|| inner.error("expected identifier"))?
-                            .to_string();
-                        let _: syn::Token![=] = inner.input.parse()?;
-                        let value: syn::LitStr = inner.input.parse()?;
-                        match key.as_str() {
-                            "stage" => {
-                                spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                    .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                            }
-                            "when" => spec.when = Some(value.value()),
-                            "what" => spec.what = Some(value.value()),
-                            "with" => spec.with = Some(value.value()),
-                            "details" => spec.details = Some(value.value()),
-                            "id" => spec.id = Some(value.value()),
-                            _ => return Err(inner.error(
-                                "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                            )),
-                        }
-                        Ok(())
-                    })?;
-                    lifecycle = Some(spec);
-                }
+                lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
             } else if meta.path.is_ident("r_entry") {
                 let _: syn::Token![=] = meta.input.parse()?;
                 let value: syn::LitStr = meta.input.parse()?;
@@ -1699,12 +1662,9 @@ pub(super) fn generate_trait_method_c_wrapper(
         let call_expr = quote::quote! {
             <#type_ident as #trait_path>::#method_ident(#self_ref, #(#call_args),*)
         };
-        // Unwrap a visibility-marker newtype (#1213); the output type is peeled.
-        let call_expr = crate::type_inspect::prepare_return_value(
-            call_expr,
-            method.invisible,
-            method.serialize,
-        );
+        // Take the return markers off (#1213); the output type is peeled.
+        let call_expr =
+            crate::type_inspect::prepare_return_value(call_expr, &method.markers, method.serialize);
         let call_expr = match &method.return_wrap {
             Some(wrap) => wrap.prepare_value(call_expr),
             None => call_expr,
@@ -1719,11 +1679,8 @@ pub(super) fn generate_trait_method_c_wrapper(
         let call_expr = quote::quote! {
             <#type_ident as #trait_path>::#method_ident(#(#call_args),*)
         };
-        let call_expr = crate::type_inspect::prepare_return_value(
-            call_expr,
-            method.invisible,
-            method.serialize,
-        );
+        let call_expr =
+            crate::type_inspect::prepare_return_value(call_expr, &method.markers, method.serialize);
         let call_expr = match &method.return_wrap {
             Some(wrap) => wrap.prepare_value(call_expr),
             None => call_expr,

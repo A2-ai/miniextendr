@@ -196,6 +196,9 @@ fn default_bound(ty: &syn::Type) -> syn::WherePredicate {
 /// Each written field's type must implement `IntoR` (enforced via where-clause bounds).
 /// `#[into_list(class = ...)]` on the struct sets the list's `class` attribute.
 ///
+/// A struct of two or more named fields is also a `VctrsPayload`: the record a
+/// `#[miniextendr(vctrs)]` constructor returns.
+///
 /// Returns `Err` if applied to a non-struct type or if an unknown attribute is found.
 pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let classes = struct_classes(&input)?;
@@ -246,6 +249,17 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
         where_clause.predicates.push(b);
     }
 
+    // Several named fields make a record of a vctrs class. A struct of one field
+    // may have `#[derive(IntoR)]`, whose newtypes have their field's payload.
+    let user_where_clause = &input.generics.where_clause;
+    let payload = (names.is_some() && struct_data.fields.len() > 1).then(|| {
+        quote! {
+            impl #impl_generics ::miniextendr_api::VctrsPayload for #name #ty_generics #user_where_clause {
+                const BASE: ::miniextendr_api::VctrsBase = ::miniextendr_api::VctrsBase::Record;
+            }
+        }
+    });
+
     let setup = quote! { let #row = self; };
     let list = crate::list_macro::fixed_list(setup, &values, names, classes.as_deref());
     Ok(quote! {
@@ -254,6 +268,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 #list
             }
         }
+        #payload
     })
 }
 

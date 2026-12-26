@@ -187,17 +187,17 @@ test_that("`modifyList()` goes through `[[<-`", {
 })
 
 test_that("the generated argument checks run before the Rust method", {
-  # A `List` receiver is checked with `is.list(x)`, a `&str` parameter for a
+  # A `List` receiver is checked for a list, a `&str` parameter for a
   # length-1 character vector: a number given as the name of `$<-` is refused
   # before the method runs.
-  expect_error(getS3method("$", "mx_thing")(1:3, "f"), "'x' must be a list")
+  expect_error(getS3method("$", "mx_thing")(1:3, "f"), "'x' must be a list: got integer")
   expect_error(
     getS3method("$<-", "mx_thing")(mx_thing(), 2, 1),
-    "'name' must be character"
+    "'name' must be a single string: got numeric"
   )
   expect_error(
     getS3method("$", "mx_thing")(mx_thing(), c("f", "g")),
-    "'name' must have length 1"
+    "'name' must be a single string: got length 2"
   )
   expect_s3_checks_clean()
 })

@@ -1,7 +1,7 @@
-//! Compile-pass test for the `&RngGuard` parameter (#2002): under
-//! `#[miniextendr(rng)]` the wrapper passes the guard it holds, at any
-//! position, on a standalone function and on instance and static methods in
-//! every class system. The parameter is no R formal.
+//! Compile-pass test for the `&RngGuard` parameter (#2002): the wrapper passes
+//! the guard it holds, with and without the `rng` option, at any position, on
+//! a standalone function and on instance and static methods in every class
+//! system. The parameter is no R formal.
 
 #![allow(dead_code, deprecated)]
 
@@ -28,6 +28,11 @@ pub fn guard_only(rng: &RngGuard) -> f64 {
     rng.norm_rand()
 }
 
+#[miniextendr]
+pub fn guard_without_the_option(n: i32, rng: &RngGuard) -> Vec<f64> {
+    (0..n).map(|_| rng.unif_rand()).collect()
+}
+
 #[derive(ExternalPtr)]
 pub struct EnvSampler(f64);
 
@@ -40,7 +45,6 @@ impl EnvSampler {
     pub fn draw(&self, n: i32, rng: &RngGuard) -> Vec<f64> {
         (0..n).map(|_| self.0 * rng.unif_rand()).collect()
     }
-    #[miniextendr(rng)]
     pub fn reset(&mut self, rng: &RngGuard) {
         self.0 = rng.unif_rand();
     }

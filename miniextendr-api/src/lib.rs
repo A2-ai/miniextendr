@@ -791,9 +791,12 @@ mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;
+pub mod return_marker;
 /// Return-visibility markers (`Invisible<T>` / `Visible<T>`).
 pub mod visibility;
 pub use visibility::{Invisible, Visible};
+pub mod lifecycle;
+pub use lifecycle::{Defunct, Experimental, SoftDeprecated, Superseded};
 /// The `NULL`-on-`None` optional (`Nullable<T>`): a return, an `#[r_data]` field, or an
 /// argument read as `Option<T>`.
 pub mod nullable;
@@ -846,7 +849,7 @@ pub use convert::{
     AsCharacter, AsCharacterVec, AsDataFrame, AsDataFrameExt, AsDenseNumericVec, AsDisplay,
     AsDisplayVec, AsExternalPtr, AsExternalPtrExt, AsFromStr, AsFromStrVec, AsInteger,
     AsIntegerVec, AsList, AsListExt, AsNamedList, AsNamedListExt, AsNamedVector, AsNamedVectorExt,
-    AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, Collect, CollectNA, CollectNAInt,
+    AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, AsResult, Collect, CollectNA, CollectNAInt,
     CollectStrings, ColumnSource,
 };
 #[cfg(feature = "vctrs")]
@@ -950,6 +953,9 @@ pub mod init;
 /// Provides C-callable loading and type conversion helpers for trait ABI support.
 pub mod trait_abi;
 
+pub mod vctrs_payload;
+pub use vctrs_payload::{VctrsBase, VctrsElement, VctrsPayload};
+
 /// vctrs class construction and trait support.
 ///
 /// Provides helpers for building vctrs-compatible R objects and traits
@@ -960,8 +966,7 @@ pub mod trait_abi;
 pub mod vctrs;
 #[cfg(feature = "vctrs")]
 pub use vctrs::{
-    IntoVctrs, VctrsBuildError, VctrsClass, VctrsKind, VctrsListOf, VctrsRecord, new_list_of,
-    new_rcrd, new_vctr,
+    IntoVctrs, VctrsBuildError, VctrsClass, VctrsKind, VctrsRecord, new_list_of, new_rcrd, new_vctr,
 };
 
 // Re-export key ABI types at crate root for convenience
