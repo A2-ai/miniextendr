@@ -367,13 +367,15 @@ pub(super) fn read_scalar<T: ReadNumber>(sexp: SEXP) -> Result<Option<T>, SexpEr
                 if code.is_na() {
                     None
                 } else {
-                    let n = unsafe { crate::unwind_protect::call_r_callback(|| levels.len())? };
-                    let k = level_index(code, n).ok_or_else(|| {
-                        SexpError::InvalidValue(format!(
-                            "malformed factor: code {code} at element 1 is outside levels 1..={n}"
-                        ))
-                    })?;
-                    with_label(levels, k, false, |ch| read_text(ch, 0, &mut rejected))?
+                    let label = || {
+                        let n = levels.len();
+                        level_index(code, n).ok_or_else(|| {
+                            SexpError::InvalidValue(format!(
+                                "malformed factor: code {code} at element 1 is outside levels 1..={n}"
+                            ))
+                        })
+                    };
+                    with_label(levels, label, false, |ch| read_text(ch, 0, &mut rejected))?
                         .map_err(SexpError::InvalidValue)?
                 }
             } else {
@@ -383,42 +385,43 @@ pub(super) fn read_scalar<T: ReadNumber>(sexp: SEXP) -> Result<Option<T>, SexpEr
         SEXPTYPE::LGLSXP => read_integer(unsafe { native_scalar_elt::<RLogical>(sexp)? }.to_i32()),
         // STRSXP: `check_type` admitted nothing else.
         _ => {
-            let n = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
-            if n != 1 {
-                return Err(SexpLengthError {
+            let only = || match sexp.len() {
+                1 => Ok(0),
+                actual => Err(SexpLengthError {
                     expected: 1,
-                    actual: n,
+                    actual,
                 }
-                .into());
-            }
-            with_label(sexp, 0, false, |ch| read_text(ch, 0, &mut rejected))?
+                .into()),
+            };
+            with_label(sexp, only, false, |ch| read_text(ch, 0, &mut rejected))?
                 .map_err(SexpError::InvalidValue)?
         }
     };
     rejected.finish::<T, _>(value)
 }
 
-/// Keep the exact CHARSXP alive through the callback and parser. An indexed
-/// provider can refuse one position; an actual R exit still unwinds the read.
+/// Parse the element that `index` names, after it checked the length, with the
+/// exact CHARSXP alive through the callback and parser. An indexed provider can
+/// refuse one position; an actual R exit still unwinds the read.
 fn with_label<U>(
     labels: SEXP,
-    index: usize,
+    index: impl FnOnce() -> Result<usize, SexpError> + Copy,
     batch: bool,
     parse: impl FnOnce(SEXP) -> U,
 ) -> Result<Result<U, String>, SexpError> {
-    let k = isize::try_from(index).expect("index fits in R_xlen_t");
+    let position = || index().map(|k| isize::try_from(k).expect("index fits in R_xlen_t"));
     if !labels.is_altrep() {
-        return Ok(Ok(parse(labels.string_elt(k))));
+        return Ok(Ok(parse(labels.string_elt(position()?))));
     }
-    // SAFETY: the caller checked the index against this character vector's
+    // SAFETY: `index` checks its result against this character vector's
     // length. Both the vector and its returned child stay rooted across R.
     let scope = unsafe { crate::gc_protect::ProtectScope::new() };
     let label = unsafe {
         scope.protect_raw(labels);
         let slot = scope.protect_with_index(SEXP::nil());
         crate::unwind_protect::call_r_callback(|| {
-            crate::rvector::child(labels, k, batch).map(|value| slot.set(value))
-        })?
+            position().map(|k| crate::rvector::child(labels, k, batch).map(|value| slot.set(value)))
+        })??
     };
     Ok(label.map(parse))
 }
@@ -529,12 +532,17 @@ fn read_numeric_with<T: ReadNumber, U>(
                             let cached = match sparse.entry(code) {
                                 Entry::Occupied(entry) => entry.into_mut(),
                                 Entry::Vacant(entry) => {
-                                    entry.insert(with_label(levels, k, true, |ch| {
-                                        parse_charsxp::<T>(ch).map_err(|Refused| {
-                                            // SAFETY: the refused non-NA label is still rooted.
-                                            unsafe { charsxp_to_cow_lossy(ch) }.into_owned()
-                                        })
-                                    })?)
+                                    entry.insert(with_label(
+                                        levels,
+                                        || Ok(k),
+                                        true,
+                                        |ch| {
+                                            parse_charsxp::<T>(ch).map_err(|Refused| {
+                                                // SAFETY: the refused non-NA label is still rooted.
+                                                unsafe { charsxp_to_cow_lossy(ch) }.into_owned()
+                                            })
+                                        },
+                                    )?)
                                 }
                             };
                             match cached {
@@ -570,17 +578,20 @@ fn read_numeric_with<T: ReadNumber, U>(
         })?,
         // A lazy string provider can reject one row without invalidating the rest.
         _ if sexp.is_altrep() => {
-            // SAFETY: the live STRSXP argument stays rooted through the callback.
-            let n = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
-            let mut out = Vec::with_capacity(n);
-            for i in 0..n {
-                let value = with_label(sexp, i, true, |ch| read_text(ch, i, &mut rejected))?
-                    .unwrap_or_else(|reason| {
+            // SAFETY: the live STRSXP argument, on R's thread.
+            let scope = unsafe { crate::gc_protect::ProtectScope::new() };
+            let children = crate::from_r::LazyChildren::open(&scope, sexp)?;
+            let mut out = Vec::with_capacity(children.len());
+            children.visit(|i, child| {
+                let value = match child {
+                    Ok(charsxp) => read_text(charsxp, i, &mut rejected),
+                    Err(reason) => {
                         rejected.read_error::<T>(i, || reason);
                         None
-                    });
+                    }
+                };
                 out.push(store(value));
-            }
+            })?;
             out
         }
         _ => map_strsxp_with(sexp, |charsxp, i| {
