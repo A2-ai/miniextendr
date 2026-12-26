@@ -13,4 +13,5 @@ pub mod into_r;
 pub mod into_r_result;
 pub mod iterator_adapters;
 pub mod iterator_reader;
+pub mod iterator_states;
 pub mod std_collections;

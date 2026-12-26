@@ -48,7 +48,6 @@ pub mod fresh_storage;
 pub mod gc_protect;
 pub mod indexmap;
 pub mod is_na;
-pub mod iterator_states;
 pub mod jiff;
 pub mod json_object;
 pub mod json_whole_numbers;

@@ -307,7 +307,10 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
             if config.altrep_min_bytes.is_some() {
                 return Err("`altrep_min_bytes` is set more than once".to_string());
             }
-            let digits = value.split('#').next().unwrap().trim();
+            let digits = value
+                .split_once('#')
+                .map_or(value, |(digits, _)| digits)
+                .trim();
             let bytes = digits
                 .replace('_', "")
                 .parse::<usize>()

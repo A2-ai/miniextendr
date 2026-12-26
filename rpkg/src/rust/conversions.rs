@@ -1832,8 +1832,7 @@ pub fn conv_list_skip_write() -> SkipFit {
 /// @param input A list with `coefficients` and `starting_values`.
 #[miniextendr]
 pub fn conv_list_skip_read(input: miniextendr_api::list::List) -> Result<SkipFitFields, String> {
-    use miniextendr_api::list::TryFromList;
-    let fit = SkipFit::try_from_list(input).map_err(|e| e.to_string())?;
+    let fit = SkipFit::try_from(input).map_err(|e| e.to_string())?;
     Ok(SkipFitFields {
         coefficients: fit.coefficients,
         temporary: fit.temporary,

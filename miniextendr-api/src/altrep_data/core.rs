@@ -388,11 +388,18 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
     let n = x.len();
     let (vec, dst) = unsafe { crate::into_r::alloc_r_vector_unchecked::<T>(n) };
     let cache = unsafe { crate::OwnedProtect::new(vec) };
-    for (i, slot) in dst.iter_mut().enumerate() {
-        slot.write(T::elt(
-            x,
-            isize::try_from(i).expect("ALTREP length fits isize"),
-        ));
+    // One dispatch per run of slots, not one per slot: each has an unwind guard.
+    let mut filled = 0;
+    while filled < n {
+        let start = isize::try_from(filled).expect("ALTREP length fits isize");
+        let rest = isize::try_from(n - filled).expect("ALTREP length fits isize");
+        let read = unsafe { T::get_region(x, start, rest, dst[filled..].as_mut_ptr().cast()) };
+        if read <= 0 {
+            dst[filled].write(T::elt(x, start));
+            filled += 1;
+        } else {
+            filled += read.unsigned_abs();
+        }
     }
 
     unsafe {
