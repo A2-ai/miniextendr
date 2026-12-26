@@ -965,7 +965,9 @@ fn err_parts_probe_words_conversion_errors() {
     );
     assert!(parts.class.is_empty() && parts.data.is_none());
 
-    let refusal = RError::new("too high").class("pkg_dose").data("limit", 5);
+    let refusal = crate::condition::RError::new("too high")
+        .class("pkg_dose")
+        .data("limit", 5);
     let parts = crate::__mx_result_err_parts!(entry(refusal.into()), "p", NoShapes);
     assert_eq!(parts.message, "entry 'dose': too high");
     assert_eq!(parts.class, ["pkg_dose"]);
