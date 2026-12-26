@@ -222,7 +222,8 @@ tinyvec = ["dep:tinyvec"]
 borsh = ["dep:borsh"]
 ## Enable Apache Arrow integration. Provides zero-copy conversions between R vectors/data.frames
 ## and Arrow arrays/RecordBatch. Foundation for DataFusion and other Arrow-based tools.
-arrow = ["dep:arrow-array", "dep:arrow-buffer", "dep:arrow-schema"]
+## Its Arrow crates are re-exported by `arrow_impl`, the C data interface included.
+arrow = ["dep:arrow-array", "arrow-array/ffi", "dep:arrow-buffer", "dep:arrow-schema"]
 ## Enable DataFusion sessions and data frames. Add `datafusion-sql` for SQL queries.
 ## The DataFusion adapter always selects the current-thread scheduler. See datafusion_impl.rs.
 datafusion = ["arrow", "dep:arrow-select", "dep:datafusion", "dep:tokio"]

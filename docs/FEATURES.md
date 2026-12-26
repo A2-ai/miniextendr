@@ -1490,7 +1490,7 @@ Foundation for DataFusion and other Arrow-based tools.
   equivalent, naming each of them.
 - `RecordBatches` -- returns any number of batches as one data.frame. It reads
   every `RecordBatchReader`, such as those of the `parquet`, `arrow-ipc` and
-  `arrow-csv` crates.
+  `arrow-csv` crates, and converts to and from the stream of a C library.
 
 See [ARROW.md](ARROW.md) for the full guide.
 
