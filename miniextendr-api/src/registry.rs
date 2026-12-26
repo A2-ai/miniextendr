@@ -522,10 +522,6 @@ pub const CLASS_MEMBER_DEFAULT_PREFIX: &str = ".__MX_CLASS_MEMBER_DEFAULT__";
 /// the same as `miniextendr_macros`'s `coercion::CLASS`.
 pub const COERCION_CLASS_PLACEHOLDER: &str = ".__MX_COERCION_CLASS__";
 
-/// Opens a line of a [`CoercionImplEntry`]'s method that only an S7 class
-/// gets. Spelled the same as `miniextendr_macros`'s `coercion::S7_LINE_PREFIX`.
-pub const S7_CLASS_LINE_PREFIX: &str = ".__MX_S7_CLASS_LINE__";
-
 /// How a class writes its `as.<class>()` methods, from the `noexport` option
 /// and the `@noRd` tag of its impl blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1084,14 +1080,10 @@ fn sidecar_accessor_fragments(
 /// The `all.equal()` methods of `#[derive(AllEqual)]` as fragments (#2149):
 /// each named `all.equal.<Class>` for the R class of the type's
 /// [`ClassNameEntry`], on its own page, and registered with
-/// `S3method(all.equal, <Class>)`, which an env, R6, S3 or S4 object
-/// dispatches on (S4 through R's S3 dispatch on the S4 class, which also
-/// reaches callers of `base::all.equal()` such as testthat, where an S4
-/// method would not). An S7 object's class attribute is `pkg::Class`, so an
-/// S7 class also registers the method on the base generic through S7.
-///
-/// The fragments are written with the trait impls, after every class
-/// definition, which the S7 registration names.
+/// `S3method(all.equal, <Class>)`. Every class system's objects dispatch on
+/// it: S4 through R's S3 dispatch on the S4 class, which also reaches callers
+/// of `base::all.equal()` such as testthat, where an S4 method would not, and
+/// S7 through the entry [`register_s3_methods_of_s7_classes`] adds.
 ///
 /// Every problem is collected into one message: a type no impl block gives
 /// an R class, and a vctrs class, whose objects are R vectors with no pointer
@@ -1148,7 +1140,7 @@ fn all_equal_method(entry: &AllEqualEntry, class: &ClassNameEntry) -> String {
     } else {
         format!("`{method}`")
     };
-    let mut out = format!(
+    format!(
         "# Generated from Rust derive `AllEqual` on `{}` ({}:{}:{})\n\
          #' Compare two `{class_name}` objects\n\
          #'\n\
@@ -1162,13 +1154,7 @@ fn all_equal_method(entry: &AllEqualEntry, class: &ClassNameEntry) -> String {
         entry.source_column,
         entry.docs.trim_matches('\n'),
         entry.method.trim_matches('\n'),
-    );
-    if class.class_system == "s7" {
-        out.push_str(&format!(
-            "\nS7::`method<-`(base::all.equal, {class_name}, value = {symbol})"
-        ));
-    }
-    out
+    )
 }
 
 // region: re-exports (#1910)
@@ -1848,16 +1834,7 @@ fn merge_class_blocks(
                     CoercionDocs::Undocumented => coercion.undocumented,
                     CoercionDocs::Local => coercion.local,
                 };
-                let lines: Vec<&str> = content
-                    .split('\n')
-                    .filter_map(|line| match line.strip_prefix(S7_CLASS_LINE_PREFIX) {
-                        Some(line) => (definer.class_system == "s7").then_some(line),
-                        None => Some(line),
-                    })
-                    .collect();
-                lines
-                    .join("\n")
-                    .replace(COERCION_CLASS_PLACEHOLDER, definer.r_class_name)
+                content.replace(COERCION_CLASS_PLACEHOLDER, definer.r_class_name)
             }
             // Without a class the coercion is refused above.
             _ => entry.wrapper.content.to_owned(),
@@ -3413,6 +3390,132 @@ enum ClassRefForm {
     OrAny,
 }
 
+/// Make the S3 methods of S7 classes reach the objects of those classes
+/// (#3031).
+///
+/// The class attribute of an S7 object is `pkg::Class`, so R never finds a
+/// method that is registered for `Class`. Every S3 method the wrappers register
+/// for an S7 class of this package gets a second entry under that name:
+///
+/// ```r
+/// #' @evalNamespace if (base::exists("Person", inherits = FALSE)) base::paste0(...)
+/// # S3method(format, "pkg::Person", format.Person)
+/// ```
+///
+/// It is an `@evalNamespace` because only the class object knows the R package.
+/// The wrappers have such methods from `as = "..."` and the `RCoerce*` impls,
+/// `s3` trait impls, `s3(generic = ..., class = "Person")` functions and
+/// `#[derive(AllEqual)]`. A method of another package's generic keeps its lazy
+/// form (`S3method(tibble::as_tibble, ...)`). A method without a registration
+/// (`noexport`) stays without one, and so does one the author registers under
+/// the full name in an `@rawNamespace` or `@evalNamespace`, in Rust or in one of
+/// the `hand_written` R files.
+///
+/// An S3 method whose generic is an S7 generic is also registered with that
+/// generic, for the class object: the `S7::new_S3_class("Person")` that a
+/// trait impl writes for every class system matches no S7 object.
+///
+/// `content` has its class names resolved.
+#[cfg(not(target_arch = "wasm32"))]
+fn register_s3_methods_of_s7_classes(
+    content: &str,
+    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+    hand_written: &[&str],
+) -> String {
+    use std::collections::HashSet;
+
+    let s7_classes: HashSet<&str> = class_index
+        .values()
+        .filter(|entry| entry.class_system == "s7")
+        .map(|entry| entry.r_class_name)
+        .collect();
+    if s7_classes.is_empty() {
+        return content.to_owned();
+    }
+
+    // `S3method(<generic>, "<pkg>::<class>", ...)` directives in the author's
+    // own namespace tags, as generic (without its package) and class.
+    let mut by_hand: HashSet<(String, String)> = HashSet::new();
+    for text in std::iter::once(&content).chain(hand_written) {
+        let mut namespace_tag = false;
+        for line in text.lines().map(str::trim_start) {
+            let Some(line) = line.strip_prefix("#'") else {
+                namespace_tag = false;
+                continue;
+            };
+            if let Some(tag) = line.trim_start().strip_prefix('@') {
+                namespace_tag = tag.starts_with("rawNamespace") || tag.starts_with("evalNamespace");
+            }
+            if !namespace_tag {
+                continue;
+            }
+            for directive in line.split("S3method(").skip(1) {
+                let mut args = directive
+                    .split([',', ')'])
+                    .map(|arg| arg.trim().trim_matches(['"', '\'', '`', '\\']));
+                if let (Some(generic), Some(class)) = (args.next(), args.next())
+                    && let Some((_, class)) = class.rsplit_once("::")
+                {
+                    let generic = generic.rsplit_once("::").map_or(generic, |(_, name)| name);
+                    by_hand.insert((generic.to_owned(), class.to_owned()));
+                }
+            }
+        }
+    }
+
+    let mut result = String::with_capacity(content.len());
+    // The roxygen block being read: its `@method`, its `@exportS3Method`, and
+    // whether it has the bare `@export` that registers the former.
+    let mut method: Option<(&str, &str)> = None;
+    let mut lazy: Option<(&str, &str)> = None;
+    let mut exported = false;
+    for line in content.split_inclusive('\n') {
+        if let Some(tag) = line.strip_prefix("#' ") {
+            let mut words = tag.split_whitespace();
+            match (words.next(), words.next(), words.next()) {
+                (Some("@method"), Some(generic), Some(class)) => method = Some((generic, class)),
+                (Some("@exportS3Method"), Some(generic), Some(class)) => {
+                    lazy = Some((generic, class));
+                }
+                (Some("@export"), None, None) => exported = true,
+                _ => {}
+            }
+        } else if !line.starts_with("#'") {
+            let registered = lazy.take().or(method.filter(|_| exported));
+            (method, exported) = (None, false);
+            if let Some((generic, class)) = registered
+                && s7_classes.contains(class)
+            {
+                let (package, name) = match generic.split_once("::") {
+                    Some((package, name)) => (format!("{package}::"), name),
+                    None => (String::new(), generic),
+                };
+                if !by_hand.contains(&(name.to_owned(), class.to_owned())) {
+                    let generic = r_namespace_name(name);
+                    let function = r_namespace_name(&format!("{name}.{class}"));
+                    result.push_str(&format!(
+                        "#' @evalNamespace if (base::exists(\"{class}\", inherits = FALSE)) \
+                         base::paste0('S3method({package}{generic}, \"', {class}@package, '::', \
+                         {class}@name, '\", {function})') else base::character()\n"
+                    ));
+                }
+            }
+            if line.starts_with("  S7::`method<-`(")
+                && let Some((before, rest)) = line.split_once("S7::new_S3_class(\"")
+                && let Some((class, after)) = rest.split_once("\")")
+                && s7_classes.contains(class)
+            {
+                result.push_str(before);
+                result.push_str(class);
+                result.push_str(after);
+                continue;
+            }
+        }
+        result.push_str(line);
+    }
+    result
+}
+
 /// Replace every `.__MX_CLASS_REF_*<RustName>__` placeholder in `content`
 /// with the R class name `class_index` registers for `<RustName>` (the
 /// `class = "..."` override, else the Rust name), or the [`ClassRefForm`]'s
@@ -4259,6 +4362,9 @@ fn write_r_wrappers_with_bindings(
         Some(r_dir)
             if !MX_REEXPORTS.is_empty()
                 || !unresolved_class_refs.is_empty()
+                || MX_CLASS_NAMES
+                    .iter()
+                    .any(|class| class.class_system == "s7")
                 || content.contains(r#".__MX_GENERIC_DOC__(kind="S3""#) =>
         {
             hand_written_r_files(
@@ -4269,6 +4375,16 @@ fn write_r_wrappers_with_bindings(
         }
         _ => Vec::new(),
     };
+
+    // An S3 method of an S7 class dispatches only under `pkg::Class` (#3031).
+    content = register_s3_methods_of_s7_classes(
+        &content,
+        &build_class_name_index(MX_CLASS_NAMES.iter()),
+        &hand_written
+            .iter()
+            .map(|file| file.text.as_str())
+            .collect::<Vec<_>>(),
+    );
 
     // Resolve .__MX_GENERIC_DOC__(...) markers into standalone Rd pages.
     //

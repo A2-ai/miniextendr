@@ -4677,24 +4677,6 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
                     lines.push("#' @export".to_string());
                 }
             }
-            // The class attribute of an S7 object is `pkg::Class`, so R looks
-            // for the method under that name. Only the class object knows the
-            // R package.
-            if method.coercion_trait.is_some() || parsed_impl.class_system == ClassSystem::S7 {
-                let generic = match target.package {
-                    Some(package) => format!("{package}::{r_generic}"),
-                    None => r_generic.to_string(),
-                };
-                let line = format!(
-                    "#' @evalNamespace if (base::exists(\"{class_name}\", inherits = FALSE)) \
-                     base::sprintf('S3method({generic}, \"%s::%s\", {s3_method_name})', \
-                     {class_name}@package, {class_name}@name) else base::character()"
-                );
-                lines.push(match method.coercion_trait {
-                    Some(_) => format!("{}{line}", crate::coercion::S7_LINE_PREFIX),
-                    None => line,
-                });
-            }
         }
 
         let formals = if ctx.params.is_empty() {
