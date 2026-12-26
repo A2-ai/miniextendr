@@ -221,3 +221,59 @@ fn string_sets_match_vector_semantics_for_plain_and_indexed_inputs() {
         }
     });
 }
+
+/// R's own lazy text can't refuse one element, so it is read in blocks.
+#[test]
+fn deferred_text_is_read_across_blocks() {
+    use miniextendr_api::expression::r_eval_str;
+    use miniextendr_api::{AsNumericVec, OwnedProtect, SexpExt, TryFromSexp};
+    r_test_utils::with_r_thread(|| unsafe {
+        let global = miniextendr_api::sys::R_GlobalEnv;
+        for n in [1, 2, 255, 256, 257, 1000] {
+            let text = format!("as.character(c(NA, seq_len({})))", n - 1);
+            let x = OwnedProtect::new(r_eval_str(&text, global).unwrap());
+            assert!(x.get().is_altrep());
+            let words = Vec::<Option<String>>::try_from_sexp(x.get()).unwrap();
+            let numbers = AsNumericVec::try_from_sexp(x.get()).unwrap().0;
+            assert_eq!((words.len(), numbers.len()), (n, n));
+            for (i, (word, number)) in words.iter().zip(&numbers).enumerate() {
+                let expected = (i > 0).then(|| i.to_string());
+                assert_eq!(*word, expected);
+                assert_eq!(*number, expected.map(|v| v.parse().unwrap()));
+            }
+        }
+        let x = OwnedProtect::new(r_eval_str("as.character(c(0.5, 1:999))", global).unwrap());
+        let err = miniextendr_api::AsIntegerVec::try_from_sexp(x.get()).unwrap_err();
+        assert!(err.to_string().contains("\"0.5\" (element 1)"), "{err}");
+    });
+}
+
+/// Repeats are skipped by pointer: more distinct strings than the table has
+/// slots, runs and far repeats, and a refused string that repeats.
+#[test]
+fn string_sets_skip_repeats_and_report_every_refused_position() {
+    use miniextendr_api::expression::r_eval_str;
+    use miniextendr_api::{OwnedProtect, SexpError, TryFromSexp};
+    r_test_utils::with_r_thread(|| unsafe {
+        let eval =
+            |code| OwnedProtect::new(r_eval_str(code, miniextendr_api::sys::R_GlobalEnv).unwrap());
+        for code in [
+            "sprintf('n%d', rep(1:1000, 3))",
+            "rep(sprintf('n%d', 1:1000), each = 3)",
+            "c('b', NA, 'a', 'b', NA, '', enc2utf8('\\u00e9'), iconv('\\u00e9', 'UTF-8', 'latin1'))",
+        ] {
+            let x = eval(code);
+            let strings = Vec::<String>::try_from_sexp(x.get()).unwrap();
+            let sorted: BTreeSet<String> = strings.iter().cloned().collect();
+            assert_eq!(BTreeSet::<String>::try_from_sexp(x.get()).unwrap(), sorted);
+            let hashed = HashSet::<String>::try_from_sexp(x.get()).unwrap();
+            assert_eq!(hashed.into_iter().collect::<BTreeSet<_>>(), sorted);
+        }
+        let x = eval("rep(c('a', rawToChar(as.raw(255)), 'a', 'b'), 3)");
+        let err = HashSet::<String>::try_from_sexp(x.get()).unwrap_err();
+        let SexpError::Elements { index, .. } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [2, 6, 10]);
+    });
+}
