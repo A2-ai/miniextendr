@@ -36,7 +36,7 @@ pub fn as_data_frame_mx_formal_fit(
     #[miniextendr(r_name = "optional", default = "FALSE")] fml_optional: bool,
     _dots: ...
 ) -> BuiltDataFrame {
-    let estimate: f64 = x.get_named("estimate").unwrap_or(f64::NAN);
+    let estimate: f64 = x.get_named("estimate").unwrap().unwrap_or(f64::NAN);
     vec![MxFormalRow {
         estimate,
         row_name: fml_row_names,
@@ -60,11 +60,11 @@ pub fn summary_mx_formal_fit(
     #[miniextendr(r_name = "conf.level", default = "0.95", no_na)] fml_conf_level: f64,
     _dots: ...
 ) -> Vec<f64> {
-    let estimate: f64 = object.get_named("estimate").unwrap_or(f64::NAN);
+    let estimate: f64 = object.get_named("estimate").unwrap().unwrap_or(f64::NAN);
     if !fml_conf_int {
         return vec![estimate];
     }
-    let se: f64 = object.get_named("se").unwrap_or(f64::NAN);
+    let se: f64 = object.get_named("se").unwrap().unwrap_or(f64::NAN);
     // The normal quantile of the two levels the tests use.
     let z = if fml_conf_level >= 0.99 {
         2.575829

@@ -23,7 +23,7 @@ pub fn format_mx_dots_fit(
     #[miniextendr(default = "3L")] digits: i32,
     _dots: ...
 ) -> String {
-    let estimate: f64 = x.get_named("estimate").unwrap_or(f64::NAN);
+    let estimate: f64 = x.get_named("estimate").unwrap().unwrap_or(f64::NAN);
     let digits = usize::try_from(digits).unwrap_or(0);
     format!("estimate {estimate:.digits$}")
 }
@@ -45,7 +45,7 @@ pub struct MxDotsRow {
     dots = empty(allow = ["row.names", "optional", "stringsAsFactors", "validRN"])
 )]
 pub fn as_data_frame_mx_dots_fit(x: List, _dots: ...) -> BuiltDataFrame {
-    let estimate: f64 = x.get_named("estimate").unwrap_or(f64::NAN);
+    let estimate: f64 = x.get_named("estimate").unwrap().unwrap_or(f64::NAN);
     vec![MxDotsRow { estimate }]
         .into_dataframe()
         .expect("one row")
@@ -60,7 +60,7 @@ pub fn as_data_frame_mx_dots_fit(x: List, _dots: ...) -> BuiltDataFrame {
 /// @export
 #[miniextendr(dots = empty)]
 pub fn mx_dots_predict(object: List, newdata: Vec<f64>, _dots: ...) -> Vec<f64> {
-    let estimate: f64 = object.get_named("estimate").unwrap_or(f64::NAN);
+    let estimate: f64 = object.get_named("estimate").unwrap().unwrap_or(f64::NAN);
     newdata.iter().map(|x| x * estimate).collect()
 }
 

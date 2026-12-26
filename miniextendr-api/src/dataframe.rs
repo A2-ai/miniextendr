@@ -425,7 +425,7 @@ impl DataFrame {
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
-        self.named_list().get(name)
+        T::try_from_sexp(self.named_list().get_raw(name)?).ok()
     }
 
     /// Get a column by 0-based index, converting to type `T`.
@@ -438,7 +438,7 @@ impl DataFrame {
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
     {
         let idx_isize: isize = idx.try_into().ok()?;
-        self.named_list().get_index(idx_isize)
+        T::try_from_sexp(self.named_list().as_list().get(idx_isize)?).ok()
     }
 
     /// Get the raw SEXP for a column by name.

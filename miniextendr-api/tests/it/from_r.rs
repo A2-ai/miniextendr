@@ -128,7 +128,7 @@ fn matrix_metadata_unwinds_owners_and_preserves_provider_errors() {
         assert!(err.inherits("matrix_length_error"));
         assert_eq!(err.message(), "length failed");
         let condition = miniextendr_api::List::try_from_sexp(err.condition()).unwrap();
-        assert_eq!(condition.get_named::<i32>("detail"), Some(42));
+        assert_eq!(condition.get_named::<i32>("detail").unwrap(), Some(42));
 
         FAIL_LENGTH.store(true, Ordering::Relaxed);
         let mut call = (matrix, Cell::new(false));

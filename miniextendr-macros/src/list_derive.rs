@@ -262,7 +262,10 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
 /// Generates an `impl TryFromList for T` that extracts struct fields from an R list:
 /// - Named structs: extract by field name from a named R list. A field whose
 ///   name appears more than once in the list is a `SexpError::DuplicateName`
-///   error; other names, repeated or not, are ignored.
+///   error; other names, repeated or not, are ignored. An absent field is a
+///   `SexpError::MissingField` error, unless its type is written `Option<T>`
+///   or `Nullable<T>`, which read it as `NULL`. A refused value is a
+///   `SexpError::Entry` with the field's name.
 /// - Tuple structs: extract by position (index 0, 1, 2, ...), counting only
 ///   the fields that are read
 /// - Unit structs: accept any list (no extraction needed)
@@ -333,20 +336,31 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 read_fields.iter().map(|(_, _, n)| n.as_str()).collect();
             sorted_names.sort_unstable();
 
-            // Fetch the raw element, then convert — so a present-but-wrong-type
-            // field reports the real conversion error instead of being
-            // misreported as a missing field.
+            // Fetch the raw element, then convert, so a present field of the
+            // wrong type reports its own conversion error, with the field's
+            // name, and not a missing field. An absent `Option` / `Nullable`
+            // field reads `NULL`, which is what R gives for `x$field` there.
             let field_extractions = read_fields.iter().map(|(ident, ty, name_str)| {
                 let slot = sorted_names
                     .binary_search(&name_str.as_str())
                     .expect("the sorted list has every field name");
+                let absent = if crate::type_inspect::is_optional_type(ty) {
+                    quote! { .unwrap_or(::miniextendr_api::SEXP::nil()) }
+                } else {
+                    quote! {
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?
+                    }
+                };
                 quote! {
                     let #ident: #ty = {
                         let __elem = __mx_positions[#slot]
                             .and_then(|__i| __mx_list.get(__i))
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?;
+                            #absent;
                         <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
+                            .map_err(|__e| ::miniextendr_api::from_r::SexpError::Entry {
+                                name: ::std::string::String::from(#name_str),
+                                error: ::std::boxed::Box::new(::miniextendr_api::from_r::SexpError::from(__e)),
+                            })?
                     };
                 }
             });
@@ -396,17 +410,13 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
 
                 let idx_isize = input_idx as isize;
                 field_extractions.push(quote! {
-                    let #ident: #ty = {
-                        let __elem = __mx_list.get(#idx_isize)
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
-                                ::miniextendr_api::from_r::SexpLengthError {
-                                    expected: #input_fields,
-                                    actual: __mx_list.len() as usize,
-                                }
-                            ))?;
-                        <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
-                    };
+                    let #ident: #ty = __mx_list.get_index::<#ty>(#idx_isize)?
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
+                            ::miniextendr_api::from_r::SexpLengthError {
+                                expected: #input_fields,
+                                actual: __mx_list.len() as usize,
+                            }
+                        ))?;
                 });
                 ctor_args.push(quote! { #ident });
                 input_idx += 1;
