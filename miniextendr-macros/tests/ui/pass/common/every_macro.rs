@@ -430,6 +430,21 @@ impl Counter {
     pub fn drawn_index(rng: &RngGuard, n: f64) -> f64 {
         rng.unif_index(n)
     }
+    #[miniextendr(as = "list")]
+    pub fn coerced_list(
+        &self,
+    ) -> ::core::result::Result<::std::vec::Vec<i32>, miniextendr_api::RCoerceError> {
+        ::core::result::Result::Ok(::std::vec![self.value])
+    }
+}
+
+#[miniextendr]
+impl miniextendr_api::r_coerce::RCoerceCharacter for Counter {
+    fn as_character(
+        &self,
+    ) -> ::core::result::Result<::std::string::String, miniextendr_api::RCoerceError> {
+        ::core::result::Result::Ok(::std::string::ToString::to_string(&self.value))
+    }
 }
 
 #[miniextendr]

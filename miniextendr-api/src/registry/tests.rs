@@ -2791,6 +2791,8 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         constructor: "",
         constructor_inferred: false,
         constructor_candidates: &[],
+        coercions: &[],
+        coercion_docs: CoercionDocs::Documented,
         demoted: None,
         defines: &[],
         head,
@@ -3437,6 +3439,7 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
         source_line: 20,
         content: "",
     },
+    coercion: None,
 };
 
 #[test]
@@ -3510,6 +3513,157 @@ fn trait_without_local_class_keeps_its_generated_topic() {
         "#' @rdname Widget\nWidget$Probe$value <- function() 1"
     );
 }
+
+// region: the trait form of `as = "..."` (#3016)
+
+/// `#[miniextendr] impl RCoerceNumeric for Widget`, as the macro registers it.
+const WIDGET_AS_DOUBLE: TraitImplEntry = TraitImplEntry {
+    trait_name: "RCoerceNumeric",
+    binds_namespace: false,
+    wrapper: &RWrapperEntry {
+        priority: RWrapperPriority::TraitImpl,
+        source_file: "text.rs",
+        source_line: 4,
+        content: "# header\n\
+                  #' @description Doubles.\n\
+                  #' @name as.double..__MX_COERCION_CLASS__\n\
+                  .__MX_CLASS_MEMBER_DEFAULT__#' @rdname .__MX_COERCION_CLASS__\n\
+                  .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
+                  #' @method as.double .__MX_COERCION_CLASS__\n\
+                  #' @export\n\
+                  .__MX_S7_CLASS_LINE__#' @evalNamespace .__MX_COERCION_CLASS__@name\n\
+                  as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
+    },
+    coercion: Some(CoercionImplEntry {
+        generic: "as.double",
+        undocumented: "undocumented.__MX_COERCION_CLASS__",
+        local: "local.__MX_COERCION_CLASS__",
+    }),
+    ..WIDGET_NAMESPACE
+};
+
+/// `Widget`'s only class block is `block`: the text of its trait impl.
+fn coercion_text(block: ClassBlockEntry, entry: TraitImplEntry) -> String {
+    merge_class_blocks(&[block], &[entry])
+        .unwrap_or_else(|msg| panic!("{msg}"))
+        .remove(1)
+        .content
+        .into_owned()
+}
+
+/// The class's R name and help page reach a trait impl written elsewhere, and
+/// only an S7 class gets the entry for its `pkg::Class` attribute.
+#[test]
+fn coercion_impl_takes_the_name_page_and_system_of_the_class() {
+    let mut block = widget_block(10, "", "");
+    block.r_class_name = "gadget";
+    assert_eq!(
+        coercion_text(block, WIDGET_AS_DOUBLE),
+        "# header\n\
+         #' @description Doubles.\n\
+         #' @name as.double.gadget\n\
+         #' @rdname gadget\n\
+         #' @param x An object.\n\
+         #' @method as.double gadget\n\
+         #' @export\n\
+         as.double.gadget <- function(x, ...) 1"
+    );
+
+    let mut block = widget_block(10, "", "");
+    block.class_system = "s7";
+    block.class_docs = "\n#' @rdname tools\n";
+    let text = coercion_text(block, WIDGET_AS_DOUBLE);
+    assert!(text.contains("\n#' @evalNamespace Widget@name\n"), "{text}");
+    assert!(text.contains("#' @rdname tools\n"), "{text}");
+    assert!(!text.contains("@param x"), "{text}");
+    assert!(text.contains("#' @order NaN"), "{text}");
+}
+
+/// The class decides whether its conversions are documented and registered.
+#[test]
+fn coercion_impl_follows_the_class_settings() {
+    for (docs, expected) in [
+        (CoercionDocs::Undocumented, "undocumentedWidget"),
+        (CoercionDocs::Local, "localWidget"),
+    ] {
+        let mut block = widget_block(10, "", "");
+        block.coercion_docs = docs;
+        assert_eq!(coercion_text(block, WIDGET_AS_DOUBLE), expected);
+    }
+}
+
+/// Only the writer knows whether the page that the method names is the
+/// class's: there it documents its arguments, on another page the topic does.
+#[test]
+fn coercion_impl_on_a_page_of_its_own() {
+    const NAMED: TraitImplEntry = TraitImplEntry {
+        wrapper: &RWrapperEntry {
+            priority: RWrapperPriority::TraitImpl,
+            source_file: "text.rs",
+            source_line: 4,
+            content: "#' @rdname gadget\n\
+                      .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
+                      .__MX_CLASS_MEMBER_DEFAULT__#' @order NaN\n\
+                      as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
+        },
+        ..WIDGET_AS_DOUBLE
+    };
+    let mut block = widget_block(10, "", "");
+    block.r_class_name = "gadget";
+    assert_eq!(
+        coercion_text(block, NAMED),
+        "#' @rdname gadget\n#' @param x An object.\nas.double.gadget <- function(x, ...) 1"
+    );
+    assert_eq!(
+        coercion_text(widget_block(10, "", ""), NAMED),
+        "#' @rdname gadget\n#' @order NaN\nas.double.Widget <- function(x, ...) 1"
+    );
+}
+
+/// A class has one method per generic. Every other one is named with its
+/// place: a method of either form, on any block, for either name of
+/// `as.double()`.
+#[test]
+fn coercion_methods_for_one_generic_are_refused() {
+    let mut first = widget_block(10, "", "");
+    first.coercions = &[("as.double", "size"), ("as.list", "parts")];
+    let mut second = widget_block(30, "", "");
+    second.coercions = &[("as.double", "weight")];
+    let msg = merge_class_blocks(&[first, second], &[WIDGET_AS_DOUBLE])
+        .err()
+        .unwrap();
+    assert_eq!(
+        msg,
+        "miniextendr: the R class of `pkg::widgets::Widget` has 3 `as.double()` methods: \
+         `size` in `impl Widget` (lib.rs:10), `weight` in `impl Widget` (lib.rs:30), \
+         `impl RCoerceNumeric for Widget` (text.rs:4). R keeps one method per generic and class, \
+         so remove the others. `as = \"numeric\"`, `as = \"double\"` and `RCoerceNumeric` all \
+         write this method."
+    );
+}
+
+/// An S3 method needs a class. A type whose class block is behind a `cfg` has
+/// none in some builds, and a vctrs class has no Rust value for `&self`.
+#[test]
+fn coercion_impl_needs_a_class_with_rust_values() {
+    let msg = merge_class_blocks(&[], &[WIDGET_AS_DOUBLE]).err().unwrap();
+    assert!(
+        msg.contains("`impl RCoerceNumeric for Widget` (text.rs:4) writes an `as.double()` method")
+            && msg.contains("`#[miniextendr(s3)] impl Widget {}`")
+            && msg.contains("the same `#[cfg]`"),
+        "{msg}"
+    );
+    let mut vctrs = vctrs_widget_block(false);
+    vctrs.class_system = "vctrs";
+    let msg = merge_class_blocks(&[vctrs], &[WIDGET_AS_DOUBLE])
+        .err()
+        .unwrap();
+    assert!(
+        msg.contains("makes `Widget` a vctrs class") && msg.contains("vctrs::vec_cast()"),
+        "{msg}"
+    );
+}
+// endregion
 
 /// The classes `blocks` merge into, with `trait_namespaces` registered.
 fn merged_with(blocks: &[ClassBlockEntry], trait_namespaces: &[TraitImplEntry]) -> String {

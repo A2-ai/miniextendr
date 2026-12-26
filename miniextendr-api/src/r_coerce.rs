@@ -1,94 +1,100 @@
 //! Traits for R's `as.<class>()` coercion functions.
 //!
-//! This module provides traits that enable Rust types wrapped in `ExternalPtr<T>`
-//! to define how they convert to R base types. When used with the `#[miniextendr(as = "...")]`
-//! attribute, these generate proper S3 method wrappers for R's coercion generics.
-//!
-//! # Tradeoff
-//!
-//! These traits are about exposing user-controlled conversions to R callers
-//! via S3 method dispatch — they're **not** the inbound/outbound conversion
-//! path for `#[miniextendr]` arguments and return values. For that, see
-//! [`crate::from_r::TryFromSexp`] / [`crate::into_r::IntoR`] (and
-//! [`crate::coerce::Coerce`] / [`crate::strict`] for the lax/strict pairs).
-//! Failure mode of confusing the two: an `RCoerceList` impl will not satisfy a
-//! `fn foo(_: MyType)` argument coming from R — that needs `TryFromSexp`.
-//!
-//! # Supported Conversions
-//!
-//! | R Generic | Rust Trait | Method |
-//! |-----------|------------|--------|
-//! | `as.data.frame` | [`RCoerceDataFrame`] | `as_data_frame(&self)` |
-//! | `as.list` | [`RCoerceList`] | `as_list(&self)` |
-//! | `as.character` | [`RCoerceCharacter`] | `as_character(&self)` |
-//! | `as.numeric` / `as.double` | [`RCoerceNumeric`] | `as_numeric(&self)` |
-//! | `as.integer` | [`RCoerceInteger`] | `as_integer(&self)` |
-//! | `as.logical` | [`RCoerceLogical`] | `as_logical(&self)` |
-//! | `as.matrix` | [`RCoerceMatrix`] | `as_matrix(&self)` |
-//! | `as.vector` | [`RCoerceVector`] | `as_vector(&self)` |
-//! | `as.Date` | [`RCoerceDate`] | `as_date(&self)` |
-//! | `as.POSIXct` | [`RCoercePOSIXct`] | `as_posixct(&self)` |
-//! | `as.complex` | [`RCoerceComplex`] | `as_complex(&self)` |
-//! | `as.raw` | [`RCoerceRaw`] | `as_raw(&self)` |
-//! | `as.environment` | [`RCoerceEnvironment`] | `as_environment(&self)` |
-//! | `as.function` | [`RCoerceFunction`] | `as_function(&self)` |
-//!
-//! # Usage with `#[miniextendr]`
-//!
-//! Use `#[miniextendr(as = "...")]` on impl methods to generate S3 method wrappers:
+//! A type with an R class (`#[miniextendr]` on its `impl` block) gets an
+//! `as.<class>()` method in one of two forms, which write the same R method:
 //!
 //! ```ignore
-//! use miniextendr_api::{miniextendr, ExternalPtr, List};
-//! use miniextendr_api::r_coerce::RCoerceError;
+//! use miniextendr_api::prelude::*;
+//! use miniextendr_api::r_coerce::{RCoerceCharacter, RCoerceError};
 //!
-//! pub struct MyData {
-//!     names: Vec<String>,
-//!     values: Vec<f64>,
-//! }
+//! #[derive(ExternalPtr)]
+//! pub struct Person { name: String, age: i32 }
 //!
 //! #[miniextendr(s3)]
-//! impl MyData {
-//!     pub fn new(names: Vec<String>, values: Vec<f64>) -> Self {
-//!         Self { names, values }
+//! impl Person {
+//!     pub fn new(name: String, age: i32) -> Self {
+//!         Self { name, age }
 //!     }
 //!
-//!     /// Convert to data.frame
-//!     #[miniextendr(as = "data.frame")]
-//!     pub fn as_data_frame(&self) -> Result<List, RCoerceError> {
-//!         if self.names.len() != self.values.len() {
-//!             return Err(RCoerceError::InvalidData {
-//!                 message: "names and values must have same length".into(),
-//!             });
-//!         }
-//!         Ok(List::from_pairs(vec![
-//!             ("name", self.names.clone()),
-//!             ("value", self.values.clone()),
-//!         ])
-//!         .set_class_str(&["data.frame"])
-//!         .set_row_names_int(self.names.len()))
+//!     /// Age in years.
+//!     // The attribute, on a method of the class:
+//!     #[miniextendr(as = "integer")]
+//!     pub fn age(&self) -> i32 {
+//!         self.age
 //!     }
+//! }
 //!
-//!     /// Convert to character representation
-//!     #[miniextendr(as = "character")]
-//!     pub fn as_character(&self) -> Result<String, RCoerceError> {
-//!         Ok(format!("MyData({} items)", self.values.len()))
+//! // The trait, in any module:
+//! #[miniextendr]
+//! impl RCoerceCharacter for Person {
+//!     /// Name and age as text.
+//!     fn as_character(&self) -> Result<String, RCoerceError> {
+//!         Ok(format!("{} (age {})", self.name, self.age))
 //!     }
 //! }
 //! ```
-//!
-//! This generates R S3 methods:
 //!
 //! ```r
-//! # Generated automatically:
-//! as.data.frame.MyData <- function(x, ...) {
-//!     .Call(C_MyData__as_data_frame, .call = sys.call(), x)
+//! as.integer.Person <- function(x, ...) {
+//!   .Call(C_mypkg_Person__age, .call = sys.call(), x)
 //! }
-//!
-//! as.character.MyData <- function(x, ...) {
-//!     .Call(C_MyData__as_character, .call = sys.call(), x)
+//! as.character.Person <- function(x, ...) {
+//!   .Call(C_mypkg_Person__RCoerceCharacter__as_character, .call = sys.call(), x)
 //! }
 //! ```
+//!
+//! | R generic | `as = "..."` | Trait | Method |
+//! |-----------|--------------|-------|--------|
+//! | `as.data.frame` | `"data.frame"` | [`trait@RCoerceDataFrame`] | `as_data_frame(&self)` |
+//! | `as.list` | `"list"` | [`trait@RCoerceList`] | `as_list(&self)` |
+//! | `as.character` | `"character"` | [`trait@RCoerceCharacter`] | `as_character(&self)` |
+//! | `as.numeric` / `as.double` | `"numeric"`, `"double"` | [`trait@RCoerceNumeric`] | `as_numeric(&self)` |
+//! | `as.integer` | `"integer"` | [`trait@RCoerceInteger`] | `as_integer(&self)` |
+//! | `as.logical` | `"logical"` | [`trait@RCoerceLogical`] | `as_logical(&self)` |
+//! | `as.matrix` | `"matrix"` | [`trait@RCoerceMatrix`] | `as_matrix(&self)` |
+//! | `as.array` | `"array"` | [`trait@RCoerceArray`] | `as_array(&self)` |
+//! | `as.vector` | `"vector"` | [`trait@RCoerceVector`] | `as_vector(&self)` |
+//! | `as.Date` | `"Date"` | [`trait@RCoerceDate`] | `as_date(&self)` |
+//! | `as.POSIXct` | `"POSIXct"` | [`trait@RCoercePOSIXct`] | `as_posixct(&self)` |
+//! | `as.complex` | `"complex"` | [`trait@RCoerceComplex`] | `as_complex(&self)` |
+//! | `as.raw` | `"raw"` | [`trait@RCoerceRaw`] | `as_raw(&self)` |
+//! | `as.environment` | `"environment"` | [`trait@RCoerceEnvironment`] | `as_environment(&self)` |
+//! | `as.function` | `"function"` | [`trait@RCoerceFunction`] | `as_function(&self)` |
+//! | `stats::as.ts` | `"ts"` | [`trait@RCoerceTs`] | `as_ts(&self)` |
+//! | `tibble::as_tibble` | `"tibble"` | [`trait@RCoerceTibble`] | `as_tibble(&self)` |
+//! | `data.table::as.data.table` | `"data.table"` | [`trait@RCoerceDataTable`] | `as_data_table(&self)` |
+//!
+//! # The trait form
+//!
+//! - The method returns `Result<T, RCoerceError>` for any `T: IntoR`: `String`,
+//!   `Vec<f64>`, `List`, `SEXP`. An `Err` is an R error with its message.
+//! - The doc comment on the method is its help. The method is on the class's
+//!   help page and exported or not as the class is. `#[miniextendr(noexport)]`
+//!   on the impl keeps this one method out of the exports.
+//! - The class's own impl block decides the class system, so the impl takes
+//!   none: a plain `#[miniextendr]` works for every one but vctrs, whose
+//!   objects hold no Rust value.
+//! - It writes the S3 method alone. A method with the attribute is also an
+//!   ordinary method of the class, such as `person$as_character()`.
+//! - The method takes `&self` alone. One with further arguments, such as
+//!   `as.data.frame(x, row.names = NULL)`, needs the attribute.
+//! - Without `#[miniextendr]` the impl is for Rust code only. Write the return
+//!   type as the trait does there, `Result<impl IntoR, RCoerceError>`: rustc
+//!   warns (`refining_impl_trait`) about a more specific one.
+//!
+//! A method with the attribute implements the trait too, when it takes `&self`
+//! alone and returns `Result<T, RCoerceError>`. Using both forms for one
+//! target is then a compile error, and an install error otherwise.
+//!
+//! # Not the argument and return conversions
+//!
+//! These traits answer an R user's `as.character(x)`. They are not how
+//! `#[miniextendr]` converts arguments and return values: an `RCoerceList`
+//! impl does not make `fn foo(_: MyType)` accept a list from R. That is
+//! [`crate::from_r::TryFromSexp`] / [`crate::into_r::IntoR`] (and
+//! [`crate::coerce::Coerce`] / [`crate::strict`]).
 
+use crate::IntoR;
 use std::fmt;
 
 // region: Error Types
@@ -177,158 +183,300 @@ impl From<&str> for RCoerceError {
 
 // region: Coercion Traits
 
-/// Trait for types that can be coerced to `data.frame` via `as.data.frame()`.
+/// The `as.data.frame()` method of a type's R class.
 ///
-/// # Example
+/// Return a data frame: the [`BuiltDataFrame`](crate::BuiltDataFrame) of a
+/// `Vec` of `#[derive(DataFrameRow)]` rows or of
+/// [`DataFrame::builder`](crate::DataFrame::builder), or a
+/// [`List`](crate::List) with the class `"data.frame"` and `row.names` set.
 ///
 /// ```ignore
-/// use miniextendr_api::r_coerce::{RCoerceDataFrame, RCoerceError};
-/// use miniextendr_api::List;
+/// #[derive(Clone, DataFrameRow)]
+/// pub struct Observation {
+///     day: i32,
+///     value: f64,
+/// }
 ///
-/// impl RCoerceDataFrame for MyStruct {
-///     fn as_data_frame(&self) -> Result<List, RCoerceError> {
-///         Ok(List::from_pairs(vec![
-///             ("col1", self.field1.clone()),
-///             ("col2", self.field2.clone()),
-///         ])
-///         .set_class_str(&["data.frame"])
-///         .set_row_names_int(self.field1.len()))
+/// #[miniextendr]
+/// impl RCoerceDataFrame for Series {
+///     /// One row per observation.
+///     fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> {
+///         let rows: Vec<Observation> = self.observations.clone();
+///         rows.into_dataframe()
+///             .map_err(|e| RCoerceError::Custom(e.to_string()))
 ///     }
 /// }
 /// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.data.frame()` conversion",
+    label = "`RCoerceDataFrame` is not implemented for `{Self}`"
+)]
 pub trait RCoerceDataFrame {
-    /// Convert to an R data.frame.
-    ///
-    /// The returned List should have:
-    /// - Named columns of equal length
-    /// - Class attribute set to "data.frame"
-    /// - row.names attribute set appropriately
-    fn as_data_frame(&self) -> Result<crate::List, RCoerceError>;
+    /// Convert to an R data frame.
+    fn as_data_frame(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `list` via `as.list()`.
+/// The `as.list()` method of a type's R class.
 ///
-/// # Example
-///
-/// ```ignore
-/// impl RCoerceList for MyStruct {
-///     fn as_list(&self) -> Result<List, RCoerceError> {
-///         Ok(List::from_pairs(vec![
-///             ("field1", self.field1.clone()),
-///             ("field2", self.field2.clone()),
-///         ]))
-///     }
-/// }
-/// ```
+/// Return a list, such as a [`List`](crate::List) or a map of values.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.list()` conversion",
+    label = "`RCoerceList` is not implemented for `{Self}`"
+)]
 pub trait RCoerceList {
     /// Convert to an R list.
-    fn as_list(&self) -> Result<crate::List, RCoerceError>;
+    fn as_list(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `character` via `as.character()`.
+/// The `as.character()` method of a type's R class.
 ///
-/// This typically produces a string representation of the object.
-/// For single values, return a single-element vector; for collections,
-/// return a vector with one element per item.
+/// Return a character vector: a `String` for the object as a whole, or a
+/// `Vec<String>` with one element per item.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.character()` conversion",
+    label = "`RCoerceCharacter` is not implemented for `{Self}`"
+)]
 pub trait RCoerceCharacter {
     /// Convert to an R character vector.
-    fn as_character(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_character(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `numeric`/`double` via `as.numeric()`.
+/// The `as.double()` method of a type's R class.
 ///
-/// The result should be an R numeric vector (REALSXP).
+/// R has one generic for `as.numeric()` and `as.double()`, so this is the
+/// method of both. Return doubles (`f64`, `Vec<f64>`).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.double()` conversion",
+    label = "`RCoerceNumeric` is not implemented for `{Self}`"
+)]
 pub trait RCoerceNumeric {
-    /// Convert to an R numeric vector.
-    fn as_numeric(&self) -> Result<crate::SEXP, RCoerceError>;
+    /// Convert to an R double vector.
+    fn as_numeric(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `integer` via `as.integer()`.
+/// The `as.integer()` method of a type's R class.
 ///
-/// The result should be an R integer vector (INTSXP).
+/// Return integers (`i32`, `Vec<i32>`).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.integer()` conversion",
+    label = "`RCoerceInteger` is not implemented for `{Self}`"
+)]
 pub trait RCoerceInteger {
     /// Convert to an R integer vector.
-    fn as_integer(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_integer(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `logical` via `as.logical()`.
+/// The `as.logical()` method of a type's R class.
 ///
-/// The result should be an R logical vector (LGLSXP).
+/// Return logicals (`bool`, `Vec<bool>`, `Vec<Option<bool>>`).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.logical()` conversion",
+    label = "`RCoerceLogical` is not implemented for `{Self}`"
+)]
 pub trait RCoerceLogical {
     /// Convert to an R logical vector.
-    fn as_logical(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_logical(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `matrix` via `as.matrix()`.
+/// The `as.matrix()` method of a type's R class.
 ///
-/// The result should be an R matrix with appropriate dimensions.
+/// Return a vector with two dimensions, such as an [`RMatrix`](crate::RMatrix).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.matrix()` conversion",
+    label = "`RCoerceMatrix` is not implemented for `{Self}`"
+)]
 pub trait RCoerceMatrix {
     /// Convert to an R matrix.
-    fn as_matrix(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_matrix(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to a generic `vector` via `as.vector()`.
+/// The `as.array()` method of a type's R class.
 ///
-/// This is the most general vector coercion, typically stripping attributes.
+/// Return a vector with a `dim` attribute, of any number of dimensions.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.array()` conversion",
+    label = "`RCoerceArray` is not implemented for `{Self}`"
+)]
+pub trait RCoerceArray {
+    /// Convert to an R array.
+    fn as_array(&self) -> Result<impl IntoR, RCoerceError>;
+}
+
+/// The `as.vector()` method of a type's R class.
+///
+/// The most general vector coercion: return the values without attributes
+/// other than names.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.vector()` conversion",
+    label = "`RCoerceVector` is not implemented for `{Self}`"
+)]
 pub trait RCoerceVector {
     /// Convert to an R vector.
-    fn as_vector(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_vector(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `Date` via `as.Date()`.
+/// The `as.Date()` method of a type's R class.
 ///
-/// The result should be an R Date object (numeric with "Date" class).
+/// Return a double vector of days since 1970-01-01 with the class `"Date"`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.Date()` conversion",
+    label = "`RCoerceDate` is not implemented for `{Self}`"
+)]
 pub trait RCoerceDate {
-    /// Convert to an R Date.
-    fn as_date(&self) -> Result<crate::SEXP, RCoerceError>;
+    /// Convert to an R `Date`.
+    fn as_date(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `POSIXct` via `as.POSIXct()`.
+/// The `as.POSIXct()` method of a type's R class.
 ///
-/// The result should be an R POSIXct object (numeric with "POSIXct", "POSIXt" class).
+/// Return a double vector of seconds since 1970-01-01 UTC with the classes
+/// `"POSIXct"` and `"POSIXt"`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.POSIXct()` conversion",
+    label = "`RCoercePOSIXct` is not implemented for `{Self}`"
+)]
 pub trait RCoercePOSIXct {
-    /// Convert to an R POSIXct.
-    fn as_posixct(&self) -> Result<crate::SEXP, RCoerceError>;
+    /// Convert to an R `POSIXct`.
+    fn as_posixct(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `complex` via `as.complex()`.
+/// The `as.complex()` method of a type's R class.
 ///
-/// The result should be an R complex vector (CPLXSXP).
+/// Return complex values ([`Rcomplex`](crate::Rcomplex)).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.complex()` conversion",
+    label = "`RCoerceComplex` is not implemented for `{Self}`"
+)]
 pub trait RCoerceComplex {
     /// Convert to an R complex vector.
-    fn as_complex(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_complex(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `raw` via `as.raw()`.
+/// The `as.raw()` method of a type's R class.
 ///
-/// The result should be an R raw vector (RAWSXP).
+/// Return bytes (`u8`, `Vec<u8>`).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.raw()` conversion",
+    label = "`RCoerceRaw` is not implemented for `{Self}`"
+)]
 pub trait RCoerceRaw {
     /// Convert to an R raw vector.
-    fn as_raw(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_raw(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `environment` via `as.environment()`.
+/// The `as.environment()` method of a type's R class.
 ///
-/// The result should be an R environment.
+/// Return an environment as a [`SEXP`](crate::SEXP).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.environment()` conversion",
+    label = "`RCoerceEnvironment` is not implemented for `{Self}`"
+)]
 pub trait RCoerceEnvironment {
     /// Convert to an R environment.
-    fn as_environment(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_environment(&self) -> Result<impl IntoR, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `function` via `as.function()`.
+/// The `as.function()` method of a type's R class.
 ///
-/// The result should be an R function (closure).
+/// Return a function, as a [`SEXP`](crate::SEXP).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.function()` conversion",
+    label = "`RCoerceFunction` is not implemented for `{Self}`"
+)]
 pub trait RCoerceFunction {
     /// Convert to an R function.
-    fn as_function(&self) -> Result<crate::SEXP, RCoerceError>;
+    fn as_function(&self) -> Result<impl IntoR, RCoerceError>;
+}
+
+/// The `as.ts()` method of a type's R class.
+///
+/// The generic is in stats. Return a vector with the class `"ts"` and a
+/// `tsp` attribute.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.ts()` conversion",
+    label = "`RCoerceTs` is not implemented for `{Self}`"
+)]
+pub trait RCoerceTs {
+    /// Convert to an R time series.
+    fn as_ts(&self) -> Result<impl IntoR, RCoerceError>;
+}
+
+/// The `as_tibble()` method of a type's R class.
+///
+/// The generic is in the tibble package. R registers the method when tibble
+/// loads, and the package loads without it. Return a data frame with the
+/// classes `"tbl_df"`, `"tbl"` and `"data.frame"`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as_tibble()` conversion",
+    label = "`RCoerceTibble` is not implemented for `{Self}`"
+)]
+pub trait RCoerceTibble {
+    /// Convert to a tibble.
+    fn as_tibble(&self) -> Result<impl IntoR, RCoerceError>;
+}
+
+/// The `as.data.table()` method of a type's R class.
+///
+/// The generic is in the data.table package. R registers the method when
+/// data.table loads, and the package loads without it. Return a data frame with
+/// the classes `"data.table"` and `"data.frame"`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no `as.data.table()` conversion",
+    label = "`RCoerceDataTable` is not implemented for `{Self}`"
+)]
+pub trait RCoerceDataTable {
+    /// Convert to a data.table.
+    fn as_data_table(&self) -> Result<impl IntoR, RCoerceError>;
+}
+
+/// Export, under the name of each trait, the macro `#[miniextendr]` calls for
+/// an impl of it: `use RCoerceCharacter` brings in both, under any alias. `$d`
+/// is `$`, which the inner macros need for their own fragments.
+macro_rules! coercion_impl_macros {
+    ($d:tt $($trait_name:ident $hidden:ident;)+) => {$(
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! $hidden {
+            (@impl { $d($d options:tt)* } { $d($d implementation:tt)* }) => {
+                $crate::__mx_coercion_impl_expand! {
+                    $trait_name { $d($d options)* } { $d($d implementation)* }
+                }
+            };
+            // An empty impl: rustc names the method it misses.
+            ($d self_ty:ty, $d trait_path:path, $d($d options:tt)*) => {
+                impl $d trait_path for $d self_ty {}
+            };
+        }
+        #[doc(hidden)]
+        pub use $hidden as $trait_name;
+    )+};
+}
+
+coercion_impl_macros! { $
+    RCoerceDataFrame __mx_coerce_impl_data_frame;
+    RCoerceList __mx_coerce_impl_list;
+    RCoerceCharacter __mx_coerce_impl_character;
+    RCoerceNumeric __mx_coerce_impl_numeric;
+    RCoerceInteger __mx_coerce_impl_integer;
+    RCoerceLogical __mx_coerce_impl_logical;
+    RCoerceMatrix __mx_coerce_impl_matrix;
+    RCoerceArray __mx_coerce_impl_array;
+    RCoerceVector __mx_coerce_impl_vector;
+    RCoerceDate __mx_coerce_impl_date;
+    RCoercePOSIXct __mx_coerce_impl_posixct;
+    RCoerceComplex __mx_coerce_impl_complex;
+    RCoerceRaw __mx_coerce_impl_raw;
+    RCoerceEnvironment __mx_coerce_impl_environment;
+    RCoerceFunction __mx_coerce_impl_function;
+    RCoerceTs __mx_coerce_impl_ts;
+    RCoerceTibble __mx_coerce_impl_tibble;
+    RCoerceDataTable __mx_coerce_impl_data_table;
 }
 // endregion
 
 // region: Helper Functions
 
 /// Maps an R generic name to the corresponding trait method name.
-///
-/// This is used by the proc-macro to validate `#[miniextendr(as = "...")]` attributes.
 ///
 /// # Returns
 ///
@@ -352,6 +500,10 @@ pub const fn r_generic_to_method(generic: &str) -> Option<&'static str> {
         b"raw" => "as_raw",
         b"environment" => "as_environment",
         b"function" => "as_function",
+        b"array" => "as_array",
+        b"ts" => "as_ts",
+        b"tibble" => "as_tibble",
+        b"data.table" => "as_data_table",
         _ => return None,
     })
 }
@@ -375,6 +527,10 @@ pub const SUPPORTED_AS_GENERICS: &[&str] = &[
     "raw",
     "environment",
     "function",
+    "array",
+    "ts",
+    "tibble",
+    "data.table",
 ];
 
 /// Check if a generic name is a supported `as.<class>()` generic.

@@ -1,0 +1,66 @@
+error: `RCoerceDataFrame::as_data_frame` takes `&self` alone. For an `as.data.frame()` method with further R arguments, write the method in the type's own `#[miniextendr]` impl block with `#[miniextendr(as = "data.frame")]`
+  --> tests/ui/coercion_trait_impl_signature.rs:13:29
+   |
+13 |     fn as_data_frame(&self, wide: bool) -> Result<List, RCoerceError> {
+   |                             ^^^^^^^^^^
+
+error[E0053]: method `as_character` has an incompatible return type for trait
+  --> tests/ui/coercion_trait_impl_signature.rs:21:31
+   |
+20 | impl RCoerceCharacter for Person {
+21 |     fn as_character(&self) -> String {
+   |                               ^^^^^^ expected `Result<_, RCoerceError>`, found `String`
+   |
+   = note: expected enum `Result<_, miniextendr_api::RCoerceError>`
+            found struct `std::string::String`
+
+error[E0053]: method `as_integer` has an incompatible type for trait
+  --> tests/ui/coercion_trait_impl_signature.rs:28:19
+   |
+27 | impl RCoerceInteger for Person {
+28 |     fn as_integer(&mut self) -> Result<i32, RCoerceError> {
+   |                   ^^^^^^^^^ types differ in mutability
+   |
+   = note: expected signature `fn(&Person) -> Result<i32, RCoerceError>`
+              found signature `fn(&mut Person) -> Result<i32, RCoerceError>`
+help: change the self-receiver type to match the trait
+   |
+28 -     fn as_integer(&mut self) -> Result<i32, RCoerceError> {
+28 +     fn as_integer(&self) -> Result<i32, RCoerceError> {
+   |
+
+error[E0046]: not all trait items implemented, missing: `as_list`
+  --> tests/ui/coercion_trait_impl_signature.rs:33:1
+   |
+33 | #[miniextendr]
+   | ^^^^^^^^^^^^^^ missing `as_list` in implementation
+   |
+   = note: this error originates in the macro `RCoerceList` which comes from the expansion of the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+   = help: implement the missing item: `fn as_list(&self) -> Result<impl IntoR, miniextendr_api::RCoerceError> { todo!() }`
+
+error[E0277]: the trait bound `NotConvertible: IntoR` is not satisfied
+  --> tests/ui/coercion_trait_impl_signature.rs:40:28
+   |
+40 |     fn as_vector(&self) -> Result<NotConvertible, RCoerceError> {
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `IntoExternalPtr` is not implemented for `NotConvertible`
+  --> tests/ui/coercion_trait_impl_signature.rs:36:1
+   |
+36 | pub struct NotConvertible;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: an `Option<Class>` return converts when spelled `Option<ExternalPtr<Class>>`, or with an explicit class wrap: `Option<WrapAsR6<Class>>` or `#[miniextendr(wrap = "r6")]` (any class system)
+help: the trait `IntoExternalPtr` is implemented for `Person`
+  --> tests/ui/coercion_trait_impl_signature.rs:6:10
+   |
+ 6 | #[derive(ExternalPtr)]
+   |          ^^^^^^^^^^^
+   = note: required for `NotConvertible` to implement `IntoR`
+note: required by a bound in `miniextendr_api::RCoerceVector::as_vector::{anon_assoc#0}`
+  --> $WORKSPACE/miniextendr-api/src/r_coerce.rs
+   |
+   | pub trait RCoerceVector {
+   |     /// Convert to an R vector.
+   |     fn as_vector(&self) -> Result<impl IntoR, RCoerceError>;
+   |                                        ^^^^^ required by this bound in `RCoerceVector::as_vector::{anon_assoc#0}`
+   = note: this error originates in the derive macro `ExternalPtr` (in Nightly builds, run with -Z macro-backtrace for more info)

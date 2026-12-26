@@ -209,7 +209,7 @@ fn rewrite_external_ptr_receivers(mut item_impl: syn::ItemImpl) -> syn::ItemImpl
 ///
 /// Called before re-emitting the original impl block so that proc-macro attributes
 /// do not appear in the compiler output. Returns the cleaned impl block.
-fn strip_miniextendr_attrs_from_impl(mut item_impl: syn::ItemImpl) -> syn::ItemImpl {
+pub(crate) fn strip_miniextendr_attrs_from_impl(mut item_impl: syn::ItemImpl) -> syn::ItemImpl {
     item_impl.attrs = crate::roxygen::strip_roxygen_from_attrs(&item_impl.attrs);
     item_impl
         .attrs
@@ -651,6 +651,10 @@ pub struct ParsedMethod {
     /// [`Self::sig`], which no longer holds it: it is no R formal, and the C
     /// wrapper passes the `rng` wrapper's guard at that position.
     pub rng_guard: Option<usize>,
+    /// The `RCoerce*` trait whose impl has this method (#3016): the C wrapper
+    /// calls it through the trait and is named after it, as the type may have
+    /// an ordinary method of the same name.
+    pub coercion_trait: Option<syn::Ident>,
 }
 
 /// R6-specific per-method markers, separated from [`MethodAttrs`] so the
@@ -756,12 +760,10 @@ pub struct MethodAttrs {
     /// }
     /// ```
     ///
-    /// Valid values: data.frame, list, character, numeric, double, integer,
-    /// logical, matrix, vector, Date, POSIXct, complex, raw,
-    /// environment, function
-    pub as_coercion: Option<String>,
-    /// Span of `as = "..."` for error reporting.
-    pub as_coercion_span: Option<proc_macro2::Span>,
+    /// The values are the names of [`coercion::TARGETS`](crate::coercion::TARGETS).
+    pub as_coercion: Option<&'static crate::coercion::CoercionTarget>,
+    /// Spans of the option's name and value, for error reporting.
+    pub as_coercion_span: Option<(proc_macro2::Span, proc_macro2::Span)>,
     /// Override generic name for S3/S4/S7 methods.
     ///
     /// Use this to implement methods for existing generics (like `print`, `format`, `length`)
@@ -2150,46 +2152,10 @@ impl ParsedMethod {
                         Some(crate::miniextendr_fn::parse_serde_error_nested(&meta)?);
                 } else if meta.path.is_ident("as") {
                     // Parse as = "data.frame", as = "list", etc.
-                    method_attrs.as_coercion_span = Some(meta.path.span());
                     let _: syn::Token![=] = meta.input.parse()?;
                     let value: syn::LitStr = meta.input.parse()?;
-                    let coercion_type = value.value();
-
-                    // Validate the coercion type
-                    const SUPPORTED_AS_TYPES: &[&str] = &[
-                        "data.frame",
-                        "list",
-                        "character",
-                        "numeric",
-                        "double",
-                        "integer",
-                        "logical",
-                        "matrix",
-                        "vector",
-                        "Date",
-                        "POSIXct",
-                        "complex",
-                        "raw",
-                        "environment",
-                        "function",
-                        "tibble",
-                        "data.table",
-                        "array",
-                        "ts",
-                    ];
-
-                    if !SUPPORTED_AS_TYPES.contains(&coercion_type.as_str()) {
-                        return Err(syn::Error::new(
-                            value.span(),
-                            format!(
-                                "unsupported `as` type: \"{}\". Supported types: {}",
-                                coercion_type,
-                                SUPPORTED_AS_TYPES.join(", ")
-                            ),
-                        ));
-                    }
-
-                    method_attrs.as_coercion = Some(coercion_type);
+                    method_attrs.as_coercion = Some(crate::coercion::parse_target(&value)?);
+                    method_attrs.as_coercion_span = Some((meta.path.span(), value.span()));
                 } else if meta.path.is_ident("lifecycle") {
                     // lifecycle = "stage" or lifecycle(stage = "deprecated", when = "0.4.0", ...)
                     if meta.input.peek(syn::Token![=]) {
@@ -2767,6 +2733,7 @@ impl ParsedMethod {
             param_defaults,
             has_dots,
             rng_guard,
+            coercion_trait: None,
         })
     }
 
@@ -2859,7 +2826,12 @@ impl ParsedMethod {
     /// cross-package symbol uniqueness (#1273). Unique per type: two impl
     /// blocks of one type can't both define a method (E0592).
     pub fn c_wrapper_ident(&self, type_ident: &syn::Ident) -> syn::Ident {
-        crate::naming::impl_method_c_wrapper_ident(type_ident, &self.ident)
+        match &self.coercion_trait {
+            Some(name) => {
+                crate::naming::trait_member_c_wrapper_ident(type_ident, name, &self.ident)
+            }
+            None => crate::naming::impl_method_c_wrapper_ident(type_ident, &self.ident),
+        }
     }
 
     /// The R formal of each parameter (#1842), from the method's
@@ -4061,9 +4033,12 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
             let call = unwrap_marker(quote! { #self_ref.#method_ident(#(#rust_args),*) });
             quote! { #call.map(|_| ()) }
         }
-        ReceiverKind::Ref | ReceiverKind::RefMut => {
-            unwrap_marker(quote! { #self_ref.#method_ident(#(#rust_args),*) })
-        }
+        ReceiverKind::Ref | ReceiverKind::RefMut => unwrap_marker(match &method.coercion_trait {
+            Some(name) => quote! {
+                <#type_ident as ::miniextendr_api::r_coerce::#name>::#method_ident(#self_ref)
+            },
+            None => quote! { #self_ref.#method_ident(#(#rust_args),*) },
+        }),
         ReceiverKind::Value => match value_mode {
             ValueMode::WriteBack => {
                 let call =
@@ -4616,28 +4591,14 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
     let mut lines = Vec::new();
 
     for method in parsed_impl.as_coercion_methods() {
-        // Get the coercion target (e.g., "data.frame", "list", "character")
-        let coercion_target = match &method.method_attrs.as_coercion {
-            Some(target) => target.clone(),
-            None => continue,
+        let Some(target) = method.method_attrs.as_coercion else {
+            continue;
         };
 
         let ctx = MethodContext::new(method, type_ident)
             .with_impl_preconditions(parsed_impl.preconditions);
 
-        // Normalize coercion target for R generic name.
-        // `as.numeric()` is a thin base-R wrapper that dispatches via the internal
-        // generic `as.double` (not `as.numeric` itself) — an `as.numeric.<Class>`
-        // S3 method is never consulted. Register under `as.double` for both
-        // "numeric" and "double" targets so `as.double(x)` AND `as.numeric(x)`
-        // both dispatch to it.
-        // Some targets use non-standard S3 generic names (e.g., tibble uses as_tibble, not as.tibble)
-        let r_generic = match coercion_target.as_str() {
-            "numeric" | "double" => "as.double".to_string(),
-            "tibble" => "as_tibble".to_string(),
-            "ts" => "as.ts".to_string(),
-            other => format!("as.{}", other),
-        };
+        let r_generic = target.generic;
 
         // S3 method name: as.data.frame.MyType
         let s3_method_name = format!("{}.{}", r_generic, class_name);
@@ -4668,31 +4629,72 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
                     lines.push(member_default(format!("#' @rdname {}", class_name)));
                 }
             }
+            // The wrapper writer decides whether the page a trait impl's
+            // method names is the class's: only it knows the class.
+            let page_known_later = method.coercion_trait.is_some()
+                && !describe_in
+                && crate::roxygen::has_roxygen_tag(&method.doc_tags, "rdname");
             // Only an S3 class page documents `x` and `...` by itself. As for
             // an S3 method, an author's topic documents them instead (#1590).
-            if !crate::roxygen::joins_author_topic(&method.doc_tags, Some(&class_name)) {
+            if page_known_later
+                || !crate::roxygen::joins_author_topic(&method.doc_tags, Some(&class_name))
+            {
                 for (name, text) in [("x", "An object."), ("...", "Additional arguments.")] {
                     if !crate::roxygen::param_documented(&method.doc_tags, name) {
                         lines.push(member_default(format!("#' @param {name} {text}")));
                     }
                 }
             }
+            let first_order = lines.len();
             crate::roxygen::push_order_after_topic_blocks(
                 &mut lines,
                 &method.doc_tags,
                 &class_name,
             );
+            if page_known_later {
+                for line in &mut lines[first_order..] {
+                    *line = member_default(&line);
+                }
+            }
             lines.extend(crate::roxygen::method_source_tag(type_ident, &method.ident));
         }
 
         // Register internal and explicitly undocumented methods for S3 dispatch.
-        // A noexport class keeps the local function and omits the registration.
-        if !parsed_impl.noexport {
+        // A noexport class keeps the local function and omits the registration,
+        // which roxygen2 reports as forgotten unless `NULL` says so.
+        if parsed_impl.noexport {
+            lines.push("#' @exportS3Method NULL".to_string());
+        } else {
             if class_has_no_rd {
                 lines.push("#' @noRd".to_string());
             }
-            lines.push(format!("#' @method {} {}", r_generic, class_name));
-            lines.push("#' @export".to_string());
+            match target.package {
+                Some(package) => lines.push(format!(
+                    "#' @exportS3Method {package}::{r_generic} {class_name}"
+                )),
+                None => {
+                    lines.push(format!("#' @method {} {}", r_generic, class_name));
+                    lines.push("#' @export".to_string());
+                }
+            }
+            // The class attribute of an S7 object is `pkg::Class`, so R looks
+            // for the method under that name. Only the class object knows the
+            // R package.
+            if method.coercion_trait.is_some() || parsed_impl.class_system == ClassSystem::S7 {
+                let generic = match target.package {
+                    Some(package) => format!("{package}::{r_generic}"),
+                    None => r_generic.to_string(),
+                };
+                let line = format!(
+                    "#' @evalNamespace if (base::exists(\"{class_name}\", inherits = FALSE)) \
+                     base::sprintf('S3method({generic}, \"%s::%s\", {s3_method_name})', \
+                     {class_name}@package, {class_name}@name) else base::character()"
+                );
+                lines.push(match method.coercion_trait {
+                    Some(_) => format!("{}{line}", crate::coercion::S7_LINE_PREFIX),
+                    None => line,
+                });
+            }
         }
 
         let formals = if ctx.params.is_empty() {
@@ -4721,112 +4723,6 @@ pub fn generate_as_coercion_methods(parsed_impl: &ParsedImpl) -> String {
     }
 
     lines.join("\n")
-}
-
-/// Generate `impl RCoerce*` trait impls for methods with `#[miniextendr(as = "...")]`.
-///
-/// For each `as` coercion method, generates a forwarding trait impl:
-/// ```ignore
-/// impl ::miniextendr_api::r_coerce::RCoerceDataFrame for MyType {
-///     fn as_data_frame(&self) -> Result<::miniextendr_api::List, ::miniextendr_api::r_coerce::RCoerceError> {
-///         self.as_data_frame()  // inherent method preferred over trait method
-///     }
-/// }
-/// ```
-///
-/// The trait methods have fixed signatures. A method that takes more than `&self` or
-/// returns another type (`Result<String, RCoerceError>`) gets no trait impl, only its R
-/// method, and so does a target without a trait (like "tibble", "data.table").
-pub fn generate_as_coercion_trait_impls(parsed_impl: &ParsedImpl) -> TokenStream {
-    let type_ident = &parsed_impl.type_ident;
-    let cfg_attrs = &parsed_impl.cfg_attrs;
-
-    let mut impls = Vec::new();
-
-    for method in parsed_impl.as_coercion_methods() {
-        let coercion_target = match &method.method_attrs.as_coercion {
-            Some(target) => target.as_str(),
-            None => continue,
-        };
-
-        // Skip methods with extra params beyond &self — trait methods have fixed &self-only signatures.
-        // `sig.inputs` already has self stripped, so non-empty means extra params.
-        if !method.sig.inputs.is_empty() {
-            continue;
-        }
-
-        // Skip non-instance methods (trait requires &self)
-        if method.env != ReceiverKind::Ref {
-            continue;
-        }
-
-        // Map coercion target to (trait name, trait method name, return type tokens).
-        // Only the 14 standard targets that have corresponding traits in r_coerce.
-        let (trait_name, trait_method): (&str, &str) = match coercion_target {
-            "data.frame" => ("RCoerceDataFrame", "as_data_frame"),
-            "list" => ("RCoerceList", "as_list"),
-            "character" => ("RCoerceCharacter", "as_character"),
-            "numeric" | "double" => ("RCoerceNumeric", "as_numeric"),
-            "integer" => ("RCoerceInteger", "as_integer"),
-            "logical" => ("RCoerceLogical", "as_logical"),
-            "matrix" => ("RCoerceMatrix", "as_matrix"),
-            "vector" => ("RCoerceVector", "as_vector"),
-            "Date" => ("RCoerceDate", "as_date"),
-            "POSIXct" => ("RCoercePOSIXct", "as_posixct"),
-            "complex" => ("RCoerceComplex", "as_complex"),
-            "raw" => ("RCoerceRaw", "as_raw"),
-            "environment" => ("RCoerceEnvironment", "as_environment"),
-            "function" => ("RCoerceFunction", "as_function"),
-            _ => continue, // Non-standard targets (tibble, data.table, etc.)
-        };
-
-        let trait_ident = syn::Ident::new(trait_name, proc_macro2::Span::call_site());
-        let trait_method_ident = syn::Ident::new(trait_method, proc_macro2::Span::call_site());
-        let user_method_ident = &method.ident;
-
-        // Return type: data.frame and list return Result<List, RCoerceError>,
-        // all others return Result<SEXP, RCoerceError>
-        let value = match coercion_target {
-            "data.frame" | "list" => "List",
-            _ => "SEXP",
-        };
-        let is_named = |ty: Option<&syn::Type>, name: &str| {
-            matches!(ty, Some(syn::Type::Path(p))
-                if p.path.segments.last().is_some_and(|seg| seg.ident == name))
-        };
-        let returns_trait_type = match &method.sig.output {
-            syn::ReturnType::Type(_, ty) => match ty.as_ref() {
-                syn::Type::Path(p) => p.path.segments.last().is_some_and(|seg| {
-                    seg.ident == "Result"
-                        && is_named(crate::type_inspect::first_type_argument(seg), value)
-                        && is_named(
-                            crate::type_inspect::second_type_argument(seg),
-                            "RCoerceError",
-                        )
-                }),
-                _ => false,
-            },
-            syn::ReturnType::Default => false,
-        };
-        if !returns_trait_type {
-            continue;
-        }
-        let value = syn::Ident::new(value, proc_macro2::Span::call_site());
-
-        impls.push(quote! {
-            #(#cfg_attrs)*
-            impl ::miniextendr_api::r_coerce::#trait_ident for #type_ident {
-                fn #trait_method_ident(&self) -> ::core::result::Result<
-                    ::miniextendr_api::#value,
-                    ::miniextendr_api::r_coerce::RCoerceError,
-                > {
-                    self.#user_method_ident()
-                }
-            }
-        });
-    }
-
-    quote! { #(#impls)* }
 }
 
 /// Detect S7 fast-path shortcut name collisions within an inherent impl block.
@@ -5513,7 +5409,7 @@ pub fn expand_impl(
     let original_impl = &parsed.original_impl;
 
     // Generate forwarding trait impls for as.<class>() coercion methods
-    let trait_impls = generate_as_coercion_trait_impls(&parsed);
+    let trait_impls = crate::coercion::attribute_trait_impls(&parsed);
 
     // Every part is qualified against the formals pooled over the whole block
     // (the constructor included).
@@ -5575,6 +5471,20 @@ pub fn expand_impl(
         .constructor_candidates()
         .map(|m| crate::naming::ident_name(&m.ident))
         .collect();
+    // What the wrapper writer needs for the trait form of `as` (#3016).
+    let coercions = parsed.as_coercion_methods().filter_map(|m| {
+        let generic = m.method_attrs.as_coercion?.generic;
+        let method = crate::naming::ident_name(&m.ident);
+        Some(quote!((#generic, #method)))
+    });
+    let coercions = quote!(&[#(#coercions),*]);
+    let coercion_docs = if parsed.noexport {
+        quote!(Local)
+    } else if crate::roxygen::has_roxygen_tag(&parsed.doc_tags, "noRd") {
+        quote!(Undocumented)
+    } else {
+        quote!(Documented)
+    };
     let block_entry = |constructor: &str, inferred: bool, demoted, parts| {
         quote! {
             ::miniextendr_api::registry::ClassBlockEntry {
@@ -5589,6 +5499,8 @@ pub fn expand_impl(
                 constructor: #constructor,
                 constructor_inferred: #inferred,
                 constructor_candidates: &[#(#candidates),*],
+                coercions: #coercions,
+                coercion_docs: ::miniextendr_api::registry::CoercionDocs::#coercion_docs,
                 demoted: #demoted,
                 #parts
             }

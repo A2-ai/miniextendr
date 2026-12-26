@@ -872,7 +872,7 @@ fn rewrite_self_type(ty: &syn::Type, concrete_type: &syn::Type) -> syn::Type {
 /// When a type passes through a `macro_rules!` pattern like `$concrete_type:ty`,
 /// the compiler wraps it in a `Group` with invisible delimiters. This function
 /// recursively unwraps those groups to get the underlying type.
-fn unwrap_group_type(ty: &syn::Type) -> syn::Type {
+pub(crate) fn unwrap_group_type(ty: &syn::Type) -> syn::Type {
     match ty {
         syn::Type::Group(g) => unwrap_group_type(&g.elem),
         _ => ty.clone(),
@@ -1142,6 +1142,7 @@ fn trait_impl_registration(
                     r6_generator_binding: #r6_generator_binding,
                     default_topic: ::core::stringify!(#type_ident),
                     wrapper: &#wrapper,
+                    coercion: ::core::option::Option::None,
                 };
         };
     }

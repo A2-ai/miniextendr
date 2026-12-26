@@ -8325,8 +8325,11 @@ fn as_coercion_respects_class_help_and_registration() {
     let mut parsed = parse_impl(ClassSystem::S3, code);
     parsed.noexport = true;
     let wrapper = generate_as_coercion_methods(&parsed);
-    assert!(wrapper.contains("as.list.Counter <- function(x, ...)"));
-    assert!(!wrapper.contains("#'"), "{wrapper}");
+    assert!(
+        wrapper.starts_with("#' @exportS3Method NULL\nas.list.Counter <- function(x, ...)"),
+        "{wrapper}"
+    );
+    assert_eq!(wrapper.matches("#'").count(), 1, "{wrapper}");
 
     parsed.noexport = false;
     parsed.internal = true;
@@ -8361,44 +8364,6 @@ fn as_coercion_applies_choice_formals_and_checks_before_calling_rust() {
         "{wrapper}"
     );
     assert!(wrapper[..call].contains("anyNA(separator)"), "{wrapper}");
-}
-
-/// The `RCoerce*` trait has a fixed signature. A method that returns another
-/// type, as `docs/R_COERCE.md` shows for `as = "character"`, gets its R method
-/// and no trait impl, which could not compile.
-#[test]
-fn as_coercion_trait_impl_needs_the_trait_signature() {
-    let parsed = parse_impl(
-        ClassSystem::S3,
-        syn::parse_quote! {
-            impl Counter {
-                #[miniextendr(as = "character")]
-                pub fn text(&self) -> Result<String, RCoerceError> { unimplemented!() }
-                #[miniextendr(as = "list")]
-                pub fn to_list(&self) -> List { unimplemented!() }
-                #[miniextendr(as = "integer")]
-                pub fn count(&self) -> Result<SEXP, String> { unimplemented!() }
-                #[miniextendr(as = "logical")]
-                pub fn any(&self) -> Result<miniextendr_api::SEXP, r_coerce::RCoerceError> {
-                    unimplemented!()
-                }
-                #[miniextendr(as = "data.frame")]
-                pub fn frame(&self) -> Result<List, RCoerceError> { unimplemented!() }
-            }
-        },
-    );
-    let impls = generate_as_coercion_trait_impls(&parsed).to_string();
-    assert_eq!(impls.matches("impl ::").count(), 2, "{impls}");
-    assert!(impls.contains("RCoerceLogical for Counter"), "{impls}");
-    assert!(impls.contains("RCoerceDataFrame for Counter"), "{impls}");
-
-    let wrapper = generate_as_coercion_methods(&parsed);
-    for generic in ["character", "list", "integer", "logical", "data.frame"] {
-        assert!(
-            wrapper.contains(&format!("as.{generic}.Counter <- function(x, ...)")),
-            "{wrapper}"
-        );
-    }
 }
 
 /// Without a user tag the coercion block still lands on the class page.
