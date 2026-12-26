@@ -197,6 +197,18 @@ arrives in quotes; `Err(RError::new("..."))` (`miniextendr_api::condition`)
 gives a plain message and lets you add classes. The runtime keeps R's raw
 error binding private because a direct jump skips Rust destructors.
 
+## Return types that shape the R function
+
+| Return type | Same as the attribute | In R |
+|---|---|---|
+| `Invisible<T>` / `Visible<T>` | `invisible` / `visible` | returns without / with printing |
+| `AsResult<T, E>` | `unwrap_in_r` | an `Err` is `list(error = ...)` |
+| `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>`, `Defunct<T>` | `lifecycle = "experimental"`, ... | lifecycle badge and signal; needs `Imports: lifecycle` |
+
+`#[deprecated]` is the form of `lifecycle = "deprecated"`. Give the version and the
+replacement in `#[miniextendr(lifecycle(when = "0.4.0", with = "new_fn()"))]`. All
+but `AsResult` also go inside a `Result`, so `?` works: `Result<Experimental<f64>, E>`.
+
 ## Pitfalls
 
 - **`1` in R is a double.** `f(1)` fails an `i32` argument; `f(1L)`
