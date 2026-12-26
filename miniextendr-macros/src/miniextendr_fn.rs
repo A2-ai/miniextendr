@@ -536,35 +536,29 @@ pub(crate) fn validate_param_type(ty: &syn::Type, span: proc_macro2::Span) -> sy
 ///
 /// The type-dependent checks of a choice parameter live in
 /// [`classify_choice_param`], shared with the method paths.
-pub(crate) fn validate_per_param_attr_conflicts(
-    attr: &PerParamMiniextendrAttr,
+fn validate_per_param_attr_conflicts(
+    attr: &ParamAttrs,
     param_name: &str,
     is_dots: bool,
     ty: &syn::Type,
     span: proc_macro2::Span,
 ) -> syn::Result<()> {
-    attr.conversion
-        .validate_strict(ty, attr.has_match_arg || attr.choices.is_some())?;
-    if attr.has_convert {
+    attr.conversion.validate_strict(ty, attr.is_choice())?;
+    if attr.convert {
         validate_convert_param(
             ty,
             attr.conversion.explicit_coerce()
                 || attr.conversion.explicit_strict()
-                || attr.has_match_arg
-                || attr.choices.is_some(),
+                || attr.is_choice(),
         )?;
     }
-    if attr.has_no_default
-        && let Some(msg) = no_default_conflict(
-            param_name,
-            attr.has_match_arg || attr.choices.is_some(),
-            attr.default_value.is_some(),
-            false,
-        )
+    if attr.no_default
+        && let Some(msg) =
+            no_default_conflict(param_name, attr.is_choice(), attr.default.is_some(), false)
     {
         return Err(syn::Error::new(span, msg));
     }
-    if attr.conversion.explicit_coerce() && attr.has_match_arg {
+    if attr.conversion.explicit_coerce() && attr.match_arg {
         return Err(syn::Error::new(
             span,
             format!(
@@ -584,7 +578,7 @@ pub(crate) fn validate_per_param_attr_conflicts(
             ),
         ));
     }
-    if attr.choices.is_some() && attr.default_value.is_some() {
+    if attr.choices.is_some() && attr.default.is_some() {
         return Err(syn::Error::new(
             span,
             format!(
@@ -594,7 +588,7 @@ pub(crate) fn validate_per_param_attr_conflicts(
             ),
         ));
     }
-    if attr.has_match_arg && attr.choices.is_some() {
+    if attr.match_arg && attr.choices.is_some() {
         return Err(syn::Error::new(
             span,
             format!(
@@ -605,7 +599,7 @@ pub(crate) fn validate_per_param_attr_conflicts(
             ),
         ));
     }
-    if attr.has_several_ok && attr.choices.is_none() && !attr.has_match_arg {
+    if attr.several_ok && !attr.is_choice() {
         return Err(syn::Error::new(
             span,
             format!(
@@ -642,7 +636,7 @@ pub(crate) fn validate_per_param_attr_conflicts(
     if let Some(msg) = attr.checks.class_conflict(param_name) {
         return Err(syn::Error::new(span, msg));
     }
-    if is_dots && attr.default_value.is_some() {
+    if is_dots && attr.default.is_some() {
         return Err(syn::Error::new(
             span,
             format!(
@@ -950,14 +944,14 @@ pub(crate) fn method_parameter_options(
             ));
         }
         let (_, ty) = crate::type_inspect::peel_param_markers(&pt.ty)?;
+        let mut entry = options.into_param_attrs();
         validate_per_param_attr_conflicts(
-            &options,
+            &entry,
             &name,
             is_dots_type(&ty),
             &ty,
             ident.ident.span(),
         )?;
-        let mut entry = options.into_param_attrs();
         if let Some(default) = entry.default.take() {
             defaults.insert(name.clone(), default);
         }
@@ -1741,47 +1735,47 @@ fn preconditions_keyword(keep: bool, param: &str, method_list: bool) -> String {
     }
 }
 
-/// Combine a parameter's `Checked<T>` / `Unchecked<T>` marker with its
-/// keyword decision (`keyword`: the per-parameter `preconditions` /
-/// `no_preconditions`, or the method's `preconditions(p)` /
-/// `no_preconditions(p)`). A marker is a type, not one more flag of the pair,
-/// so a marker and a keyword that disagree are an error, as a `Call` marker
-/// and `call = ...` are; agreeing ones are one decision. The error points at
-/// `ty`, the parameter's type as written.
-pub(crate) fn merge_param_policy(
-    markers: &[crate::type_inspect::ParamMarker],
-    keyword: Option<bool>,
-    param: &str,
-    method_list: bool,
-    ty: &syn::Type,
-) -> syn::Result<Option<bool>> {
-    let marker = crate::type_inspect::marker_in_family(
-        markers,
-        crate::type_inspect::ParamMarkerFamily::Preconditions,
-    );
-    let Some(marker) = marker else {
-        return Ok(keyword);
-    };
-    let from_marker = marker.preconditions();
-    if let Some(keep) = keyword
-        && Some(keep) != from_marker
-    {
-        let (marker_does, keyword_does) = if keep {
-            ("drops", "keeps")
-        } else {
-            ("keeps", "drops")
+impl ParamAttrs {
+    /// Both functions and methods merge marker decisions into the same
+    /// per-parameter options. Explicit policies must agree with the type.
+    pub(crate) fn merge_markers(
+        &mut self,
+        markers: &[crate::type_inspect::ParamMarker],
+        param: &str,
+        method_list: bool,
+        ty: &syn::Type,
+    ) -> syn::Result<()> {
+        self.conversion.merge_markers(markers, ty)?;
+        self.checks.no_na |= markers.contains(&crate::type_inspect::ParamMarker::NonNa);
+        let marker = crate::type_inspect::marker_in_family(
+            markers,
+            crate::type_inspect::ParamMarkerFamily::Preconditions,
+        );
+        let Some(marker) = marker else {
+            return Ok(());
         };
-        return Err(syn::Error::new_spanned(
-            ty,
-            format!(
-                "the `{}` parameter `{param}` {marker_does} the R-side type checks but {} \
-                 {keyword_does} them; keep one of them (or make them agree)",
-                marker.name(),
-                preconditions_keyword(keep, param, method_list),
-            ),
-        ));
+        let from_marker = marker.preconditions();
+        if let Some(keep) = self.preconditions
+            && Some(keep) != from_marker
+        {
+            let (marker_does, keyword_does) = if keep {
+                ("drops", "keeps")
+            } else {
+                ("keeps", "drops")
+            };
+            return Err(syn::Error::new_spanned(
+                ty,
+                format!(
+                    "the `{}` parameter `{param}` {marker_does} the R-side type checks but {} \
+                     {keyword_does} them; keep one of them (or make them agree)",
+                    marker.name(),
+                    preconditions_keyword(keep, param, method_list),
+                ),
+            ));
+        }
+        self.preconditions = from_marker;
+        Ok(())
     }
-    Ok(from_marker)
 }
 
 /// Reject a parameter's rank-1 precondition decision where it has nothing to
@@ -1831,52 +1825,6 @@ pub(crate) fn check_param_preconditions(
     Ok(())
 }
 
-/// `inputs` with each marked parameter's type replaced by the type under its
-/// markers (`markers`, keyed by Rust name): what every R-side consumer and
-/// the conversion see. The item re-emitted for the user keeps the markers.
-pub(crate) fn peeled_inputs(
-    inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
-    markers: &[(String, Vec<crate::type_inspect::ParamMarker>)],
-) -> syn::Result<syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>> {
-    let mut peeled = inputs.clone();
-    for arg in peeled.iter_mut() {
-        let syn::FnArg::Typed(pt) = arg else {
-            continue;
-        };
-        let syn::Pat::Ident(pat_ident) = pt.pat.as_ref() else {
-            continue;
-        };
-        let name = crate::naming::ident_name(&pat_ident.ident);
-        if markers.iter().any(|(n, _)| *n == name) {
-            let (_, inner) = crate::type_inspect::peel_param_markers(pt.ty.as_ref())?;
-            *pt.ty = inner.into_owned();
-        }
-    }
-    Ok(peeled)
-}
-
-/// The markers of every parameter of `inputs` that carries one, keyed by
-/// Rust name, in signature order. Nested or stacked markers are an error
-/// (see [`crate::type_inspect::peel_param_markers`]).
-pub(crate) fn collect_param_markers(
-    inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
-) -> syn::Result<Vec<(String, Vec<crate::type_inspect::ParamMarker>)>> {
-    let mut out = Vec::new();
-    for arg in inputs {
-        let syn::FnArg::Typed(pt) = arg else {
-            continue;
-        };
-        let (markers, _) = crate::type_inspect::peel_param_markers(pt.ty.as_ref())?;
-        if markers.is_empty() {
-            continue;
-        }
-        let syn::Pat::Ident(pat_ident) = pt.pat.as_ref() else {
-            continue;
-        };
-        out.push((crate::naming::ident_name(&pat_ident.ident), markers));
-    }
-    Ok(out)
-}
 // endregion
 
 // region: Function parsing
@@ -2778,15 +2726,17 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
         let mut unused_counter = 0usize;
         let mut pattern_destructures: Vec<(Box<syn::Pat>, syn::Ident)> = Vec::new();
         let mut param_markers: Vec<(String, Vec<crate::type_inspect::ParamMarker>)> = Vec::new();
+        let mut inputs = syn::punctuated::Punctuated::new();
         for arg in &mut item.sig.inputs {
             let syn::FnArg::Typed(pat_type) = arg else {
                 // Self parameters are not allowed in standalone functions.
                 // Users should use #[miniextendr(env|r6|s3|s4|s7)] on impl blocks instead.
                 // The error is raised in lib.rs c_wrapper_inputs generation.
+                inputs.push(arg.clone());
                 continue;
             };
 
-            let mut options = parameter_options(&pat_type.attrs)?;
+            let options = parameter_options(&pat_type.attrs)?;
             pat_type.attrs.retain(|a| !a.path().is_ident("miniextendr"));
 
             if is_extern && !options.aliases.is_empty() {
@@ -2814,7 +2764,6 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             // the C wrapper wraps the converted value before the call.
             let (markers, inner_ty) =
                 crate::type_inspect::peel_param_markers(pat_type.ty.as_ref())?;
-            let inner_ty = inner_ty.into_owned();
             if is_extern && let Some(marker) = markers.first() {
                 return Err(syn::Error::new_spanned(
                     &pat_type.ty,
@@ -2880,38 +2829,31 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                     ));
                 }
             };
-            // `NonNa<T>` is `no_na` written in the type: the R guard and the
-            // post-conversion check follow from the flag, as for the keyword
-            // (and its `message`), and the C wrapper adds its own check.
-            if markers.contains(&crate::type_inspect::ParamMarker::NonNa) {
-                options.checks.no_na = true;
-            }
-            options.preconditions = merge_param_policy(
-                &markers,
-                options.preconditions,
-                &param_name,
-                false,
-                &pat_type.ty,
-            )?;
-            options.conversion.merge_markers(&markers, &pat_type.ty)?;
-            validate_per_param_attr_conflicts(
-                &options,
-                &param_name,
-                is_dots_type(&inner_ty),
-                &inner_ty,
-                pat_type.ty.span(),
-            )?;
-
-            if options.has_convert || options.has_wrapper_options() {
+            if !markers.is_empty() || options.has_convert || options.has_wrapper_options() {
                 if let Some((_, span)) = &options.default_value {
                     per_param_default_spans.insert(param_name.clone(), *span);
                 }
                 let mut entry = options.into_param_attrs();
+                entry.merge_markers(&markers, &param_name, false, &pat_type.ty)?;
+                validate_per_param_attr_conflicts(
+                    &entry,
+                    &param_name,
+                    is_dots_type(&inner_ty),
+                    &inner_ty,
+                    pat_type.ty.span(),
+                )?;
                 let has_default = entry.default.is_some();
                 classify_choice_param(&mut entry, &param_name, &inner_ty, has_default)?;
                 check_param_preconditions(&entry, &markers, &param_name, &inner_ty, false)?;
                 per_param.insert(param_name.clone(), entry);
             }
+            // Reuse the type we validated. The Rust item keeps the marked type.
+            inputs.push(syn::FnArg::Typed(syn::PatType {
+                attrs: pat_type.attrs.clone(),
+                pat: pat_type.pat.clone(),
+                colon_token: pat_type.colon_token,
+                ty: Box::new(inner_ty.into_owned()),
+            }));
             if !markers.is_empty() {
                 param_markers.push((param_name, markers));
             }
@@ -2976,7 +2918,9 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             &crate::r_wrapper_builder::Formals::from_param_attrs(&per_param),
             &[],
         )?;
-        let inputs = peeled_inputs(&item.sig.inputs, &param_markers)?;
+        if item.sig.inputs.trailing_punct() {
+            inputs.push_punct(Default::default());
+        }
 
         Ok(Self {
             item,

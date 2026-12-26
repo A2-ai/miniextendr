@@ -254,10 +254,10 @@ pub(crate) fn return_conversion(
     if let Some(vector) = strict_elements(ty).ok()? {
         let checked = crate::return_type_analysis::strict_conversion_for_type(&vector, result)?;
         return Some(
-            quote!({ let #result = ::miniextendr_api::Strict::__mx_unwrap_elements(#result); #checked }),
+            quote!({ let #result = #result.into_iter().map(|value| value.0).collect(); #checked }),
         );
     }
     let inner = layer(ty, "Strict")?;
     let checked = crate::return_type_analysis::strict_conversion_for_type(inner, result)?;
-    Some(quote!({ let #result = ::miniextendr_api::Strict::into_inner(#result); #checked }))
+    Some(quote!({ let #result = #result.0; #checked }))
 }

@@ -42,7 +42,7 @@ impl Blanket {
         #[cfg(any())] #[miniextendr(unknown)] removed: Absent,
         #[allow(unused_variables)] #[miniextendr(convert)] view: Unchecked<&str>,
     ) -> Strict<i64> {
-        Strict(i64::from(*x) + y.into_inner())
+        Strict(i64::from(*x) + *y)
     }
 }
 

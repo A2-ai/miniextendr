@@ -677,13 +677,13 @@ use miniextendr_api::{Checked, List, Unchecked, miniextendr};
 
 #[miniextendr(noexport)]
 pub fn fit_impl(data: List, n_iter: Checked<i32>, tol: f64) -> f64 {
-    let n = *n_iter;                            // or n_iter.into_inner()
+    let n = *n_iter;
     /* ... */
 }
 
 #[miniextendr]
 pub fn scale_by(#[miniextendr(no_na)] factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-    xs.into_inner().into_iter().map(|x| x * factor).collect()
+    xs.0.into_iter().map(|x| x * factor).collect()
 }
 ```
 
@@ -821,7 +821,7 @@ use miniextendr_api::prelude::*;
 
 #[miniextendr(no_strict)]
 pub fn count(x: Strict<i64>, step: Lax<i32>) -> Strict<i64> {
-    Strict::new(*x + i64::from(*step))
+    Strict(*x + i64::from(*step))
 }
 ```
 
@@ -1063,7 +1063,7 @@ pub fn total(xs: NonNa<Vec<f64>>) -> f64 {
 
 #[miniextendr]
 pub fn greet(name: NonNa<String>) -> String {
-    format!("hello {}", name.unwrap())   // NA_character_ never arrives as ""
+    format!("hello {}", *name)   // NA_character_ never arrives as ""
 }
 ```
 
@@ -1073,8 +1073,7 @@ meets the same refusal, on every conversion path (borrowed `&[f64]` / `&str`
 included). `NA` means what `anyNA()` counts: `NaN` is refused as well.
 
 `NonNa<T>` is `repr(transparent)` and has `Deref`, `AsRef` and `Borrow` to
-`T`, plus `into_inner()`, `unwrap()` (the same, never panics) and `get()` for
-a `Copy` value. It has no `DerefMut` / `AsMut`, which could write an `NA` into
+`T`. Use `*x` to copy a scalar or `x.into_inner()` to take ownership. It has no `DerefMut` / `AsMut`, which could write an `NA` into
 it. Outside a wrapper, `NonNa::new(value)` returns `None` for a value holding
 an `NA` (by `MaybeNa`, implemented for the scalars, strings, `Option` and
 vectors), and the `unsafe` `NonNa::new_unchecked` skips the check.

@@ -273,7 +273,7 @@ impl RustConversionBuilder {
     /// sees holds the inner type, so the conversion and its failure context
     /// (`e$rust_type`) are the inner type's; after the parameter's last
     /// statement (the conversion or its `no_na` check) the value is rebound
-    /// through each marker's `__mx_from_inner`, innermost first, so the call
+    /// through each marker's constructor, innermost first, so the call
     /// receives the declared type.
     pub fn with_param_markers(
         mut self,

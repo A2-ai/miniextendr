@@ -729,7 +729,7 @@ macro_rules! strict_value {
             type Error = SexpError;
 
             fn try_from(sexp: SEXP) -> Result<Self, Self::Error> {
-                Strict::<$value>::__mx_read_elements(sexp).map(Strict::__mx_wrap_elements)
+                $read_vec::<$base>(sexp).map(|values| values.into_iter().map(Strict).collect())
             }
         }
 
@@ -737,7 +737,7 @@ macro_rules! strict_value {
             type Error = SexpError;
 
             fn try_from(value: Strict<$value>) -> Result<Self, Self::Error> {
-                let value = $optional(value.into_inner());
+                let value = $optional(value.0);
                 let checked = value
                     .map(|v| {
                         v.to_r_int()
@@ -752,10 +752,8 @@ macro_rules! strict_value {
             type Error = SexpError;
 
             fn try_from(values: Vec<Strict<$value>>) -> Result<Self, Self::Error> {
-                try_checked_elems_into_sexp::<$base>(
-                    values.into_iter().map(|v| $optional(v.into_inner())),
-                )
-                .map_err(BatchedErrors::into_element_error)
+                try_checked_elems_into_sexp::<$base>(values.into_iter().map(|v| $optional(v.0)))
+                    .map_err(BatchedErrors::into_element_error)
             }
         }
     };
