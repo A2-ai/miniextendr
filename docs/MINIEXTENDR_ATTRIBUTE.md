@@ -660,9 +660,12 @@ nanoseconds per argument.
 Those R guards can be dropped. The Rust conversion then refuses the argument
 with the same condition (`kind = "conversion"`, `e$param`, plus
 `e$rust_type`), after every argument is evaluated and in its own words (`'n'
-must be a single integer: got character`). Each parameter keeps or drops them
-as the most specific spelling says (#1566). A spelling on a function that has
-no such guard is accepted and changes nothing:
+must be a single integer: got character`). On a standalone function that
+leaves two cases where `no_preconditions` has an effect: the function doesn't
+pass its frame, or a check only R can make (`inherits`, `no_na`, a choice)
+follows the guards. On any other standalone function it is accepted and changes
+nothing: the arguments' types are still checked, in Rust. Each parameter keeps
+or drops its guards as the most specific spelling says (#1566):
 
 | Rank | Keeps | Drops | Where |
 |------|-------|-------|-------|

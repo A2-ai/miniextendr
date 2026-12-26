@@ -83,15 +83,15 @@
 //! (`#[r_ffi_checked]`).
 
 /// Parameter marker: keep this parameter's type-derived R guards, where the
-/// wrapper has them, whatever the function, impl or crate default says. Transparent over `T`;
-/// see the [module docs](self).
+/// wrapper has them, whatever the function, impl or crate default says.
+/// Transparent over `T`; see the [module docs](self).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Checked<T>(pub T);
 
 /// Parameter marker: drop this parameter's type-derived R guards, where the
-/// wrapper has them, and let the Rust conversion word a bad argument. Transparent over `T`; see the
-/// [module docs](self).
+/// wrapper has them, and let the Rust conversion word a bad argument.
+/// Transparent over `T`; see the [module docs](self).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Unchecked<T>(pub T);

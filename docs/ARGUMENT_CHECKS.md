@@ -143,10 +143,11 @@ guards, so they keep none in R.
 
 `preconditions` / `no_preconditions`, `Checked<T>` / `Unchecked<T>`, the
 crate's `preconditions` key and the `no-preconditions-default` feature drop
-**the type guards a wrapper still runs in R**, the ones of the table above. In a
-standalone function whose checks the frame entry makes there is no such guard,
-and the switches change nothing: the entry always checks, for a few nanoseconds
-per argument.
+**the type guards a wrapper still runs in R**, the ones of the table above. That
+is every method, and the standalone functions the table names. On any other
+standalone function `no_preconditions` has no effect: the frame entry always
+checks, for a few nanoseconds per argument, so a value of the wrong type is
+refused before the next argument is evaluated with or without it.
 
 They still exist because a guard in R costs a few hundred nanoseconds per
 argument on every call. Without the switches, a method under
