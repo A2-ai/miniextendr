@@ -518,6 +518,27 @@ pub const CLASS_DEFAULT_PREFIX: &str = ".__MX_CLASS_DEFAULT__";
 /// Spelled the same as the proc-macro's `CLASS_MEMBER_DEFAULT_PREFIX`.
 pub const CLASS_MEMBER_DEFAULT_PREFIX: &str = ".__MX_CLASS_MEMBER_DEFAULT__";
 
+/// Stands for the R class name in a [`CoercionImplEntry`]'s method. Spelled
+/// the same as `miniextendr_macros`'s `coercion::CLASS`.
+pub const COERCION_CLASS_PLACEHOLDER: &str = ".__MX_COERCION_CLASS__";
+
+/// Opens a line of a [`CoercionImplEntry`]'s method that only an S7 class
+/// gets. Spelled the same as `miniextendr_macros`'s `coercion::S7_LINE_PREFIX`.
+pub const S7_CLASS_LINE_PREFIX: &str = ".__MX_S7_CLASS_LINE__";
+
+/// How a class writes its `as.<class>()` methods, from the `noexport` option
+/// and the `@noRd` tag of its impl blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoercionDocs {
+    /// On the class's help page, and registered with R.
+    Documented,
+    /// Registered with R, without help (`@noRd`).
+    Undocumented,
+    /// A function of the package's namespace only (`noexport`), which
+    /// `@exportS3Method NULL` tells roxygen2.
+    Local,
+}
+
 /// One `#[miniextendr]` impl block's share of its Rust type's R class (#1776).
 ///
 /// A type's methods may be split over several impl blocks. Each block
@@ -566,6 +587,12 @@ pub struct ClassBlockEntry {
     /// other than a declared constructor: the methods that could be the
     /// constructor of a type that declares none.
     pub constructor_candidates: &'static [&'static str],
+    /// The block's `#[miniextendr(as = "...")]` methods: the R generic and the
+    /// Rust method, for the check that a class has one method per generic.
+    pub coercions: &'static [(&'static str, &'static str)],
+    /// How the block writes them. A trait impl
+    /// ([`TraitImplEntry::coercion`]) of the type is written the same way.
+    pub coercion_docs: CoercionDocs,
     /// The block as it reads when another impl block of the type declares
     /// the constructor: present when the block infers one, which there stays
     /// a static method.
@@ -635,6 +662,25 @@ pub struct TraitImplEntry {
     pub default_topic: &'static str,
     /// Generated trait methods and constants with their source location.
     pub wrapper: &'static RWrapperEntry,
+    /// What an `RCoerce*` impl needs besides, `None` for any other trait.
+    pub coercion: Option<CoercionImplEntry>,
+}
+
+/// The `as.<class>()` method of `#[miniextendr] impl RCoerceCharacter for T`
+/// (#3016), the trait form of `#[miniextendr(as = "character")]`.
+///
+/// The impl doesn't see the class it belongs to, so it registers its method in
+/// the three renderings of [`CoercionDocs`], with
+/// [`COERCION_CLASS_PLACEHOLDER`] for the class name. The entry's
+/// [`wrapper`](TraitImplEntry::wrapper) is the documented one.
+/// [`collect_r_wrappers`] picks the one the class's own impl blocks ask for.
+pub struct CoercionImplEntry {
+    /// The R generic, e.g. `"as.character"`.
+    pub generic: &'static str,
+    /// [`CoercionDocs::Undocumented`].
+    pub undocumented: &'static str,
+    /// [`CoercionDocs::Local`].
+    pub local: &'static str,
 }
 
 /// Implemented by `#[miniextendr]` for each type with an impl block that
@@ -1526,6 +1572,8 @@ fn class_block_name(block: &ClassBlockEntry) -> String {
 /// - two blocks of a type bind the same member name
 ///   ([`ClassBlockEntry::member_names`]), the later replacing the earlier;
 /// - a trait namespace would overwrite a member of the class object (#1677);
+/// - an `RCoerce*` impl is on a type without an R class, or with a vctrs one,
+///   or a class has two methods for one `as.<class>()` generic (#3016);
 /// - a type without a declared constructor has several methods that could be
 ///   one ([`resolve_class_constructor`], which first picks each block's
 ///   rendering).
@@ -1577,6 +1625,19 @@ fn merge_class_blocks(
         }
     }
 
+    // The methods of each type for each `as.<class>()` generic, by name.
+    let mut coercion_methods: std::collections::BTreeMap<_, Vec<String>> = Default::default();
+    for (path, type_blocks) in &types {
+        for block in type_blocks {
+            for &(generic, method) in block.coercions {
+                coercion_methods
+                    .entry((*path, generic))
+                    .or_default()
+                    .push(format!("`{method}` in {}", class_block_name(block)));
+            }
+        }
+    }
+
     let mut namespaces: HashMap<_, Vec<_>> = HashMap::new();
     let mut impls: Vec<_> = trait_impls.iter().collect();
     impls.sort_unstable_by_key(|entry| {
@@ -1590,6 +1651,35 @@ fn merge_class_blocks(
         let path = (entry.type_path)();
         if entry.binds_namespace {
             namespaces.entry(path).or_default().push(entry);
+        }
+        if let Some(coercion) = &entry.coercion {
+            let name = format!(
+                "`impl {} for {}` ({}:{})",
+                entry.trait_name,
+                entry.default_topic,
+                entry.wrapper.source_file,
+                entry.wrapper.source_line,
+            );
+            match type_index.get(path).map(|&i| types[i].1[0]) {
+                None => errors.push(format!(
+                    "miniextendr: {name} writes an `{}()` method, but no `#[miniextendr]` impl \
+                     block gives `{path}` an R class to write it for. Add one, such as \
+                     `#[miniextendr(s3)] impl {} {{}}`, or put the impl behind the same `#[cfg]` \
+                     as the one that is missing from this build.",
+                    coercion.generic, entry.default_topic,
+                )),
+                Some(block) if block.class_system == "vctrs" => errors.push(format!(
+                    "miniextendr: {name} takes `&self`, but {} makes `{}` a vctrs class, whose \
+                     objects are R vectors without a Rust value. Convert them with \
+                     `vctrs::vec_cast()` methods.",
+                    class_block_name(block),
+                    block.r_class_name,
+                )),
+                Some(_) => coercion_methods
+                    .entry((path, coercion.generic))
+                    .or_default()
+                    .push(name),
+            }
         }
         // S3 dispatch also works on objects created by other class systems.
         if entry.class_system != "s3"
@@ -1611,6 +1701,23 @@ fn merge_class_blocks(
                 ));
             }
         }
+    }
+
+    for ((path, generic), methods) in &coercion_methods {
+        if methods.len() < 2 {
+            continue;
+        }
+        let same_generic = if *generic == "as.double" {
+            " `as = \"numeric\"`, `as = \"double\"` and `RCoerceNumeric` all write this method."
+        } else {
+            ""
+        };
+        errors.push(format!(
+            "miniextendr: the R class of `{path}` has {} `{generic}()` methods: {}. R keeps one \
+             method per generic and class, so remove the others.{same_generic}",
+            methods.len(),
+            methods.join(", "),
+        ));
     }
 
     let mut fragments = Vec::with_capacity(types.len() + trait_impls.len());
@@ -1723,7 +1830,7 @@ fn merge_class_blocks(
         }
         let (content, topic) =
             merged_class_content(definer, &type_blocks, !trait_namespaces.is_empty());
-        topics.insert(*path, (definer.r_class_name, topic));
+        topics.insert(*path, (definer, topic));
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Class,
             source_file: first.source_file,
@@ -1733,16 +1840,34 @@ fn merge_class_blocks(
     }
 
     for entry in trait_impls {
-        let (class, topic) = topics.get((entry.type_path)()).map_or(
+        let class = topics.get((entry.type_path)());
+        let content = match (&entry.coercion, class) {
+            (Some(coercion), Some((definer, _))) => {
+                let content = match definer.coercion_docs {
+                    CoercionDocs::Documented => entry.wrapper.content,
+                    CoercionDocs::Undocumented => coercion.undocumented,
+                    CoercionDocs::Local => coercion.local,
+                };
+                let lines: Vec<&str> = content
+                    .split('\n')
+                    .filter_map(|line| match line.strip_prefix(S7_CLASS_LINE_PREFIX) {
+                        Some(line) => (definer.class_system == "s7").then_some(line),
+                        None => Some(line),
+                    })
+                    .collect();
+                lines
+                    .join("\n")
+                    .replace(COERCION_CLASS_PLACEHOLDER, definer.r_class_name)
+            }
+            // Without a class the coercion is refused above.
+            _ => entry.wrapper.content.to_owned(),
+        };
+        let (class, topic) = class.map_or(
             (entry.default_topic, entry.default_topic),
-            |(class, topic)| (*class, topic.as_str()),
+            |(definer, topic)| (definer.r_class_name, topic.as_str()),
         );
         fragments.push(WrapperFragment {
-            content: std::borrow::Cow::Owned(resolve_class_member_docs(
-                entry.wrapper.content,
-                class,
-                topic,
-            )),
+            content: std::borrow::Cow::Owned(resolve_class_member_docs(&content, class, topic)),
             ..WrapperFragment::from(entry.wrapper)
         });
     }
@@ -1991,6 +2116,7 @@ fn resolve_class_constructor<'a>(
 /// A default page follows that impl's `@rdname`; explicit member pages do not.
 /// On an inherited author topic, its block supplies the title and parameter
 /// docs, so generated prose/parameters are removed and the member sorts last.
+/// A default `@order` stays only there.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String {
     fn unmark(line: &str) -> &str {
@@ -2030,6 +2156,12 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
             match line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX) {
                 Some(default) if default.starts_with("#' @rdname ") => {
                     result.push(format!("#' @rdname {topic}"));
+                }
+                // The method of an `RCoerce*` impl that names its own page.
+                Some(default) if default.starts_with("#' @order ") => {
+                    if joined {
+                        result.push(default.to_owned());
+                    }
                 }
                 // A renamed class still needs the method formals. Its own
                 // class block already supplies its introduction.

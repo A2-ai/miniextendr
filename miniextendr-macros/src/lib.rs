@@ -159,6 +159,7 @@ mod c_wrapper_builder;
 mod call_method_def;
 mod cfg_gates;
 mod choice_aliases;
+mod coercion;
 mod conversion_policy;
 mod dots_policy;
 mod externalptr_args;
@@ -4215,6 +4216,19 @@ pub fn reexport(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 #[doc(hidden)]
 pub fn __mx_trait_impl_expand(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     miniextendr_impl_trait::expand_tpie(input)
+}
+
+/// Expands `#[miniextendr] impl RCoerceCharacter for Person { ... }`.
+///
+/// Called by the macro each `RCoerce*` trait exports under its own name.
+/// Do not call directly.
+#[proc_macro]
+#[doc(hidden)]
+pub fn __mx_coercion_impl_expand(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as coercion::CoercionImpl);
+    coercion::expand(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Generate `TypedExternal` and `IntoExternalPtr` impls for a concrete monomorphization

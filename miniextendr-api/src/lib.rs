@@ -235,8 +235,6 @@
 pub use linkme;
 
 // Procedural macros (re-exported from miniextendr-macros)
-#[doc(hidden)]
-pub use miniextendr_macros::__mx_trait_impl_expand;
 #[doc(inline)]
 pub use miniextendr_macros::AllEqual;
 #[doc(inline)]
@@ -261,6 +259,8 @@ pub use miniextendr_macros::register_external_snapshot;
 pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
 pub use miniextendr_macros::typed_list;
+#[doc(hidden)]
+pub use miniextendr_macros::{__mx_coercion_impl_expand, __mx_trait_impl_expand};
 #[doc(inline)]
 pub use miniextendr_macros::{IsNA, RNativeType};
 // Note: RFactor derive macro is re-exported - it shares the name with the RFactor trait
@@ -757,9 +757,11 @@ pub use coerce::{Coerce, CoerceError, Coerced, TryCoerce};
 pub mod r_coerce;
 pub use r_coerce::{
     // Core coercion traits (R's `as.<class>()` generics)
+    RCoerceArray,
     RCoerceCharacter,
     RCoerceComplex,
     RCoerceDataFrame,
+    RCoerceDataTable,
     RCoerceDate,
     RCoerceEnvironment,
     // Error type
@@ -772,6 +774,8 @@ pub use r_coerce::{
     RCoerceNumeric,
     RCoercePOSIXct,
     RCoerceRaw,
+    RCoerceTibble,
+    RCoerceTs,
     RCoerceVector,
     // Helpers
     SUPPORTED_AS_GENERICS,

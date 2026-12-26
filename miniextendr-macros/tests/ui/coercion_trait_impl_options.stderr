@@ -1,0 +1,29 @@
+error: `r6` cannot be set on an `RCoerceCharacter` impl: the `#[miniextendr]` impl block that defines the class of `Person` decides its class system, its `class = "..."` name and `internal`. Write `#[miniextendr] impl RCoerceCharacter for Person`, which works with every class system; it takes `noexport`, `strict`, `no_strict` and `call = none`
+  --> tests/ui/coercion_trait_impl_options.rs:11:15
+   |
+11 | #[miniextendr(r6)]
+   |               ^^
+
+error: `class` cannot be set on an `RCoerceList` impl: the `#[miniextendr]` impl block that defines the class of `Person` decides its class system, its `class = "..."` name and `internal`. Write `#[miniextendr] impl RCoerceList for Person`, which works with every class system; it takes `noexport`, `strict`, `no_strict` and `call = none`
+  --> tests/ui/coercion_trait_impl_options.rs:18:15
+   |
+18 | #[miniextendr(class = "person")]
+   |               ^^^^^^^^^^^^^^^^
+
+error: `blanket` cannot be set on an `RCoerceNumeric` impl: the `#[miniextendr]` impl block that defines the class of `Person` decides its class system, its `class = "..."` name and `internal`. Write `#[miniextendr] impl RCoerceNumeric for Person`, which works with every class system; it takes `noexport`, `strict`, `no_strict` and `call = none`
+  --> tests/ui/coercion_trait_impl_options.rs:25:25
+   |
+25 | #[miniextendr(noexport, blanket)]
+   |                         ^^^^^^^
+
+error: `as` on a method of `RCoerceInteger`: the trait already makes it the `as.integer()` method. Remove the option
+  --> tests/ui/coercion_trait_impl_options.rs:34:19
+   |
+34 |     #[miniextendr(as = "integer")]
+   |                   ^^
+
+error: `r_name`, `postfix` and `generic` cannot rename a method of `RCoerceLogical`: it is the `as.logical()` method of the class
+  --> tests/ui/coercion_trait_impl_options.rs:43:8
+   |
+43 |     fn as_logical(&self) -> Result<bool, RCoerceError> {
+   |        ^^^^^^^^^^

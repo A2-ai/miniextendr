@@ -1,0 +1,22 @@
+error[E0119]: conflicting implementations of trait `miniextendr_api::RCoerceCharacter` for type `Person`
+  --> tests/ui/coercion_both_forms.rs:34:5
+   |
+13 |     #[miniextendr(as = "character")]
+   |                   -- first implementation here
+...
+34 |     impl RCoerceCharacter for super::Person {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ conflicting implementation for `Person`
+
+error[E0119]: conflicting implementations of trait `RCoerceNumeric` for type `Person`
+  --> tests/ui/coercion_both_forms.rs:24:19
+   |
+11 | #[miniextendr(s3)]
+   | ------------------ in this attribute macro expansion
+...
+19 |     #[miniextendr(as = "numeric")]
+   |                   -- first implementation here
+...
+24 |     #[miniextendr(as = "double")]
+   |                   ^^ conflicting implementation for `Person`
+   |
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
