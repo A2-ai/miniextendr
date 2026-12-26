@@ -7,6 +7,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         class_system,
         class_name: None,
         vctrs_attrs: VctrsAttrs::default(),
+        vctrs_written: Default::default(),
         r6_inherit: None,
         r6_portable: None,
         r6_cloneable: None,

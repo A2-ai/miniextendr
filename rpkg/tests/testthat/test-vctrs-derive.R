@@ -301,6 +301,26 @@ test_that("derived_int_lists subsetting preserves class", {
   expect_equal(vctrs::vec_size(subset), 2)
 })
 
+test_that("derived_int_lists is the list_of vctrs builds (#2976)", {
+  skip_if_vctrs_disabled()
+
+  elements <- list(1:3, 4L, integer())
+  x <- new_derived_int_lists(elements)
+  expect_identical(
+    x,
+    vctrs::new_list_of(elements, ptype = integer(), class = "derived_int_lists")
+  )
+
+  # `size` is the size of every element. It used to hold the number of elements,
+  # so vctrs refused elements of another size.
+  expect_null(attr(x, "size"))
+  x[[2]] <- 1:3
+  expect_identical(x[[2]], 1:3)
+  x[[3]] <- 7:8
+  expect_identical(x[[3]], 7:8)
+  expect_error(x[[1]] <- "a", class = "vctrs_error_incompatible_type")
+})
+
 # =============================================================================
 # DerivedPoint tests (record with proxy_equal/compare/order)
 # =============================================================================

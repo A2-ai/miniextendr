@@ -1,0 +1,31 @@
+error[E0080]: evaluation panicked: `base = "double"` contradicts the type of the field `values`: it is an integer vector in R. Without `base`, the type decides
+ --> tests/ui_vctrs/derive_vctrs_attribute_contradicts_field.rs:9:32
+  |
+9 | #[vctrs(class = "base", base = "double")]
+  |                                ^^^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `base = "list"` contradicts the type of the field `values`: it is an integer vector in R. Without `base`, the type decides
+  --> tests/ui_vctrs/derive_vctrs_attribute_contradicts_field.rs:16:33
+   |
+16 | #[vctrs(class = "lists", base = "list", ptype = "integer()")]
+   |                                 ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `ptype = "double()"` contradicts the type of the field `values`: it is a list of integer vectors in R. Without `ptype`, the type decides
+  --> tests/ui_vctrs/derive_vctrs_attribute_contradicts_field.rs:23:53
+   |
+23 | #[vctrs(class = "prototype", base = "list", ptype = "double()")]
+   |                                                     ^^^^^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `ptype` is the prototype of a list_of's elements, but the field `values` is an integer vector in R
+  --> tests/ui_vctrs/derive_vctrs_attribute_contradicts_field.rs:30:33
+   |
+30 | #[vctrs(class = "flat", ptype = "integer()")]
+   |                                 ^^^^^^^^^^^ evaluation of `_::__MX_PAYLOAD` failed here
+
+note: erroneous constant encountered
+  --> tests/ui_vctrs/derive_vctrs_attribute_contradicts_field.rs:29:10
+   |
+29 | #[derive(Vctrs)]
+   |          ^^^^^
+   |
+   = note: this note originates in the derive macro `Vctrs` (in Nightly builds, run with -Z macro-backtrace for more info)

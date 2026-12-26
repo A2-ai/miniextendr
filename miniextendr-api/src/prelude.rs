@@ -388,6 +388,7 @@ pub use indicatif;
 // --- vctrs ---
 #[cfg(feature = "vctrs")]
 pub use crate::{IntoVctrs, VctrsClass};
+pub use crate::{VctrsBase, VctrsElement, VctrsPayload};
 // endregion
 
 // Explicit class-system return markers.

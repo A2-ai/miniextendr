@@ -1,0 +1,19 @@
+error: every field is `#[vctrs(skip)]`, so nothing is left for the vector
+  --> tests/ui_vctrs/derive_vctrs_nested_record.rs:22:8
+   |
+22 | struct Nothing {
+   |        ^^^^^^^
+
+error[E0080]: evaluation panicked: the field `fraction` is itself a record in R: give `Rational` the record's fields, one each
+  --> tests/ui_vctrs/derive_vctrs_nested_record.rs:17:5
+   |
+17 |     fraction: Fraction,
+   |     ^^^^^^^^ evaluation of `_::__MX_PAYLOAD` failed here
+
+note: erroneous constant encountered
+  --> tests/ui_vctrs/derive_vctrs_nested_record.rs:13:10
+   |
+13 | #[derive(Vctrs)]
+   |          ^^^^^
+   |
+   = note: this note originates in the derive macro `Vctrs` (in Nightly builds, run with -Z macro-backtrace for more info)

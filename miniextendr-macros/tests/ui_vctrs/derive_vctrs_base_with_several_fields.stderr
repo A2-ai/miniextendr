@@ -1,0 +1,11 @@
+error: `base = "double"` makes a vector of one field, but `Money` has 2 that aren't skipped (`amounts`, `currency`), which make a record. Mark each field that is not part of the vector `#[vctrs(skip)]`, or write `base = "record"`
+ --> tests/ui_vctrs/derive_vctrs_base_with_several_fields.rs:7:33
+  |
+7 | #[vctrs(class = "money", base = "double")]
+  |                                 ^^^^^^^^
+
+error: `ptype` is the prototype of a list_of's elements, but `Span` has 2 fields that aren't skipped, which make a record
+  --> tests/ui_vctrs/derive_vctrs_base_with_several_fields.rs:15:33
+   |
+15 | #[vctrs(class = "span", ptype = "integer()")]
+   |                                 ^^^^^^^^^^^

@@ -1356,9 +1356,9 @@ pub fn gc_stress_vctrs_constructors() -> SEXP {
             &format!("{what} class"),
         );
         expect_ints(
-            int_lists.get_attr(SEXP::symbol("size")),
-            &[4],
-            &format!("{what} size"),
+            int_lists.get_attr(SEXP::symbol("ptype")),
+            &[],
+            &format!("{what} ptype"),
         );
         assert_eq!(int_lists.xlength(), 4, "{what} has the wrong length");
         for (i, expected) in lists.iter().enumerate() {
