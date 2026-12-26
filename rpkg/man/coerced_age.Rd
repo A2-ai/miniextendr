@@ -3,6 +3,9 @@
 \name{coerced_age}
 \alias{coerced_age}
 \title{The \code{coerced_age()} generic}
+\usage{
+coerced_age(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

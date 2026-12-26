@@ -3,6 +3,9 @@
 \name{coerced_text}
 \alias{coerced_text}
 \title{The \code{coerced_text()} generic}
+\usage{
+coerced_text(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

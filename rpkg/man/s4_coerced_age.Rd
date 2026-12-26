@@ -3,6 +3,9 @@
 \name{s4_coerced_age}
 \alias{s4_coerced_age}
 \title{The \code{s4_coerced_age()} generic}
+\usage{
+s4_coerced_age(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
