@@ -70,7 +70,8 @@ pub fn readings(n: i32) -> Vec<Reading> {
 }
 ```
 
-Rust callers get the original vector. To build a rooted projected frame in Rust,
+Rust callers get the original vector. `-> Lazy<Vec<Reading>>` is the same export
+with the marker in the signature. To build a rooted projected frame in Rust,
 import `miniextendr_api::IntoLazy` and use `rows.into_lazy()?` on the R thread.
 On return to R, non-generic
 structs and tuples with `i32`, `f64`, `bool`, `String`, their optional forms,

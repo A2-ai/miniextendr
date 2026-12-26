@@ -4130,10 +4130,17 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     };
 
     let attrs = &method.method_attrs;
+    let (return_pref, return_pref_span) = match attrs
+        .return_pref
+        .with_marker(attrs.return_pref_span, &method.sig.output)
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error(),
+    };
     let return_handling = match crate::apply_return_pref(
         return_handling,
-        attrs.return_pref,
-        attrs.return_pref_span,
+        return_pref,
+        return_pref_span,
         attrs.serialize || attrs.unwrap_in_r || method.return_wrap.is_some(),
     ) {
         Ok(handling) => handling,
@@ -4149,7 +4156,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         .post_conversion(post_conversion)
         .call_expr(call_expr)
         .return_handling(return_handling)
-        .return_pref(attrs.return_pref)
+        .return_pref(return_pref)
         .err_parts(crate::c_wrapper_builder::ErrPartsMode::from_spec(
             method
                 .method_attrs

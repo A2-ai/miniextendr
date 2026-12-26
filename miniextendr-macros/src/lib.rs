@@ -1455,6 +1455,10 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
 
     // Determine return handling: the rule methods share (`detect_return_handling`),
     // and unwrap_in_r (Result<T, E> → IntoR to pass result list to R).
+    let (return_pref, return_pref_span) = match return_pref.with_marker(return_pref_span, output) {
+        Ok(resolved) => resolved,
+        Err(error) => return error.into_compile_error().into(),
+    };
     let return_pref_is_set = !matches!(return_pref, crate::miniextendr_fn::ReturnPref::Auto);
     let fn_return_handling = if unwrap_in_r && crate::return_type_analysis::output_is_result(output)
     {

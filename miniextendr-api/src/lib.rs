@@ -452,7 +452,7 @@ mod exact_numbers;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;
-pub use into_r::{Altrep, IntoLazy, IntoR, IntoRAltrep};
+pub use into_r::{Altrep, IntoLazy, IntoR, IntoRAltrep, Lazy};
 /// Container conversions for newtypes (`#[derive(TryFromSexp)]` /
 /// `#[derive(IntoR)]`) and string-parsed types
 /// (`try_from_sexp_via_str_parse!`). See the module docs, #844 and #1766.

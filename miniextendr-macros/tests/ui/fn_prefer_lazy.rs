@@ -18,6 +18,11 @@ fn duplicate() -> Vec<i32> {
     vec![1]
 }
 
+#[miniextendr(prefer = "list")]
+fn two_conversions() -> miniextendr_api::Lazy<Vec<i32>> {
+    miniextendr_api::Lazy(vec![1])
+}
+
 #[derive(miniextendr_api::ExternalPtr)]
 struct Counter;
 

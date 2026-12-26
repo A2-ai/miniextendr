@@ -932,8 +932,13 @@ impl CWrapperContext {
             ReturnPref::Lazy => {
                 use syn::spanned::Spanned;
                 let span = self.output.span();
+                // `Lazy<T>` only marks the return: its payload is what converts.
+                let value = match crate::type_inspect::lazy_return_marker(&self.output) {
+                    Some(_) => quote!(#result_ident.0),
+                    None => quote!(#result_ident),
+                };
                 let writer = quote::quote_spanned!(span=>
-                    ::miniextendr_api::IntoLazy::into_lazy_sexp(#result_ident)
+                    ::miniextendr_api::IntoLazy::into_lazy_sexp(#value)
                 );
                 return conversion_result(&writer, &call);
             }

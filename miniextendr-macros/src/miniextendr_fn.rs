@@ -4346,6 +4346,27 @@ pub(crate) enum ReturnPref {
 }
 
 impl ReturnPref {
+    /// The preference and its span once a [`Lazy<T>`] return has its say: the
+    /// marker is the type form of `prefer = "lazy"`.
+    ///
+    /// [`Lazy<T>`]: crate::type_inspect::lazy_return_marker
+    pub(crate) fn with_marker(
+        self,
+        span: Option<proc_macro2::Span>,
+        output: &syn::ReturnType,
+    ) -> syn::Result<(Self, Option<proc_macro2::Span>)> {
+        let Some(marker) = crate::type_inspect::lazy_return_marker(output) else {
+            return Ok((self, span));
+        };
+        if span.is_some() && self != Self::Lazy {
+            return Err(syn::Error::new_spanned(
+                marker,
+                "`Lazy<T>` selects the lazy conversion and `prefer` another one: remove one of them",
+            ));
+        }
+        Ok((Self::Lazy, span.or_else(|| Some(marker.ident.span()))))
+    }
+
     pub(crate) fn parse(value: &syn::LitStr) -> syn::Result<Self> {
         match value.value().as_str() {
             "list" => Ok(Self::List),

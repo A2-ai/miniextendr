@@ -23,6 +23,35 @@ pub fn test_lazy_optional(n: i32) -> Option<Vec<i32>> {
 
 // endregion
 
+// region: the type form, `Lazy<T>`
+
+#[derive(DataFrameRow)]
+pub struct LazyMarkedRow {
+    id: i32,
+    label: String,
+}
+
+#[miniextendr(noexport)]
+pub fn test_lazy_marker_rows(n: i32) -> Option<miniextendr_api::Lazy<Vec<LazyMarkedRow>>> {
+    (n >= 0).then(|| {
+        miniextendr_api::Lazy(
+            (0..n)
+                .map(|id| LazyMarkedRow {
+                    id,
+                    label: format!("r{id}"),
+                })
+                .collect(),
+        )
+    })
+}
+
+#[miniextendr(noexport)]
+pub fn test_lazy_marker_vec(n: i32) -> miniextendr_api::Lazy<Vec<i32>> {
+    miniextendr_api::Lazy(test_lazy_vec_i32(n))
+}
+
+// endregion
+
 // region: Arrow arrays
 
 #[cfg(feature = "arrow")]

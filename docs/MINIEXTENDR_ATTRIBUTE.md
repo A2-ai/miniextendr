@@ -777,9 +777,23 @@ ordinary data frame with lazy columns. Unsupported values fail to compile;
 there is no eager fallback. On an inherent method put `prefer` on the method,
 not on its `impl` block.
 
+`Lazy<T>` is the type form: `-> Lazy<Vec<i32>>` does what the attribute does,
+and the signature shows it. It can stand inside one `Option` or `Result`. The
+attribute keeps the plain type for Rust callers. Another `prefer` next to
+`Lazy<T>` is a compile error.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{Lazy, miniextendr};
+
+#[miniextendr]
+pub fn cubes(n: i32) -> Lazy<Vec<i32>> {
+    Lazy((0..n).map(|i| i * i * i).collect())
+}
+```
+
 Use `Altrep(values)` in Rust when a nested value or a shaped array needs an
-explicit marker. To migrate a `Lazy<T>` export, return `T` directly and put
-`prefer = "lazy"` on the function.
+explicit marker.
 
 ##### Named returns from pairs
 

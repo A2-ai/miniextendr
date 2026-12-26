@@ -5069,3 +5069,33 @@ fn literal_choice_labels_reject_nul() {
     );
     assert_eq!(errors, ["choices for parameter `label` cannot contain NUL"]);
 }
+
+/// `Lazy<T>` is the type form of `prefer = "lazy"`: the same conversion of the
+/// same payload, for a plain return and inside `Option` and `Result`.
+#[test]
+fn lazy_marker_and_attribute_generate_the_same_conversion() {
+    let expand = |attr: proc_macro2::TokenStream, output: &str| {
+        let output: syn::Type = syn::parse_str(output).unwrap();
+        let item = quote::quote!(pub fn rows(n: i32) -> #output { unimplemented!() });
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item);
+        normalize_tokens(expanded)
+    };
+    for shape in ["{}", "Option<{}>", "Result<{}, String>"] {
+        let plain = shape.replace("{}", "Vec<Row>");
+        let marked = shape.replace("{}", "Lazy<Vec<Row>>");
+        let attribute = expand(quote::quote!(prefer = "lazy"), &plain);
+        assert!(
+            attribute.contains("IntoLazy::into_lazy_sexp("),
+            "{attribute}"
+        );
+        for attr in [quote::quote!(), quote::quote!(prefer = "lazy")] {
+            let marker = expand(attr, &marked);
+            let unmarked = marker
+                .replace("Lazy<Vec<Row>>", "Vec<Row>")
+                .replace(".0)", ")");
+            assert_eq!(unmarked, attribute.replace(".0)", ")"), "{shape}");
+        }
+    }
+    let conflict = expand(quote::quote!(prefer = "list"), "Lazy<Vec<Row>>");
+    assert!(conflict.contains("removeoneofthem"), "{conflict}");
+}

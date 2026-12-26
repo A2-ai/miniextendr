@@ -26,6 +26,26 @@ pub(crate) fn second_type_argument(seg: &syn::PathSegment) -> Option<&syn::Type>
     nth_type_argument(seg, 1)
 }
 
+/// The `Lazy<T>` marker of a return type, bare or inside one outer `Option` or
+/// `Result`: the type form of `prefer = "lazy"`, matched on the last path
+/// segment.
+pub(crate) fn lazy_return_marker(output: &syn::ReturnType) -> Option<&syn::PathSegment> {
+    fn last(ty: &syn::Type) -> Option<&syn::PathSegment> {
+        match ty {
+            syn::Type::Path(path) if path.qself.is_none() => path.path.segments.last(),
+            _ => None,
+        }
+    }
+    let syn::ReturnType::Type(_, ty) = output else {
+        return None;
+    };
+    let mut segment = last(ty)?;
+    if segment.ident == "Option" || segment.ident == "Result" {
+        segment = last(first_type_argument(segment)?)?;
+    }
+    (segment.ident == "Lazy" && first_type_argument(segment).is_some()).then_some(segment)
+}
+
 /// Peel a return-visibility marker (`Invisible<T>` / `Visible<T>`, matched
 /// on the last path segment like `Dots` / `Missing`).
 ///

@@ -1,5 +1,5 @@
 //! Only the R boundary changes. All ordinary Rust signatures stay intact.
-use miniextendr_api::{DataFrameRow, ExternalPtr, miniextendr};
+use miniextendr_api::{DataFrameRow, ExternalPtr, Invisible, Lazy, miniextendr};
 
 #[derive(DataFrameRow)]
 pub struct Reading {
@@ -36,6 +36,26 @@ impl Sample {
     pub fn readings(&self) -> Result<Vec<Reading>, String> {
         rows()
     }
+
+    pub fn marked(&self) -> Result<Lazy<Vec<Reading>>, String> {
+        rows().map(Lazy)
+    }
+}
+
+/// The type form.
+#[miniextendr]
+pub fn marked_series() -> Lazy<Series> {
+    Lazy(series())
+}
+
+#[miniextendr]
+pub fn marked_rows(present: bool) -> Option<Lazy<Vec<Reading>>> {
+    present.then(|| Lazy(vec![Reading { id: 1 }]))
+}
+
+#[miniextendr(prefer = "lazy")]
+pub fn both_forms() -> Invisible<Lazy<Vec<i32>>> {
+    Invisible(Lazy(series()))
 }
 
 fn main() {
