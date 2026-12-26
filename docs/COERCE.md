@@ -163,7 +163,8 @@ process_as_integer(100u16); // u16 → i32
 
 ### The `coerce` Attribute (Recommended)
 
-Use `#[miniextendr(coerce)]` to enable automatic type coercion for non-R-native parameter types:
+Use `#[miniextendr(coerce)]` to accept additional R storage types for `i32`,
+`f64` and `bool`. Other numeric widths already use checked conversions:
 
 ```rust
 // Scalar coercion: R integer (i32) → u16
@@ -197,9 +198,16 @@ fn process_f32(x: f32) -> f64 {
 | `i32` / `Vec<i32>` | integer, whole-number double, logical, raw | `3` reads as `3L`; `3.5` is an error |
 | `f64` / `Vec<f64>` | double, integer, logical, raw | lossless widening |
 | `bool` / `Vec<bool>` | logical, integer `0` / `1` | other integers are errors |
-| `Option<T>` (or `Nullable<T>`) of the above | `NULL` or `T`'s inputs | `NULL` and `NA` read `None` |
+| `Option<T>` (or `Nullable<T>`) of the scalars above | `NULL` or `T`'s inputs | `NULL` and `NA` read `None` |
 | `Vec<Option<T>>` of the above | `Vec<T>`'s inputs | each `NA` element reads `None` |
+| `RVector<T>` for `i32`, `f64`, `bool` | `Vec<T>`'s inputs | convert only the requested elements |
+| `RVector<Option<T>>` for those three types | `Vec<T>`'s inputs | each `NA` reads `None` on access |
 | `Missing<T>` of any form above | nothing, or the inner form's inputs | an absent argument reads `Missing::Absent` |
+
+Use [coercion on access](TYPE_CONVERSIONS.md#coercion-on-access) when you need
+only part of the input. `Vec<T>` checks every element before the function runs;
+`RVector<T>` can report a bad element later, including after returning it to R.
+`no_na` still checks the entire input for missing values up front.
 
 The non-native numeric types (`u16`, `i64`, `f32`, ...) already read every
 numeric source without the attribute, so `coerce` keeps their conversion, in

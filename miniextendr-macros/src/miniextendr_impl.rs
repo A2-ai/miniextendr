@@ -2622,6 +2622,7 @@ impl ParsedMethod {
             &peeled_sig.inputs,
             &param_markers,
             &param_defaults,
+            method_attrs.coerce,
             method_attrs
                 .match_arg_span
                 .unwrap_or_else(|| item.sig.ident.span()),

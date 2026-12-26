@@ -317,3 +317,43 @@ pub fn rvector_project(x: RVector<f64>, step: usize, n: usize) -> Result<RVector
     }
     x.project(|i| i.rev().step_by(step).take(n))
 }
+
+#[miniextendr(noexport, coerce)]
+pub fn rvector_coerce_real(x: RVector<Option<f64>>) -> RVector<Option<f64>> {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_coerce_integer(
+    #[miniextendr(coerce)] x: RVector<Option<i32>>,
+) -> RVector<Option<i32>> {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_coerce_flag(#[miniextendr(coerce)] x: RVector<bool>) -> RVector<bool> {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_coerce_missing(
+    #[miniextendr(coerce)] x: miniextendr_api::Missing<RVector<Option<bool>>>,
+) -> Option<RVector<Option<bool>>> {
+    x.into_option()
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_coerce_present(#[miniextendr(coerce, no_na)] x: RVector<i32>) -> RVector<i32> {
+    x
+}
+
+#[miniextendr(noexport)]
+pub fn rvector_coerce_beside_slice(
+    #[miniextendr(coerce)] x: RVector<f64>,
+    y: &mut [i32],
+) -> Result<f64, SexpError> {
+    if let Some(first) = y.first_mut() {
+        *first = 42;
+    }
+    x.get(0)
+}

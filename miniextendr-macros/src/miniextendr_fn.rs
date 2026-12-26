@@ -15,122 +15,88 @@ use crate::conversion_policy::Conversion;
 
 /// Conversion selected by `coerce`, shared by Rust conversion and R checks.
 pub(crate) enum CoercionMapping {
-    /// The non-native numeric scalars and vectors, and their `Option` /
-    /// `Vec<Option<_>>` forms, already have checked, multi-source converters.
+    /// Non-native numeric inputs already use checked, multi-source `TryFromSexp`.
     Numeric,
-    /// Keep logical scalars and additionally accept integer zero or one.
-    Bool,
-    /// Keep logical vectors and additionally accept integer zeros and ones.
-    BoolVec,
-    /// Native `i32`: keep `INTSXP`, additionally accept whole-valued doubles,
-    /// logicals, and raws.
-    NativeInt,
-    /// Native `Vec<i32>`: element-wise form of [`Self::NativeInt`].
-    NativeIntVec,
-    /// Native `f64`: keep `REALSXP`, additionally accept integers, logicals, and raws.
-    NativeReal,
-    /// Native `Vec<f64>`: element-wise form of [`Self::NativeReal`].
-    NativeRealVec,
-    /// `Option<bool>`: `NULL` and `NA` read `None`, any other value converts
-    /// as [`Self::Bool`] (#2274).
-    OptionBool,
-    /// `Vec<Option<bool>>`: element-wise form of [`Self::OptionBool`].
-    OptionBoolVec,
-    /// `Option<i32>`: `NULL` and `NA` read `None`, any other value converts
-    /// as [`Self::NativeInt`].
-    OptionNativeInt,
-    /// `Vec<Option<i32>>`: element-wise form of [`Self::OptionNativeInt`].
-    OptionNativeIntVec,
-    /// `Option<f64>`: `NULL` and `NA` read `None`, any other value converts
-    /// as [`Self::NativeReal`].
-    OptionNativeReal,
-    /// `Vec<Option<f64>>`: element-wise form of [`Self::OptionNativeReal`].
-    OptionNativeRealVec,
+    Native {
+        element: &'static str,
+        shape: CoercionShape,
+        optional: bool,
+    },
+}
+
+/// The two vector shapes differ both in validation timing and source aliasing.
+#[derive(Clone, Copy)]
+pub(crate) enum CoercionShape {
+    Scalar,
+    Vec,
+    RVector,
 }
 
 impl CoercionMapping {
-    /// Recognize the scalar and vector types supported by `coerce`.
-    ///
-    /// Numeric conversion preserves all sources accepted by `TryFromSexp`:
-    /// integer, double, logical, and raw. Booleans extend their logical-only
-    /// converter with integer zero/one input. The native `i32` / `f64` scalars
-    /// and vectors, whose bare conversion accepts one `SEXPTYPE`, widen to the
-    /// same four sources (whole-valued doubles only for `i32`). Each of these
-    /// element types maps in four shapes: `T`, `Vec<T>`, `Option<T>` and
-    /// `Vec<Option<T>>`, and each shape also under `Missing<..>`, whose
-    /// sentinel reads `Missing::Absent` before the mapping converts a present
-    /// value. A `Nullable<T>` maps as `Option<T>` does (#2294), except as a
-    /// `Vec` element, which has no conversion; the caller wraps the
-    /// converter's `Option` in `Nullable`. Borrowed slices and other types
-    /// keep `TryFromSexp`.
+    /// `Missing` wraps the entire argument. `Option` wraps a scalar or one
+    /// element, never the vector itself. `Nullable` is scalar-only (#2294).
     pub(crate) fn from_type(ty: &syn::Type) -> Option<Self> {
         let ty = get_missing_inner_type(ty).unwrap_or(ty);
-        let (ty, top_optional) = match crate::type_inspect::optional_inner_type(ty) {
+        let (ty, mut optional) = match crate::type_inspect::optional_inner_type(ty) {
             Some(inner) => (inner, true),
             None => (ty, false),
         };
-        let syn::Type::Path(type_path) = ty else {
+        let syn::Type::Path(path) = ty else {
             return None;
         };
-        let mut seg = type_path.path.segments.last()?;
-        let is_vec = !top_optional && seg.ident == "Vec";
-        if is_vec {
+        let mut seg = path.path.segments.last()?;
+        let shape = if !optional && seg.ident == "Vec" {
+            CoercionShape::Vec
+        } else if !optional && seg.ident == "RVector" {
+            CoercionShape::RVector
+        } else {
+            CoercionShape::Scalar
+        };
+        if !matches!(shape, CoercionShape::Scalar) {
             seg = type_argument_segment(seg)?;
-        }
-        let is_option = top_optional || seg.ident == "Option";
-        if is_vec && is_option {
-            seg = type_argument_segment(seg)?;
-        }
-        match (seg.ident.to_string().as_str(), is_vec, is_option) {
-            ("i8" | "i16" | "u16" | "u32" | "i64" | "u64" | "isize" | "usize" | "f32", _, _) => {
-                Some(Self::Numeric)
+            if seg.ident == "Option" {
+                optional = true;
+                seg = type_argument_segment(seg)?;
             }
-            ("bool", false, false) => Some(Self::Bool),
-            ("bool", true, false) => Some(Self::BoolVec),
-            ("bool", false, true) => Some(Self::OptionBool),
-            ("bool", true, true) => Some(Self::OptionBoolVec),
-            ("i32", false, false) => Some(Self::NativeInt),
-            ("i32", true, false) => Some(Self::NativeIntVec),
-            ("i32", false, true) => Some(Self::OptionNativeInt),
-            ("i32", true, true) => Some(Self::OptionNativeIntVec),
-            ("f64", false, false) => Some(Self::NativeReal),
-            ("f64", true, false) => Some(Self::NativeRealVec),
-            ("f64", false, true) => Some(Self::OptionNativeReal),
-            ("f64", true, true) => Some(Self::OptionNativeRealVec),
-            _ => None,
         }
+        let element = match seg.ident.to_string().as_str() {
+            "f64" => "f64",
+            "i32" => "i32",
+            "bool" => "bool",
+            "i8" | "i16" | "u16" | "u32" | "i64" | "u64" | "isize" | "usize" | "f32"
+                if !matches!(shape, CoercionShape::RVector) =>
+            {
+                return Some(Self::Numeric);
+            }
+            _ => return None,
+        };
+        Some(Self::Native {
+            element,
+            shape,
+            optional,
+        })
     }
 
-    /// The type whose `miniextendr_api::from_r::TryFromSexpCoerced` impl
-    /// this mapping converts through, or `None` for [`Self::Numeric`], whose
-    /// `TryFromSexp` impls already read every source. It is spelled from the
-    /// mapping, not the parameter, so an alias, a qualified path or a
-    /// `Nullable<T>` (read as `Option<T>`) all name the same impl.
+    /// Name the canonical converter even with qualified paths or `Nullable<T>`.
     pub(crate) fn coerced_type(&self) -> Option<proc_macro2::TokenStream> {
-        let (element, vec, option) = match self {
-            Self::Numeric => return None,
-            Self::Bool => ("bool", false, false),
-            Self::BoolVec => ("bool", true, false),
-            Self::NativeInt => ("i32", false, false),
-            Self::NativeIntVec => ("i32", true, false),
-            Self::NativeReal => ("f64", false, false),
-            Self::NativeRealVec => ("f64", true, false),
-            Self::OptionBool => ("bool", false, true),
-            Self::OptionBoolVec => ("bool", true, true),
-            Self::OptionNativeInt => ("i32", false, true),
-            Self::OptionNativeIntVec => ("i32", true, true),
-            Self::OptionNativeReal => ("f64", false, true),
-            Self::OptionNativeRealVec => ("f64", true, true),
+        let Self::Native {
+            element,
+            shape,
+            optional,
+        } = self
+        else {
+            return None;
         };
         let element = quote::format_ident!("{element}");
         let mut ty = quote::quote!(::core::primitive::#element);
-        if option {
+        if *optional {
             ty = quote::quote!(::core::option::Option<#ty>);
         }
-        if vec {
-            ty = quote::quote!(::std::vec::Vec<#ty>);
-        }
-        Some(ty)
+        Some(match shape {
+            CoercionShape::Scalar => ty,
+            CoercionShape::Vec => quote::quote!(::std::vec::Vec<#ty>),
+            CoercionShape::RVector => quote::quote!(::miniextendr_api::RVector<#ty>),
+        })
     }
 }
 
@@ -164,7 +130,8 @@ pub(crate) fn unmapped_coerce_error(pat_type: &syn::PatType, param_name: &str) -
             "`coerce` on parameter `{param_name}` has no conversion for `{}`: it widens \
              `i32`, `f64`, `bool` and the other numeric scalars (`i8`, `i16`, `u16`, `u32`, \
              `i64`, `u64`, `isize`, `usize`, `f32`), as `T`, `Vec<T>`, `Option<T>` (or \
-             `Nullable<T>`) or `Vec<Option<T>>`, each also under `Missing<..>`. Remove \
+             `Nullable<T>`) or `Vec<Option<T>>`. `RVector<T>` and `RVector<Option<T>>` support \
+             `i32`, `f64` and `bool`. Each form also works under `Missing<..>`. Remove \
              `coerce` from this parameter.{slice_hint}",
             crate::type_inspect::type_display(&pat_type.ty)
         ),
@@ -1791,6 +1758,7 @@ pub(crate) fn check_param_preconditions(
     param: &str,
     ty: &syn::Type,
     method_list: bool,
+    coerce_all: bool,
 ) -> syn::Result<()> {
     let Some(keep) = attrs.preconditions else {
         return Ok(());
@@ -1813,7 +1781,7 @@ pub(crate) fn check_param_preconditions(
             ),
         ));
     }
-    if !crate::r_preconditions::has_type_check(ty) {
+    if !crate::r_preconditions::has_type_check(ty, attrs.conversion.coerce(coerce_all)) {
         return Err(syn::Error::new_spanned(
             ty,
             format!(
@@ -2502,6 +2470,7 @@ pub(crate) fn finalize_method_param_attrs(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
     markers: &[(String, Vec<crate::type_inspect::ParamMarker>)],
     defaults: &std::collections::HashMap<String, String>,
+    coerce_all: bool,
     span: proc_macro2::Span,
 ) -> syn::Result<()> {
     let sig_names: std::collections::HashSet<String> = inputs
@@ -2640,7 +2609,7 @@ pub(crate) fn finalize_method_param_attrs(
             .iter()
             .find(|(n, _)| *n == name)
             .map_or(&[][..], |(_, m)| m.as_slice());
-        check_param_preconditions(attrs, param_markers, &name, pt.ty.as_ref(), true)?;
+        check_param_preconditions(attrs, param_markers, &name, &pt.ty, true, coerce_all)?;
     }
     Ok(())
 }
@@ -2689,11 +2658,9 @@ fn optional_choice_default_msg(param_name: &str, layer: &str) -> String {
 /// 5. **Validation**: Rejects `#[export_name]` on non-extern functions, rejects
 ///    unsupported parameter patterns, and validates that defaults reference existing
 ///    parameter names.
-impl syn::parse::Parse for MiniextendrFunctionParsed {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+impl MiniextendrFunctionParsed {
+    pub(crate) fn from_item(mut item: syn::ItemFn, coerce_all: bool) -> syn::Result<Self> {
         use syn::spanned::Spanned;
-
-        let mut item: syn::ItemFn = input.parse()?;
 
         // dots support: replace `...` with `&Dots` (the dots parameter itself
         // is found by type once wildcard patterns have their names).
@@ -2844,7 +2811,14 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
                 )?;
                 let has_default = entry.default.is_some();
                 classify_choice_param(&mut entry, &param_name, &inner_ty, has_default)?;
-                check_param_preconditions(&entry, &markers, &param_name, &inner_ty, false)?;
+                check_param_preconditions(
+                    &entry,
+                    &markers,
+                    &param_name,
+                    &inner_ty,
+                    false,
+                    coerce_all,
+                )?;
                 per_param.insert(param_name.clone(), entry);
             }
             // Reuse the type we validated. The Rust item keeps the marked type.
@@ -2929,6 +2903,13 @@ impl syn::parse::Parse for MiniextendrFunctionParsed {
             dots,
             per_param,
         })
+    }
+}
+
+#[cfg(test)]
+impl syn::parse::Parse for MiniextendrFunctionParsed {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        Self::from_item(input.parse()?, cfg!(feature = "coerce-default"))
     }
 }
 

@@ -1047,6 +1047,39 @@ pub fn mixed(
 }
 ```
 
+### Coercion on access
+
+Choose `Vec<T>` to convert and validate the entire argument before Rust runs.
+Choose `RVector<T>` to check the input storage now and convert elements only
+when requested. For example, this function can read the last value of `1:1000000`
+without building a million doubles:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn last_number(
+    #[miniextendr(coerce)] x: RVector<Option<f64>>,
+) -> Result<Option<f64>, SexpError> {
+    x.iter().next_back().transpose().map(Option::flatten)
+}
+```
+
+- `f64` and `i32` accept integer, double, logical and raw storage, not
+  factors or text. Narrowing to `i32` rejects fractional, non-finite and
+  out-of-range numbers. `NA` passes through as the native sentinel.
+- `bool` accepts logicals and integer zeros and ones. Missing values are
+  errors unless the element is optional.
+- `RVector<Option<T>>` reads `NA` as `None`. For `Option<i32>`, a double
+  `-2147483648` is a present integer, distinct from `NA`.
+
+Returning the coerced vector to R returns **converted values** without names,
+dimensions or class. Invalid positions can therefore raise an error later, even
+in R. Reading a valid position does not check the other positions. Explicit
+`no_na` still checks the whole input at the boundary. The lazy reader can retain
+the original storage, so do not pass it alongside a mutable slice of that storage.
+
 ---
 
 ## Option-to-NA Conversion

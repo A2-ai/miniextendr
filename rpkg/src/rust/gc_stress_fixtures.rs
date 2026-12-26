@@ -8130,3 +8130,16 @@ pub fn gc_stress_rvector_lazy_children() {
         );
     }
 }
+
+#[miniextendr(noexport)]
+pub fn gc_stress_rvector_coercion()
+-> Result<miniextendr_api::RVector<Option<i32>>, miniextendr_api::SexpError> {
+    use miniextendr_api::{RVector, from_r::TryFromSexpCoerced};
+    let x: RVector<_> = [Some(f64::from(i32::MIN)), None, Some(11.0)]
+        .into_iter()
+        .collect();
+    let narrowed = RVector::<Option<i32>>::try_from_sexp_coerced(x.as_sexp())?;
+    drop(x);
+    unsafe { miniextendr_api::sys::R_gc() };
+    Ok(narrowed)
+}

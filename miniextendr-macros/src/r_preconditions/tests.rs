@@ -213,7 +213,7 @@ fn slice_int_is_strict() {
 #[test]
 fn coerced_native_int_widens_to_whole_number_gate() {
     let ty = parse_type("i32");
-    let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+    let asserts = parameter_check(&ty, true).unwrap().assertions("x", false);
     assert_eq!(asserts.len(), 2);
     assert_eq!(
         asserts[0].message(),
@@ -223,7 +223,7 @@ fn coerced_native_int_widens_to_whole_number_gate() {
     assert_eq!(asserts[1].condition, "length(x) == 1L");
 
     let ty = parse_type("Vec<i32>");
-    let asserts = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+    let asserts = parameter_check(&ty, true).unwrap().assertions("x", false);
     assert_eq!(asserts.len(), 1);
     assert!(asserts[0].condition.contains("x == trunc(x)"));
 
@@ -231,14 +231,14 @@ fn coerced_native_int_widens_to_whole_number_gate() {
     // borrowed slices have no mapping and stay strict.
     for name in ["f64", "Vec<f64>"] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+        let actual = parameter_check(&ty, true).unwrap().assertions("x", false);
         assert_eq!(
             actual[0].condition, "is.numeric(x) || is.logical(x) || is.raw(x)",
             "{name}"
         );
     }
     let ty = parse_type("&[i32]");
-    let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+    let actual = parameter_check(&ty, true).unwrap().assertions("x", false);
     assert_eq!(actual[0].condition, "is.integer(x)");
 }
 
@@ -247,7 +247,7 @@ fn coerced_numeric_checks_are_preserved() {
     for name in ["Vec<u16>", "Vec<f32>", "Option<u16>", "Vec<Option<i64>>"] {
         let ty = parse_type(name);
         let expected = r_check_for_type(&ty).unwrap().assertions("x", false);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+        let actual = parameter_check(&ty, true).unwrap().assertions("x", false);
         assert_eq!(actual.len(), expected.len());
         for (actual, expected) in actual.iter().zip(&expected) {
             assert_eq!(actual.condition, expected.condition);
@@ -266,10 +266,11 @@ fn coerced_optional_checks_widen_with_their_element() {
         ("Option<bool>", "bool"),
     ] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+        let actual = parameter_check(&ty, true).unwrap().assertions("x", false);
         let scalar = parse_type(scalar);
-        let expected =
-            coerce_widened(r_check_for_type(&scalar).unwrap(), &scalar).assertions("x", false);
+        let expected = parameter_check(&scalar, true)
+            .unwrap()
+            .assertions("x", false);
         assert_eq!(actual.len(), expected.len(), "{name}");
         for (actual, expected) in actual.iter().zip(&expected) {
             assert_eq!(actual.skip, Skip::NullOrPlainNa);
@@ -282,16 +283,17 @@ fn coerced_optional_checks_widen_with_their_element() {
         ("Vec<Option<bool>>", "Vec<bool>"),
     ] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+        let actual = parameter_check(&ty, true).unwrap().assertions("x", false);
         let vector = parse_type(vector);
-        let expected =
-            coerce_widened(r_check_for_type(&vector).unwrap(), &vector).assertions("x", false);
+        let expected = parameter_check(&vector, true)
+            .unwrap()
+            .assertions("x", false);
         assert_eq!(actual.len(), 1, "{name}");
         assert_eq!(actual[0].condition, expected[0].condition, "{name}");
         assert!(!actual[0].condition.contains("is.null"), "{name}");
     }
     let ty = parse_type("Option<i32>");
-    let check = coerce_widened(r_check_for_type(&ty).unwrap(), &ty);
+    let check = parameter_check(&ty, true).unwrap();
     assert_eq!(check.expectation(), "NULL or a single whole number");
     assert_eq!(
         check.assertions("x", false)[0].message(),
@@ -303,7 +305,7 @@ fn coerced_optional_checks_widen_with_their_element() {
 fn coerced_bool_checks_accept_logical_and_integer() {
     for name in ["bool", "Vec<bool>"] {
         let ty = parse_type(name);
-        let actual = coerce_widened(r_check_for_type(&ty).unwrap(), &ty).assertions("x", false);
+        let actual = parameter_check(&ty, true).unwrap().assertions("x", false);
         assert_eq!(actual[0].condition, "is.logical(x) || is.integer(x)");
         assert_eq!(actual.len(), if name == "bool" { 2 } else { 1 });
     }
@@ -1023,7 +1025,7 @@ fn as_character_vec_with_no_na_checks_na_then_type() {
 fn coerce_keeps_the_as_numeric_gate() {
     // `AsNumeric` has no coercion mapping: `coerce` leaves its gate alone.
     let ty = parse_type("AsNumericVec");
-    let check = coerce_widened(r_check_for_type(&ty).unwrap(), &ty);
+    let check = parameter_check(&ty, true).unwrap();
     let asserts = check.assertions("x", false);
     assert_eq!(asserts.len(), 1);
     assert!(asserts[0].condition.contains("is.factor(x)"));
@@ -1367,7 +1369,7 @@ fn has_type_check_is_false_for_unguarded_types() {
         "u16",
         "List",
     ] {
-        assert!(has_type_check(&parse_type(guarded)), "{guarded}");
+        assert!(has_type_check(&parse_type(guarded), false), "{guarded}");
     }
     for bare in [
         "SEXP",
@@ -1378,7 +1380,7 @@ fn has_type_check_is_false_for_unguarded_types() {
         "Call",
         "Either<AsNumeric, DataFrame>",
     ] {
-        assert!(!has_type_check(&parse_type(bare)), "{bare}");
+        assert!(!has_type_check(&parse_type(bare), false), "{bare}");
     }
 }
 
@@ -2356,7 +2358,11 @@ fn nullable_reads_as_option() {
                 "{nullable} (coerce: {coerced})"
             );
         }
-        assert_eq!(has_type_check(&o), has_type_check(&n), "{nullable}");
+        assert_eq!(
+            has_type_check(&o, false),
+            has_type_check(&n, false),
+            "{nullable}"
+        );
         assert_eq!(no_na_requirement(&o), no_na_requirement(&n), "{nullable}");
     }
     let asserts = assertions_for("Nullable<i32>", "x");
@@ -2390,5 +2396,34 @@ fn nullable_reads_as_option() {
     );
     // A `Vec` element is not an argument type: `Vec<Nullable<T>>` has no
     // conversion, so it has no check either.
-    assert!(!has_type_check(&parse_type("Vec<Nullable<i32>>")));
+    assert!(!has_type_check(&parse_type("Vec<Nullable<i32>>"), false));
+}
+
+#[test]
+fn lazy_coercion_checks_storage_without_scanning_for_whole_numbers() {
+    for ty in [
+        "Missing<f64>",
+        "Missing<Vec<i32>>",
+        "Missing<RVector<Option<bool>>>",
+    ] {
+        assert!(parameter_check(&parse_type(ty), true).is_none());
+    }
+    for element in ["i32", "f64", "bool"] {
+        for ty in [
+            format!("RVector<{element}>"),
+            format!("RVector<Option<{element}>>"),
+        ] {
+            let ty = parse_type(&ty);
+            let assertions = parameter_check(&ty, true).unwrap().assertions("x", false);
+            assert_eq!(assertions.len(), 1);
+            assert_eq!(
+                assertions[0].condition,
+                if element == "bool" {
+                    "is.logical(x) || is.integer(x)"
+                } else {
+                    "(is.integer(x) || is.double(x) || is.logical(x) || is.raw(x))"
+                }
+            );
+        }
+    }
 }

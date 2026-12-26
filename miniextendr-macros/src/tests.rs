@@ -301,6 +301,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &defaults,
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("defaults(nargs = ..)")
@@ -312,6 +313,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(nargs)")
@@ -426,6 +428,7 @@ fn lazy_dots_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(rest)")
@@ -2012,6 +2015,7 @@ fn method_level_inherits_hints() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("pkg_old is required and hinted")

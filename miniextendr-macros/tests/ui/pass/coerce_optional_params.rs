@@ -64,4 +64,42 @@ pub fn coerced_function_wide(x: Option<i32>, label: String, flags: Option<Vec<i3
     format!("{label}{x:?}{flags:?}")
 }
 
+#[derive(miniextendr_api::ExternalPtr)]
+pub struct LazyInputs;
+
+#[miniextendr(r6)]
+impl LazyInputs {
+    #[miniextendr(coerce, preconditions(values))]
+    pub fn first(
+        &self,
+        values: miniextendr_api::RVector<Option<f64>>,
+    ) -> Result<Option<f64>, miniextendr_api::SexpError> {
+        values.get(0)
+    }
+}
+
+#[miniextendr]
+pub fn lazy_flags(
+    #[miniextendr(coerce, no_preconditions)] flags: miniextendr_api::RVector<bool>,
+) -> usize {
+    flags.len()
+}
+
+#[miniextendr(coerce)]
+pub fn inherited_checks(
+    #[miniextendr(preconditions)] x: miniextendr_api::RVector<i32>,
+) -> usize {
+    x.len()
+}
+
+/// The type form of `coerce`.
+#[miniextendr]
+pub fn marked_lazy(
+    x: miniextendr_api::Lax<miniextendr_api::RVector<Option<f64>>>,
+    flags: miniextendr_api::Lax<miniextendr_api::RVector<bool>>,
+) -> usize {
+    let miniextendr_api::Lax(x) = x;
+    x.len() + flags.len()
+}
+
 fn main() {}

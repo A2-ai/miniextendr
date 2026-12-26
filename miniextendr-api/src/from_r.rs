@@ -2395,8 +2395,8 @@ impl_coerced_vec!(RLogical, RLogical, |item| item);
 
 /// The conversion `#[miniextendr(coerce)]` gives a parameter of a native
 /// type (`bool`, `i32`, `f64`) whose plain [`TryFromSexp`] reads one R type,
-/// in each shape the macro maps: `T`, `Vec<T>`, `Option<T>` and
-/// `Vec<Option<T>>` (a `Nullable<T>` reads as `Option<T>`, a `Missing<..>`
+/// eagerly for `T`, `Vec<T>`, `Option<T>` and `Vec<Option<T>>`, on demand
+/// for `RVector<T>` and `RVector<Option<T>>` (a `Nullable<T>` reads as `Option<T>`, a `Missing<..>`
 /// as its inner type). The other numeric types already read every numeric
 /// source through `TryFromSexp`, so `coerce` keeps that for them.
 #[doc(hidden)]
