@@ -936,6 +936,33 @@ The receiver is always the left operand of a binary expression. For
 `1 + money`, register the reversed method in R with
 `` S7::method(`+`, list(S7::class_any, Money)) ``.
 
+### S3 methods of S7 classes
+
+An S7 class can have S3 methods, for example so that a function of another
+package reaches it through an S3 generic. They come from
+[`as = "..."` and the `RCoerce*` traits](R_COERCE.md), an `s3` trait impl, a
+function with `s3(generic = "summary", class = "Point")` or
+`#[derive(AllEqual)]`.
+
+The class attribute of an S7 object has the package in it, and R looks for S3
+methods under that name:
+
+```r
+class(Point(1, 2))
+#> [1] "mypkg::Point" "S7_object"
+```
+
+So each of these methods is registered twice in `NAMESPACE`:
+
+```r
+S3method(summary, Point)
+S3method(summary, "mypkg::Point", summary.Point)
+```
+
+An S7 subclass written in R inherits them. They work without
+`S7::methods_register()`. If you register a method under the full name
+yourself, with `@rawNamespace` or `@evalNamespace`, the second line is left out.
+
 ### Registering methods when the package loads
 
 A package with S7 classes needs an `.onLoad()` that calls
@@ -2478,7 +2505,7 @@ the class of the type's impl block:
 |---|---|
 | env, R6, S3 | `S3method(all.equal, Class)` |
 | S4 | `S3method(all.equal, Class)`: R's S3 dispatch finds it for an S4 object, and so does every caller of `base::all.equal()`, testthat included, which an S4 `setMethod()` would not reach |
-| S7 | `S3method(all.equal, Class)` and `S7::method(all.equal, Class)`, since an S7 object's class attribute is `pkg::Class` |
+| S7 | `S3method(all.equal, Class)` and, since an S7 object's class attribute is `pkg::Class`, `S3method(all.equal, "pkg::Class", all.equal.Class)`, [as for every S3 method](#s3-methods-of-s7-classes) |
 
 A type with the derive but no impl block with a class system, or with a
 vctrs class (whose objects are R vectors that `all.equal()` already

@@ -335,8 +335,11 @@ namespace. Both forms go through `generate_as_coercion_methods` in
 impl can't see its class, so it registers three renderings (documented, `@noRd`,
 `noexport`) in `MX_TRAIT_IMPLS`, and `merge_class_blocks` in
 `miniextendr-api/src/registry.rs` picks one, fills in the class name and refuses
-two methods for one generic. An S7 class gets a second `S3method()` entry under
-`pkg::Class`, its objects' class attribute.
+two methods for one generic.
+
+Every registered S3 method of an S7 class, whatever wrote it, gets a second
+`S3method()` entry under `pkg::Class`, the class attribute of its objects
+(`register_s3_methods_of_s7_classes` in `miniextendr-api/src/registry.rs`).
 
 True dual calling — a trait method callable *both* as `Type$Trait$method(obj)`
 and as `obj$Trait$method()` — is available only for the Env class system. For Env:

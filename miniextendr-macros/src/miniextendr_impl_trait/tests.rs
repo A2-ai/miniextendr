@@ -250,10 +250,11 @@ fn test_noexport_suppresses_export_s3() {
         "noexport should NOT add @keywords internal for S3, got:\n{}",
         result
     );
+    // The tag that tells roxygen2 the method is unregistered on purpose.
+    assert_eq!(result.matches("@export").count(), 1, "{result}");
     assert!(
-        !result.contains("@export"),
-        "noexport should suppress @export for S3, got:\n{}",
-        result
+        result.contains("#' @exportS3Method NULL\nvalue."),
+        "{result}"
     );
 }
 
@@ -391,10 +392,35 @@ fn test_noexport_emits_no_rd_marker_s3() {
         result
     );
     assert!(
-        !result.contains("@export"),
+        !result.contains("#' @export\n"),
         "noexport should also drop S3 dispatch @export for S3, got:\n{}",
         result
     );
+}
+
+/// `internal` keeps the `S3method()` registration of a trait method, for a
+/// generic of its own and for the lazy form of another package's generic.
+#[test]
+fn test_internal_keeps_the_s3_registration() {
+    let mut tidy = make_test_method("tidied", true);
+    tidy.generic = Some("generics::tidy".to_string());
+    let result = render_trait_r_wrapper(
+        &format_ident!("Foo"),
+        &format_ident!("Bar"),
+        &[make_test_method("value", true), tidy],
+        &[],
+        opts(ClassSystem::S3, false, true, false),
+    )
+    .unwrap();
+    assert!(
+        result.contains("#' @method value Foo\n#' @export\n"),
+        "{result}"
+    );
+    assert!(
+        result.contains("#' @exportS3Method generics::tidy "),
+        "{result}"
+    );
+    assert!(!result.contains("#' @export value"), "{result}");
 }
 
 /// `internal` must NOT emit `@noRd` — it stays documented (just unexported).

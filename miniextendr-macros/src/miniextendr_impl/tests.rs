@@ -7272,10 +7272,15 @@ fn class_generators_noexport_suppresses_all_rd() {
         );
         // Env keeps `@export` ONLY for the `$.<Class>` / `[[.<Class>` dispatch
         // S3 methods (S3method() entries, required for the class to function);
-        // S3-class noexport drops even dispatch registration (see #431).
+        // S3-class noexport drops even dispatch registration (see #431), and
+        // tells roxygen2 so.
         if !matches!(class_system, ClassSystem::Env) {
             assert!(
-                !wrapper.contains("#' @export"),
+                wrapper
+                    .lines()
+                    .filter(|line| line.starts_with("#' @export"))
+                    .all(|line| *class_system == ClassSystem::S3
+                        && line == "#' @exportS3Method NULL"),
                 "{class_system:?}: noexport must not emit @export, got:\n{wrapper}"
             );
         }

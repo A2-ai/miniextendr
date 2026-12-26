@@ -110,14 +110,7 @@ fn both_forms_write_the_same_r_text() {
                     },
                 );
                 // What the wrapper writer does for the class.
-                let resolved: Vec<&str> = trait_text
-                    .split('\n')
-                    .filter_map(|line| match line.strip_prefix(S7_LINE_PREFIX) {
-                        Some(line) => (system == ClassSystem::S7).then_some(line),
-                        None => Some(line),
-                    })
-                    .collect();
-                let resolved = resolved.join("\n").replace(CLASS, "Person").replace(
+                let resolved = trait_text.replace(CLASS, "Person").replace(
                     &format!("Person__{trait_name}__{method}"),
                     &format!("Person__{method}"),
                 );
@@ -190,44 +183,6 @@ fn generics_outside_base_register_lazily() {
         );
         assert!(text.contains(&format!("#' {registration}\n")), "{text}");
         assert_eq!(text.matches("#' @export").count(), 1, "{text}");
-    }
-}
-
-/// S7 puts the R package into the class attribute, `pkg::Person`, so the
-/// method is registered under that name too. No other class system needs it.
-#[test]
-fn s7_registers_under_the_qualified_class_name() {
-    for system in SYSTEMS {
-        let (_, text) = attribute_form(
-            &format!("{}, class = \"person\"", system.to_ident()),
-            quote::quote! {
-                impl Person {
-                    #[miniextendr(as = "numeric")]
-                    pub fn age(&self) -> f64 { unimplemented!() }
-                    #[miniextendr(as = "tibble")]
-                    pub fn row(&self) -> List { unimplemented!() }
-                }
-            },
-        );
-        let lines: Vec<&str> = text
-            .lines()
-            .filter(|l| l.contains("@evalNamespace"))
-            .collect();
-        if system != ClassSystem::S7 {
-            assert!(lines.is_empty(), "{lines:#?}");
-            continue;
-        }
-        assert_eq!(
-            lines,
-            [
-                "#' @evalNamespace if (base::exists(\"person\", inherits = FALSE)) \
-                 base::sprintf('S3method(as.double, \"%s::%s\", as.double.person)', \
-                 person@package, person@name) else base::character()",
-                "#' @evalNamespace if (base::exists(\"person\", inherits = FALSE)) \
-                 base::sprintf('S3method(tibble::as_tibble, \"%s::%s\", as_tibble.person)', \
-                 person@package, person@name) else base::character()",
-            ]
-        );
     }
 }
 

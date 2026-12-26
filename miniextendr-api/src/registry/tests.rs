@@ -331,8 +331,7 @@ fn read_only_fields_leave_their_setters_unregistered() {
 }
 
 /// The `all.equal()` method of `#[derive(AllEqual)]` takes the R class
-/// of the type's impl block: an S3 method for every class system, and an
-/// S7 class's own registration too (#2149).
+/// of the type's impl block: an S3 method for every class system (#2149).
 #[test]
 fn all_equal_methods_follow_the_class() {
     let entry = |rust_type| AllEqualEntry {
@@ -368,10 +367,11 @@ fn all_equal_methods_follow_the_class() {
              #' @export\n\
              all.equal.fit_rec <- function(target, current, ...) TRUE"
     );
-    assert!(fragments[1].content.ends_with(
-        "all.equal.Shape <- function(target, current, ...) TRUE\n\
-             S7::`method<-`(base::all.equal, Shape, value = all.equal.Shape)"
-    ));
+    assert!(
+        fragments[1]
+            .content
+            .ends_with("all.equal.Shape <- function(target, current, ...) TRUE")
+    );
 
     // A class name R can't read as a name is quoted.
     let quoted = all_equal_fragments(&[entry("Fit")], &[class("Fit", "fit-rec", "s3")]);
@@ -381,6 +381,120 @@ fn all_equal_methods_follow_the_class() {
             .contains("`all.equal.fit-rec` <- function")
     );
 }
+
+// region: S3 methods of S7 classes (#3031)
+
+/// `register_s3_methods_of_s7_classes` for the S7 class `Shape` and the R6
+/// class `Fit`.
+fn with_s7_methods(content: &str, hand_written: &[&str]) -> String {
+    let classes = [("Shape", "Shape", "s7"), ("Fit", "Fit", "r6")].map(
+        |(rust_type, r_class_name, class_system)| ClassNameEntry {
+            rust_type,
+            r_class_name,
+            class_system,
+            field_syntax: false,
+            read_only_fields: false,
+        },
+    );
+    register_s3_methods_of_s7_classes(
+        content,
+        &build_class_name_index(classes.iter()),
+        hand_written,
+    )
+}
+
+/// The S3 methods of an S7 class are registered for `pkg::Class` too, however
+/// they came to be registered, and nothing else is.
+#[test]
+fn s3_methods_of_s7_classes_get_the_qualified_name() {
+    let method = "f <- function(x, ...) 1\n";
+    for (tags, generic, function) in [
+        (
+            "#' @method format Shape\n#' @export\n",
+            "format",
+            "format.Shape",
+        ),
+        // In any order.
+        (
+            "#' @export\n#' @method area Shape\n#' @param x An object.\n",
+            "area",
+            "area.Shape",
+        ),
+        // Another package's generic stays lazy.
+        (
+            "#' @method tidy Shape\n#' @exportS3Method generics::tidy Shape\n",
+            "generics::tidy",
+            "tidy.Shape",
+        ),
+        (
+            "#' @noRd\n#' @method [[ Shape\n#' @export\n",
+            "\"[[\"",
+            "\"[[.Shape\"",
+        ),
+    ] {
+        assert_eq!(
+            with_s7_methods(&format!("#' Prose.\n{tags}{method}"), &[]),
+            format!(
+                "#' Prose.\n{tags}#' @evalNamespace if (base::exists(\"Shape\", inherits = \
+                 FALSE)) base::paste0('S3method({generic}, \"', Shape@package, '::', \
+                 Shape@name, '\", {function})') else base::character()\n{method}"
+            )
+        );
+        let text = format!("{}{method}", tags.replace("Shape", "Fit"));
+        assert_eq!(with_s7_methods(&text, &[]), text);
+    }
+
+    for text in [
+        // Unregistered.
+        format!("#' @method format Shape\n{method}"),
+        format!("#' @exportS3Method NULL\n{method}"),
+        // The registration of a later block.
+        format!("#' @method format Shape\n{method}#' @export\n{method}"),
+    ] {
+        assert_eq!(with_s7_methods(&text, &[]), text);
+    }
+}
+
+/// An author who registers the method under the full name keeps that entry
+/// alone, wherever it is.
+#[test]
+fn a_registration_by_hand_is_not_repeated() {
+    let block = |tags: &str| {
+        format!("#' @method format Shape\n#' @export\n{tags}f <- function(x, ...) 1\n")
+    };
+    for by_hand in [
+        "#' @rawNamespace S3method(format, \"pkg::Shape\", format.Shape)\n",
+        "#' @rawNamespace\n#'   S3method(\"format\",\"pkg::Shape\",format.Shape)\n",
+        "#' @evalNamespace \"S3method(base::format, 'pkg::Shape', format.Shape)\"\n",
+    ] {
+        let text = block(by_hand);
+        assert_eq!(with_s7_methods(&text, &[]), text);
+        let file = format!("{by_hand}NULL\n");
+        assert_eq!(with_s7_methods(&block(""), &[&file]), block(""));
+    }
+    // Another class, another generic, and prose are no such entry.
+    for other in [
+        "#' @rawNamespace S3method(format, \"pkg::Fit\", format.Fit)\nNULL\n",
+        "#' @rawNamespace S3method(print, \"pkg::Shape\", print.Shape)\nNULL\n",
+        "#' Registered as S3method(format, \"pkg::Shape\", format.Shape).\nNULL\n",
+    ] {
+        assert_ne!(with_s7_methods(&block(""), &[other]), block(""));
+    }
+}
+
+/// An S7 generic takes the class object, since no S7 object is of the S3
+/// class `Shape`.
+#[test]
+fn an_s7_generic_gets_the_class_object() {
+    let line = |class: &str| format!("  S7::`method<-`(area, {class}, value = area.X)\n");
+    assert_eq!(
+        with_s7_methods(&line("S7::new_S3_class(\"Shape\")"), &[]),
+        line("Shape")
+    );
+    let other = line("S7::new_S3_class(\"Fit\")");
+    assert_eq!(with_s7_methods(&other, &[]), other);
+}
+// endregion
 
 /// A type without a class, and a vctrs class, are refused together.
 #[test]
@@ -3531,7 +3645,6 @@ const WIDGET_AS_DOUBLE: TraitImplEntry = TraitImplEntry {
                   .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
                   #' @method as.double .__MX_COERCION_CLASS__\n\
                   #' @export\n\
-                  .__MX_S7_CLASS_LINE__#' @evalNamespace .__MX_COERCION_CLASS__@name\n\
                   as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
     },
     coercion: Some(CoercionImplEntry {
@@ -3551,10 +3664,9 @@ fn coercion_text(block: ClassBlockEntry, entry: TraitImplEntry) -> String {
         .into_owned()
 }
 
-/// The class's R name and help page reach a trait impl written elsewhere, and
-/// only an S7 class gets the entry for its `pkg::Class` attribute.
+/// The class's R name and help page reach a trait impl written elsewhere.
 #[test]
-fn coercion_impl_takes_the_name_page_and_system_of_the_class() {
+fn coercion_impl_takes_the_name_and_page_of_the_class() {
     let mut block = widget_block(10, "", "");
     block.r_class_name = "gadget";
     assert_eq!(
@@ -3570,10 +3682,8 @@ fn coercion_impl_takes_the_name_page_and_system_of_the_class() {
     );
 
     let mut block = widget_block(10, "", "");
-    block.class_system = "s7";
     block.class_docs = "\n#' @rdname tools\n";
     let text = coercion_text(block, WIDGET_AS_DOUBLE);
-    assert!(text.contains("\n#' @evalNamespace Widget@name\n"), "{text}");
     assert!(text.contains("#' @rdname tools\n"), "{text}");
     assert!(!text.contains("@param x"), "{text}");
     assert!(text.contains("#' @order NaN"), "{text}");
