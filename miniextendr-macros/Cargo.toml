@@ -24,8 +24,9 @@ strict-default = []
 coerce-default = []
 r6-default = []
 s7-default = []
-## Drop the R-side type checks (`no_preconditions`) by default for all
-## #[miniextendr] functions and impl blocks. Individual items keep them with
+## Drop the type guards that wrappers run in R (`no_preconditions`) by default
+## for all #[miniextendr] functions and impl blocks. A function whose types are
+## checked in Rust has none. Individual items keep them with
 ## `#[miniextendr(preconditions)]`.
 ## Orthogonal to strict-default and coerce-default (not a mutex pair).
 no-preconditions-default = []
@@ -39,7 +40,8 @@ syn = { workspace = true, features = ["visit-mut"] }
 trybuild = "1.0"
 insta = "1"
 # `either`: the UI tests cover `match_arg` / `choices` parameters on `Either<T, R>`.
-miniextendr-api = { workspace = true, features = ["either"] }
+# `vctrs`: the `ui_vctrs` tests check what `#[derive(Vctrs)]` expands to.
+miniextendr-api = { workspace = true, features = ["either", "vctrs"] }
 
 [lints]
 workspace = true

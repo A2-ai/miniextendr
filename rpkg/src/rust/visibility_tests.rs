@@ -91,7 +91,7 @@ pub fn result_unwrap_in_r(x: i32) -> Result<i32, String> {
 // attribute are two spellings of one decision; the receiver a method hands
 // back for chaining is visible by default.
 
-use miniextendr_api::{Invisible, Visible};
+use miniextendr_api::{Invisible, Nullable, Visible};
 
 /// `Invisible<i32>`: the value is returned invisibly.
 #[miniextendr]
@@ -117,6 +117,36 @@ pub fn marker_visible_unit() -> Visible<()> {
 #[miniextendr]
 pub fn marker_invisible_option(present: bool) -> Invisible<Option<i32>> {
     Invisible(present.then_some(3))
+}
+
+/// The marker inside the `Result`, so that `?` works in the body: invisible
+/// like the marker around it, and an `Err` still raises.
+/// @param text Text to read as an integer.
+#[miniextendr]
+pub fn marker_invisible_in_result(text: String) -> Result<Invisible<i32>, std::num::ParseIntError> {
+    let value: i32 = text.parse()?;
+    Ok(Invisible(value))
+}
+
+/// The marker inside the `Option`: the function is invisible, the `NA` of a
+/// `None` included, as with the marker around it.
+/// @param present Whether a value is returned.
+#[miniextendr]
+pub fn marker_invisible_in_option(present: bool) -> Option<Invisible<i32>> {
+    present.then_some(Invisible(3))
+}
+
+/// The marker inside a `Nullable`, whose `None` is an invisible `NULL`.
+/// @param present Whether a value is returned.
+#[miniextendr]
+pub fn marker_invisible_in_nullable(present: bool) -> Nullable<Invisible<i32>> {
+    Nullable(present.then_some(Invisible(3)))
+}
+
+/// `Visible<()>` inside a `Result`: a visible `NULL`.
+#[miniextendr]
+pub fn marker_visible_in_result() -> Result<Visible<()>, String> {
+    Ok(Visible(()))
 }
 
 /// A marker and an agreeing attribute.
@@ -147,6 +177,13 @@ impl VisibilityCounter {
     pub fn tick_quietly(&mut self) -> Invisible<()> {
         self.n += 1;
         Invisible(())
+    }
+
+    /// The marker inside a `Result`: chainable and silent, and `?` works.
+    /// @param by Text of the number to add.
+    pub fn add_parsed(&mut self, by: String) -> Result<Invisible<&mut Self>, String> {
+        self.n += by.parse::<i32>().map_err(|err| err.to_string())?;
+        Ok(Invisible(self))
     }
 
     /// The `r6(invisible)` option, same as `Invisible<()>`.

@@ -331,8 +331,7 @@ fn read_only_fields_leave_their_setters_unregistered() {
 }
 
 /// The `all.equal()` method of `#[derive(AllEqual)]` takes the R class
-/// of the type's impl block: an S3 method for every class system, and an
-/// S7 class's own registration too (#2149).
+/// of the type's impl block: an S3 method for every class system (#2149).
 #[test]
 fn all_equal_methods_follow_the_class() {
     let entry = |rust_type| AllEqualEntry {
@@ -368,10 +367,11 @@ fn all_equal_methods_follow_the_class() {
              #' @export\n\
              all.equal.fit_rec <- function(target, current, ...) TRUE"
     );
-    assert!(fragments[1].content.ends_with(
-        "all.equal.Shape <- function(target, current, ...) TRUE\n\
-             S7::`method<-`(base::all.equal, Shape, value = all.equal.Shape)"
-    ));
+    assert!(
+        fragments[1]
+            .content
+            .ends_with("all.equal.Shape <- function(target, current, ...) TRUE")
+    );
 
     // A class name R can't read as a name is quoted.
     let quoted = all_equal_fragments(&[entry("Fit")], &[class("Fit", "fit-rec", "s3")]);
@@ -381,6 +381,120 @@ fn all_equal_methods_follow_the_class() {
             .contains("`all.equal.fit-rec` <- function")
     );
 }
+
+// region: S3 methods of S7 classes (#3031)
+
+/// `register_s3_methods_of_s7_classes` for the S7 class `Shape` and the R6
+/// class `Fit`.
+fn with_s7_methods(content: &str, hand_written: &[&str]) -> String {
+    let classes = [("Shape", "Shape", "s7"), ("Fit", "Fit", "r6")].map(
+        |(rust_type, r_class_name, class_system)| ClassNameEntry {
+            rust_type,
+            r_class_name,
+            class_system,
+            field_syntax: false,
+            read_only_fields: false,
+        },
+    );
+    register_s3_methods_of_s7_classes(
+        content,
+        &build_class_name_index(classes.iter()),
+        hand_written,
+    )
+}
+
+/// The S3 methods of an S7 class are registered for `pkg::Class` too, however
+/// they came to be registered, and nothing else is.
+#[test]
+fn s3_methods_of_s7_classes_get_the_qualified_name() {
+    let method = "f <- function(x, ...) 1\n";
+    for (tags, generic, function) in [
+        (
+            "#' @method format Shape\n#' @export\n",
+            "format",
+            "format.Shape",
+        ),
+        // In any order.
+        (
+            "#' @export\n#' @method area Shape\n#' @param x An object.\n",
+            "area",
+            "area.Shape",
+        ),
+        // Another package's generic stays lazy.
+        (
+            "#' @method tidy Shape\n#' @exportS3Method generics::tidy Shape\n",
+            "generics::tidy",
+            "tidy.Shape",
+        ),
+        (
+            "#' @noRd\n#' @method [[ Shape\n#' @export\n",
+            "\"[[\"",
+            "\"[[.Shape\"",
+        ),
+    ] {
+        assert_eq!(
+            with_s7_methods(&format!("#' Prose.\n{tags}{method}"), &[]),
+            format!(
+                "#' Prose.\n{tags}#' @evalNamespace if (base::exists(\"Shape\", inherits = \
+                 FALSE)) base::paste0('S3method({generic}, \"', Shape@package, '::', \
+                 Shape@name, '\", {function})') else base::character()\n{method}"
+            )
+        );
+        let text = format!("{}{method}", tags.replace("Shape", "Fit"));
+        assert_eq!(with_s7_methods(&text, &[]), text);
+    }
+
+    for text in [
+        // Unregistered.
+        format!("#' @method format Shape\n{method}"),
+        format!("#' @exportS3Method NULL\n{method}"),
+        // The registration of a later block.
+        format!("#' @method format Shape\n{method}#' @export\n{method}"),
+    ] {
+        assert_eq!(with_s7_methods(&text, &[]), text);
+    }
+}
+
+/// An author who registers the method under the full name keeps that entry
+/// alone, wherever it is.
+#[test]
+fn a_registration_by_hand_is_not_repeated() {
+    let block = |tags: &str| {
+        format!("#' @method format Shape\n#' @export\n{tags}f <- function(x, ...) 1\n")
+    };
+    for by_hand in [
+        "#' @rawNamespace S3method(format, \"pkg::Shape\", format.Shape)\n",
+        "#' @rawNamespace\n#'   S3method(\"format\",\"pkg::Shape\",format.Shape)\n",
+        "#' @evalNamespace \"S3method(base::format, 'pkg::Shape', format.Shape)\"\n",
+    ] {
+        let text = block(by_hand);
+        assert_eq!(with_s7_methods(&text, &[]), text);
+        let file = format!("{by_hand}NULL\n");
+        assert_eq!(with_s7_methods(&block(""), &[&file]), block(""));
+    }
+    // Another class, another generic, and prose are no such entry.
+    for other in [
+        "#' @rawNamespace S3method(format, \"pkg::Fit\", format.Fit)\nNULL\n",
+        "#' @rawNamespace S3method(print, \"pkg::Shape\", print.Shape)\nNULL\n",
+        "#' Registered as S3method(format, \"pkg::Shape\", format.Shape).\nNULL\n",
+    ] {
+        assert_ne!(with_s7_methods(&block(""), &[other]), block(""));
+    }
+}
+
+/// An S7 generic takes the class object, since no S7 object is of the S3
+/// class `Shape`.
+#[test]
+fn an_s7_generic_gets_the_class_object() {
+    let line = |class: &str| format!("  S7::`method<-`(area, {class}, value = area.X)\n");
+    assert_eq!(
+        with_s7_methods(&line("S7::new_S3_class(\"Shape\")"), &[]),
+        line("Shape")
+    );
+    let other = line("S7::new_S3_class(\"Fit\")");
+    assert_eq!(with_s7_methods(&other, &[]), other);
+}
+// endregion
 
 /// A type without a class, and a vctrs class, are refused together.
 #[test]
@@ -733,6 +847,167 @@ fn test_class_ref_resolver_with_override() {
     assert_eq!(
         output,
         r#"S7Circle <- S7::new_class("S7Circle", parent = Shape, properties = list())"#
+    );
+}
+
+/// A child sorts after its parent when `class = "..."` gives the parent
+/// another R name than the Rust name the child's placeholder carries.
+#[test]
+fn renamed_s7_parent_is_defined_before_its_child() {
+    let entries = [("RustShape", "Shape"), ("Circle", "Circle"), ("Dot", "Dot")].map(
+        |(rust_type, r_class_name)| ClassNameEntry {
+            rust_type,
+            r_class_name,
+            class_system: "s7",
+            field_syntax: false,
+            read_only_fields: false,
+        },
+    );
+    let dot = r#"Dot <- S7::new_class("Dot", parent = .__MX_CLASS_REF_Circle__,"#;
+    let circle = r#"Circle <- S7::new_class("Circle", parent = .__MX_CLASS_REF_RustShape__,"#;
+    let shape = r#"Shape <- S7::new_class("Shape","#;
+    let mut fragments = [dot, circle, shape]
+        .map(std::borrow::Cow::Borrowed)
+        .to_vec();
+    sort_s7_classes(&mut fragments, &build_class_name_index(&entries));
+    assert_eq!(fragments, [shape, circle, dot]);
+}
+
+/// The S7 definitions of `classes`, `(name, parent, property classes)`, sorted:
+/// the names in order, and the text of each.
+fn sorted_s7(classes: &[(&str, &str, &[&str])]) -> (Vec<String>, String) {
+    let mut fragments: Vec<_> = classes
+        .iter()
+        .map(|(name, parent, properties)| {
+            let parent = match *parent {
+                "" => String::new(),
+                parent => format!(" parent = .__MX_CLASS_REF_{parent}__,"),
+            };
+            let properties: Vec<String> = properties
+                .iter()
+                .map(|class| {
+                    format!("S7::new_property(class = NULL | .__MX_CLASS_REF_OR_ANY_{class}__)")
+                })
+                .collect();
+            std::borrow::Cow::Owned(format!(
+                "{name} <- S7::new_class(\"{name}\",{parent} properties = list({}))",
+                properties.join(", ")
+            ))
+        })
+        .collect();
+    let entries: Vec<ClassNameEntry> = ["A", "B", "C", "D"]
+        .map(|name| ClassNameEntry {
+            rust_type: name,
+            r_class_name: name,
+            class_system: "s7",
+            field_syntax: false,
+            read_only_fields: false,
+        })
+        .into();
+    sort_s7_classes(&mut fragments, &build_class_name_index(&entries));
+    let names = fragments
+        .iter()
+        .map(|text| text.split(' ').next().unwrap().to_string())
+        .collect();
+    (names, resolve_refs(&fragments.join("\n"), &entries))
+}
+
+/// R evaluates a property's class while it defines the S7 class (#3023).
+#[test]
+fn s7_classes_follow_the_classes_of_their_properties() {
+    // A class that needs nothing keeps its place among the others.
+    let (names, _) = sorted_s7(&[("A", "", &["B"]), ("B", "", &["C", "C"]), ("C", "", &[])]);
+    assert_eq!(names, ["C", "B", "A"]);
+    let (names, text) = sorted_s7(&[("A", "B", &["C"]), ("B", "", &[]), ("C", "B", &["Other"])]);
+    assert_eq!(names, ["B", "C", "A"]);
+    assert!(
+        text.contains("A <- S7::new_class(\"A\", parent = B, properties = list(S7::new_property(class = NULL | C)))"),
+        "{text}"
+    );
+    // A type without a class accepts anything, wherever it stands.
+    assert_eq!(text.matches("S7::class_any").count(), 1, "{text}");
+}
+
+#[test]
+fn a_cycle_of_s7_properties_gives_up_one_of_them() {
+    let any = "class = NULL | S7::class_any)";
+    // Itself.
+    let (names, text) = sorted_s7(&[("A", "", &["A", "B"]), ("B", "", &[])]);
+    assert_eq!(names, ["B", "A"]);
+    assert_eq!(
+        (text.matches(any).count(), text.matches("| B)").count()),
+        (1, 1),
+        "{text}"
+    );
+
+    // Each other: the first in source order gives way. `D` waits for the
+    // cycle and keeps its constraint.
+    let (names, text) = sorted_s7(&[
+        ("D", "", &["A"]),
+        ("A", "", &["B"]),
+        ("B", "", &["C"]),
+        ("C", "", &["A"]),
+    ]);
+    assert_eq!(names, ["A", "D", "C", "B"]);
+    assert_eq!(text.matches(any).count(), 1, "{text}");
+    assert!(text.contains("A <- S7::new_class(\"A\", properties = list(S7::new_property(class = NULL | S7::class_any)))"), "{text}");
+
+    // A parent has no fallback, so the property next to it gives way.
+    let (names, text) = sorted_s7(&[("A", "B", &[]), ("B", "", &["A"])]);
+    assert_eq!(names, ["B", "A"]);
+    assert!(text.contains("parent = B"), "{text}");
+    assert_eq!(text.matches(any).count(), 1, "{text}");
+
+    // Nothing can order two parents of each other; R names the missing one.
+    let (names, _) = sorted_s7(&[("A", "B", &[]), ("B", "A", &[]), ("C", "", &[])]);
+    assert_eq!(names, ["A", "B", "C"]);
+}
+
+/// Classes of several systems can share a generic, which the first of them
+/// creates, so a class that waits for no other keeps its place among them all.
+#[test]
+fn only_an_s7_class_that_waits_moves() {
+    let s7 = |name: &str, parent: &str| {
+        format!("{name} <- S7::new_class(\"{name}\",{parent} properties = list())")
+    };
+    let [child, first, base, last] = [
+        s7("Child", " parent = Base,"),
+        s7("First", ""),
+        s7("Base", ""),
+        s7("Last", ""),
+    ];
+    let [r6, s3, function] = ["R6One <- R6::R6Class(", "s3_one <- 1", "f <- function() 1"];
+    let mut fragments = [&child, r6, &first, s3, &base, &last, function]
+        .map(|text| std::borrow::Cow::Owned(text.to_string()))
+        .to_vec();
+    sort_s7_classes(&mut fragments, &std::collections::HashMap::new());
+    assert_eq!(
+        fragments,
+        [r6, first.as_str(), s3, &base, &child, &last, function]
+    );
+}
+
+#[test]
+fn s7_conversions_are_written_after_every_class() {
+    let mut early = class_block("Gadget", || "pkg::Gadget", "s7", 5, "\nGadget <- 1\n");
+    early.conversions = "\nS7::`method<-`(S7::convert, list(Widget, Gadget), value = f)\n";
+    let mut second = class_block("Gadget", || "pkg::Gadget", "s7", 50, "\n\n");
+    second.conversions = "\nS7::`method<-`(S7::convert, list(Gadget, Widget), value = g)\n";
+    let late = class_block("Widget", widget_path, "s7", 10, "\nWidget <- 2\n");
+    let mut fragments =
+        merge_class_blocks(&[early, second, late], &[]).unwrap_or_else(|msg| panic!("{msg}"));
+    sort_wrapper_entries(&mut fragments);
+    let texts: Vec<&str> = fragments.iter().map(|f| f.content.as_ref()).collect();
+    assert_eq!(
+        texts,
+        [
+            "# Generated from Rust impl `Gadget` (lib.rs:5:6)\nGadget <- 1",
+            "# Generated from Rust impl `Widget` (lib.rs:10:6)\nWidget <- 2",
+            "# Generated from Rust impl `Gadget` (lib.rs:5:6)\n\
+             S7::`method<-`(S7::convert, list(Widget, Gadget), value = f)",
+            "# Generated from Rust impl `Gadget` (lib.rs:50:6)\n\
+             S7::`method<-`(S7::convert, list(Gadget, Widget), value = g)",
+        ]
     );
 }
 
@@ -2813,9 +3088,13 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         source_line: line,
         source_column: 6,
         settings: "env",
+        parent_name: "",
+        parent_type: None,
         constructor: "",
         constructor_inferred: false,
         constructor_candidates: &[],
+        coercions: &[],
+        coercion_docs: CoercionDocs::Documented,
         demoted: None,
         defines: &[],
         head,
@@ -2825,6 +3104,7 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         member_names: &[],
         env: "\n\n",
         tail: "\n\n",
+        conversions: "\n\n",
     }
 }
 
@@ -3091,6 +3371,128 @@ fn merge_refuses_blocks_with_different_settings() {
         "{msg}"
     );
     assert!(msg.contains("`env` on `impl Widget` (lib.rs:40)"), "{msg}");
+}
+
+/// A class block of the type `path` returns, and of another type than
+/// `widget_block`'s. `head` names a parent the block doesn't, if any.
+fn class_block(
+    rust_type: &'static str,
+    path: fn() -> &'static str,
+    system: &'static str,
+    line: u32,
+    head: &'static str,
+) -> ClassBlockEntry {
+    let mut block = widget_block(line, head, "\n\n");
+    block.rust_type = rust_type;
+    block.r_class_name = rust_type;
+    block.type_path = path;
+    block.class_system = system;
+    block.settings = system;
+    block
+}
+
+const GADGET: &str = "\nGadget <- S7::new_class(\"Gadget\", parent = \
+     .__MX_CLASS_REF_11.__mx_parent__, constructor = .__MX_CLASS_REF_CTOR.11.__mx_parent__)\n";
+
+/// `Gadget`, whose `RSubclass::Parent` is `pkg::widgets::Widget`.
+fn gadget_block(line: u32) -> ClassBlockEntry {
+    let mut block = class_block("Gadget", || "pkg::Gadget", "s7", line, GADGET);
+    block.parent_type = Some(widget_path);
+    block
+}
+
+#[test]
+fn merge_writes_the_typed_parent_as_the_attribute_names_it() {
+    let widget = || class_block("Widget", widget_path, "s7", 10, "\n\n");
+    let texts = merged(&[widget(), gadget_block(40)]);
+    assert_eq!(
+        texts[1],
+        "# Generated from Rust impl `Gadget` (lib.rs:40:6)\n\
+         Gadget <- S7::new_class(\"Gadget\", parent = .__MX_CLASS_REF_6.Widget__, \
+         constructor = .__MX_CLASS_REF_CTOR.6.Widget__)"
+    );
+    let classes = [ClassNameEntry {
+        rust_type: "Widget",
+        r_class_name: "Tool",
+        class_system: "s7",
+        field_syntax: false,
+        read_only_fields: false,
+    }];
+    assert_eq!(
+        resolve_refs(&texts[1], &classes),
+        "# Generated from Rust impl `Gadget` (lib.rs:40:6)\n\
+         Gadget <- S7::new_class(\"Gadget\", parent = Tool, \
+         constructor = .miniextendr_namespace$Tool)"
+    );
+
+    // An attribute next to it can name the parent by its Rust or its R name,
+    // on every block of the type or on some.
+    for name in ["Widget", "Tool"] {
+        let mut parent = widget();
+        parent.r_class_name = "Tool";
+        let mut named = gadget_block(60);
+        named.parent_name = name;
+        named.head = "\n\n";
+        assert_eq!(merged(&[parent, gadget_block(40), named]).len(), 2);
+    }
+}
+
+#[test]
+fn merge_refuses_a_parent_it_cannot_give_the_class() {
+    let refusal = |blocks: &[ClassBlockEntry]| {
+        merge_class_blocks(blocks, &[])
+            .err()
+            .expect("the parent is refused")
+    };
+
+    // The attribute names another class than the trait, on either block.
+    let widget = || class_block("Widget", widget_path, "s7", 10, "\n\n");
+    for name in ["Other", "pkg::Widget"] {
+        let mut named = gadget_block(60);
+        named.parent_name = name;
+        assert_eq!(
+            refusal(&[widget(), gadget_block(40), named]),
+            format!(
+                "miniextendr: `Gadget` has two parents: `s7(parent = {name:?})` on \
+                 `impl Gadget` (lib.rs:60), and `pkg::widgets::Widget` in `impl \
+                 RSubclass for pkg::Gadget`. Keep one of them."
+            )
+        );
+    }
+
+    // The parent has no class, or one of another system.
+    let msg = refusal(&[gadget_block(40)]);
+    assert!(
+        msg.contains(
+            "`impl RSubclass for pkg::Gadget` makes `pkg::widgets::Widget` the parent of the \
+             class on `impl Gadget` (lib.rs:40), but `pkg::widgets::Widget` has no `#[miniextendr(s7)]` impl \
+             block"
+        ),
+        "{msg}"
+    );
+    let msg = refusal(&[
+        class_block("Widget", widget_path, "r6", 10, "\n\n"),
+        gadget_block(40),
+    ]);
+    assert!(
+        msg.contains(
+            "the two use different class systems: `s7` there, `r6` on `impl Widget` (lib.rs:10)"
+        ),
+        "{msg}"
+    );
+
+    // Without the trait, each block states the parent.
+    let mut named = class_block("Gadget", || "pkg::Gadget", "r6", 40, "\n\n");
+    named.parent_name = "Widget";
+    let silent = class_block("Gadget", || "pkg::Gadget", "r6", 60, "\n\n");
+    let msg = refusal(&[named, silent]);
+    assert!(
+        msg.contains(
+            "the impl blocks of `Gadget` disagree on the parent class: `r6(inherit = \
+             \"Widget\")` on `impl Gadget` (lib.rs:40), none on `impl Gadget` (lib.rs:60)"
+        ),
+        "{msg}"
+    );
 }
 
 #[test]
@@ -3462,6 +3864,7 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
         source_line: 20,
         content: "",
     },
+    coercion: None,
 };
 
 #[test]
@@ -3535,6 +3938,153 @@ fn trait_without_local_class_keeps_its_generated_topic() {
         "#' @rdname Widget\nWidget$Probe$value <- function() 1"
     );
 }
+
+// region: the trait form of `as = "..."` (#3016)
+
+/// `#[miniextendr] impl RCoerceNumeric for Widget`, as the macro registers it.
+const WIDGET_AS_DOUBLE: TraitImplEntry = TraitImplEntry {
+    trait_name: "RCoerceNumeric",
+    binds_namespace: false,
+    wrapper: &RWrapperEntry {
+        priority: RWrapperPriority::TraitImpl,
+        source_file: "text.rs",
+        source_line: 4,
+        content: "# header\n\
+                  #' @description Doubles.\n\
+                  #' @name as.double..__MX_COERCION_CLASS__\n\
+                  .__MX_CLASS_MEMBER_DEFAULT__#' @rdname .__MX_COERCION_CLASS__\n\
+                  .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
+                  #' @method as.double .__MX_COERCION_CLASS__\n\
+                  #' @export\n\
+                  as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
+    },
+    coercion: Some(CoercionImplEntry {
+        generic: "as.double",
+        undocumented: "undocumented.__MX_COERCION_CLASS__",
+        local: "local.__MX_COERCION_CLASS__",
+    }),
+    ..WIDGET_NAMESPACE
+};
+
+/// `Widget`'s only class block is `block`: the text of its trait impl.
+fn coercion_text(block: ClassBlockEntry, entry: TraitImplEntry) -> String {
+    merge_class_blocks(&[block], &[entry])
+        .unwrap_or_else(|msg| panic!("{msg}"))
+        .remove(1)
+        .content
+        .into_owned()
+}
+
+/// The class's R name and help page reach a trait impl written elsewhere.
+#[test]
+fn coercion_impl_takes_the_name_and_page_of_the_class() {
+    let mut block = widget_block(10, "", "");
+    block.r_class_name = "gadget";
+    assert_eq!(
+        coercion_text(block, WIDGET_AS_DOUBLE),
+        "# header\n\
+         #' @description Doubles.\n\
+         #' @name as.double.gadget\n\
+         #' @rdname gadget\n\
+         #' @param x An object.\n\
+         #' @method as.double gadget\n\
+         #' @export\n\
+         as.double.gadget <- function(x, ...) 1"
+    );
+
+    let mut block = widget_block(10, "", "");
+    block.class_docs = "\n#' @rdname tools\n";
+    let text = coercion_text(block, WIDGET_AS_DOUBLE);
+    assert!(text.contains("#' @rdname tools\n"), "{text}");
+    assert!(!text.contains("@param x"), "{text}");
+    assert!(text.contains("#' @order NaN"), "{text}");
+}
+
+/// The class decides whether its conversions are documented and registered.
+#[test]
+fn coercion_impl_follows_the_class_settings() {
+    for (docs, expected) in [
+        (CoercionDocs::Undocumented, "undocumentedWidget"),
+        (CoercionDocs::Local, "localWidget"),
+    ] {
+        let mut block = widget_block(10, "", "");
+        block.coercion_docs = docs;
+        assert_eq!(coercion_text(block, WIDGET_AS_DOUBLE), expected);
+    }
+}
+
+/// Only the writer knows whether the page that the method names is the
+/// class's: there it documents its arguments, on another page the topic does.
+#[test]
+fn coercion_impl_on_a_page_of_its_own() {
+    const NAMED: TraitImplEntry = TraitImplEntry {
+        wrapper: &RWrapperEntry {
+            priority: RWrapperPriority::TraitImpl,
+            source_file: "text.rs",
+            source_line: 4,
+            content: "#' @rdname gadget\n\
+                      .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
+                      .__MX_CLASS_MEMBER_DEFAULT__#' @order NaN\n\
+                      as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
+        },
+        ..WIDGET_AS_DOUBLE
+    };
+    let mut block = widget_block(10, "", "");
+    block.r_class_name = "gadget";
+    assert_eq!(
+        coercion_text(block, NAMED),
+        "#' @rdname gadget\n#' @param x An object.\nas.double.gadget <- function(x, ...) 1"
+    );
+    assert_eq!(
+        coercion_text(widget_block(10, "", ""), NAMED),
+        "#' @rdname gadget\n#' @order NaN\nas.double.Widget <- function(x, ...) 1"
+    );
+}
+
+/// A class has one method per generic. Every other one is named with its
+/// place: a method of either form, on any block, for either name of
+/// `as.double()`.
+#[test]
+fn coercion_methods_for_one_generic_are_refused() {
+    let mut first = widget_block(10, "", "");
+    first.coercions = &[("as.double", "size"), ("as.list", "parts")];
+    let mut second = widget_block(30, "", "");
+    second.coercions = &[("as.double", "weight")];
+    let msg = merge_class_blocks(&[first, second], &[WIDGET_AS_DOUBLE])
+        .err()
+        .unwrap();
+    assert_eq!(
+        msg,
+        "miniextendr: the R class of `pkg::widgets::Widget` has 3 `as.double()` methods: \
+         `size` in `impl Widget` (lib.rs:10), `weight` in `impl Widget` (lib.rs:30), \
+         `impl RCoerceNumeric for Widget` (text.rs:4). R keeps one method per generic and class, \
+         so remove the others. `as = \"numeric\"`, `as = \"double\"` and `RCoerceNumeric` all \
+         write this method."
+    );
+}
+
+/// An S3 method needs a class. A type whose class block is behind a `cfg` has
+/// none in some builds, and a vctrs class has no Rust value for `&self`.
+#[test]
+fn coercion_impl_needs_a_class_with_rust_values() {
+    let msg = merge_class_blocks(&[], &[WIDGET_AS_DOUBLE]).err().unwrap();
+    assert!(
+        msg.contains("`impl RCoerceNumeric for Widget` (text.rs:4) writes an `as.double()` method")
+            && msg.contains("`#[miniextendr(s3)] impl Widget {}`")
+            && msg.contains("the same `#[cfg]`"),
+        "{msg}"
+    );
+    let mut vctrs = vctrs_widget_block(false);
+    vctrs.class_system = "vctrs";
+    let msg = merge_class_blocks(&[vctrs], &[WIDGET_AS_DOUBLE])
+        .err()
+        .unwrap();
+    assert!(
+        msg.contains("makes `Widget` a vctrs class") && msg.contains("vctrs::vec_cast()"),
+        "{msg}"
+    );
+}
+// endregion
 
 /// The classes `blocks` merge into, with `trait_namespaces` registered.
 fn merged_with(blocks: &[ClassBlockEntry], trait_namespaces: &[TraitImplEntry]) -> String {

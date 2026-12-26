@@ -44,7 +44,9 @@
 //!    yourself. The low-level trait impls (`Altrep`, `AltVec`, family
 //!    methods, `InferBase`) are still emitted — `#[altrep(no_lowlevel)]` is
 //!    the additional escape hatch when you also want to control `Altrep` /
-//!    `AltVec` directly. An enum takes only this path.
+//!    `AltVec` directly. An enum takes only this path. `reader = MyReader`
+//!    is the owner-aware variant: implement the data traits on `MyReader<'_>`
+//!    and use `self.owner` for Rust fields and sidecar getters.
 //!
 //! Every path emits `Altrep`, `AltVec`, the family trait, `InferBase`,
 //! `RegisterAltrep` and the class registration. `#[derive(Altrep)]` (see
@@ -77,6 +79,7 @@
 //! | `dataptr` | integer, real, logical, raw, string, complex | `subset`, `list` |
 //! | `serialize` | all | generic structs (#2364) |
 //! | `manual` | all | `field` |
+//! | `reader = Name` | all | field selectors, `no_lowlevel`, `unsafe`, `rust_unwind` |
 //! | `no_lowlevel` | all | `duplicate` |
 //! | `field` | integer, real, logical, raw, string, complex | `len`, `elt`, `elt_delegate`, `manual` |
 //!
@@ -94,7 +97,7 @@ use syn::spanned::Spanned;
 
 pub(crate) mod shape;
 
-use shape::{Selector, SliceField};
+use shape::{Selector, SliceField, SliceStorage};
 
 /// The family-specific part of the slice path: what element `i` is, and
 /// whether R can read the field in place.
@@ -150,18 +153,64 @@ impl SliceFamily {
         }
     }
 
+    /// For a field that is walked, not indexed: the element type standing for
+    /// the family's R vector, and the R value of the element `value`, a `&T`.
+    fn walked_element(self, slice: &SliceField) -> (TokenStream, TokenStream) {
+        let elem = &slice.elem;
+        // `value` is our local: it must not take the element's span, which a
+        // `macro_rules!` struct can bring from another scope.
+        let value = quote! { value };
+        let copy = quote! { ::core::clone::Clone::clone(#value) };
+        let coerce = |target: TokenStream| {
+            quote_spanned! {elem.span()=>
+                <#elem as ::miniextendr_api::Coerce<#target>>::coerce(#copy)
+            }
+        };
+        match self {
+            Self::String => (
+                quote! { ::std::string::String },
+                quote_spanned! {elem.span()=>
+                    ::core::option::Option::Some(<#elem as ::core::convert::AsRef<str>>::as_ref(#value))
+                },
+            ),
+            Self::Logical => {
+                let value = coerce(quote! { ::miniextendr_api::Rboolean });
+                (
+                    quote! { ::miniextendr_api::RLogical },
+                    quote! {
+                        <::miniextendr_api::altrep_data::Logical as ::core::convert::From<
+                            ::miniextendr_api::Rboolean,
+                        >>::from(#value)
+                    },
+                )
+            }
+            Self::Integer => (quote! { i32 }, coerce(quote! { i32 })),
+            Self::Real => (quote! { f64 }, coerce(quote! { f64 })),
+            Self::Raw => (quote! { u8 }, coerce(quote! { u8 })),
+            Self::Complex => {
+                let complex = quote! { ::miniextendr_api::Rcomplex };
+                (complex.clone(), coerce(complex))
+            }
+        }
+    }
+
     /// The data trait's `elt` (and zero-copy `as_slice`) over the field.
     fn data_methods(self, slice: &SliceField) -> TokenStream {
         let elem = &slice.elem;
         let values = slice.values();
         let span = elem.span();
-        let element = quote! { ::core::clone::Clone::clone(&#values[i]) };
+        let item = quote! { &#values[i] };
+        let element = quote! { ::core::clone::Clone::clone(#item) };
         let coerce = |target: TokenStream| {
             quote_spanned! {span=>
                 <#elem as ::miniextendr_api::Coerce<#target>>::coerce(#element)
             }
         };
         let as_slice = |storage: TokenStream| {
+            // Two segments make no slice; the default `None` is right.
+            if slice.storage == SliceStorage::Deque {
+                return quote! {};
+            }
             quote! {
                 fn as_slice(&self) -> ::core::option::Option<&[#storage]> {
                     ::miniextendr_api::altrep_data::native_view::<#elem, #storage>(#values)
@@ -213,7 +262,7 @@ impl SliceFamily {
             }
             Self::String => {
                 let value = quote_spanned! {span=>
-                    ::core::convert::AsRef::<str>::as_ref(&#values[i])
+                    ::core::convert::AsRef::<str>::as_ref(#item)
                 };
                 quote! {
                     fn elt(&self, i: usize) -> ::core::option::Option<&str> {
@@ -314,6 +363,7 @@ struct AltrepAttrs {
     /// Manual mode: skip `AltrepLen` and `Alt*Data` generation. User provides their own.
     /// Set by `#[altrep(manual)]`. Lowlevel traits + registration still generated.
     manual: bool,
+    reader: Option<syn::Ident>,
     /// Opt-in duplicate policy; absent retains R's materializing default.
     duplicate: Option<syn::LitStr>,
 }
@@ -339,6 +389,7 @@ impl AltrepAttrs {
         let mut guard = None;
         let mut class_name = None;
         let mut manual = false;
+        let mut reader = None;
         let mut duplicate = None;
 
         for attr in &input.attrs {
@@ -373,6 +424,11 @@ impl AltrepAttrs {
                     duplicate = Some(policy);
                 } else if meta.path.is_ident("no_lowlevel") {
                     generate_lowlevel = false;
+                } else if meta.path.is_ident("reader") {
+                    if reader.is_some() {
+                        return Err(meta.error("duplicate `reader`"));
+                    }
+                    reader = Some(meta.value()?.parse::<syn::Ident>()?);
                 } else if meta.path.is_ident("manual") {
                     manual = true;
                 } else if meta.path.is_ident("class") {
@@ -392,7 +448,7 @@ impl AltrepAttrs {
                 } else {
                     return Err(meta.error(
                         "unknown #[altrep(...)] attribute; expected one of: \
-                         `field`, `len`, `elt`, `elt_delegate`, `manual`, `no_lowlevel`, \
+                         `field`, `len`, `elt`, `elt_delegate`, `manual`, `reader`, `no_lowlevel`, \
                          `class`, `dataptr`, `serialize`, `subset`, `duplicate`, `unsafe`, \
                          `rust_unwind`, `r_unwind`",
                     ));
@@ -407,7 +463,28 @@ impl AltrepAttrs {
                 "`duplicate` requires generated low-level traits; remove `no_lowlevel`",
             ));
         }
+        if let Some(name) = &reader {
+            if !generate_lowlevel
+                || field.is_some()
+                || len_field.is_some()
+                || elt_field.is_some()
+                || elt_delegate.is_some()
+            {
+                return Err(syn::Error::new(
+                    name.span(),
+                    "`reader` supplies the length and elements: remove field selectors and `no_lowlevel`",
+                ));
+            }
+            if guard.as_ref().is_some_and(|g| g != "RUnwind") {
+                return Err(syn::Error::new(
+                    name.span(),
+                    "`reader` callbacks need `r_unwind` for sidecar reads",
+                ));
+            }
+            manual = true;
+        }
         let attrs = Self {
+            reader,
             field,
             len_field,
             elt_field,
@@ -453,7 +530,95 @@ impl AltrepAttrs {
         }
     }
 
-    /// The slice field the derive reads, if it takes the slice path.
+    /// Refuse the options that need the struct's own low-level traits: a
+    /// field that is walked is read through the api's index over the struct.
+    fn check_walked(&self, slice: &SliceField) -> syn::Result<()> {
+        let refuse = |span: proc_macro2::Span, option: &str, instead: &str| {
+            Err(syn::Error::new(
+                span,
+                format!(
+                    "`{option}` is not available on a {} field, which has no element `i` and is \
+                     read through an index miniextendr builds; {instead}",
+                    if slice.storage == SliceStorage::Map {
+                        "map"
+                    } else {
+                        "list or set"
+                    },
+                ),
+            ))
+        };
+        if let Some(option) = self.option("serialize") {
+            return refuse(
+                option.span(),
+                "serialize",
+                "R already saves the plain vector",
+            );
+        }
+        if let Some(option) = self.option("subset") {
+            return refuse(
+                option.span(),
+                "subset",
+                "R already subsets through the index",
+            );
+        }
+        if let Some(policy) = &self.duplicate {
+            return refuse(
+                policy.span(),
+                "duplicate",
+                "R duplicates already stay ALTREP and share the index",
+            );
+        }
+        match &self.guard {
+            Some(guard) if *guard != "RUnwind" => refuse(
+                guard.span(),
+                if *guard == "Unsafe" {
+                    "unsafe"
+                } else {
+                    "rust_unwind"
+                },
+                "its callbacks always run under `r_unwind`",
+            ),
+            _ if !self.generate_lowlevel => refuse(
+                slice.member.span(),
+                "no_lowlevel",
+                "use `manual` to write every ALTREP trait yourself",
+            ),
+            _ => Ok(()),
+        }
+    }
+
+    /// One scoped view per read. The cleanup guard keeps the actual borrow;
+    /// the reborrow carries neither an extra root nor a second RefCell guard.
+    fn reader_impl(&self, input: &syn::DeriveInput) -> TokenStream {
+        let Some(reader) = &self.reader else {
+            return quote! {};
+        };
+        let name = &input.ident;
+        let vis = &input.vis;
+        let (generics, ty, wh) = input.generics.split_for_impl();
+        let mut params = input.generics.clone();
+        params.params.insert(0, syn::parse_quote!('__mx_read));
+        let (decl, args, _) = params.split_for_impl();
+        quote! {
+            /// A read-only view of the ALTREP owner for a single callback.
+            #vis struct #reader #decl #wh {
+                /// Checked access to the Rust fields and R sidecars.
+                pub owner: ::miniextendr_api::ExternalPtrRef<'__mx_read, #name #ty>,
+            }
+            impl #generics ::miniextendr_api::altrep_data::AltrepRead for #name #ty #wh {
+                type Reader<'__mx_read> = #reader #args;
+                unsafe fn with_reader<__MxResult>(x: ::miniextendr_api::SEXP,
+                    read: impl for<'__mx_read> ::core::ops::FnOnce(&Self::Reader<'__mx_read>) -> __MxResult
+                ) -> __MxResult {
+                    unsafe { ::miniextendr_api::altrep_data::with_altrep_data1::<Self, _, false>(x, |owner|
+                        read(&#reader { owner: owner.rb() })
+                    ) }.expect("ALTREP data1 ExternalPtr extraction failed")
+                }
+            }
+        }
+    }
+
+    /// The field the derive reads its elements from, if it takes that path.
     fn slice_field(
         &self,
         input: &syn::DeriveInput,
@@ -524,8 +689,8 @@ impl AltrepAttrs {
                     input.ident.span(),
                     format!(
                         "no length field found; specify with #[altrep(len = \"field_name\")], or \
-                         give the struct a slice field ({}) to read the length and elements from",
-                        shape::SLICE_KINDS
+                         give the struct a field to read the length and elements from: {}",
+                        shape::FIELD_KINDS
                     ),
                 )
             })
@@ -829,16 +994,27 @@ fn derive_altrep_generic(
     let generics = &input.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
+    if let Some(slice) = slice.as_ref().filter(|slice| slice.walked()) {
+        attrs.check_walked(slice)?;
+        let (element, value) = family.slice.walked_element(slice);
+        return crate::altrep::generate_walked(
+            &input,
+            attrs.class_name.as_ref(),
+            slice,
+            &element,
+            &value,
+        );
+    }
+
     let data_traits = if attrs.manual {
-        quote! {}
+        attrs.reader_impl(&input)
     } else if let Some(slice) = &slice {
-        let elem = &slice.elem;
-        let values = slice.values();
+        let len = slice.len();
         let methods = family.slice.data_methods(slice);
         quote! {
             impl #impl_generics ::miniextendr_api::altrep_data::AltrepLen for #name #ty_generics #where_clause {
                 fn altrep_len(&self) -> usize {
-                    <[#elem]>::len(#values)
+                    #len
                 }
             }
             impl #impl_generics #data_trait_path for #name #ty_generics #where_clause {
@@ -868,8 +1044,8 @@ fn derive_altrep_generic(
     let registration_impl = crate::altrep::generate_direct_altrep_registration(
         &input,
         attrs.class_name.as_ref(),
+        slice.as_ref(),
         false,
-        slice.as_ref().is_some_and(SliceField::snapshot),
         // A hand-written low-level impl can supply its own reader.
         !attrs.generate_lowlevel || attrs.option("serialize").is_some(),
     )?;
@@ -1146,7 +1322,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
 
     // In manual mode, skip AltrepLen + AltListData generation.
     let data_traits = if attrs.manual {
-        quote! {}
+        attrs.reader_impl(&input)
     } else {
         let len_field = attrs.get_len_field(&input)?;
         let altrep_len_impl = generate_altrep_len(name, generics, &len_field);
@@ -1199,11 +1375,15 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             }
         };
         let elt_impl = if has_serialize {
+            let receiver = match &attrs.reader {
+                Some(reader) => quote! { &#reader { owner: data.rb() } },
+                None => quote! { &**data },
+            };
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
                     unsafe { ::miniextendr_api::altrep_data::with_altrep_data1::<#name #ty_generics, _, true>(x, |data|
-                        <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize)
+                        ::miniextendr_api::altrep_data::AltListData::elt(#receiver, ::core::cmp::max(i, 0) as usize)
                     ) }.unwrap_or_else(::miniextendr_api::SEXP::nil)
                 }
             }
@@ -1211,7 +1391,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
             quote! {
                 fn elt(x: ::miniextendr_api::SEXP, i: ::miniextendr_api::R_xlen_t) -> ::miniextendr_api::SEXP {
                     #written_elt
-                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepExtract>::with_altrep_data(x, |data| <#name #ty_generics as ::miniextendr_api::altrep_data::AltListData>::elt(data, ::core::cmp::max(i, 0) as usize)) }
+                    unsafe { <#name #ty_generics as ::miniextendr_api::altrep_data::AltrepRead>::with_reader(x, |data| ::miniextendr_api::altrep_data::AltListData::elt(data, ::core::cmp::max(i, 0) as usize)) }
                 }
             }
         };
@@ -1236,7 +1416,7 @@ pub fn derive_altrep_list(mut input: syn::DeriveInput) -> syn::Result<TokenStrea
     let registration_impl = crate::altrep::generate_direct_altrep_registration(
         &input,
         attrs.class_name.as_ref(),
-        false,
+        None,
         false,
         !attrs.generate_lowlevel || has_serialize,
     )?;

@@ -208,6 +208,9 @@ impl SEXP {
     /// can't hold.
     #[inline]
     pub fn charsxp(s: &str) -> SEXP {
+        if s.is_empty() {
+            return Self::blank_string();
+        }
         let len = crate::into_r_error::r_string_length(s.len()).unwrap_or_else(|e| e.raise());
         unsafe { Rf_mkCharLenCE(s.as_ptr().cast(), len, CE_UTF8) }
     }

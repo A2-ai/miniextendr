@@ -63,7 +63,9 @@ test_that("an ALTREP exit drops a previously converted argument and preserves th
   )
   for (kind in names(inputs)) {
     before <- miniextendr:::dropped_scalar_args()
-    error <- tryCatch(miniextendr:::scalar_after_drop_guard(NULL, inputs[[kind]]),
+    # The C wrapper alone: the frame entry reads the length before the C wrapper
+    # converts an argument, so a failing length would leave nothing to drop.
+    error <- tryCatch(.Call(miniextendr:::C_miniextendr_scalar_after_drop_guard, NULL, NULL, inputs[[kind]]),
                       error = identity)
     expect_s3_class(error, kind)
     expect_identical(miniextendr:::dropped_scalar_args(), before + 1L)

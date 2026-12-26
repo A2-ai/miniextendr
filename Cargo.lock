@@ -2572,6 +2572,7 @@ dependencies = [
  "indexmap",
  "miniextendr-api",
  "miniextendr-engine",
+ "rustversion",
  "serde",
  "slotmap",
 ]

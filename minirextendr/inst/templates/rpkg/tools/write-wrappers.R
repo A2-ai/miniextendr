@@ -118,11 +118,12 @@ files <- files[files != basename(wrappers)]
 encoding <- read.dcf(file.path(root, "DESCRIPTION"), fields = "Encoding")[[1L]]
 if (is.na(encoding)) encoding <- "unknown"
 paths <- c(destination, r_dir)
-sources <- setNames(lapply(files, function(name) {
+sources <- lapply(files, function(name) {
   code <- parse(file = file.path(r_dir, name), encoding = encoding, keep.source = !release_tarball)
   list(bindings = as.character(unique(unlist(lapply(code, namespace_bindings), use.names = FALSE))),
        topics = if (!release_tarball) function_topics(code))
-}), files)
+})
+names(sources) <- files
 attr(paths, "miniextendr_bindings") <- lapply(sources, `[[`, "bindings")
 
 lib <- dyn.load(shlib)

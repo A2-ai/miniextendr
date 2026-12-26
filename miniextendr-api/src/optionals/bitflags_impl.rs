@@ -351,6 +351,7 @@ where
     T::Bits: TryInto<i32>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let bits = self.0.bits();
@@ -370,6 +371,7 @@ where
     T::Bits: TryInto<i32>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(match self {
@@ -385,6 +387,7 @@ where
     T::Bits: TryInto<i32>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let ints: Vec<i32> = self
@@ -401,6 +404,7 @@ where
     T::Bits: TryInto<i32>,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let ints: Vec<Option<i32>> = self

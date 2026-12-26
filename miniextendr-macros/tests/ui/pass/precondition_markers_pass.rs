@@ -18,7 +18,7 @@ pub fn fit(n_iter: Checked<i32>, tol: f64) -> f64 {
 /// `Unchecked` drops one parameter's guards; `no_na` stays.
 #[miniextendr]
 pub fn scale_by(#[miniextendr(no_na)] factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-    xs.into_inner().into_iter().map(|x| x * factor).collect()
+    xs.0.into_iter().map(|x| x * factor).collect()
 }
 
 /// The per-parameter keywords, and a keyword agreeing with its marker.
@@ -65,7 +65,7 @@ impl Sampler {
     }
 
     pub fn reseed(&mut self, seed: Checked<i32>) {
-        self.seed = seed.into_inner();
+        self.seed = *seed;
     }
 
     #[miniextendr(preconditions, no_preconditions(k))]

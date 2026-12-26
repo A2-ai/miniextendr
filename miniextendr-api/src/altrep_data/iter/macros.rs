@@ -25,7 +25,7 @@ macro_rules! define_iter_data {
                 // saved state can restore. C NULL asks R to save the values the
                 // element reads give instead.
                 match self.state.try_materialize_all() {
-                    Ok(values) => crate::IntoR::into_sexp(values.to_vec()),
+                    Ok(values) => crate::IntoR::into_sexp(values),
                     Err(_) => crate::SEXP::null(),
                 }
             }

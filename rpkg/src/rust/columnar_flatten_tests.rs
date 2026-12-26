@@ -4,7 +4,7 @@
 use crate::serde::Serialize;
 use miniextendr_api::DataFrameShape;
 use miniextendr_api::IntoR;
-use miniextendr_api::dataframe::BuiltDataFrame;
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::miniextendr;
 use miniextendr_api::serde::{
     SerdeRowBuilder, SplitShape, vec_to_dataframe, vec_to_dataframe_split,
@@ -156,7 +156,7 @@ enum TaggedEvent {
 // endregion
 
 #[miniextendr(noexport)]
-pub fn test_columnar_nested() -> BuiltDataFrame {
+pub fn test_columnar_nested() -> DataFrame {
     let rows = vec![
         Outer {
             label: "a".into(),
@@ -171,7 +171,7 @@ pub fn test_columnar_nested() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_optional_struct() -> BuiltDataFrame {
+pub fn test_columnar_optional_struct() -> DataFrame {
     let rows = vec![
         WithOptionalStruct {
             name: "has".into(),
@@ -190,7 +190,7 @@ pub fn test_columnar_optional_struct() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_deep_nesting() -> BuiltDataFrame {
+pub fn test_columnar_deep_nesting() -> DataFrame {
     let rows = vec![
         Deep {
             a: "x".into(),
@@ -213,13 +213,13 @@ pub fn test_columnar_deep_nesting() -> BuiltDataFrame {
 /// The nested `metadata_message` column exists although the first row lacks
 /// the field.
 #[miniextendr(noexport)]
-pub fn test_columnar_nested_late_field() -> BuiltDataFrame {
+pub fn test_columnar_nested_late_field() -> DataFrame {
     vec_to_dataframe(&file_entries()).expect("from_rows")
 }
 
 /// The same rows through `SerdeRowBuilder::grow_schema`.
 #[miniextendr(noexport)]
-pub fn test_columnar_nested_late_field_grow() -> BuiltDataFrame {
+pub fn test_columnar_nested_late_field_grow() -> DataFrame {
     let mut builder = SerdeRowBuilder::new(None).grow_schema();
     for entry in file_entries() {
         builder.push(entry).expect("push");
@@ -229,7 +229,7 @@ pub fn test_columnar_nested_late_field_grow() -> BuiltDataFrame {
 
 /// Fields two levels down that only the second row carries.
 #[miniextendr(noexport)]
-pub fn test_columnar_nested_late_field_deep() -> BuiltDataFrame {
+pub fn test_columnar_nested_late_field_deep() -> DataFrame {
     let rows = vec![
         Survey {
             id: 1,
@@ -258,7 +258,7 @@ pub fn test_columnar_nested_late_field_deep() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_serde_flatten() -> BuiltDataFrame {
+pub fn test_columnar_serde_flatten() -> DataFrame {
     let rows = vec![
         WithFlatten {
             id: 1,
@@ -273,7 +273,7 @@ pub fn test_columnar_serde_flatten() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_skip_serializing_if() -> BuiltDataFrame {
+pub fn test_columnar_skip_serializing_if() -> DataFrame {
     let rows = vec![
         WithSkip {
             name: "a".into(),
@@ -295,7 +295,7 @@ pub fn test_columnar_skip_serializing_if() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_rename() -> BuiltDataFrame {
+pub fn test_columnar_rename() -> DataFrame {
     let rows = vec![
         Outer {
             label: "a".into(),
@@ -313,7 +313,7 @@ pub fn test_columnar_rename() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_rename_noop() -> BuiltDataFrame {
+pub fn test_columnar_rename_noop() -> DataFrame {
     let rows = vec![Inner { x: 1.0, y: 2.0 }];
     vec_to_dataframe(&rows)
         .expect("from_rows")
@@ -321,12 +321,12 @@ pub fn test_columnar_rename_noop() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_empty() -> BuiltDataFrame {
+pub fn test_columnar_empty() -> DataFrame {
     vec_to_dataframe::<Inner>(&[]).expect("from_rows")
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_drop() -> BuiltDataFrame {
+pub fn test_columnar_drop() -> DataFrame {
     let rows = vec![
         Outer {
             label: "a".into(),
@@ -337,14 +337,14 @@ pub fn test_columnar_drop() -> BuiltDataFrame {
             point: Inner { x: 3.0, y: 4.0 },
         },
     ];
-    // `drop` is the inherent `BuiltDataFrame` forward (#1247): it consumes
+    // `drop` is the inherent `DataFrame` forward (#1247): it consumes
     // the constructor's handle and returns a rooted handle for the edited
     // frame — no deref dance, every link rooted.
     vec_to_dataframe(&rows).expect("from_rows").drop("point_y")
 }
 
 #[miniextendr(noexport)]
-pub fn test_columnar_select() -> BuiltDataFrame {
+pub fn test_columnar_select() -> DataFrame {
     let rows = vec![
         Outer {
             label: "a".into(),
@@ -364,7 +364,7 @@ pub fn test_columnar_select() -> BuiltDataFrame {
 /// matching length.
 ///
 #[miniextendr(noexport)]
-pub fn test_columnar_with_column_replace() -> BuiltDataFrame {
+pub fn test_columnar_with_column_replace() -> DataFrame {
     #[derive(Serialize)]
     #[serde(crate = "crate::serde")]
     struct Row {
@@ -391,7 +391,7 @@ pub fn test_columnar_with_column_replace() -> BuiltDataFrame {
 /// with_column: append a new column when the name doesn't exist.
 ///
 #[miniextendr(noexport)]
-pub fn test_columnar_with_column_append() -> BuiltDataFrame {
+pub fn test_columnar_with_column_append() -> DataFrame {
     let rows = vec![Inner { x: 1.0, y: 2.0 }, Inner { x: 3.0, y: 4.0 }];
     let df = vec_to_dataframe(&rows).expect("from_rows");
     // Root the new column across `with_column`'s internal allocations
@@ -408,7 +408,7 @@ pub fn test_columnar_with_column_append() -> BuiltDataFrame {
 /// strip_prefix: remove "point_" from column names.
 ///
 #[miniextendr(noexport)]
-pub fn test_columnar_strip_prefix() -> BuiltDataFrame {
+pub fn test_columnar_strip_prefix() -> DataFrame {
     let rows = vec![
         Outer {
             label: "a".into(),
@@ -428,7 +428,7 @@ pub fn test_columnar_strip_prefix() -> BuiltDataFrame {
 /// Multi-row discovery unions them all.
 ///
 #[miniextendr(noexport)]
-pub fn test_columnar_untagged_enum() -> BuiltDataFrame {
+pub fn test_columnar_untagged_enum() -> DataFrame {
     let rows = vec![
         WithUntaggedEnum {
             path: "a.txt".into(),
@@ -457,7 +457,7 @@ pub fn test_columnar_untagged_enum() -> BuiltDataFrame {
 /// Internally tagged enum: "kind" column acts as discriminator.
 ///
 #[miniextendr(noexport)]
-pub fn test_columnar_tagged_enum() -> BuiltDataFrame {
+pub fn test_columnar_tagged_enum() -> DataFrame {
     let rows = vec![
         TaggedEvent::Click { x: 10.0, y: 20.0 },
         TaggedEvent::Scroll { delta: -3.5 },
@@ -568,7 +568,7 @@ struct CmaxValue {
 /// map_to_dataframe over BTreeMap<i32, CmaxValue>.
 ///
 #[miniextendr(noexport)]
-pub fn test_map_to_dataframe_btreemap() -> BuiltDataFrame {
+pub fn test_map_to_dataframe_btreemap() -> DataFrame {
     use std::collections::BTreeMap;
     let mut map: BTreeMap<i32, CmaxValue> = BTreeMap::new();
     map.insert(
@@ -598,7 +598,7 @@ pub fn test_map_to_dataframe_btreemap() -> BuiltDataFrame {
 /// hashmap_to_dataframe over HashMap<i32, CmaxValue>.
 ///
 #[miniextendr(noexport)]
-pub fn test_hashmap_to_dataframe() -> BuiltDataFrame {
+pub fn test_hashmap_to_dataframe() -> DataFrame {
     use std::collections::HashMap;
     let mut map: HashMap<i32, CmaxValue> = HashMap::new();
     map.insert(

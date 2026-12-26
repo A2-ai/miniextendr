@@ -7,8 +7,8 @@
 hybrid_ptr_value(ptr)
 }
 \arguments{
-\item{ptr}{Pointer from \code{hybrid_as_ptr()} or \code{wrapped_as_ptr()}.}
+\item{ptr}{Pointer from \code{hybrid_as_ptr()}.}
 }
 \description{
-Read the value behind a \code{Hybrid} pointer, however it was wrapped.
+Read the value behind a \code{Hybrid} pointer.
 }

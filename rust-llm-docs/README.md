@@ -30,13 +30,24 @@ documented.
 |---|---|
 | `<crate>.md` | Single-file public API digest: modules, re-exports, extern crates/types, structs, unions, enums, traits/trait aliases, functions, macros, constants, statics, type aliases, and primitives. Container items live under their parent; signatures include generics, bounds, ABI, variadics, and where clauses. One file each for `miniextendr-api`, `-macros`, `-engine`, `-bench`, `-lint`, `-cli` and `cargo-revendor`. |
 | `<crate>-impl-inventory.md` | Local trait implementations grouped by trait, with full headers, bounds and source spans. The summary includes blanket and synthetic impls. The detailed tables omit them and group repeated source spans to highlight macro-generated families. |
-| `conversion-impl-inventory.md` | Same inventory restricted to the R↔Rust conversion traits (`TryFromSexp`, `IntoR`, `IntoRAs`, `Coerce`, `TryCoerce`, serde-native, ALTREP). The dedup-audit lens: re-run it after a conversion refactor to confirm the set of `for`-types is unchanged. |
-| `conversion-manual-vs-macro.md` | Hand-rolled (unique-span) impls grouped by container shape, flagging shapes a macro already generates. The "which manual impls could a macro absorb?" lens. |
+| `macro-attribute-inventory.md` | Public proc macros, declared helper → derives, option tables by placement, inline helper mentions and package settings. |
+| `conversion-impl-inventory.md` | Same inventory restricted to the R↔Rust conversion traits (`TryFromSexp`, `IntoR`, `IntoRAs`, `Coerce`, `TryCoerce`, serde-native, ALTREP conversion, registration and serialization). The dedup-audit lens: re-run it after a conversion refactor to confirm the set of `for`-types is unchanged. |
+| `conversion-manual-vs-macro.md` | Local conversion impls grouped by container shape and single vs repeated file:line locations. These are inspection leads, not proof of macro expansion: one invocation can generate just one impl. |
 
 `miniextendr-api` is documented with its maintained `full` feature aggregate so
 feature-gated integrations are visible; `miniextendr-bench` uses all features.
-The others use default features. `miniextendr-macros` is a proc-macro crate, so
-its rustdoc surface is intentionally thin.
+The others use default features.
+
+For macro questions, start with `macro-attribute-inventory.md`. The public
+entry points and helper names come from rustdoc. A helper like `#[altrep]`
+can be registered by several derives with different rules. Look up the
+specific derive in `miniextendr-macros.md` before applying an option.
+The syntax index extracts option tables from `docs/MINIEXTENDR_ATTRIBUTE.md`
+and the macros' rustdoc, preserving context, including parameter versus method
+spellings. Inline mentions are examples, not a parser-derived grammar. Follow
+the source locations for conflicts, feature gates and defaults. The separate
+Cargo section lists dotted key literals in the macro crate's config reader,
+not attributes. All sources come from the selected `MINIEXTENDR_ROOT`.
 
 ### Regenerating
 
@@ -45,7 +56,7 @@ just llm-docs
 ```
 
 Requires an installed nightly toolchain (`rustup toolchain install nightly`)
-and Python 3. JSON output requires unstable rustdoc options; the recipe uses
+and Python 3.10 or later. JSON output requires unstable rustdoc options; the recipe uses
 `cargo +nightly` rather than enabling unstable behavior in the stable compiler.
 Pass another installed nightly explicitly with `just llm-docs nightly-YYYY-MM-DD`
 (or `just llm-docs-check nightly-YYYY-MM-DD`). Metadata and documentation use
@@ -182,8 +193,9 @@ python3 rustdoc_split.py target/doc/<crate>.json ./docs-out
 | `rustdoc_public.py` | Download and document public crates from docs.rs |
 | `rustdoc_megadoc.py` | Complete public-item markdown from rustdoc JSON; fails on unknown schema kinds |
 | `rustdoc_split.py` | Split docs with one file per type |
+| `rustdoc_macro_inventory.py` | Proc macros, helper attributes, documented placements and crate configuration keys |
 | `rustdoc_impl_inventory.py` | Impl inventory grouped by trait + span |
-| `rustdoc_manual_vs_macro.py` | Hand-rolled-vs-macro analysis |
+| `rustdoc_manual_vs_macro.py` | Conversion shapes and source locations |
 | `rustdoc_common.py` | Shared type-formatting utilities |
 | `generate-miniextendr-docs.sh` | Regenerate `generated/` for the miniextendr workspace |
 | `rustdoc_type_matrix.py` | The type matrix data (`generated/type-matrix.json`) from rustdoc JSON and source scans |

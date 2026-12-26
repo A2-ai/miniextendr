@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 """
-Find hand-rolled (unique-span) trait impls whose container shape an existing
-macro already stamps out for other element types — i.e. manual impls that a
-macro could absorb.
+Compare local conversion impls by container shape and source location.
 
-Heuristic: impls that share a source span are macro-expanded; impls alone at a
-span are hand-rolled. For each conversion trait we normalise the `for`-type to a
-container skeleton (`Vec<_>`, `Box<[_]>`, `Option<_>`, …) and report, per shape,
-how many members are hand-rolled vs macro-generated. A shape with BOTH (or with
-many hand-rolled members) is a consolidation candidate.
+A macro invocation can generate one impl or many. File and line alone do not
+prove whether an impl was written by hand or whether it can be consolidated.
 
 Usage:
     python rustdoc_manual_vs_macro.py <doc.json> [--traits T1,T2,...]
@@ -20,14 +15,17 @@ import re
 import sys
 import argparse
 from pathlib import Path
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 sys.path.insert(0, str(Path(__file__).parent))
 from rustdoc_common import format_type
+from rustdoc_impl_inventory import span_str, trait_terminal
 
 SHAPE_RULES = [
     (r"^Vec<Option<.*>>$", "Vec<Option<_>>"),
     (r"^Vec<.*>$", "Vec<_>"),
+    (r"^VecDeque<.*>$", "VecDeque<_>"),
+    (r"^\[.*; .*\]$", "[_; N]"),
     (r"^Box<\[Option<.*>\]>$", "Box<[Option<_>]>"),
     (r"^Box<\[.*\]>$", "Box<[_]>"),
     (r"^&.*\[.*\]$", "&[_]"),
@@ -40,7 +38,7 @@ SHAPE_RULES = [
 
 
 def container_shape(s: str) -> str:
-    s = s.strip()
+    s = s.strip().removeprefix("std::collections::")
     for pat, repl in SHAPE_RULES:
         if re.match(pat, s):
             return repl
@@ -63,61 +61,50 @@ def main():
     ap.add_argument("--out", default="")
     args = ap.parse_args()
 
-    data = json.load(open(args.json))
-    index = data["index"]
+    index = json.loads(Path(args.json).read_text())["index"]
     traits = [t.strip() for t in args.traits.split(",") if t.strip()]
-
     recs = defaultdict(list)
-    spancount = defaultdict(lambda: defaultdict(int))
-    for iid, it in index.items():
-        imp = it.get("inner", {}).get("impl")
-        if not imp or not imp.get("trait"):
+    for item in index.values():
+        imp = item["inner"].get("impl")
+        if item["crate_id"] != 0 or not imp or not imp.get("trait"):
             continue
-        term = imp["trait"]["path"].rsplit("::", 1)[-1]
-        if term not in traits or imp.get("is_synthetic"):
+        term = trait_terminal(imp["trait"]["path"])
+        if term not in traits or imp.get("is_synthetic") or imp.get("blanket_impl") is not None:
             continue
-        for_s = format_type(imp.get("for"), index)
-        sp = it.get("span") or {}
-        span = f"{sp.get('filename', '?')}:{sp.get('begin', [0])[0]}" if sp else "(none)"
-        recs[term].append((for_s, span, len(imp.get("items", []) or [])))
-        spancount[term][span] += 1
+        recs[term].append((format_type(imp["for"], index), span_str(item)))
 
     out = [
-        "# Manual-vs-macro conversion impls",
+        "# Conversion impls by container shape and source location",
         "",
         f"Source: `{args.source_label or args.json}`",
         "",
-        "> **Caveat**: the \"macro already exists for this shape\" flag counts",
-        "> any hand-rolled impl whose container shape matches a macro-expanded",
-        "> family, but many hand-rolled impls have a bespoke element conversion a",
-        "> shape-macro cannot express. Treat the headline counts as an upper",
-        "> bound on the dedup opportunity, not a work list.",
+        "Local impls only, excluding synthetic impls and blanket instantiations. "
+        "Within each trait, compare shapes with at least three single-location entries "
+        "or a mix of single and repeated file:line entries. Only the single entries "
+        "are listed. A macro can produce just one impl per invocation; neither count "
+        "establishes how the impl was written. See the impl inventory for all signatures.",
         "",
     ]
     for term in traits:
-        rs = recs.get(term, [])
-        shape_macro = defaultdict(int)
-        manual_by_shape = defaultdict(list)
-        for for_s, span, n in rs:
-            sh = container_shape(for_s)
-            if spancount[term][span] > 1:
-                shape_macro[sh] += 1
-            else:
-                manual_by_shape[sh].append((for_s, span, n))
-        out.append(f"## {term}")
-        out.append("")
-        for sh in sorted(
-            manual_by_shape, key=lambda shape: (-len(manual_by_shape[shape]), shape)
-        ):
-            macro_n = shape_macro.get(sh, 0)
-            members = manual_by_shape[sh]
-            if macro_n == 0 and len(members) < 3:
-                continue
-            flag = "  <== macro already exists for this shape" if macro_n else ""
-            out.append(f"- shape `{sh}`: **{len(members)} hand-rolled**, {macro_n} macro-generated{flag}")
-            for for_s, span, n in sorted(members):
-                out.append(f"    - `{for_s}` ({n} items) — {span}")
-        out.append("")
+        records = recs[term]
+        locations = Counter(span for _, span in records if span != "(no span)")
+        repeated = Counter()
+        singles = defaultdict(list)
+        for ty, span in records:
+            if locations[span] > 1:
+                repeated[container_shape(ty)] += 1
+            elif locations[span] == 1:
+                singles[container_shape(ty)].append((ty, span))
+        out.extend([f"## {term}", "", f"{len(records)} local impls, {len(locations)} known source locations.", ""])
+        shapes = [shape for shape, members in singles.items() if repeated[shape] or len(members) >= 3]
+        if not shapes:
+            out.extend(["No shape meets the comparison threshold.", ""])
+        for shape in sorted(shapes, key=lambda sh: (-len(singles[sh]), sh)):
+            out.append(f"- `{shape}`: {len(singles[shape])} single, {repeated[shape]} at repeated locations")
+            for ty, span in sorted(singles[shape]):
+                out.append(f"    - `{ty}` — {span}")
+        if shapes:
+            out.append("")
 
     text = "\n".join(out)
     if args.out:

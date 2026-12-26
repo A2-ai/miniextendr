@@ -7,5 +7,5 @@
 conv_as_named_vector_string()
 }
 \description{
-Return test: \verb{AsNamedVector<Vec<(String, String)>>} -> R named character vector.
+Return a named character vector.
 }

@@ -1,0 +1,9 @@
+error[E0277]: `Vec<Reading>` has no lazy R conversion
+  --> tests/ui/derive_dataframe_lazy_transform.rs:11:15
+   |
+10 | #[miniextendr(prefer = "lazy")]
+   | ------------------------------- `Vec<Reading>` doesn't satisfy the trait bound
+11 | fn readings() -> Vec<Reading> {
+   |               ^ the trait `IntoLazy<AltrepSexp>` is not implemented for `Vec<Reading>`
+   |
+   = note: use an ALTREP vector or a DataFrameRow with projectable fields; use IntoDataFrame for eager rows or NamedListBuilder for mixed columns

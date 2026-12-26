@@ -593,6 +593,7 @@ ac_unique_file="src/rust/lib.rs"
 ac_subst_vars='LTLIBOBJS
 LIBOBJS
 CARGO_NET_GIT_FETCH_WITH_CLI
+DEV_LINK_FLAGS
 VENDOR_OUT_CARGO
 VENDOR_OUT_USER_SET
 VENDOR_OUT
@@ -2756,6 +2757,12 @@ CARGO_ENV_RUST_TARGET="$CARGO_BUILD_TARGET"
 if test -z "$CARGO_ENV_RUST_TARGET"; then
   CARGO_ENV_RUST_TARGET=`"$RUSTC" -vV 2>/dev/null | $SED -n 's/^host: //p'`
 fi
+
+DEV_LINK_FLAGS=
+case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
+  *-apple-darwin:dev) DEV_LINK_FLAGS="-Wl,-dead_strip,-unexported_symbol,'__R*'" ;;
+esac
+
 
 CARGO_ENV_RUST_TARGET_UPPER=`echo "$CARGO_ENV_RUST_TARGET" | tr 'a-z-' 'A-Z_'`
 

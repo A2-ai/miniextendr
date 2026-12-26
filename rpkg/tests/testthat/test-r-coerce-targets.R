@@ -1,5 +1,6 @@
-# Every `as.<class>()` target that test-r-coerce.R leaves out. R's own generics
-# dispatch on the class of the pointer.
+# Every `as.<class>()` target, in the attribute form (`CoerceTargets`) and in the
+# trait form (`CoerceTargetsByTrait`). R's own generics dispatch on the class of
+# the pointer.
 
 x <- CoerceTargets$new(2L)
 
@@ -18,6 +19,52 @@ test_that("each as.<class>() generic reaches its method", {
   expect_identical(as.raw(x), as.raw(2))
   expect_identical(as.environment(x)$days, 2L)
   expect_identical(as.function(x)(40L), 42L)
+  expect_identical(as.data.frame(x), data.frame(days = 2L, hours = 48L))
+  expect_identical(as.list(x), list(2L, 48L))
+  expect_identical(as.integer(x), 2L)
+  expect_identical(as.array(x), array(c(2L, 48L), c(1L, 1L, 2L)))
+  expect_identical(stats::as.ts(x), stats::ts(c(2, 48)))
+})
+
+# as_tibble() and as.data.table() are generics of packages that this one only
+# suggests, so R registers the methods when those packages load.
+test_that("generics of suggested packages reach their methods", {
+  skip_if_not_installed("tibble")
+  expect_identical(tibble::as_tibble(x), tibble::tibble(days = 2L, hours = 48L))
+  skip_if_not_installed("data.table")
+  as_data_table <- getExportedValue("data.table", "as.data.table")
+  expect_s3_class(as_data_table(x), "data.table")
+  expect_identical(as.list(as_data_table(x)), list(days = 2L, hours = 48L))
+  expect_identical(as_data_table(CoerceTargetsByTrait$new(2L)), as_data_table(x))
+})
+
+test_that("every trait writes the method of its target", {
+  y <- CoerceTargetsByTrait$new(2L)
+  for (generic in c(
+    "as.data.frame", "as.list", "as.character", "as.double", "as.numeric", "as.integer",
+    "as.logical", "as.matrix", "as.array", "as.vector", "as.Date", "as.POSIXct",
+    "as.complex", "as.raw"
+  )) {
+    convert <- getExportedValue("base", generic)
+    expect_identical(convert(y), convert(x), info = generic)
+  }
+  expect_identical(as.environment(y)$days, 2L)
+  expect_identical(as.function(y)(40L), 42L)
+  expect_identical(stats::as.ts(y), stats::as.ts(x))
+  skip_if_not_installed("tibble")
+  expect_identical(tibble::as_tibble(y), tibble::as_tibble(x))
+})
+
+test_that("the package loads without the packages of its lazy generics", {
+  skip_on_cran()
+  skip_if_not_installed("callr")
+  lib <- dirname(getNamespaceInfo("miniextendr", "path"))
+  skip_if_not(file.exists(file.path(lib, "miniextendr", "Meta", "package.rds")))
+  loaded <- callr::r(function(lib) {
+    loadNamespace("miniextendr", lib.loc = c(lib, .libPaths()))
+    c("tibble", "data.table") %in% loadedNamespaces()
+  }, list(lib), env = c(callr::rcmd_safe_env(), R_DEFAULT_PACKAGES = "NULL"))
+  expect_identical(loaded, c(FALSE, FALSE))
 })
 
 test_that("a method's error reaches the caller of the generic", {

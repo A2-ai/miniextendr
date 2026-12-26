@@ -688,6 +688,14 @@ error conversion and keeps its display text and cause chain. Write
 `check(value).map_err(RError::from_condition)?` to carry the callee's R
 classes, fields, call choice and parent through to R handlers.
 
+`.class()` adds classes after those the error has. `.replace_class()` drops
+those first and keeps the message, fields, call and cause, so a step can raise
+the error of a function it calls under a class of its own:
+
+```rust
+let model = read_model(path).map_err(|e| e.replace_class(["pkg_preflight_error", "pkg_error"]))?;
+```
+
 The `.without_call()` builder raises the error with no call
 ([Conditions without a call](#conditions-without-a-call)). `RError` implements
 `Display` (the message) but not `std::error::Error`, which keeps the blanket
