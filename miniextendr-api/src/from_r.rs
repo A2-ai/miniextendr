@@ -3619,6 +3619,14 @@ impl BatchedErrors {
         self.finish(SexpError::InvalidValue(message))
     }
 
+    /// Switch a value-only batch to reason-based reporting when a later
+    /// read fails before producing a value. Only the displayed prefix changes.
+    pub(crate) fn describe_values(&mut self, what: &str) {
+        for value in &mut self.listed {
+            *value = format!("{what} value(s): {value:?}");
+        }
+    }
+
     /// The message behind [`into_value_error`](Self::into_value_error).
     fn value_message(&self, what: &str) -> String {
         use std::fmt::Write;

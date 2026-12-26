@@ -1259,6 +1259,11 @@ When a factor has lazy ALTREP levels, the numeric and integer readers fetch
 only labels used by nonmissing codes. Repeated codes reuse the parsed result.
 An unused level cannot trigger a label lookup, even for an empty factor.
 
+Malformed codes and recoverable failures from indexed character providers
+are reported alongside invalid text. Positions refer to input rows, not
+level numbers: if rows 1 and 4 use a failed level, both appear in `index`.
+An R error or interrupt from a callback still stops the read.
+
 Every value that is not a number is reported in one error, with 1-based element
 numbers and at most 10 values listed (the rest counted as `and N more`).
 The condition's [`index` field](CONDITIONS.md) lists all the failing
