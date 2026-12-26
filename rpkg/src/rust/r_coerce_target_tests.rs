@@ -10,8 +10,8 @@ use miniextendr_api::r_coerce::{
     RCoerceTs, RCoerceVector,
 };
 use miniextendr_api::{
-    DataFrame, DataFrameRow, ExternalPtr, IntoDataFrame, IntoR, List, OwnedProtect, Rcomplex, SEXP,
-    SexpExt, miniextendr, sys,
+    DataFrame, DataFrameRow, ExternalPtr, IntoDataFrame, IntoList, IntoR, List, OwnedProtect,
+    Rcomplex, SEXP, SexpExt, miniextendr, sys,
 };
 
 /// One row of `as.data.frame()`, `as_tibble()` and `as.data.table()`.
@@ -51,7 +51,7 @@ impl CoerceTargets {
     /// Days and hours in a list.
     #[miniextendr(as = "list")]
     pub fn as_list(&self) -> Result<List, RCoerceError> {
-        Ok(List::from_values(vec![self.days, self.days * 24]))
+        Ok(vec![self.days, self.days * 24].into_list())
     }
 
     /// The days.
