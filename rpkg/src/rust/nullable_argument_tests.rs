@@ -74,27 +74,6 @@ pub fn nullable_arg_missing_i32(x: Missing<Nullable<i32>>) -> String {
 
 // endregion
 
-// region: the Rust conversion alone
-
-/// `nullable_arg_i32()` without the R-side checks: a wrong type reaches the
-/// Rust conversion, which words it as for `Option<i32>`.
-/// @param x `NULL`, `NA` or an integer.
-/// @noRd
-#[miniextendr(noexport, no_preconditions)]
-pub fn nullable_arg_i32_unchecked(x: Nullable<i32>) -> String {
-    describe(x.0)
-}
-
-/// `nullable_arg_i32_unchecked()` with `Option<i32>`.
-/// @param x `NULL`, `NA` or an integer.
-/// @noRd
-#[miniextendr(noexport, no_preconditions)]
-pub fn option_arg_i32_unchecked(x: Option<i32>) -> String {
-    describe(x)
-}
-
-// endregion
-
 // region: coerce, no_na, match_arg
 
 /// A coerced optional integer: a whole-number double converts, `NA` of any

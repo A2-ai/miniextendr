@@ -10,7 +10,7 @@ This document describes R-to-Rust (`TryFromSexp`) and Rust-to-R (`IntoR`) conver
 
 ### Normal Mode (default)
 
-Native Rust types use their corresponding R storage: `i32` accepts a non-factor `INTSXP`, `f64` accepts `REALSXP`, and `bool` accepts `LGLSXP`. The generated R precondition says the same (`is.integer()` for `i32` / `Vec<i32>`, `is.double()` for `f64` / `Vec<f64>`; a borrowed scalar such as `&i32` or `&mut f64` is checked as the scalar is), so `f(3)` on an `i32` parameter fails at the R boundary with "'x' must be integer" rather than inside Rust with "expected INTSXP, got REALSXP". A non-optional numeric vector (`Vec<i64>`, `Vec<f32>`, ...) rejects `NA` at its index; bind `Vec<Option<T>>` when the caller may pass NA. Non-native numeric types (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`) and their `Vec<T>` forms already accept integer, double, logical, and raw inputs through checked conversion. No attribute is needed.
+Native Rust types use their corresponding R storage: `i32` accepts a non-factor `INTSXP`, `f64` accepts `REALSXP`, and `bool` accepts `LGLSXP`. The argument's type check says the same (a borrowed scalar such as `&i32` or `&mut f64` is checked as the scalar is) and runs before the next argument is evaluated, so `f(3)` on an `i32` parameter fails with "'x' must be a single integer: got numeric". A wrapper that keeps [R guards](ARGUMENT_CHECKS.md#guards-that-stay-in-r) tests `is.integer()` for `i32` / `Vec<i32>` and `is.double()` for `f64` / `Vec<f64>`, and says "'x' must be integer". A non-optional numeric vector (`Vec<i64>`, `Vec<f32>`, ...) rejects `NA` at its index; bind `Vec<Option<T>>` when the caller may pass NA. Non-native numeric types (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`) and their `Vec<T>` forms already accept integer, double, logical, and raw inputs through checked conversion. No attribute is needed.
 
 ### Coerce Mode (`#[miniextendr(coerce)]`)
 
@@ -35,7 +35,7 @@ The option can apply to a function, one parameter, or every function through `co
 
 ### Strict Mode (`#[miniextendr(strict)]`)
 
-Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected, by the R wrapper's guard before later arguments are evaluated and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
+Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected before later arguments are evaluated, whether [Rust or an R guard](ARGUMENT_CHECKS.md) makes the check, and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
 
 ---
 
@@ -75,13 +75,12 @@ These types require an exact R type match. Length must be 1.
 A plain `NA` is R's untyped missing value: a logical vector of length one
 holding `NA`, which `c(NA, 1L)` turns into `NA_integer_`. R users write `f(NA)`
 to mean "no value", so an optional scalar reads it as `None`, as it reads
-`NULL` (#2305). The R-side check passes it next to `NULL`, by type and length
-only (`is.null(x) || (is.logical(x) && length(x) == 1L && is.na(x)) ||
-is.integer(x)`, attributes not looked at), and the conversion reads it as
-`None` too, so a `.Call()` that skips the wrapper agrees. Every other value
+`NULL` (#2305). The type check passes it next to `NULL` (as `is.logical(x) &&
+length(x) == 1L && is.na(x)`, attributes not looked at), and the conversion
+reads it as `None` too, so a `.Call()` that skips the wrapper agrees. Every other value
 keeps its check, and the messages keep naming the type: a double for an
-`Option<i32>` is still refused without `coerce` (`'x' must be NULL or
-integer`), and so are `c(NA, NA)` and `TRUE`. The same holds for the other
+`Option<i32>` is still refused without `coerce` (`'x' must be NULL or a single
+integer: got numeric`), and so are `c(NA, NA)` and `TRUE`. The same holds for the other
 optional scalars: the multi-source numerics (`Option<i64>`, `Option<u32>`,
 `Option<f32>`, ...), the other string forms (`Option<&str>`,
 `Option<Box<str>>`, `Option<PathBuf>`, `Option<OsString>`, the
@@ -147,16 +146,16 @@ These types accept `INTSXP`, `REALSXP`, `RAWSXP`, and `LGLSXP`:
 
 ### Strict Mode Scalar Types
 
-Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected. The R guard refuses them (`'x' must be numeric`); a rejected value is an argument error (`kind = "conversion"`), not a panic:
+Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected. They are refused before the next argument is evaluated (`'x' must be a single whole number: got logical`); a rejected value is an argument error (`kind = "conversion"`), not a panic:
 
 | Rust Type | INTSXP | REALSXP | RAWSXP | LGLSXP |
 |-----------|--------|---------|--------|--------|
-| `i64` (strict) | Widen i32->i64 | f64->i64 (reject frac/NaN) | **Rejected in R** | **Rejected in R** |
-| `u64` (strict) | i32->u64 (reject neg) | f64->u64 (reject frac/neg) | **Rejected in R** | **Rejected in R** |
-| `isize` (strict) | Delegates to i64 | Delegates to i64 | **Rejected in R** | **Rejected in R** |
-| `usize` (strict) | Delegates to u64 | Delegates to u64 | **Rejected in R** | **Rejected in R** |
+| `i64` (strict) | Widen i32->i64 | f64->i64 (reject frac/NaN) | **Rejected** | **Rejected** |
+| `u64` (strict) | i32->u64 (reject neg) | f64->u64 (reject frac/neg) | **Rejected** | **Rejected** |
+| `isize` (strict) | Delegates to i64 | Delegates to i64 | **Rejected** | **Rejected** |
+| `usize` (strict) | Delegates to u64 | Delegates to u64 | **Rejected** | **Rejected** |
 
-An explicitly strict `Option<T>` (`Strict<Option<T>>`, or `strict` on the parameter) reads `NULL` and a plain `NA` as `None` and rejects every other logical in R too.
+An explicitly strict `Option<T>` (`Strict<Option<T>>`, or `strict` on the parameter) reads `NULL` and a plain `NA` as `None` and rejects every other logical.
 
 ### 128-Bit Integers
 
@@ -219,8 +218,8 @@ Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
 | `Vec<Option<List>>` | VECSXP only | NULL element -> None; any other element as for `Vec<List>` |
 | `NamedVec<T>` | What `Vec<T>` accepts, without a `dim` or `class` attribute | Values as `Vec<T>` reads them, so NA follows `T`; names in order, duplicates and `""` kept, `None` without a `names` attribute, an NA name refused with every position listed. A matrix or array and a classed object (factor, `Date`, ...) are refused, saying why (#1945). Returned, it gives the values with their names |
 | `Option<NamedVec<T>>` | The same, or NULL | NULL -> None; anything else as for `NamedVec<T>` |
-| `RFunction` | CLOSXP, BUILTINSXP, SPECIALSXP (what `is.function()` accepts) | A view of the function, no copy, not rooted past the call (#1947). Refused otherwise: R check `'f' must be a function`, conversion `'f' must be a function: got integer`. Returned, it is the function |
-| `Option<RFunction>` | A function or NULL | NULL -> None; a plain `NA` is refused (`'f' must be NULL or a function`) |
+| `RFunction` | CLOSXP, BUILTINSXP, SPECIALSXP (what `is.function()` accepts) | A view of the function, no copy, not rooted past the call (#1947). Refused otherwise: `'f' must be a function: got integer`. Returned, it is the function |
+| `Option<RFunction>` | A function or NULL | NULL -> None; a plain `NA` is refused (`'f' must be NULL or a function: got logical`) |
 
 ### Parsing and Reading Markers
 
@@ -276,18 +275,16 @@ conversion, so `c("bad", "")` reports `"bad"` and `c("1", "")` reports the
 missing value. `Option<AsDenseNumericVec>` accepts `NULL` as `None` and
 `no_na(message = "...")` customizes the refusal.
 
-The generated R type check for `AsNumeric` / `AsNumericVec` / `AsDenseNumericVec` (and
-`AsInteger` / `AsIntegerVec`, which read the same inputs) is
-`is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)` ("'x' must
-be numeric, logical, character, or factor"; plus length 1 for `AsNumeric` and `AsInteger`, and
+The type check for `AsNumeric` / `AsNumericVec` / `AsDenseNumericVec` (and
+`AsInteger` / `AsIntegerVec`, which read the same inputs) is that of
+`is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)` (plus length 1 for `AsNumeric` and `AsInteger`, and
 `is.null(x) ||` under `Option<…>`, which for `AsNumeric` also passes a plain
 `NA`, #2305: `Option<AsNumeric>` reads it as `Some(AsNumeric(None))`, the
-marker's own `NA`). For `AsCharacter` / `AsCharacterVec` it is
-`is.atomic(x)` ("'x' must be atomic", base R's own wording; plus length 1 for
-`AsCharacter`), which refuses lists and data frames before `.Call`. `AsFromStr` /
-`AsFromStrVec` have no R precondition; their errors come from the conversion.
-Either way the argument error is the same condition (#1591); a conversion
-failure reads `'dv' must be numeric: non-numeric value(s): "BLQ" (element 2)`
+marker's own `NA`). For `AsCharacter` / `AsCharacterVec` it is that of
+`is.atomic(x)` (plus length 1 for `AsCharacter`), which refuses lists and data
+frames. `AsFromStr` / `AsFromStrVec` have no type check; their errors come from
+the conversion. Either way the argument error is the same condition (#1591); a
+conversion failure reads `'dv' must be numeric: non-numeric value(s): "BLQ" (element 2)`
 (`a single number` for `AsNumeric`; `integer` / `a single whole number` for
 `AsIntegerVec` / `AsInteger`), with the Rust type in `e$rust_type`
 ([ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)).

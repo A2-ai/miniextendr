@@ -1,5 +1,6 @@
 # Run the whole precondition benchmark: the success-path timings, the chunked
-# scans, their summaries, the error-path comparison and the probes.
+# scans, their summaries and the probes. compare_builds.R and moved_guards.R
+# compare two builds and run on their own.
 # Results: miniextendr-bench/BENCH_RESULTS_2026-09-29-preconditions.md.
 #
 # Usage, from the repository root (so rv activates the project library):
@@ -15,7 +16,6 @@
 #   bench-results.csv, bench.log  main run (bench.R, default groups)
 #   bench-chunked.csv, bench-chunked.log   chunked-scan run (bench.R chunked)
 #   summary.md, summary-chunked.md         analyze.R over the two CSVs
-#   errors.csv, errors-compact.txt, errors-inherits.csv, errors.log   errors.R
 #   materialise.log, chunked_check.log, guard_forms.log, floor_parts.log
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -61,7 +61,6 @@ step("bench.R", out("bench-results.csv"), out("bench.log"))
 step("bench.R", c(out("bench-chunked.csv"), "chunked"), out("bench-chunked.log"))
 step("analyze.R", out("bench-results.csv"), out("summary.md"), "")
 step("analyze.R", out("bench-chunked.csv"), out("summary-chunked.md"), "")
-step("errors.R", out("errors.csv"), out("errors.log"))
 step("materialise.R", stdout_file = out("materialise.log"))
 step("chunked_check.R", stdout_file = out("chunked_check.log"))
 step("guard_forms.R", stdout_file = out("guard_forms.log"))

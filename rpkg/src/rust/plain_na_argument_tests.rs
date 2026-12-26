@@ -1,7 +1,7 @@
 //! A plain `NA`, R's untyped missing value, given to an optional scalar
-//! argument reads as `None`, as `NULL` does (#2305): through the R-side
-//! check, and through the Rust conversion alone (`no_preconditions`, or a
-//! `.Call()` that skips the wrapper). Every other value keeps its check.
+//! argument reads as `None`, as `NULL` does (#2305): through the
+//! wrapper, whose frame entry checks the type, and through the conversion
+//! alone (a `.Call()` that skips the wrapper). Every other value keeps its check.
 //! Tested in `tests/testthat/test-plain-na-arguments.R`.
 use miniextendr_api::{Missing, Nullable, Rcomplex, miniextendr};
 
@@ -120,34 +120,6 @@ pub fn plain_na_string_nullable(x: Nullable<String>) -> String {
 #[miniextendr(noexport)]
 pub fn plain_na_bool_nullable(x: Nullable<bool>) -> String {
     describe(x.0)
-}
-
-// endregion
-
-// region: the Rust conversion alone
-
-/// `plain_na_f64()` without the R-side checks.
-/// @param x `NULL`, `NA` or a double.
-/// @noRd
-#[miniextendr(noexport, no_preconditions)]
-pub fn plain_na_f64_unchecked(x: Option<f64>) -> String {
-    describe(x)
-}
-
-/// `plain_na_string()` without the R-side checks.
-/// @param x `NULL`, `NA` or a string.
-/// @noRd
-#[miniextendr(noexport, no_preconditions)]
-pub fn plain_na_string_unchecked(x: Option<String>) -> String {
-    describe(x)
-}
-
-/// `plain_na_bool()` without the R-side checks.
-/// @param x `NULL`, `NA`, `TRUE` or `FALSE`.
-/// @noRd
-#[miniextendr(noexport, no_preconditions)]
-pub fn plain_na_bool_unchecked(x: Option<bool>) -> String {
-    describe(x)
 }
 
 // endregion

@@ -12,11 +12,9 @@ test_that("strict-default rejects logical/raw inputs to i64 params", {
   expect_equal(as.numeric(fdefault_strict_i64(1L)), 1)
   expect_equal(as.numeric(fdefault_no_strict_i64(1L)), 1)
   if (strict_on) {
-    # The strict reader refuses logical and raw input, and so does the R
-    # guard, unless the build drops the guards.
-    guarded <- !miniextendr_has_feature("no-preconditions-default")
-    expect_error(fdefault_strict_i64(TRUE), if (guarded) "'x' must be numeric" else "got logical")
-    expect_error(fdefault_strict_i64(as.raw(1)), if (guarded) "'x' must be numeric" else "got raw")
+    # A strict parameter refuses logical and raw input.
+    expect_error(fdefault_strict_i64(TRUE), "got logical")
+    expect_error(fdefault_strict_i64(as.raw(1)), "got raw")
   }
   # no_strict restores multi-source conversion even with coerce-default enabled.
   expect_equal(as.numeric(fdefault_no_strict_i64(TRUE)), 1)
@@ -69,7 +67,9 @@ test_that("trait impl methods take coerce-default / strict-default, and the opt-
   }
 })
 
-test_that("no-preconditions-default drops preconditions for bare fns, preconditions restores them", {
+test_that("no-preconditions-default drops the R guards of bare fns, preconditions restores them", {
+  # The fixtures take `call_arg`, so that their type guards are in R. A
+  # function that passes its frame has none in any build.
   unchecked <- miniextendr_has_feature("no-preconditions-default")
   # coerce-default widens a bare `i32` to whole-number doubles (and logical /
   # raw), so both the R-side check and the conversion name the wider input.

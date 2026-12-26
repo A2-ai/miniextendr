@@ -1,4 +1,4 @@
-# Success-path cost of the R-side preconditions vs the Rust conversion.
+# Success-path cost of a generated wrapper and of the checks it can make in R.
 #
 # Usage, from the repository root, after `just configure && just rcmdinstall`:
 #   Rscript rpkg/dev/bench-preconditions/bench.R <out.csv> [groups...]
@@ -68,18 +68,18 @@ for (rep in seq_len(REPS)) {
 
   if ("scalar" %in% groups) {
     log("scalar")
-    record("scalar", "i32", 1, "1L", mk(guarded = pcb_i32(1L), unguarded = pcb_i32_u(1L)), rep)
-    record("scalar", "f64", 1, "1.5", mk(guarded = pcb_f64(1.5), unguarded = pcb_f64_u(1.5)), rep)
-    record("scalar", "bool", 1, "TRUE", mk(guarded = pcb_bool(TRUE), unguarded = pcb_bool_u(TRUE)), rep)
-    record("scalar", "&str", 1, "\"abc\"", mk(guarded = pcb_str("abc"), unguarded = pcb_str_u("abc")), rep)
-    record("scalar", "String", 1, "\"abc\"", mk(guarded = pcb_string("abc"), unguarded = pcb_string_u("abc")), rep)
-    record("scalar", "Option<i32>", 1, "1L", mk(guarded = pcb_opt_i32(1L), unguarded = pcb_opt_i32_u(1L)), rep)
-    record("scalar", "Option<i32>", 1, "NULL", mk(guarded = pcb_opt_i32(NULL), unguarded = pcb_opt_i32_u(NULL)), rep)
-    record("scalar", "(i32, f64)", 1, "1L, 2.5", mk(guarded = pcb_two(1L, 2.5), unguarded = pcb_two_u(1L, 2.5)), rep)
+    record("scalar", "i32", 1, "1L", mk(call = pcb_i32(1L)), rep)
+    record("scalar", "f64", 1, "1.5", mk(call = pcb_f64(1.5)), rep)
+    record("scalar", "bool", 1, "TRUE", mk(call = pcb_bool(TRUE)), rep)
+    record("scalar", "&str", 1, "\"abc\"", mk(call = pcb_str("abc")), rep)
+    record("scalar", "String", 1, "\"abc\"", mk(call = pcb_string("abc")), rep)
+    record("scalar", "Option<i32>", 1, "1L", mk(call = pcb_opt_i32(1L)), rep)
+    record("scalar", "Option<i32>", 1, "NULL", mk(call = pcb_opt_i32(NULL)), rep)
+    record("scalar", "(i32, f64)", 1, "1L, 2.5", mk(call = pcb_two(1L, 2.5)), rep)
     record("scalar", "fast_i32 (existing)", 1, "1L",
-           mk(guarded = fast_i32_default(1L), unguarded = fast_i32_no_preconditions(1L)), rep)
+           mk(call = fast_i32_default(1L)), rep)
     record("scalar", "fast_sum3 (existing)", 1, "1L,2L,3L",
-           mk(guarded = fast_sum3_default(1L, 2L, 3L), unguarded = fast_sum3_no_preconditions(1L, 2L, 3L)), rep)
+           mk(call = fast_sum3_default(1L, 2L, 3L)), rep)
     record("scalar", "floors", 1, "1.5",
            mk(raw_call = unsafe_C_pcb_raw_floor(1.5),
               raw_type_len = unsafe_C_pcb_type_len(1.5),
@@ -91,10 +91,10 @@ for (rep in seq_len(REPS)) {
       log("vector n =", n)
       xd <- runif(n)
       xi <- as.integer(runif(n) * 1000)
-      record("vector", "&[f64]", n, "runif(n)", mk(guarded = pcb_slice_f64(xd), unguarded = pcb_slice_f64_u(xd)), rep)
-      record("vector", "Vec<f64>", n, "runif(n)", mk(guarded = pcb_vec_f64(xd), unguarded = pcb_vec_f64_u(xd)), rep)
-      record("vector", "&[i32]", n, "int(n)", mk(guarded = pcb_slice_i32(xi), unguarded = pcb_slice_i32_u(xi)), rep)
-      record("vector", "Vec<i32>", n, "int(n)", mk(guarded = pcb_vec_i32(xi), unguarded = pcb_vec_i32_u(xi)), rep)
+      record("vector", "&[f64]", n, "runif(n)", mk(call = pcb_slice_f64(xd)), rep)
+      record("vector", "Vec<f64>", n, "runif(n)", mk(call = pcb_vec_f64(xd)), rep)
+      record("vector", "&[i32]", n, "int(n)", mk(call = pcb_slice_i32(xi)), rep)
+      record("vector", "Vec<i32>", n, "int(n)", mk(call = pcb_vec_i32(xi)), rep)
     }
   }
 
@@ -105,12 +105,12 @@ for (rep in seq_len(REPS)) {
       xi <- as.integer(runif(n) * 1000)
       xc <- structure(runif(n), class = "mx_num")
       record("nona", "no_na &[f64]", n, "runif(n)",
-             mk(guard_type_na = pcb_nona_slice_f64(xd), guard_na = pcb_nona_slice_f64_u(xd),
-                no_check = pcb_slice_f64_u(xd),
+             mk(guard_na = pcb_nona_slice_f64(xd),
+                no_check = pcb_slice_f64(xd),
                 rust_any_na = pcb_either_f64_nona(xd), rust_either_base = pcb_either_f64(xd)), rep)
       record("nona", "no_na &[i32]", n, "int(n)",
-             mk(guard_type_na = pcb_nona_slice_i32(xi), guard_na = pcb_nona_slice_i32_u(xi),
-                no_check = pcb_slice_i32_u(xi),
+             mk(guard_na = pcb_nona_slice_i32(xi),
+                no_check = pcb_slice_i32(xi),
                 rust_any_na = pcb_either_i32_nona(xi), rust_either_base = pcb_either_i32(xi)), rep)
       record("nona", "scan dbl", n, "runif(n)",
              mk(sexp_floor = pcb_sexp_floor(xd), r_anyNA_guard = pcb_sexp_rguard_nona(xd),
@@ -143,11 +143,11 @@ for (rep in seq_len(REPS)) {
                 raw_elt = unsafe_C_pcb_na_framework(as.double(1:n)),
                 raw_slice = unsafe_C_pcb_na_slice(as.double(1:n))), rep)
       record("altrep", "no_na &[i32] compact", n, "1:n",
-             mk(guard_type_na = pcb_nona_slice_i32(1:n), guard_na = pcb_nona_slice_i32_u(1:n),
-                no_check = pcb_slice_i32_u(1:n),
+             mk(guard_na = pcb_nona_slice_i32(1:n),
+                no_check = pcb_slice_i32(1:n),
                 rust_any_na = pcb_either_i32_nona(1:n), rust_either_base = pcb_either_i32(1:n)), rep)
       record("altrep", "&[i32] compact", n, "1:n",
-             mk(guarded = pcb_slice_i32(1:n), unguarded = pcb_slice_i32_u(1:n)), rep)
+             mk(call = pcb_slice_i32(1:n)), rep)
     }
   }
 
@@ -156,14 +156,14 @@ for (rep in seq_len(REPS)) {
       log("whole n =", n)
       xw <- as.double(as.integer(runif(n) * 1000))
       record("whole", "coerce Vec<i32> from doubles", n, "whole doubles",
-             mk(guarded = pcb_coerce_vec_i32(xw), unguarded = pcb_coerce_vec_i32_u(xw),
+             mk(call = pcb_coerce_vec_i32(xw),
                 # Historical R scan from #1661, retained for comparison.
                 r_guard_expr = isTRUE(is.integer(xw) || is.logical(xw) || is.raw(xw) || (is.numeric(xw) && all(is.na(xw) | xw == trunc(xw)))),
                 raw_floor = unsafe_C_pcb_raw_floor(xw), raw_slice = unsafe_C_pcb_whole_slice(xw),
                 raw_capi = unsafe_C_pcb_whole_capi(xw)), rep)
       if (n > 1) {
         record("whole", "coerce Vec<i32> from compact dbl", n, "as.double(1:n)",
-               mk(guarded = pcb_coerce_vec_i32(as.double(1:n)), unguarded = pcb_coerce_vec_i32_u(as.double(1:n)),
+               mk(call = pcb_coerce_vec_i32(as.double(1:n)),
                   raw_floor = unsafe_C_pcb_raw_floor(as.double(1:n)),
                   raw_slice = unsafe_C_pcb_whole_slice(as.double(1:n)),
                   raw_capi = unsafe_C_pcb_whole_capi(as.double(1:n))), rep)
@@ -201,8 +201,7 @@ for (rep in seq_len(REPS)) {
     xl <- structure(list(1, 2, 3), class = "mx_cls")
     xl4 <- structure(list(1, 2, 3), class = c("a", "b", "c", "mx_cls"))
     record("inherits", "inherits List", 3, "list, class mx_cls",
-           mk(guard_inh_type = pcb_inherits_list(xl), guard_inh = pcb_inherits_list_u(xl),
-              guard_type = pcb_list(xl), no_check = pcb_list_u(xl)), rep)
+           mk(guard_inh = pcb_inherits_list(xl), no_check = pcb_list(xl)), rep)
     record("inherits", "inherits scan", 3, "list, class mx_cls",
            mk(sexp_floor = pcb_sexp_floor(xl), r_inherits_guard = pcb_sexp_rguard_inherits(xl),
               raw_floor = unsafe_C_pcb_raw_floor(xl), raw_rf_inherits = unsafe_C_pcb_inherits(xl)), rep)
@@ -224,12 +223,12 @@ for (rep in seq_len(REPS)) {
   if ("choices" %in% groups) {
     log("choices")
     record("choices", "choices &str / match_arg enum", 1, "\"slow\"",
-           mk(choices_guard = pcb_choices("slow"), choices_guard_u = pcb_choices_u("slow"),
+           mk(choices_guard = pcb_choices("slow"),
               match_arg_guard = pcb_match_arg("slow"), rust_match_only = pcb_mode_rust("slow"),
-              str_floor = pcb_str_u("slow")), rep)
+              str_floor = pcb_str("slow")), rep)
     record("choices", "choices &str / match_arg enum", 1, "\"sl\" (prefix)",
            mk(choices_guard = pcb_choices("sl"), match_arg_guard = pcb_match_arg("sl"),
-              rust_match_only = pcb_mode_rust("sl"), str_floor = pcb_str_u("sl")), rep)
+              rust_match_only = pcb_mode_rust("sl"), str_floor = pcb_str("sl")), rep)
     record("choices", "choices &str / match_arg enum", 1, "omitted (default)",
            mk(choices_guard = pcb_choices(), match_arg_guard = pcb_match_arg()), rep)
   }

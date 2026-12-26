@@ -741,6 +741,12 @@ fn strict_expectation_names_a_whole_number() {
     let some = |s: &str| Some(s.to_string());
     assert_eq!(exp("i64"), some("a single whole number"));
     assert_eq!(exp("isize"), some("a single whole number"));
+    // An optional one says that `NULL` is accepted, as every other type does.
+    assert_eq!(exp("Option<i64>"), some("NULL or a single whole number"));
+    assert_eq!(
+        exp("Nullable<usize>"),
+        some("NULL or a single non-negative whole number")
+    );
     assert_eq!(exp("u64"), some("a single non-negative whole number"));
     assert_eq!(exp("usize"), some("a single non-negative whole number"));
     assert_eq!(exp("Vec<i64>"), some("integer or whole-number numeric"));
@@ -802,6 +808,7 @@ fn optional_numeric_markers_keep_dispatch_and_skip_redundant_plain_na_checks() {
     ] {
         let output = PreconditionOutput {
             assertions: assertions_for(ty, "x"),
+            frame_checks: HashMap::new(),
             fallback_params: Vec::new(),
         };
         let guards = output.guards(Some(".mx_call")).join("\n");

@@ -647,14 +647,25 @@ elements, conditions and the fixtures:
 
 #### R-side preconditions: markers and defaults
 
-A generated wrapper checks each argument's R type before the `.Call()`, one
-guard per check (`if (!is.integer(n)) .miniextendr_arg_error("n",
-"must be integer")`), so a wrong argument fails in R with a message naming it.
-These are the *type-derived* checks. Without them the Rust conversion still
-refuses the argument with the same condition (`kind = "conversion"`,
-`e$param`, plus `e$rust_type`); only the message is the conversion's (`'n'
-must be a single integer: got character`). Each parameter keeps or drops them
-as the most specific spelling says (#1566):
+Every argument's R type and length are checked before the next argument is
+evaluated. These are the *type-derived* checks. In a standalone function whose
+wrapper [passes its frame](CALL_ATTRIBUTION.md#wrappers-that-pass-their-frame)
+they run in Rust, cost a few nanoseconds and always run. The other wrappers
+(methods, functions with `...`, `call = caller`, and the rest of
+[this list](ARGUMENT_CHECKS.md#guards-that-stay-in-r)) make them as R guards
+before the `.Call()`, one per check (`if (!is.integer(n))
+.miniextendr_arg_error("n", "must be integer")`), which cost a few hundred
+nanoseconds per argument.
+
+Those R guards can be dropped. The Rust conversion then refuses the argument
+with the same condition (`kind = "conversion"`, `e$param`, plus
+`e$rust_type`), after every argument is evaluated and in its own words (`'n'
+must be a single integer: got character`). On a standalone function that
+leaves two cases where `no_preconditions` has an effect: the function doesn't
+pass its frame, or a check only R can make (`inherits`, `no_na`, a choice)
+follows the guards. On any other standalone function it is accepted and changes
+nothing: the arguments' types are still checked, in Rust. Each parameter keeps
+or drops its guards as the most specific spelling says (#1566):
 
 | Rank | Keeps | Drops | Where |
 |------|-------|-------|-------|
@@ -669,19 +680,19 @@ as the most specific spelling says (#1566):
 
 ```toml
 [package.metadata.miniextendr]
-preconditions = false        # every wrapper of the crate drops its type checks
+preconditions = false        # every wrapper of the crate drops its R type guards
 ```
 
 ```rust
 use miniextendr_api::{Checked, List, Unchecked, miniextendr};
 
-#[miniextendr(noexport)]
+#[miniextendr(noexport, call = caller)]
 pub fn fit_impl(data: List, n_iter: Checked<i32>, tol: f64) -> f64 {
     let n = *n_iter;                            // or n_iter.into_inner()
     /* ... */
 }
 
-#[miniextendr]
+#[miniextendr(noexport, call = caller)]
 pub fn scale_by(#[miniextendr(no_na)] factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
     xs.into_inner().into_iter().map(|x| x * factor).collect()
 }
@@ -689,7 +700,8 @@ pub fn scale_by(#[miniextendr(no_na)] factor: f64, xs: Unchecked<Vec<f64>>) -> V
 
 Under that crate default `fit_impl` keeps `n_iter`'s two guards and none for
 `data` or `tol`; `scale_by` (in any crate) drops `is.double(xs)` and keeps
-`factor`'s guards and its `no_na`. The per-parameter spelling
+`factor`'s guards and its `no_na`. Without `call = caller` both would pass
+their frame, and only `scale_by`'s `no_na` would be a guard in R. The per-parameter spelling
 `#[miniextendr(no_preconditions)] xs: Vec<f64>` generates the same R. On a
 class, the method-level forms do the same:
 
@@ -702,7 +714,7 @@ impl Sampler {
 }
 ```
 
-The switch covers the type-derived checks only: `inherits`, `not_inherits`, `no_na`, the
+The switch covers the type-derived R guards only: `inherits`, `not_inherits`, `no_na`, the
 `match_arg` / `choices` validation, the `.call` validation and the Rust
 conversion stay whatever the spelling. The markers
 (`miniextendr_api::{Checked, Unchecked}`, `repr(transparent)`, `Deref` to
@@ -763,8 +775,9 @@ pub fn count(x: Strict<i64>, step: Lax<i32>) -> Strict<i64> {
 
 `Strict` accepts `i64`, `u64`, `isize` and `usize`, including `Option<T>`,
 `Vec<T>` and `Vec<Option<T>>` of those integers. Values must come from R
-integer or whole-valued double inputs. The R wrapper refuses logical and
-raw input before later arguments are evaluated (`'x' must be numeric`).
+integer or whole-valued double inputs. Logical and raw input is refused
+before later arguments are evaluated (`'x' must be a single whole number: got
+logical`).
 For an optional scalar, `NULL` and
 `NA` both read as `None`, which returns as `NA_integer_`. A checked return
 must fit in an R integer and cannot collide with `NA_integer_`.
@@ -785,19 +798,16 @@ message are the same as for `Strict<Vec<i64>>` and `Strict<Vec<Option<i64>>>`.
 Spell the marker in the generated signature so the macro can check it
 against parameter attributes. A type alias would hide that choice.
 
-For marked elements the R wrapper checks only the storage,
-`is.integer(x) || is.double(x)`, and lets Rust collect all failing
-positions. This way a fractional value, a negative or out-of-range value
-and a disallowed `NA` appear in the same error. The wrapper stops before
-later arguments for character, logical or raw storage and for a factor.
-Rust also refuses a double object unless R's `is.numeric()` returns `TRUE`,
-so a `Date`, `POSIXct` or `difftime` is refused. R evaluates every argument
-before Rust runs, so these failures are reported after later arguments are
-evaluated: `f(c(1, 2.5), stop("later"))` reports `later`. An outer
-marker's R guards can reject non-numeric objects, fractional and negative
-inputs before later arguments are evaluated, but report one rule at a
-time. Both markers also refuse factor codes in Rust, even when R
-preconditions are disabled. See
+For marked elements only the storage is checked before the next argument is
+evaluated: character, logical or raw storage and a factor are refused there.
+Everything else is the reader's, which runs after every argument, so that a
+fractional value, a negative or out-of-range value and a disallowed `NA`
+appear in the same error with their positions: `f(c(1, 2.5), stop("later"))`
+reports `later`. The reader also refuses a double object unless R's
+`is.numeric()` returns `TRUE`, so a `Date`, `POSIXct` or `difftime` is refused.
+An outer marker (`Strict<Vec<i64>>`) refuses such an object before later
+arguments. Where a wrapper keeps its R guards, an outer marker's guards also
+stop at a fractional or negative element, one rule at a time. See
 [what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
 In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
@@ -870,7 +880,7 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `no_na` | R check `!anyNA(x)`: the argument must not be (or contain) `NA`; `NaN` is refused too. On a type that reads more values as missing than `anyNA()` sees (`AsNumeric*`, `AsInteger*`, `AsCharacter*`, and aliases or derived newtypes of them), the converted value is checked too. On an `Either` written out in the signature (not behind an alias), the check runs only after the conversion, for the arm taken (see below) |
 | `no_na(message = "...")` | The same check, failing with your message |
 | `NonNa<T>` (a type, not an attribute) | `no_na` written in the parameter type: the body receives a `NonNa<T>`, which holds no `NA` (see [Refusing NA in the type](#refusing-na-in-the-type-nonna)) |
-| `preconditions` / `no_preconditions` | Keep or drop this argument's type-derived R checks, whatever the function, impl or crate says (the `Checked<T>` / `Unchecked<T>` spelling; see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
+| `preconditions` / `no_preconditions` | Keep or drop this argument's type-derived R guards, where the wrapper has them, whatever the function, impl or crate says (the `Checked<T>` / `Unchecked<T>` spelling; see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `r_name = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals)) |
 
 ```rust
@@ -882,13 +892,16 @@ pub fn scale_by(#[miniextendr(no_na)] factor: f64, #[miniextendr(no_na)] xs: Vec
 ```
 
 ```r
-if (!isTRUE(inherits(x, "pkg_obj"))) .miniextendr_arg_error("x", "must inherit from 'pkg_obj'")
-if (!is.list(x)) .miniextendr_arg_error("x", "must be a list")
+obj_summary <- function(x) {
+  if (!isTRUE(inherits(x, "pkg_obj"))) .miniextendr_arg_error("x", "must inherit from 'pkg_obj'")
+  .Call(C_mypkg__mx_frame_obj_summary, environment())
+}
 ```
 
 `no_na` runs first, then `inherits` and `not_inherits`, then the parameter's
 type checks, one guard per check (under `call = caller`, the same guards
-raising with the caller's call). So an argument holding `NA` is refused as
+raising with the caller's call). The type checks after a function's last named
+check run in Rust, as `is.list(x)` does here. So an argument holding `NA` is refused as
 `NA` whatever its class, type or range: a logical `NA` given for a `PathBuf`,
 or `NA_real_` for a `u64`, says `'x' must not be NA`, not a type or range
 message.
@@ -1041,15 +1054,14 @@ pub fn fit_summary(
 ```r
 if (!isTRUE(inherits(model, "pkg_model"))) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; create one with `pkg_model()`.")
 if (!is.list(model)) .miniextendr_arg_error("model", message = "`model` must be a `pkg_model` object; create one with `pkg_model()`.")
-if (!is.double(weight)) .miniextendr_arg_error("weight", "must be double")
-if (!isTRUE(length(weight) == 1L)) .miniextendr_arg_error("weight", "must have length 1")
 if (!isTRUE(!anyNA(weight))) .miniextendr_arg_error("weight", message = "`weight` must be a number, not NA")
 ```
 
 The `inherits` message also replaces the messages of the parameter's type
-checks. Any value that is not a list of that class gets it: a number, `NULL`,
-or a classed double. A parameter without a message keeps the generated type
-messages. Under `no_preconditions`, and on a type without an R type check
+checks, which stay in R to carry it. Any value that is not a list of that class
+gets it: a number, `NULL`, or a classed double. A parameter without a message
+keeps the generated type messages: `weight`'s type and length are checked in
+Rust. Under `no_preconditions`, and on a type without a type check
 (`Missing<T>`, `DataFrame`, custom newtypes), no type check carries the
 message: a value of the right class that the Rust conversion refuses gets the
 conversion's message. `no_na` keeps its own message.
@@ -1187,18 +1199,18 @@ pub fn set_interval(
 ```
 
 ```r
-if (!isTRUE(is.null(tau) || !anyNA(tau))) .miniextendr_arg_error("tau", "must not be NA")
-if (!isTRUE(is.null(tau) || !inherits(tau, c("difftime", "Date", "POSIXt")))) .miniextendr_arg_error("tau", message = "`tau` must be a plain number in the time unit of the data")
-if (!isTRUE(is.null(tau) || (is.logical(tau) && length(tau) == 1L && is.na(tau)) || is.numeric(tau) || is.logical(tau) || is.character(tau) || is.factor(tau))) .miniextendr_arg_error("tau", "must be NULL or numeric, logical, character, or factor")
-if (!isTRUE(is.null(tau) || (is.logical(tau) && length(tau) == 1L && is.na(tau)) || length(tau) == 1L)) .miniextendr_arg_error("tau", "must be NULL or have length 1")
+if (!is.null(tau)) {
+  if (!isTRUE(!anyNA(tau))) .miniextendr_arg_error("tau", "must not be NA")
+  if (!isTRUE(!inherits(tau, c("difftime", "Date", "POSIXt")))) .miniextendr_arg_error("tau", message = "`tau` must be a plain number in the time unit of the data")
+}
 ```
 
 The refusal runs before the type checks (after `no_na`, and after `inherits`
 when both are given). Here that order matters: `is.numeric()` is `FALSE` for a `difftime`, a
 `Date` and a `POSIXt`, so the type check would refuse them first, with its own
 message. A value of any other class passes the refusal and meets the type
-checks as before: `list(1)` still gets `'tau' must be NULL or numeric,
-logical, character, or factor`. So, unlike the `inherits` message, a
+checks as before: `list(1)` still gets `'tau' must be NULL or a single number:
+got list`. So, unlike the `inherits` message, a
 `not_inherits` message does not replace the type checks' messages. Without a
 message, a failure reads `'tau' must not inherit from 'difftime', 'Date' or
 'POSIXt'`.
@@ -1253,7 +1265,7 @@ as.data.frame.fit <- function(x, row.names = NULL, optional = FALSE, ...) {
 }
 ```
 
-R matches the argument by its formal, by name, partial name or position:
+(A method with `...` keeps its type guards in R.) R matches the argument by its formal, by name, partial name or position:
 `as.data.frame(fit, NULL, TRUE)` passes `row.names` and `optional`. Everything
 R-facing uses the formal: the usage line, the `.Call()` arguments, a
 `Missing<T>` argument's forwarding, the `match_arg` / `choices` check, the
@@ -1293,14 +1305,14 @@ wrapper then writes each call to that function as `base::length(...)`, so
 omitting the argument, or passing a function there, affects only that argument:
 
 ```rust
-#[miniextendr]
+#[miniextendr(noexport, call = none)]
 pub fn resample(overwrite: bool, length: f64) -> f64 { /* ... */ }
 ```
 
 ```r
-if (!isTRUE(base::length(overwrite) == 1L)) .miniextendr_arg_error("overwrite", "must have length 1")
-if (!is.double(length)) .miniextendr_arg_error("length", "must be double")
-if (!isTRUE(base::length(length) == 1L)) .miniextendr_arg_error("length", "must have length 1")
+if (!isTRUE(base::length(overwrite) == 1L)) .miniextendr_arg_error("overwrite", "must have length 1", NULL)
+if (!is.double(length)) .miniextendr_arg_error("length", "must be double", NULL)
+if (!isTRUE(base::length(length) == 1L)) .miniextendr_arg_error("length", "must have length 1", NULL)
 ```
 
 Your own R code in the wrapper (`r_entry`, `r_on_exit`, `r_post_checks`, a

@@ -26,10 +26,7 @@ optional_scalars <- list(
   plain_na_i32_nullable = list(c(NA, NA), logical(0), TRUE, 2),
   plain_na_f64_nullable = list(c(NA, NA), logical(0), TRUE, "a"),
   plain_na_string_nullable = list(c(NA, NA), logical(0), TRUE, 1),
-  plain_na_bool_nullable = list(c(NA, NA), logical(0), 1L, "a"),
-  plain_na_f64_unchecked = list(c(NA, NA), logical(0), TRUE, "a"),
-  plain_na_string_unchecked = list(c(NA, NA), logical(0), TRUE, 1),
-  plain_na_bool_unchecked = list(c(NA, NA), logical(0), "a")
+  plain_na_bool_nullable = list(c(NA, NA), logical(0), 1L, "a")
 )
 
 test_that("a plain NA reads as None, as NULL does", {
@@ -59,10 +56,11 @@ test_that("each optional scalar check dispatches length and is.na on a classed l
     .env = globalenv()
   )
   x <- structure(TRUE, class = "mx_guard_flag")
-  for (name in c(
-    "plain_na_bool", "plain_na_bool_nullable",
-    "test_as_numeric_opt", "test_as_integer_opt"
-  )) {
+  expected <- c(
+    plain_na_bool = "TRUE or FALSE", plain_na_bool_nullable = "TRUE or FALSE",
+    test_as_numeric_opt = "a single number", test_as_integer_opt = "a single whole number"
+  )
+  for (name in names(expected)) {
     events <- character()
     f <- fixture(name)
     e <- caught(f(x))
@@ -70,9 +68,9 @@ test_that("each optional scalar check dispatches length and is.na on a classed l
     expect_s3_class(e, "rust_error")
     expect_identical(e$kind, "conversion")
     expect_identical(e$param, "x")
-    expect_identical(conditionMessage(e), "'x' must be NULL or have length 1")
+    or <- if (startsWith(expected[[name]], "TRUE")) "NULL, " else "NULL or "
+    expect_identical(conditionMessage(e), paste0("'x' must be ", or, expected[[name]], ": got length 2"))
     expect_identical(conditionCall(e), quote(f(x)))
-    expect_null(e$rust_type)
   }
 })
 
@@ -83,9 +81,8 @@ test_that("optional numeric markers accept plain NA and check logical length", {
     expect_identical(f(TRUE), f(1))
     for (x in list(logical(0), c(NA, NA))) {
       e <- caught(f(x))
-      expect_identical(conditionMessage(e), "'x' must be NULL or have length 1")
+      expect_match(conditionMessage(e), paste0("^'x' must be NULL or a single .*: got length ", length(x), "$"))
       expect_identical(conditionCall(e), quote(f(x)))
-      expect_null(e$rust_type)
     }
   }
 })
@@ -117,28 +114,18 @@ test_that("every other value keeps its check and its message", {
       expect_identical(e$param, "x", info = name)
     }
   }
-  # The R-side check words the refusal as before.
   expect_identical(
     conditionMessage(caught(fixture("plain_na_i32")(c(NA, NA)))),
-    "'x' must be NULL or integer"
+    "'x' must be NULL or a single integer: got logical"
   )
   expect_identical(
     conditionMessage(caught(fixture("plain_na_i32")(TRUE))),
-    "'x' must be NULL or integer"
+    "'x' must be NULL or a single integer: got logical"
   )
   # A double is no integer without `coerce`.
   expect_identical(
     conditionMessage(caught(fixture("plain_na_i32")(2))),
-    "'x' must be NULL or integer"
-  )
-  # Without the R-side check, the Rust conversion names the type.
-  expect_match(
-    conditionMessage(caught(fixture("plain_na_f64_unchecked")(c(NA, NA)))),
-    "^'x' must be NULL or a single double: "
-  )
-  expect_match(
-    conditionMessage(caught(fixture("plain_na_string_unchecked")(TRUE))),
-    "^'x' must be NULL or a single string: "
+    "'x' must be NULL or a single integer: got numeric"
   )
 })
 
@@ -178,14 +165,6 @@ test_that("the Rust conversion alone reads a plain NA as None", {
     refused <- .Call(native(name), NULL, c(NA, NA))
     expect_identical(refused$kind, "conversion", info = name)
   }
-  # The unchecked fixtures agree with the checked ones.
-  for (type in c("f64", "string", "bool")) {
-    checked <- fixture(paste0("plain_na_", type))
-    unchecked <- fixture(paste0("plain_na_", type, "_unchecked"))
-    for (x in list(NULL, NA, c(a = NA))) {
-      expect_identical(unchecked(x), checked(x), info = type)
-    }
-  }
 })
 
 test_that("an optional match_arg choice reads a plain NA as None", {
@@ -223,7 +202,7 @@ test_that("optional vectors still read a plain NA as a value", {
   # `Option<Vec<i32>>` refuses a logical vector, `NA` included.
   e <- caught(miniextendr:::option_arg_i32_vec(NA))
   expect_s3_class(e, "rust_error")
-  expect_identical(conditionMessage(e), "'x' must be NULL or an integer vector")
+  expect_identical(conditionMessage(e), "'x' must be NULL or integer: got logical")
   expect_identical(
     conditionMessage(caught(miniextendr:::nullable_arg_i32_vec(NA))),
     conditionMessage(e)

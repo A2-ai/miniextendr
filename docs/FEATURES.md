@@ -1596,7 +1596,7 @@ See [FEATURE_DEFAULTS.md](FEATURE_DEFAULTS.md) for the full guide with examples.
 |---------|--------|---------|
 | `strict-default` | Strict checked conversions for lossy types | `no_strict` |
 | `coerce-default` | Auto-coerce parameters | `no_coerce` |
-| `no-preconditions-default` | Drop the R-side type checks from every wrapper | `preconditions` |
+| `no-preconditions-default` | Drop the type guards that wrappers run in R ([which ones](ARGUMENT_CHECKS.md#guards-that-stay-in-r)) | `preconditions` |
 | `r6-default` | R6 class system for impl blocks | `env`, `s7`, etc. |
 | `s7-default` | S7 class system for impl blocks | `env`, `r6`, etc. |
 

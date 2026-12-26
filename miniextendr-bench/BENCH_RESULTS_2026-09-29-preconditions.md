@@ -3,7 +3,7 @@
 Date: 2026-09-29
 Commit measured: `1b2b4a1e`, "fix(macros,api): no_na on an Either is checked after the conversion, by the arm taken (#1648)".
 Decision: [#1661](https://github.com/A2-ai/miniextendr/issues/1661). Bugs found on the way: [#1659](https://github.com/A2-ai/miniextendr/issues/1659) (the Rust `no_na` scan reads ALTREP vectors element by element) and [#1660](https://github.com/A2-ai/miniextendr/issues/1660) (the integer conversions accept a factor's level codes).
-Harness: `bench::mark` on the installed rpkg, driven by `rpkg/dev/bench-preconditions/run.R` (see [Reproduce](#reproduce)).
+Harness: `bench::mark` on the installed rpkg, driven by `rpkg/dev/bench-preconditions/run.R` (see [Reproduce](#reproduce)). The type guards measured here have since left the wrappers of standalone functions ([#2851](https://github.com/A2-ai/miniextendr/issues/2851)), and `errors.R` and the `pcb_*_u` fixtures with them: use the git history to repeat this run.
 
 **Question.** Should the generated R-side argument checks move into Rust, or into R's C API at the C wrapper? The checks are `is.integer(x)`, `length(x) == 1L`, `!anyNA(x)`, the whole-number test, `inherits(...)` and the `match_arg` / `choices` helper.
 

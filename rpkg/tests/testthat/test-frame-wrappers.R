@@ -23,7 +23,7 @@ test_that("arguments reach Rust by name, position and default", {
   frame_add <- frame_fn("frame_add")
   expect_identical(frame_add(1L, 2L), 3L)
   expect_identical(frame_add(y = 10L, x = 1L), 11L)
-  expect_identical(frame_fn("frame_add_checked")(1L, 2L), 3L)
+  expect_identical(frame_fn("frame_add_opaque")(1L, 2L), 3L)
   expect_identical(frame_fn("frame_default_reads")(1L), 3L)
   expect_identical(frame_fn("frame_default_reads")(1L, 5L), 6L)
   # A frame wrapper as the argument of another.
@@ -45,9 +45,11 @@ test_that("arguments are forced once, in signature order", {
 })
 
 test_that("every argument is forced before any is converted, as by `.Call()`", {
-  frame_add <- frame_fn("frame_add")
+  # The type of `x` says nothing about its value, so only its conversion
+  # refuses it, after `y` was read. A type that does say is checked in
+  # between: see test-frame-checks.R.
+  frame_add <- frame_fn("frame_add_opaque")
   forced <- FALSE
-  # Both arguments are read before either is converted, as `.Call()` does.
   err <- frame_condition(frame_add("a", {
     forced <- TRUE
     1L
@@ -64,9 +66,6 @@ test_that("every argument is forced before any is converted, as by `.Call()`", {
   }))
   expect_identical(conditionMessage(err), "first argument")
   expect_false(forced)
-  # The R-side check refuses the first argument before the second is read.
-  err <- frame_condition(frame_fn("frame_add_checked")("a", stop("never forced")))
-  expect_match(conditionMessage(err), "'x' must be integer", fixed = TRUE)
 })
 
 test_that("a missing argument is R's own error, on the wrapper's call", {

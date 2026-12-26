@@ -582,7 +582,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `s3(generic = "summary", class = "fit")` | Generate `summary.fit` as a standalone S3 method. A qualified generic such as `"generics::tidy"` requests delayed registration on export. |
 /// | `call = wrapper`, `call = caller`, `call = none` | Attribute conditions to the wrapper call (default), to its caller (requires `internal` or `noexport`), or omit the call. |
 /// | `call_arg` | Add a trailing `.call = NULL` to let an R helper supply the call to report. Use on a standalone function with wrapper attribution. |
-/// | `preconditions`, `no_preconditions` | Enable or disable the type-derived R argument checks for the function. Individual parameters can override this. |
+/// | `preconditions`, `no_preconditions` | Keep or drop the type guards the function's wrapper runs in R. A wrapper that passes its frame has its types checked in Rust and has none. Individual parameters can override this. |
 /// | `no_coerce`, `no_strict` | Turn off the corresponding crate-wide conversion default for this function. |
 /// | `prefer = "list"` | Choose the return conversion. Other values are `"externalptr"`, `"native"` (also `"vector"`) and `"auto"`. |
 /// | `wrap = "r6"` | Return an object wrapped in the named class system. Also accepts `"env"`, `"s3"`, `"s4"`, `"s7"` and `"vctrs"`. |
@@ -607,7 +607,7 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `no_default` | `no_default(mode)` | Give a choice parameter a required R formal. |
 /// | `inherits = "data.frame"`, `not_inherits = "factor"` | `inherits(x = "data.frame")`, `not_inherits(x = "factor")` | Require or refuse an R class. |
 /// | `no_na` | `no_na(x)` | Refuse missing values. |
-/// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type-derived R checks for this argument. |
+/// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type guards that run in R for this argument. |
 ///
 /// ## Declared R formals (`r_name`)
 ///
@@ -1669,10 +1669,11 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // The frame entry: a wrapper that would pass every formal as itself and
     // report its own call passes its frame instead,
     // `.Call(C_<crate>__mx_frame_<fn>, environment())`. That second routine
-    // forces the formals from the frame in the same order and calls the C
-    // wrapper above with them and the frame as the call (resolved only when
-    // a condition is raised, like an S3 method's), then raises a condition
-    // the C wrapper returned, so nothing is checked after the `.Call()`
+    // forces the formals from the frame in the same order, checks the type and
+    // length of each before it forces the next, and calls the C wrapper above
+    // with them and the frame as the call (resolved only when a condition is
+    // raised, like an S3 method's), then raises a condition the C wrapper
+    // returned, so nothing is checked after the `.Call()`
     // (`miniextendr_api::frame`). What it saves per call is `sys.call()` and
     // that check. Wrappers that compute an argument (`...`, `nargs()`,
     // `missing()`, an unevaluated argument) or name another call (`caller`,
@@ -1699,18 +1700,93 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 | r_wrapper_builder::CallAttribution::Generic
         )
         && r_call_args_strs == frame_formals;
+
+    // The argument checks derived from the parameter types, and the ones the
+    // author named. Skip match_arg and choices params (already validated by
+    // match.arg). A wrapper with a frame entry leaves the type checks at the
+    // end of its guards to the entry, which makes each one between forcing
+    // its formal and forcing the next (#2851,
+    // `r_preconditions::build_precondition_checks`).
+    //
+    // A parameter drops the type checks that run in R when its own spelling
+    // (`Unchecked<T>`, `#[miniextendr(no_preconditions)]` on it), else the
+    // function's `no_preconditions`, else the crate's `preconditions = false`,
+    // else the `no-preconditions-default` feature says so (#1566,
+    // `r_preconditions::resolve_type_checks`). The frame entry's checks and
+    // the conversion still raise a typed Rust error on mismatched input. The
+    // per-parameter `inherits` / `not_inherits` / `no_na` checks stay: the
+    // Rust conversion does not repeat them. (The C wrapper's
+    // post-conversion `no_na` check covers only what a type reads as `NA`
+    // beyond `anyNA()`, such as `"NA"` for `AsNumeric` / `AsInteger`, except on an
+    // `Either`, which has no R guard and is checked only in Rust.)
+    let mut precondition_output = {
+        let skip_params = parsed.precondition_skip_params();
+        let frame = if !frame_wrapper {
+            r_preconditions::FrameEntry::None
+        } else if !skip_params.is_empty() || r_post_checks.is_some() || rng_seed_formal.is_some() {
+            r_preconditions::FrameEntry::StatementsFollow
+        } else {
+            r_preconditions::FrameEntry::CallFollows
+        };
+        // `set.seed()` validates the seed of `rng(seed = ..)` (#2198), so
+        // its parameter has no type-derived check.
+        let mut unchecked = r_preconditions::unchecked_params(
+            inputs,
+            &formals,
+            |name| parsed.param_attrs(name).and_then(|a| a.preconditions),
+            preconditions,
+            None,
+            crate_config.preconditions,
+        );
+        unchecked.extend(rng_seed_formal.iter().cloned());
+        // Conversion overrides arrive by Rust name. The checks use formals.
+        let precondition_opts = r_preconditions::PreconditionOptions {
+            coerce_all,
+            strict_all: strict,
+            // .Call forces all arguments before Rust converts any of them.
+            // Keep the first refusal ahead of later promises, hooks and RNG setup.
+            defer_integer_scan: uses_internal_c_wrapper
+                && all_inputs.len() == 1
+                && !is_s3_method
+                && !has_convert
+                && !check_interrupt
+                && !rng
+                && r_entry.is_none()
+                && r_post_checks.is_none()
+                && r_on_exit.is_none()
+                && dots_policy.is_none(),
+            frame,
+            conversions: conversion_policies
+                .iter()
+                .map(|(name, policy)| (formals.of(name), *policy))
+                .collect(),
+            explicit: parsed.explicit_checks(),
+            unchecked,
+            formals: formals.clone(),
+        };
+        r_preconditions::build_precondition_checks(inputs, &skip_params, &precondition_opts)
+    };
+    if let Some(seed) = &rng_seed_formal {
+        precondition_output.frame_checks.remove(seed);
+    }
     let frame_entry_ident = crate::naming::bare_fn_frame_entry_ident(rust_ident);
     // Inside an anonymous const: R reaches the routine through its
     // registration, and nothing in Rust may call it (it leaves by an R jump).
     let frame_entry = frame_wrapper.then(|| {
         let count = frame_formals.len();
-        let formal_names = frame_formals.iter().map(|formal| {
-            syn::LitCStr::new(
+        let formal_entries = frame_formals.iter().map(|formal| {
+            let name = syn::LitCStr::new(
                 std::ffi::CString::new(formal.as_str())
                     .expect("an R formal is a Rust identifier, without a NUL")
                     .as_c_str(),
                 proc_macro2::Span::call_site(),
-            )
+            );
+            match precondition_output.frame_checks.get(formal) {
+                Some(check) => {
+                    quote::quote!(::miniextendr_api::frame::Formal::checked(#name, #check))
+                }
+                None => quote::quote!(::miniextendr_api::frame::Formal::new(#name)),
+            }
         });
         let values: Vec<syn::Ident> = (0..count)
             .map(|index| quote::format_ident!("value_{index}"))
@@ -1722,7 +1798,8 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         );
         let doc = format!(
             "Frame entry of [`{rust_ident}`]: forces its formals in the R wrapper's frame, \
-             calls [`{c_ident}`] with them and raises the condition it returns."
+             checks each one's type and length, calls [`{c_ident}`] with them and raises the \
+             condition it returns."
         );
         quote::quote! {
             #(#cfg_attrs)*
@@ -1734,7 +1811,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                     __mx_frame: ::miniextendr_api::SEXP,
                 ) -> ::miniextendr_api::SEXP {
                     static FORMALS: [::miniextendr_api::frame::Formal; #count] =
-                        [#(::miniextendr_api::frame::Formal::new(#formal_names)),*];
+                        [#(#formal_entries),*];
                     // SAFETY: R calls this routine on its main thread with the
                     // generated wrapper's frame, and this is its whole body.
                     unsafe {
@@ -2068,67 +2145,12 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         .as_ref()
         .and_then(|spec| spec.r_prelude(&r_wrapper_ident_str));
 
-    // Generate R-side precondition checks (one guard per check)
-    // Skip match_arg and choices params (already validated by match.arg).
-    let skip_params = parsed.precondition_skip_params();
-    // A parameter drops its type-derived checks when its own spelling
-    // (`Unchecked<T>`, `#[miniextendr(no_preconditions)]` on it), else the
-    // function's `no_preconditions`, else the crate's `preconditions = false`,
-    // else the `no-preconditions-default` feature says so (#1566,
-    // `r_preconditions::resolve_type_checks`). TryFromSexp still raises a
-    // typed Rust error on mismatched input. The savings were measured against
-    // the former `stopifnot()` block (~1230 ns / 1-arg or ~3900 ns / 5-arg);
-    // the guards cost about half. The per-parameter `inherits` /
-    // `not_inherits` / `no_na` checks stay: the Rust conversion does not
-    // repeat them. (The C wrapper's
-    // post-conversion `no_na` check covers only what a type reads as `NA`
-    // beyond `anyNA()`, such as `"NA"` for `AsNumeric` / `AsInteger`, except on an
-    // `Either`, which has no R guard and is checked only in Rust.)
-    let precondition_prelude = {
-        // `set.seed()` validates the seed of `rng(seed = ..)` (#2198), so
-        // its parameter has no type-derived check.
-        let mut unchecked = r_preconditions::unchecked_params(
-            inputs,
-            &formals,
-            |name| parsed.param_attrs(name).and_then(|a| a.preconditions),
-            preconditions,
-            None,
-            crate_config.preconditions,
-        );
-        unchecked.extend(rng_seed_formal.iter().cloned());
-        // Conversion overrides arrive by Rust name. The R guards use formals.
-        let precondition_opts = r_preconditions::PreconditionOptions {
-            coerce_all,
-            strict_all: strict,
-            // .Call forces all arguments before Rust converts any of them.
-            // Keep the first refusal ahead of later promises, hooks and RNG setup.
-            defer_integer_scan: uses_internal_c_wrapper
-                && all_inputs.len() == 1
-                && !is_s3_method
-                && !has_convert
-                && !check_interrupt
-                && !rng
-                && r_entry.is_none()
-                && r_post_checks.is_none()
-                && r_on_exit.is_none()
-                && dots_policy.is_none(),
-            conversions: conversion_policies
-                .iter()
-                .map(|(name, policy)| (formals.of(name), *policy))
-                .collect(),
-            explicit: parsed.explicit_checks(),
-            unchecked,
-            formals: formals.clone(),
-        };
-        let precondition_output =
-            r_preconditions::build_precondition_checks(inputs, &skip_params, &precondition_opts);
-        // One guard per check, raising the shared argument error (#1591):
-        // attributed to the wrapper's own call, or under `call = caller` to
-        // `.mx_call` (#1548).
-        precondition_output
-            .guards_with_options(call_attribution.r_check_call(), &parsed.choice_options())
-            .join("\n  ")
-    };
+    // The R-side guards, one per check, raising the shared argument error
+    // (#1591): attributed to the wrapper's own call, or under `call = caller`
+    // to `.mx_call` (#1548).
+    let precondition_prelude = precondition_output
+        .guards_with_options(call_attribution.r_check_call(), &parsed.choice_options())
+        .join("\n  ");
 
     // `dots = empty | forward(..)` (#2157): refuse what `...` doesn't take,
     // ahead of the argument checks, so a misspelt argument is reported before

@@ -12,26 +12,19 @@ test_that("RFunction accepts a closure, a builtin and a special", {
   expect_identical(miniextendr:::rfunction_kind(mean), "closure")
 })
 
-test_that("anything else is refused, by the R check and by the conversion", {
+test_that("anything else is refused", {
   e <- refused(miniextendr:::rfunction_kind(1L))
-  expect_s3_class(e, "rust_error")
-  expect_identical(conditionMessage(e), "'f' must be a function")
-  expect_identical(e$param, "f")
-
-  # Without the R check the Rust conversion refuses it, in the same words.
-  e <- refused(miniextendr:::rfunction_kind_unchecked(1L))
   expect_s3_class(e, "rust_error")
   expect_identical(conditionMessage(e), "'f' must be a function: got integer")
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "f")
-  expect_identical(miniextendr:::rfunction_kind_unchecked(sum), "builtin")
 
   expect_identical(
-    conditionMessage(refused(miniextendr:::rfunction_kind_unchecked("sum"))),
+    conditionMessage(refused(miniextendr:::rfunction_kind("sum"))),
     "'f' must be a function: got character"
   )
   expect_identical(
-    conditionMessage(refused(miniextendr:::rfunction_kind_unchecked(NULL))),
+    conditionMessage(refused(miniextendr:::rfunction_kind(NULL))),
     "'f' must be a function: got NULL"
   )
 })
@@ -42,11 +35,11 @@ test_that("Option<RFunction> reads NULL as None and refuses NA", {
   expect_true(miniextendr:::rfunction_is_some(sum))
   expect_identical(
     conditionMessage(refused(miniextendr:::rfunction_is_some(NA))),
-    "'f' must be NULL or a function"
+    "'f' must be NULL or a function: got logical"
   )
   expect_identical(
     conditionMessage(refused(miniextendr:::rfunction_is_some(list()))),
-    "'f' must be NULL or a function"
+    "'f' must be NULL or a function: got list"
   )
 })
 

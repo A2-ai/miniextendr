@@ -152,8 +152,8 @@ test_that("AsCharacterVec drops names and dim, as as.character() does", {
   expect_identical(as_chr_vec(a), c("1.5", "2"))
 })
 
-test_that("AsCharacterVec refuses lists and data frames at the R boundary", {
-  msg <- "'x'.*atomic"
+test_that("AsCharacterVec refuses lists and data frames", {
+  msg <- "'x' must be coercible to character: got (list|NULL)"
   expect_error(as_chr_vec(list(1)), msg)
   expect_error(as_chr_vec(data.frame(id = 1:2)), msg)
   expect_error(as_chr_vec(NULL), msg)
@@ -162,7 +162,7 @@ test_that("AsCharacterVec refuses lists and data frames at the R boundary", {
   expect_s3_class(e, "rust_error")
   expect_identical(e$kind, "conversion")
   expect_identical(e$param, "x")
-  expect_null(e$rust_type)
+  expect_identical(e$rust_type, "AsCharacterVec")
 })
 
 # endregion
@@ -329,16 +329,16 @@ test_that("AsCharacter reads one value of any atomic type", {
 })
 
 test_that("AsCharacter requires length 1", {
-  expect_error(as_chr(c(1, 2)), "'x'.*length 1")
-  expect_error(as_chr(character(0)), "'x'.*length 1")
-  expect_error(as_chr(list("a")), "'x'.*atomic")
+  expect_error(as_chr(c(1, 2)), "'x' must be .*: got length 2")
+  expect_error(as_chr(character(0)), "'x' must be .*: got length 0")
+  expect_error(as_chr(list("a")), "'x' must be .*: got list")
 })
 
 test_that("Option<AsCharacter> takes NULL and keeps the marker's rules", {
   expect_identical(as_chr_opt(NULL), NA_character_)
   expect_identical(as_chr_opt(7L), "7")
-  expect_error(as_chr_opt(list(1)), "'x'.*NULL.*atomic")
-  expect_error(as_chr_opt(1:2), "'x'.*NULL.*length 1")
+  expect_error(as_chr_opt(list(1)), "'x' must be NULL or .*: got list")
+  expect_error(as_chr_opt(1:2), "'x' must be NULL or .*: got length 2")
 })
 
 # endregion
