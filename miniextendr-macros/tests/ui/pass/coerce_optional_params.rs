@@ -92,4 +92,14 @@ pub fn inherited_checks(
     x.len()
 }
 
+/// The type form of `coerce`.
+#[miniextendr]
+pub fn marked_lazy(
+    x: miniextendr_api::Lax<miniextendr_api::RVector<Option<f64>>>,
+    flags: miniextendr_api::Lax<miniextendr_api::RVector<bool>>,
+) -> usize {
+    let miniextendr_api::Lax(x) = x;
+    x.len() + flags.len()
+}
+
 fn main() {}
