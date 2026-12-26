@@ -1383,6 +1383,27 @@ reaches a requested position.
 the shared owner in the R vector. Supported elements are `i32`, `f64`, `u8`,
 `Rcomplex`, `RLogical`, `bool` and `String`.
 
+For nullable slices, `Rc`, `Arc` and `&'static` also accept `Option<T>` for
+`i32`, `f64`, `RLogical`, `bool`, `Rcomplex` and `String`. Use the owner
+directly with `#[miniextendr(prefer = "lazy")]` or `RVector::try_from`:
+
+```rust
+use miniextendr_api::RVector;
+use std::sync::Arc;
+
+let samples: Arc<[_]> = Arc::from([Some(i32::MIN), None]);
+let x = RVector::<Option<i32>>::try_from(samples).unwrap();
+assert_eq!(x.get(0).unwrap(), Some(i32::MIN));
+assert_eq!(x.get(1).unwrap(), None);
+```
+
+Only optional integers need a scan at construction: `Some(i32::MIN)`
+requires double storage to stay distinct from `NA_integer_`. Element reads
+encode the requested values without copying the slice. An R duplicate shares
+the immutable source, not a writable buffer. R never receives a pointer into
+`Option<T>` slots. `try_with_slice` can lend the original Rust slice when it
+matches the decoded values; after R writes it reads the edited values instead.
+
 For native elements, element and region reads use the shared allocation. A
 pointer to the whole buffer is different, because R may write through it:
 
@@ -1591,8 +1612,9 @@ For `i32`, `f64`, `u8`, `RLogical` and `Rcomplex`, read-only pointers borrow
 the static storage. A writable pointer gets a private R buffer instead. Reads,
 summaries and subsequent copies see those edits, never a modified static.
 `bool`, `String` and `&'static str` use the logical and character caches because
-their Rust layouts are not R slots. Ordinary borrowed slices need no static
-lifetime when returned eagerly without `Altrep`.
+their Rust layouts are not R slots. Nullable static slices follow the
+same rules as nullable `Rc` and `Arc` slices above. Ordinary borrowed slices
+need no static lifetime when returned eagerly without `Altrep`.
 
 ---
 
