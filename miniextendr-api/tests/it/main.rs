@@ -18,6 +18,8 @@ miniextendr_api::miniextendr_init!();
 
 #[path = "../common/r_test_utils.rs"]
 mod r_test_utils;
+#[path = "../common/scripted_altrep.rs"]
+mod scripted_altrep;
 
 #[path = "../common/roundtrip.rs"]
 mod roundtrip;
@@ -50,6 +52,7 @@ pub mod indexmap;
 pub mod is_na;
 pub mod jiff;
 pub mod json_data_frames;
+pub mod json_lifetimes;
 pub mod json_object;
 pub mod json_whole_numbers;
 pub mod language_alloc;
