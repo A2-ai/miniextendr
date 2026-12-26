@@ -791,8 +791,10 @@ impl TryFromSexp for StringDictionaryArray {
             ));
         }
 
-        let n = sexp.len();
-        let levels_sexp = sexp.get_levels();
+        // SAFETY: a conversion runs on R's main thread. Reading the levels or
+        // the codes can run ALTREP code that replaces the levels, so take the
+        // ones the factor has now. The array copies them.
+        let levels_sexp = unsafe { crate::OwnedProtect::new(sexp.get_levels()) };
         if levels_sexp.type_of() != SEXPTYPE::STRSXP {
             return Err(SexpError::InvalidValue(
                 "factor missing levels attribute".into(),
@@ -818,7 +820,7 @@ impl TryFromSexp for StringDictionaryArray {
 
         // Build the keys (1-based → 0-based, NA → null)
         let slice: &[i32] = unsafe { sexp.as_slice() };
-        let mut keys_builder = arrow_array::builder::Int32Builder::with_capacity(n);
+        let mut keys_builder = arrow_array::builder::Int32Builder::with_capacity(slice.len());
         for &v in slice {
             if v.is_na() {
                 keys_builder.append_null();
@@ -910,7 +912,10 @@ pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampMicrosecondArray, Sex
     }
 
     // Extract timezone if present
-    let tzone_sexp = sexp.get_attr(crate::cached_class::tzone_symbol());
+    // SAFETY: a conversion runs on R's main thread. Reading the length of an
+    // ALTREP attribute can run code that replaces it.
+    let tzone_sexp =
+        unsafe { crate::OwnedProtect::new(sexp.get_attr(crate::cached_class::tzone_symbol())) };
     let tz: Option<Arc<str>> = if tzone_sexp.type_of() == SEXPTYPE::STRSXP && tzone_sexp.len() > 0 {
         let charsxp = tzone_sexp.string_elt(0);
         let s = unsafe { crate::from_r::try_charsxp_to_str(charsxp) }?;
@@ -1154,9 +1159,11 @@ impl TryFromSexp for RecordBatch {
         let ncol = sexp.len();
 
         // Get column names
-        let names_sexp = sexp.get_names();
+        // SAFETY: a conversion runs on R's main thread. Reading ALTREP names
+        // can run code that replaces them.
+        let names_sexp = unsafe { crate::OwnedProtect::new(sexp.get_names()) };
         let names: Vec<String> = if names_sexp.type_of() == SEXPTYPE::STRSXP {
-            crate::from_r::map_strsxp_with(names_sexp, |charsxp, _| {
+            crate::from_r::map_strsxp_with(*names_sexp, |charsxp, _| {
                 unsafe { crate::from_r::try_charsxp_to_str(charsxp) }
                     .map(str::to_string)
                     .map_err(|e| SexpError::InvalidValue(format!("name {}", e.r_reason(false))))
@@ -1172,8 +1179,11 @@ impl TryFromSexp for RecordBatch {
         let mut refused: Vec<String> = Vec::new();
         let mut rows: Vec<usize> = Vec::new();
         for (i, name) in names.iter().enumerate() {
-            let col_sexp = sexp.vector_elt(i as R_xlen_t);
-            match ArrayRef::try_from_sexp(col_sexp) {
+            // SAFETY: as for the names. An ALTREP list need not keep a column it
+            // has returned, and a column's callbacks can take it off the list.
+            // An array that shares the column's memory roots it itself.
+            let col_sexp = unsafe { crate::OwnedProtect::new(sexp.vector_elt(i as R_xlen_t)) };
+            match ArrayRef::try_from_sexp(*col_sexp) {
                 Ok(array) => {
                     let nullable = array.logical_null_count() > 0;
                     fields.push(Field::new(name, array.data_type().clone(), nullable));

@@ -26,6 +26,7 @@ mod roundtrip;
 use roundtrip::roundtrip;
 
 pub mod allocator;
+pub mod arrow_lifetimes;
 pub mod as_character;
 pub mod as_integer;
 pub mod as_numeric;
