@@ -7,5 +7,5 @@
 conv_as_named_vector_option_i32()
 }
 \description{
-Return test: \verb{AsNamedVector<Vec<(&str, Option<i32>)>>} -> R named integer vector with NA.
+Return a named integer vector with NA.
 }

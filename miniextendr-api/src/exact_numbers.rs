@@ -30,7 +30,7 @@ macro_rules! exact_number {
                 if $crate::SexpExt::type_of(&sexp) == $crate::SEXPTYPE::STRSXP {
                     $crate::from_r::ParsedRStr::<$ty>::try_from_sexp(sexp).map(|v| v.0)
                 } else {
-                    $crate::strict::checked_try_from_sexp_numeric_scalar(sexp)
+                    $crate::strict::read_number(sexp)
                 }
             }
         }
@@ -45,10 +45,7 @@ macro_rules! exact_number {
                     Option::<$crate::from_r::ParsedRStr<$ty>>::try_from_sexp(sexp)
                         .map(|v| v.map(|v| v.0))
                 } else {
-                    $crate::strict::__mx_strict_option(
-                        sexp,
-                        $crate::strict::checked_try_from_sexp_numeric_scalar,
-                    )
+                    $crate::strict::read_optional_number(sexp)
                 }
             }
         }
@@ -63,7 +60,7 @@ macro_rules! exact_number {
                     Vec::<$crate::from_r::ParsedRStr<$ty>>::try_from_sexp(sexp)
                         .map(|v| v.into_iter().map(|v| v.0).collect())
                 } else {
-                    $crate::strict::checked_vec_try_from_sexp_numeric(sexp)
+                    $crate::strict::read_numbers(sexp, ::std::convert::identity)
                 }
             }
         }
@@ -78,7 +75,7 @@ macro_rules! exact_number {
                     Vec::<Option<$crate::from_r::ParsedRStr<$ty>>>::try_from_sexp(sexp)
                         .map(|v| v.into_iter().map(|v| v.map(|v| v.0)).collect())
                 } else {
-                    $crate::strict::checked_vec_option_try_from_sexp_numeric(sexp)
+                    $crate::strict::read_numbers(sexp, Some)
                 }
             }
         }

@@ -76,16 +76,29 @@ pub use crate::{
 };
 // endregion
 
+// region: R's `as.<class>()` methods
+//
+// Each name is the trait and the hidden macro that `#[miniextendr]` on an impl
+// of it calls.
+pub use crate::{
+    RCoerceArray, RCoerceCharacter, RCoerceComplex, RCoerceDataFrame, RCoerceDataTable,
+    RCoerceDate, RCoerceEnvironment, RCoerceError, RCoerceFunction, RCoerceInteger, RCoerceList,
+    RCoerceLogical, RCoerceMatrix, RCoerceNumeric, RCoercePOSIXct, RCoerceRaw, RCoerceTibble,
+    RCoerceTs, RCoerceVector,
+};
+// endregion
+
 // region: Types
 #[cfg(r_4_6)]
 pub use crate::DotState;
 pub use crate::coerce::Coerced;
 pub use crate::{
-    BuiltList, Call, CallerCall, Checked, ExternalPtrMut, ExternalPtrRef, IntoList, Invisible, Lax,
-    Lazy, LazyDots, List, ListBuilder, ListMut, Missing, NArgs, NamedListBuilder, NamedVec,
-    NamedVector, NonNa, Nullable, OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope,
-    Protected, ProtectedStrVec, Quosure, Quoted, RCow, RFunction, SliceView, StrVec, StrVecBuilder,
-    Strict, Unchecked, Visible,
+    AsResult, BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut,
+    ExternalPtrRef, IntoLazy, IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut,
+    Missing, NArgs, NamedList, NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable,
+    OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope, Protected, ProtectedStrVec,
+    Quosure, Quoted, RCow, RFunction, SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict,
+    Superseded, Unchecked, Visible,
 };
 // endregion
 
@@ -97,24 +110,8 @@ pub use crate::{
 // `group_rows`) stay at the crate root
 // — `df.group_by(..)` returns them without the caller naming the types.
 pub use crate::{
-    BuiltDataFrame, ColumnarFrame, DataFrame, DataFrameError, DataFrameRow, DataFrameShape,
-    FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
-};
-// endregion
-
-// region: Extension-trait `.wrap_*()` verbs
-//
-// The `As*Ext` family is blanket-impl'd over the `Into*` traits and provides the
-// method-style return verbs (`value.wrap_data_frame()`, `.wrap_list()`,
-// `.wrap_external_ptr()`, …) that a `#[derive(DataFrameRow)]` / `#[derive(IntoList)]`
-// / … type gets for free. They were already re-exported at the crate root but
-// not from the prelude, leaving `IntoDataFrame` / `FromDataFrame` (above) exposed
-// while their `.wrap_*()` companions were not — this closes that gap so the
-// canonical surface is fully discoverable via `use miniextendr_api::prelude::*`.
-#[cfg(feature = "vctrs")]
-pub use crate::AsVctrsExt;
-pub use crate::{
-    AsDataFrameExt, AsExternalPtrExt, AsListExt, AsNamedListExt, AsNamedVectorExt, AsRNativeExt,
+    ColumnarFrame, DataFrame, DataFrameError, DataFrameRow, DataFrameShape, FromDataFrame,
+    IntoDataFrame, IntoDataFrameSplit,
 };
 // endregion
 
@@ -148,7 +145,10 @@ pub use crate::{r, r_str};
 // `miniextendr_api::sys::*` is the raw-FFI escape hatch — `extern
 // "C-unwind"` symbols and the ALTREP method type aliases only. The prelude
 // is for the abstraction surface, not the raw R C API.
-pub use crate::{PairListExt, SEXP, SexpExt};
+pub use crate::{
+    IndexedSource, PairListExt, RArray, RArray1D, RArray3D, RMatrix, RObject, RString, RVector,
+    SEXP, SexpExt,
+};
 // endregion
 
 // region: Optional feature re-exports
@@ -388,6 +388,7 @@ pub use indicatif;
 // --- vctrs ---
 #[cfg(feature = "vctrs")]
 pub use crate::{IntoVctrs, VctrsClass};
+pub use crate::{VctrsBase, VctrsElement, VctrsPayload};
 // endregion
 
 // Explicit class-system return markers.

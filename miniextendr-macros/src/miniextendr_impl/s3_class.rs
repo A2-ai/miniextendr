@@ -219,9 +219,12 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // `should_register_s3method` is `true` whenever `noexport` isn't set).
             // @export on S3 methods produces S3method() in NAMESPACE (not export()).
             lines.push(format!("#' @method {generic_name} {method_class_suffix}"));
-            if should_register_s3method {
-                lines.push(registration);
-            }
+            lines.push(if should_register_s3method {
+                registration
+            } else {
+                // roxygen2 reports an unregistered S3 method as forgotten.
+                "#' @exportS3Method NULL".to_string()
+            });
         } else {
             let mx_doc = ctx.choice_param_docs();
             let method_doc =

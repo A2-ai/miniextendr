@@ -107,9 +107,10 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 ///   (`Vec<i32>`, `String`) copies on every read. A conversion failure is a
 ///   panic naming the field and the type; the framework turns it into an R
 ///   error.
-/// - `Sidecar<SEXP>`, `Sidecar<List>` and `Sidecar<DataFrame>` keep an
+/// - `Sidecar<SEXP>` and `Sidecar<List>` keep an
 ///   arbitrary R object unconverted. The getter returns a view that the slot
 ///   roots only until the next write to that field; don't hold it across one.
+/// - A `DataFrame` has its own root and can be stored directly.
 /// - [`Sidecar::new`] converts its value with `IntoR` at once and roots the
 ///   R object it gives until a slot holds it (#2216). A fresh `SEXP` or list
 ///   passed to it is safe from that moment; it needs its own protection only
@@ -206,12 +207,10 @@ use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 /// `self: ExternalPtrRef<'_, Self>` or `self: ExternalPtrMut<'_, Self>`
 /// ([`ExternalPtrRef`](crate::ExternalPtrRef)), over an `ExternalPtr` or a
 /// trait-ABI object, and passes it to the same accessors. A `&self` trait
-/// method, such as one of a standard trait with a fixed signature, and the
-/// high-level ALTREP data traits receive only the struct (#1880).
-/// ALTREP derives also accept `#[r_data] Sidecar<T>` fields: with
-/// `#[altrep(manual, no_lowlevel)]`, low-level callbacks recover the handle
-/// through [`crate::altrep_data1_as_unchecked`] and call the associated
-/// accessors. Those derives emit no R class field wrappers.
+/// method sees only the struct. On an ALTREP family derive, use
+/// `#[altrep(reader = MyReader)]` and implement `AltrepLen` and the family
+/// data trait on `MyReader<'_>`. Pass `&self.owner` to the struct's getters.
+/// ALTREP derives emit no R class field wrappers.
 ///
 /// A plain `SEXP` field under `#[r_data]` is a compile error: nothing would
 /// root it. Use `Sidecar<SEXP>`.

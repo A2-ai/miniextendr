@@ -1104,7 +1104,7 @@ fn generic_type_arg_count(ty: &syn::Type) -> usize {
 ///   opaque set/collection columns — those classify as `Single` but lack
 ///   `Vec<_>: TryFromSexp`). A datetime column (`jiff::Timestamp`,
 ///   `Option<time::Date>`, …) reads back the same way.
-/// - `Single` factor: `FactorVec<ty>` validates levels and reads owned variants.
+/// - `Single` factor: `UnitEnumFactor` validates levels and reads owned variants.
 /// - `Single` map column (`HashMap<String, V>` / `BTreeMap<String, V>`): one
 ///   VECSXP list-of-named-lists column read whole via `Vec<map>: TryFromSexp`
 ///   — the exact inverse of the `Vec<map>: IntoR` write shape (#764). Gated
@@ -1638,8 +1638,8 @@ fn resolve_struct_field(
 /// # Public surface (which verbs to call)
 ///
 /// - Rows → R `data.frame`: `rows.into_dataframe()?` (`/_par`) or
-///   `rows.wrap_data_frame()`, from `IntoDataFrame` / `AsDataFrameExt`.
-/// - R `data.frame` → rows: `Vec::<Row>::from_dataframe(df)?` (`/_par`) from
+///   `AsDataFrame(rows)` for deferred conversion.
+/// - R `data.frame` → rows: `Vec::<Row>::from_dataframe(&df)?` (`/_par`) from
 ///   `FromDataFrame`, or the one-call `Row::try_from_dataframe(sexp)` reader.
 /// - Rows ↔ the pure-Rust columnar companion: the `ColumnarFrame` trait
 ///   (`<Row>DataFrame::from_rows` / `from_rows_par` / `into_rows`), or the `std`
@@ -2166,14 +2166,10 @@ fn column_sexp(
         // An `Option<T>` field writes `None` as `NA` (#2133).
         match option_payload(ty) {
             Some(level) => quote_spanned! {span=>
-                ::miniextendr_api::IntoR::into_sexp(
-                    ::miniextendr_api::factor::FactorOptionVec::<#level>::from(#access)
-                )
+                <#level as ::miniextendr_api::factor::UnitEnumFactor>::write_optional_factor_column(&#access)
             },
             None => quote_spanned! {span=>
-                ::miniextendr_api::IntoR::into_sexp(
-                    ::miniextendr_api::factor::FactorVec::<#ty>::from(#access)
-                )
+                <#ty as ::miniextendr_api::factor::UnitEnumFactor>::write_factor_column(&#access)
             },
         }
     } else {
@@ -2355,7 +2351,7 @@ impl BorrowedFill {
                 impl #impl_generics #row #ty_generics #borrow_where {
                     /// Borrow the remote rows and build an owned R data frame.
                     pub fn from_remote_ref(rows: &[#path]) -> ::core::result::Result<
-                        ::miniextendr_api::BuiltDataFrame, ::miniextendr_api::dataframe::DataFrameError,
+                        ::miniextendr_api::DataFrame, ::miniextendr_api::dataframe::DataFrameError,
                     > {
                         let __mx_len = <[_]>::len(rows);
                         #(#inits)*
@@ -3735,7 +3731,7 @@ fn derive_struct_dataframe(
         _ => false,
     });
 
-    let reader_methods = if struct_reader {
+    let (reader_methods, reader_overrides) = if struct_reader {
         // Per-field fragments:
         //   extracts   — prelude statements (R-thread): pull/convert columns, run
         //                length checks, materialise nested sub-frames.
@@ -3763,11 +3759,10 @@ fn derive_struct_dataframe(
                 // An `Option<T>` field reads `NA` as `None` (#2133).
                 match option_payload(elem_ty) {
                     Some(level) => quote_spanned! {span=>
-                        ::miniextendr_api::factor::unit_factor_option_vec_from_sexp::<#level>(__col_sexp)
+                        <#level as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
                     },
                     None => quote_spanned! {span=>
-                        <::miniextendr_api::factor::FactorVec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__col_sexp)
-                            .map(|values| values.into_inner())
+                        <#elem_ty as ::miniextendr_api::factor::UnitEnumFactor>::read_factor_column(__col_sexp)
                     },
                 }
             } else {
@@ -4014,9 +4009,9 @@ fn derive_struct_dataframe(
                                 <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::COLUMNS, __name
                             )
                         ) };
-                        quote! { ::core::option::Option::Some(::miniextendr_api::dataframe::read_optional_rows::<#inner_ty>(*__sub)) }
+                        quote! { ::miniextendr_api::dataframe::read_optional_rows::<#inner_ty>(&__sub) }
                     } else {
-                        quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(*__sub) }
+                        quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(&__sub) }
                     };
                     extracts.push(quote! {
                         let #vec_var: ::std::vec::Vec<#ty> = {
@@ -4039,26 +4034,8 @@ fn derive_struct_dataframe(
                                     #base, __prefix
                                 ));
                             }
-                            // `select` returns an owned, GC-rooted `BuiltDataFrame`
-                            // (#1247); `strip_prefix` (inherent forward) edits the
-                            // same frame in place and carries the handle through, so
-                            // the sub-frame stays rooted across the CHARSXP
-                            // allocations and the recursive read below.
                             let __sub = __view.select(&__sel) #strip;
-                            let __out = match #read {
-                                ::core::option::Option::Some(::core::result::Result::Ok(__v)) => __v,
-                                ::core::option::Option::Some(::core::result::Result::Err(__e)) => {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "struct column `{}`: {}", #base, __e
-                                    ));
-                                }
-                                ::core::option::Option::None => {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "struct column `{}`: nested type has no data.frame reader", #base
-                                    ));
-                                }
-                            };
-                            __out
+                            (#read).map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?
                         };
                         if #vec_var.len() != __nrow {
                             return ::core::result::Result::Err(::std::format!(
@@ -4175,13 +4152,11 @@ fn derive_struct_dataframe(
         // Flattened and factor values need not be `Clone`. Move them through
         // the sequential reader, as the enum reader does for the same shapes.
         let par_body = if has_moved_reader_field {
-            quote! { Self::try_from_dataframe(sexp) }
+            TokenStream::new()
         } else {
             quote! {
                 use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
                 ::miniextendr_api::optionals::parallel::ensure_pool();
-                let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                    .map_err(|e| ::std::string::ToString::to_string(&e))?;
                 let __nrow = __view.nrow();
                 #(#extracts)*
                 let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
@@ -4190,53 +4165,19 @@ fn derive_struct_dataframe(
             }
         };
 
-        quote! {
-            /// Read an R `data.frame` directly into a `Vec<Self>` (sequential).
-            ///
-            /// Each column is materialised out of R (NA-aware, ALTREP-materialising)
-            /// and the rows are assembled by transposing column-major into row-major.
-            /// Column-expansion fields are regrouped and nested-struct fields are
-            /// read from their `<field>_`-prefixed sub-frame. Returns `Err` with a
-            /// descriptive message if a column is missing, mis-typed, or ragged.
-            ///
-            /// This is the one-call `SEXP → Vec<Self>` reader; the same conversion is also
-            /// reachable via the boundary-crossing [`FromDataFrame`] trait as
-            /// `Vec::<Self>::from_dataframe(df)`.
-            ///
-            /// [`FromDataFrame`]: ::miniextendr_api::dataframe::FromDataFrame
-            pub fn try_from_dataframe(
-                sexp: ::miniextendr_api::SEXP,
-            ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
-                let __view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                    .map_err(|e| ::std::string::ToString::to_string(&e))?;
-                let __nrow = __view.nrow();
-                #(#extracts)*
-                #(#seq_decls)*
-                let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
-                for #seq_counter in 0..__nrow {
-                    ::std::vec::Vec::push(&mut __rows, Self { #(#seq_builds),* });
-                }
-                ::core::result::Result::Ok(__rows)
+        let seq_body = quote! {
+            let __nrow = __view.nrow();
+            #(#extracts)*
+            #(#seq_decls)*
+            let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
+            for #seq_counter in 0..__nrow {
+                ::std::vec::Vec::push(&mut __rows, Self { #(#seq_builds),* });
             }
-
-            // api-side rayon gate — see the #1117 note on `from_rows_par` above.
-            ::miniextendr_api::__dataframe_row_when_rayon! {
-                /// Read an R `data.frame` directly into a `Vec<Self>` (parallel).
-                ///
-                /// Mirrors [`Self::try_from_dataframe`] but assembles rows off the R
-                /// thread via rayon. Safety: all SEXP access (column extraction, ALTREP
-                /// materialisation, nested sub-frame reads) happens up front on the
-                /// R main thread; the `into_par_iter()` region touches only
-                /// pre-extracted owned data and makes no R API calls.
-                pub fn try_from_dataframe_par(
-                    sexp: ::miniextendr_api::SEXP,
-                ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
-                    #par_body
-                }
-            }
-        }
+            ::core::result::Result::Ok(__rows)
+        };
+        row_readers(seq_body, par_body)
     } else {
-        TokenStream::new()
+        Default::default()
     };
     // endregion
 
@@ -4359,7 +4300,7 @@ fn derive_struct_dataframe(
     // only *covered* inside `Vec<_>`). Instead it implements the local `DataFrameRowConvert`
     // marker on the local `Row`; miniextendr_api's blanket
     // `impl<T: DataFrameRowConvert> IntoDataFrame/FromDataFrame for Vec<T>` then gives users the
-    // public verbs `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(df)?`. The methods
+    // public verbs `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(&df)?`. The methods
     // delegate to the companion engine (`to_dataframe` → `ColumnSource::into_dataframe`), the
     // merged parallel builder (#777 `from_rows_par`) and reader (#765 `try_from_dataframe[_par]`),
     // converting the reader's bare `String` error into the unified `DataFrameError`.
@@ -4379,43 +4320,78 @@ fn derive_struct_dataframe(
         quote! { Self::rows_into_dataframe(rows) }
     };
 
-    // Readers are overridden for every reader-capable struct shape (scalar,
-    // column-expansion, struct-flatten — see `struct_reader` / `try_from_dataframe`).
-    // Other shapes use the trait default (`None`), surfaced by the blanket as a
-    // clear `DataFrameError`.
-    let reader_overrides = if struct_reader {
-        quote! {
-            fn rows_from_dataframe(
-                df: ::miniextendr_api::dataframe::DataFrame,
-            ) -> ::core::option::Option<::core::result::Result<
-                ::std::vec::Vec<Self>,
-                ::miniextendr_api::dataframe::DataFrameError,
-            >> {
-                ::core::option::Option::Some(
-                    <#row_name #ty_generics>::try_from_dataframe(df.as_sexp())
-                        .map_err(::miniextendr_api::dataframe::DataFrameError::Conversion),
-                )
-            }
-
-            ::miniextendr_api::__dataframe_row_when_rayon! {
-                fn rows_from_dataframe_par(
-                    df: ::miniextendr_api::dataframe::DataFrame,
-                ) -> ::core::option::Option<::core::result::Result<
-                    ::std::vec::Vec<Self>,
-                    ::miniextendr_api::dataframe::DataFrameError,
-                >> {
-                    ::core::option::Option::Some(
-                        <#row_name #ty_generics>::try_from_dataframe_par(df.as_sexp())
-                            .map_err(::miniextendr_api::dataframe::DataFrameError::Conversion),
-                    )
+    // A selector borrows a stable field of the original owned row. Reuse
+    // resolved names/ranges (including tuple positions, skips and renames).
+    // Never approximate an unsupported schema or change its R representation.
+    let lazy_writer = (|| {
+        if !input.generics.params.is_empty() || flat_cols.is_empty() {
+            return None;
+        }
+        let mut projections = Vec::new();
+        for (field, range) in resolved.iter().zip(&flat_ranges) {
+            let (ident, index) = match field {
+                ResolvedField::Single(f) => (&f.rust_name, &f.tuple_index),
+                ResolvedField::ExpandedFixed(f) if !f.borrowed => (&f.rust_name, &f.tuple_index),
+                _ => return None,
+            };
+            let member = index
+                .as_ref()
+                .map_or_else(|| quote!(#ident), |i| quote!(#i));
+            for (index, col) in flat_cols[range.clone()].iter().enumerate() {
+                let name = &col.col_name_str;
+                let ty = &col.vec_elem_ty;
+                let element = option_payload(ty).unwrap_or(ty);
+                if col.is_factor {
+                    let factor = quote!(<#element as ::miniextendr_api::factor::UnitEnumFactor>);
+                    let code = if option_payload(ty).is_some() {
+                        quote!(row.#member.as_ref().map_or(::core::primitive::i32::MIN, #factor::to_factor_index))
+                    } else {
+                        quote!(#factor::to_factor_index(&row.#member))
+                    };
+                    projections.push(quote! {
+                        columns.push_factor_field(#name, &rows, |row| #code, #factor::FACTOR_LEVELS);
+                    });
+                    continue;
                 }
+                if col.needs_into_list
+                    || !(is_known_scalar_ty(element, &["i32", "f64", "bool", "String"])
+                        || is_raw_scalar_ty(ty))
+                    || (is_known_scalar_ty(element, &["f64"])
+                        && (nan_columns.all || nan_columns.named.contains(name)))
+                {
+                    return None;
+                }
+                let slot =
+                    matches!(field, ResolvedField::ExpandedFixed(_)).then(|| quote!([#index]));
+                projections.push(quote! {
+                    columns.push_field(#name, &rows, |row| &row.#member #slot);
+                });
             }
         }
-    } else {
-        TokenStream::new()
-    };
+        let capacity = projections.len() + usize::from(has_tag);
+        let tag = attrs.tag.as_ref().map(|name| quote! {
+            columns.push_sexp(#name, ::miniextendr_api::dataframe::repeated_tag(#row_name_str, rows.len()));
+        });
+        // A local row type as the dispatch key permits the downstream impl
+        // for Vec<Row> without overlapping the generic ALTREP vector writer.
+        Some(quote! {
+            impl ::miniextendr_api::IntoLazy<#row_name> for ::std::vec::Vec<#row_name> {
+                type Output = ::miniextendr_api::DataFrame;
+
+                fn into_lazy(self) -> ::core::result::Result<Self::Output, ::miniextendr_api::DataFrameError> {
+                    let rows = ::std::rc::Rc::new(self);
+                    let mut columns = ::miniextendr_api::NamedListBuilder::with_capacity(#capacity);
+                    #tag
+                    #(#projections)*
+                    columns.into_data_frame()
+                }
+            }
+        })
+    })();
 
     let datarow_convert_impl = quote! {
+        #lazy_writer
+
         impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
             for #row_name #ty_generics #where_clause
         {
@@ -4590,7 +4566,7 @@ pub(super) struct ResolvedColumn {
     /// When true, values are converted via `ToString::to_string()` at push time.
     pub(super) string_coerced: bool,
     /// What the column holds; an `as_factor` column is emitted through
-    /// `FactorOptionVec<T>`.
+    /// `UnitEnumFactor::write_optional_factor_column`.
     pub(super) kind: ColumnKind,
 }
 
@@ -4789,8 +4765,7 @@ pub(super) struct EnumSingleFieldData {
     ///
     /// Set to `true` for fields annotated with `#[dataframe(as_factor)]`.
     /// The companion struct field type is `Vec<Option<T>>` (unchanged), but
-    /// `into_data_frame` wraps it in `FactorOptionVec<T>` to use the
-    /// `UnitEnumFactor`-based blanket `IntoR` impl.
+    /// `into_data_frame` borrows it for `UnitEnumFactor::write_optional_factor_column`.
     pub(super) is_factor: bool,
     /// Check an imported name against the datetime marker before reading it.
     pub(super) datetime: bool,
@@ -4907,7 +4882,63 @@ pub(super) struct VariantInfo {
 }
 // endregion
 
-// region: Enum-specific expansion (in sub-module)
+// region: Shared frame readers and enum expansion
+
+/// Generate the raw SEXP entry points and the borrowed reader implementations
+/// for both structs and enums. An empty parallel body uses the trait default.
+fn row_readers(seq: TokenStream, par: TokenStream) -> (TokenStream, TokenStream) {
+    let mut methods = TokenStream::new();
+    let mut readers = TokenStream::new();
+    for (raw, typed, body, parallel) in [
+        (
+            quote!(try_from_dataframe),
+            quote!(rows_from_dataframe),
+            seq,
+            false,
+        ),
+        (
+            quote!(try_from_dataframe_par),
+            quote!(rows_from_dataframe_par),
+            par,
+            true,
+        ),
+    ] {
+        let method = quote! {
+            /// Validate a raw frame and read its rows. For an existing `DataFrame`,
+            /// borrow it through `FromDataFrame` instead. Parallel assembly, when
+            /// supported, runs only after column extraction on R's thread.
+            pub fn #raw(sexp: ::miniextendr_api::SEXP)
+                -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
+            {
+                let frame = ::miniextendr_api::DataFrame::from_sexp(sexp)
+                    .map_err(|e| ::std::string::ToString::to_string(&e))?;
+                <Self as ::miniextendr_api::dataframe::DataFrameRowConvert>::#typed(&frame)
+            }
+        };
+        let reader = (!body.is_empty()).then(|| {
+            quote! {
+                #[allow(unused_mut)]
+                fn #typed(__view: &::miniextendr_api::DataFrame)
+                    -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
+                {
+                    #body
+                }
+            }
+        });
+        if parallel {
+            methods.extend(quote!(
+                ::miniextendr_api::__dataframe_row_when_rayon! { #method }
+            ));
+            readers.extend(quote!(
+                ::miniextendr_api::__dataframe_row_when_rayon! { #reader }
+            ));
+        } else {
+            methods.extend(method);
+            readers.extend(reader);
+        }
+    }
+    (methods, readers)
+}
 
 mod enum_expansion;
 mod remote;

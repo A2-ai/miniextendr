@@ -1,11 +1,12 @@
 use super::{
-    OptionalSpelling, ParamMarker, UnevaluatedKind, UnevaluatedParam, call_marker,
+    OptionalSpelling, ParamMarker, ReturnMarkers, UnevaluatedKind, UnevaluatedParam, call_marker,
     choice_layer_name, choice_layers, erase_lifetimes, is_lazy_dots_marker, is_nargs_marker,
     is_rng_guard_param, match_arg_choices_ty, mentions_lazy_dots, mentions_rng_guard,
     mentions_unevaluated_marker, peel_param_markers, r_value_noun, type_display, unevaluated_param,
-    visibility_marker_error,
+    visibility_marker_argument,
 };
 use crate::r_wrapper_builder::CallAttribution;
+use quote::ToTokens;
 
 fn ty(s: &str) -> syn::Type {
     syn::parse_str(s).unwrap()
@@ -256,6 +257,11 @@ fn non_na_refuses_an_optional_inner_type() {
     }
 }
 
+fn output(src: &str) -> syn::ReturnType {
+    let ty = ty(src);
+    syn::parse_quote!(-> #ty)
+}
+
 /// A parameter marker in return position is an error, also inside a
 /// visibility marker; in argument position it is the parameter's to peel.
 #[test]
@@ -265,12 +271,92 @@ fn param_markers_are_rejected_in_return_position() {
         "miniextendr_api::Unchecked<Vec<f64>>",
         "Invisible<Checked<i32>>",
     ] {
-        let err = visibility_marker_error(&ty(ret), "return")
-            .expect("rejected")
+        let err = ReturnMarkers::peel(&output(ret))
+            .expect_err("rejected")
             .to_string();
         assert!(err.contains("marks a parameter only"), "{ret}: {err}");
     }
-    assert!(visibility_marker_error(&ty("Checked<i32>"), "argument").is_none());
+    assert!(visibility_marker_argument(&ty("Checked<i32>")).is_none());
+    assert!(visibility_marker_argument(&ty("Invisible<i32>")).is_some());
+    assert!(visibility_marker_argument(&ty("Invisible")).is_none());
+}
+
+/// Return markers come off around the whole type and around the value of a
+/// `Result`, `Option` or `Nullable`, and the returned value loses the same
+/// layers.
+#[test]
+fn return_markers_peel_outside_and_inside_the_container() {
+    const UNWRAP: &str = "::miniextendr_api::return_marker::ReturnMarker::__mx_into_value";
+    for (src, peeled, value) in [
+        (
+            "Invisible<i32>",
+            "i32",
+            format!("{{let__mx_marked=f();{UNWRAP}(__mx_marked)}}"),
+        ),
+        (
+            "Invisible<Result<i32, String>>",
+            "Result<i32, String>",
+            format!("{{let__mx_marked=f();{UNWRAP}(__mx_marked)}}"),
+        ),
+        (
+            "Result<Invisible<i32>, String>",
+            "Result<i32, String>",
+            format!("(f()).map(|__mx_marked|{UNWRAP}(__mx_marked))"),
+        ),
+        (
+            "Option<miniextendr_api::Invisible<&mut Self>>",
+            "Option<&mut Self>",
+            format!("(f()).map(|__mx_marked|{UNWRAP}(__mx_marked))"),
+        ),
+        (
+            "Nullable<Invisible<i32>>",
+            "Nullable<i32>",
+            format!("::miniextendr_api::Nullable((f()).0.map(|__mx_marked|{UNWRAP}(__mx_marked)))"),
+        ),
+    ] {
+        let (markers, output) = ReturnMarkers::peel(&output(src)).expect(src);
+        assert_eq!(markers.invisible, Some(true), "{src}");
+        let syn::ReturnType::Type(_, ty) = output else {
+            panic!("{src}: no type")
+        };
+        assert_eq!(type_display(&ty), peeled, "{src}");
+        let unwrapped: String = markers
+            .unwrap(quote::quote!(f()))
+            .to_string()
+            .split_whitespace()
+            .collect();
+        assert_eq!(unwrapped, value, "{src}");
+    }
+}
+
+/// A name without exactly one type argument is no marker, one deeper than the
+/// container's value is left alone, and two decisions contradict each other
+/// wherever they are.
+#[test]
+fn return_markers_by_shape() {
+    for src in ["Invisible", "Invisible<A, B>", "Vec<Invisible<i32>>", "i32"] {
+        let (markers, peeled) = ReturnMarkers::peel(&output(src)).expect(src);
+        assert_eq!(markers.invisible, None, "{src}");
+        assert_eq!(
+            quote::quote!(#peeled).to_string(),
+            output(src).to_token_stream().to_string(),
+            "{src}"
+        );
+        assert_eq!(
+            markers.unwrap(quote::quote!(f())).to_string(),
+            quote::quote!(f()).to_string()
+        );
+    }
+    for src in [
+        "Invisible<Visible<i32>>",
+        "Visible<Result<Invisible<i32>, String>>",
+        "Option<Invisible<Invisible<i32>>>",
+    ] {
+        let err = ReturnMarkers::peel(&output(src))
+            .expect_err(src)
+            .to_string();
+        assert!(err.contains("cannot be nested"), "{src}: {err}");
+    }
 }
 
 #[test]

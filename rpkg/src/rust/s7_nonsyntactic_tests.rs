@@ -9,7 +9,7 @@
 //! and write `export("%mx_scale%")` for a new generic, or the wrappers file
 //! does not parse and the package does not install.
 
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame};
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::miniextendr;
 
 /// Handle-backed bag of numbers whose element access goes through R operators.
@@ -95,7 +95,7 @@ impl MxS7Bag {
     /// Registered on the `tidy()` generic of the generics package, which the
     /// package does not import: the method is attached when generics loads.
     #[miniextendr(s7(generic = "generics::tidy"))]
-    pub fn tidy(&self) -> BuiltDataFrame {
+    pub fn tidy(&self) -> DataFrame {
         let values = self.values.clone();
         DataFrame::builder(values.len())
             .column::<i32>("position", |chunk, offset| {

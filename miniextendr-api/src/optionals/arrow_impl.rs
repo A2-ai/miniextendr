@@ -87,8 +87,11 @@ pub use arrow_schema::{self, DataType, Field, Schema};
 
 use arrow_array::types::{self, ArrowPrimitiveType};
 use arrow_array::{
-    Int64Array, RecordBatchReader, StructArray, builder::PrimitiveBuilder, cast::AsArray,
+    Int64Array, RecordBatchIterator, RecordBatchReader, StructArray,
+    builder::PrimitiveBuilder,
+    cast::AsArray,
     downcast_dictionary_array,
+    ffi_stream::{ArrowArrayStreamReader, FFI_ArrowArrayStream},
 };
 use arrow_buffer::{ArrowNativeType, NullBuffer};
 use arrow_schema::{ArrowError, SchemaRef, TimeUnit};
@@ -2062,6 +2065,45 @@ impl RecordBatches {
     }
 }
 
+/// One batch, with its own schema.
+impl From<RecordBatch> for RecordBatches {
+    fn from(batch: RecordBatch) -> Self {
+        Self {
+            schema: batch.schema(),
+            batches: vec![batch],
+        }
+    }
+}
+
+/// Lend the batches to a library with an Arrow C interface, as a stream that
+/// it reads and releases. No column is copied: the stream owns the arrays, and
+/// a column that borrows an R vector keeps the vector alive until the reader
+/// releases it, on any thread.
+impl From<RecordBatches> for FFI_ArrowArrayStream {
+    fn from(batches: RecordBatches) -> Self {
+        let RecordBatches { schema, batches } = batches;
+        Self::new(Box::new(RecordBatchIterator::new(
+            batches.into_iter().map(Ok),
+            schema,
+        )))
+    }
+}
+
+/// Read every batch of a stream that a library with an Arrow C interface gave,
+/// then release the stream. The arrays are the library's own memory, which each
+/// one releases when it is dropped.
+impl TryFrom<FFI_ArrowArrayStream> for RecordBatches {
+    type Error = ArrowError;
+
+    /// # Errors
+    ///
+    /// The stream's own error, or an error if it was released already, as
+    /// [`FFI_ArrowArrayStream::empty`] is.
+    fn try_from(stream: FFI_ArrowArrayStream) -> Result<Self, ArrowError> {
+        Self::try_from_reader(ArrowArrayStreamReader::try_new(stream)?)
+    }
+}
+
 impl IntoR for RecordBatches {
     type Error = RError;
 
@@ -2102,9 +2144,9 @@ impl IntoR for ArrayRef {
 
 // endregion
 
-// region: ALTREP support for Arrow arrays (Lazy<T>)
+// region: ALTREP support for Arrow arrays (Altrep<T>)
 //
-// These impls allow `Lazy<Float64Array>`, `Lazy<Int32Array>`, etc. to return
+// These impls allow `Altrep<Float64Array>`, `Altrep<Int32Array>`, etc. to return
 // Arrow data as ALTREP vectors. R reads elements on demand; for null-free
 // arrays the Dataptr callback returns the Arrow buffer pointer directly
 // (true zero-copy, O(1)).

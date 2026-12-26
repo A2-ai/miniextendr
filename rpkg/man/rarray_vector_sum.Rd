@@ -7,8 +7,8 @@
 rarray_vector_sum(x)
 }
 \arguments{
-\item{x}{An R vector or matrix accepted by the selected helper.}
+\item{x}{A double vector or one-dimensional array.}
 }
 \description{
-Sum all elements of a numeric vector via RVector.
+Sum all elements of a numeric vector via RArray1D.
 }
