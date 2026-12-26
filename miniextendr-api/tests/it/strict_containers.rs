@@ -90,3 +90,86 @@ fn strict_readers_read_a_double_object_only_when_r_calls_it_numeric() {
         r_str!("rm(is.numeric.mx_global, is.numeric)").unwrap();
     });
 }
+
+#[test]
+fn strict_vector_reads_keep_compact_storage_and_roundtrip_both_marker_positions() {
+    r_test_utils::with_r_thread(|| unsafe {
+        let integers = OwnedProtect::new(r_str!("1:100000").unwrap());
+        let doubles = OwnedProtect::new(r_str!("as.double(1:100000)").unwrap());
+        for x in [integers.get(), doubles.get()] {
+            assert!(miniextendr_api::sys::DATAPTR_OR_NULL(x).is_null());
+            let whole = Strict::<Vec<usize>>::try_from(x).unwrap();
+            assert!(whole.iter().copied().eq(1..=100_000));
+            let elements = Vec::<Strict<usize>>::try_from(x).unwrap();
+            assert!(elements.iter().map(|v| v.0).eq(1..=100_000));
+            assert!(miniextendr_api::sys::DATAPTR_OR_NULL(x).is_null());
+        }
+        let values = Strict(vec![Some(-2_i64), None, Some(4)]);
+        let out = OwnedProtect::new(miniextendr_api::SEXP::try_from(values.clone()).unwrap());
+        assert_eq!(out.get().type_of(), SEXPTYPE::INTSXP);
+        assert_eq!(
+            Strict::<Vec<Option<i64>>>::try_from(out.get()).unwrap(),
+            values
+        );
+        assert_eq!(
+            Vec::<Strict<Option<i64>>>::try_from(out.get()).unwrap(),
+            [Strict(Some(-2)), Strict(None), Strict(Some(4))]
+        );
+    });
+}
+
+#[test]
+fn strict_vectors_batch_provider_and_conversion_errors_without_materializing() {
+    use miniextendr_api::{IndexedSource, RVector};
+    use std::{cell::Cell, rc::Rc};
+    struct Values(Rc<Cell<usize>>);
+    impl IndexedSource for Values {
+        type Item = Result<Option<f64>, &'static str>;
+        fn len(&self) -> usize {
+            600
+        }
+        fn get(&self, i: usize) -> Self::Item {
+            self.0.set(self.0.get() + 1);
+            match i {
+                0 | 256 | 599 => Err("unavailable"),
+                255 => Ok(Some(2.5)),
+                511 => Ok(None),
+                512 => Ok(Some(-1.0)),
+                _ => Ok(Some(42.0)),
+            }
+        }
+    }
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let x = RVector::try_indexed(Values(reads.clone())).unwrap();
+        let required = Strict::<Vec<usize>>::try_from(x.as_sexp())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(reads.get(), 600);
+        let optional = Vec::<Strict<Option<usize>>>::try_from(x.as_sexp())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(reads.get(), 1200);
+        for message in [&required, &optional] {
+            assert!(
+                message.contains("unavailable (elements 1, 257, 600)"),
+                "{message}"
+            );
+            assert!(
+                message.contains("precision loss (element 256)"),
+                "{message}"
+            );
+            assert!(
+                message.contains("value out of range (element 513)"),
+                "{message}"
+            );
+        }
+        assert!(
+            required.contains("NA is not allowed (element 512)"),
+            "{required}"
+        );
+        assert!(!optional.contains("512"), "{optional}");
+        assert!(unsafe { miniextendr_api::sys::DATAPTR_OR_NULL(x.as_sexp()).is_null() });
+        assert_eq!(x.get(1).unwrap(), Some(42.0));
+    });
+}

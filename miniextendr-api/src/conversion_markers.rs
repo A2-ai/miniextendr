@@ -21,7 +21,8 @@
 //!
 //! Direct Rust code on R's main thread can use [`TryFrom`] in both
 //! directions between [`crate::SEXP`] and `Strict<T>`,
-//! `Strict<Option<T>>`, `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
+//! `Strict<Option<T>>`, `Strict<Vec<T>>`, `Strict<Vec<Option<T>>>`,
+//! `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
 //! Failures are [`crate::SexpError`] values. Direct calls have
 //! no parameter name. A generated wrapper adds the R argument's name.
 //!
@@ -29,7 +30,8 @@
 //! use miniextendr_api::prelude::*;
 //!
 //! fn checked(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
-//!     SEXP::try_from(Vec::<Strict<i64>>::try_from(x)?)
+//!     let Strict(values) = Strict::<Vec<i64>>::try_from(x)?;
+//!     SEXP::try_from(Strict(values))
 //! }
 //! ```
 //!

@@ -20,6 +20,7 @@
 
 use crate::r_test_utils;
 
+use miniextendr_api::Strict;
 use miniextendr_api::altrep_traits::{NA_INTEGER, NA_LOGICAL, NA_REAL};
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::into_r::IntoR;
@@ -200,15 +201,14 @@ fn strict_option_i64_none_yields_na() {
     });
 }
 
-/// Strict INPUT: `checked_try_from_sexp_i64` rejects RAWSXP with a type error
+/// Strict INPUT: `Strict<i64>` rejects RAWSXP with a type error
 /// (an argument error in the wrapper, #1594), not a panic.
 #[test]
 fn strict_input_i64_rejects_raw() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_try_from_sexp_i64;
         let mut g = Guard(0);
         let raw = unsafe { scalar_raw(1, &mut g) };
-        let err = checked_try_from_sexp_i64(raw).unwrap_err();
+        let err = Strict::<i64>::try_from(raw).unwrap_err();
         assert!(
             matches!(&err, SexpError::Type(t) if t.actual == SEXPTYPE::RAWSXP),
             "{err:?}"
@@ -216,14 +216,13 @@ fn strict_input_i64_rejects_raw() {
     });
 }
 
-/// Strict INPUT: `checked_try_from_sexp_i64` rejects LGLSXP with a type error.
+/// Strict INPUT: `Strict<i64>` rejects LGLSXP with a type error.
 #[test]
 fn strict_input_i64_rejects_logical() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_try_from_sexp_i64;
         let mut g = Guard(0);
         let lgl = unsafe { scalar_logical_raw(1, &mut g) };
-        let err = checked_try_from_sexp_i64(lgl).unwrap_err();
+        let err = Strict::<i64>::try_from(lgl).unwrap_err();
         assert!(
             matches!(&err, SexpError::Type(t) if t.actual == SEXPTYPE::LGLSXP),
             "{err:?}"
@@ -231,61 +230,57 @@ fn strict_input_i64_rejects_logical() {
     });
 }
 
-/// Strict INPUT: `checked_try_from_sexp_i64` rejects a fractional double and
+/// Strict INPUT: `Strict<i64>` rejects a fractional double and
 /// an `NA` with R-worded reasons.
 #[test]
 fn strict_input_i64_rejects_fractional_and_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_try_from_sexp_i64;
         let mut g = Guard(0);
         let s = unsafe { scalar_real(2.5, &mut g) };
-        let err = checked_try_from_sexp_i64(s).unwrap_err();
+        let err = Strict::<i64>::try_from(s).unwrap_err();
         assert!(
             matches!(&err, SexpError::InvalidValue(m) if m == "precision loss"),
             "{err:?}"
         );
         let na = unsafe { scalar_int(NA_INTEGER, &mut g) };
-        let err = checked_try_from_sexp_i64(na).unwrap_err();
+        let err = Strict::<i64>::try_from(na).unwrap_err();
         assert!(matches!(err, SexpError::Na(_)), "{err:?}");
         let na = unsafe { scalar_real(NA_REAL, &mut g) };
-        let err = checked_try_from_sexp_i64(na).unwrap_err();
+        let err = Strict::<i64>::try_from(na).unwrap_err();
         assert!(matches!(err, SexpError::Na(_)), "{err:?}");
     });
 }
 
-/// Strict INPUT: `checked_try_from_sexp_i64` accepts INTSXP.
+/// Strict INPUT: `Strict<i64>` accepts INTSXP.
 #[test]
 fn strict_input_i64_accepts_int() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_try_from_sexp_i64;
         let mut g = Guard(0);
         let s = unsafe { scalar_int(42, &mut g) };
-        let val = checked_try_from_sexp_i64(s).unwrap();
+        let Strict(val) = Strict::<i64>::try_from(s).unwrap();
         assert_eq!(val, 42i64);
     });
 }
 
-/// Strict INPUT: `checked_try_from_sexp_i64` accepts REALSXP.
+/// Strict INPUT: `Strict<i64>` accepts REALSXP.
 #[test]
 fn strict_input_i64_accepts_real() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_try_from_sexp_i64;
         let mut g = Guard(0);
         let s = unsafe { scalar_real(7.0, &mut g) };
-        let val = checked_try_from_sexp_i64(s).unwrap();
+        let Strict(val) = Strict::<i64>::try_from(s).unwrap();
         assert_eq!(val, 7i64);
     });
 }
 
-/// Strict INPUT: `checked_vec_try_from_sexp_i64` reports every failing
+/// Strict INPUT: `Strict<Vec<i64>>` reports every failing
 /// element at once, by reason and 1-based position; an `NA` is one of them.
 #[test]
 fn strict_input_vec_i64_batches_every_failing_element() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_try_from_sexp_i64;
         let mut g = Guard(0);
         let s = unsafe { vec_real(&[1.0, 1.5, NA_REAL, 2.5, 1e300], &mut g) };
-        let err = checked_vec_try_from_sexp_i64(s).unwrap_err();
+        let err = Strict::<Vec<i64>>::try_from(s).unwrap_err();
         let SexpError::Elements { error, .. } = err else {
             panic!("expected a batched error, got {err:?}");
         };
@@ -296,7 +291,7 @@ fn strict_input_vec_i64_batches_every_failing_element() {
              value out of range (element 5)"
         );
         let s = unsafe { vec_int(&[1, NA_INTEGER], &mut g) };
-        let err = checked_vec_try_from_sexp_i64(s).unwrap_err();
+        let err = Strict::<Vec<i64>>::try_from(s).unwrap_err();
         assert!(
             matches!(&err, SexpError::Elements { error, index } if index == &[2] && error.r_reason(false) == "NA is not allowed (element 2)"),
             "{err:?}"
@@ -304,16 +299,15 @@ fn strict_input_vec_i64_batches_every_failing_element() {
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_i64` — audit A6 regression.
-/// Must apply the same input-SEXP-type gate as `checked_vec_try_from_sexp_i64`
+/// Strict INPUT: `Strict<Vec<Option<i64>>>` — audit A6 regression.
+/// Must apply the same input-SEXP-type gate as `Strict<Vec<i64>>`
 /// (reject LGLSXP), not silently coerce like the lax `TryFromSexp` path does.
 #[test]
 fn strict_input_vec_option_i64_rejects_logical() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_i64;
         let mut g = Guard(0);
         let lgl = unsafe { vec_logical(&[1, 0], &mut g) };
-        let err = checked_vec_option_try_from_sexp_i64(lgl).unwrap_err();
+        let err = Strict::<Vec<Option<i64>>>::try_from(lgl).unwrap_err();
         assert!(
             matches!(&err, SexpError::Type(t) if t.actual == SEXPTYPE::LGLSXP),
             "{err:?}"
@@ -321,14 +315,13 @@ fn strict_input_vec_option_i64_rejects_logical() {
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_i64` rejects RAWSXP.
+/// Strict INPUT: `Strict<Vec<Option<i64>>>` rejects RAWSXP.
 #[test]
 fn strict_input_vec_option_i64_rejects_raw() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_i64;
         let mut g = Guard(0);
         let raw = unsafe { vec_raw(&[1, 2], &mut g) };
-        let err = checked_vec_option_try_from_sexp_i64(raw).unwrap_err();
+        let err = Strict::<Vec<Option<i64>>>::try_from(raw).unwrap_err();
         assert!(
             matches!(&err, SexpError::Type(t) if t.actual == SEXPTYPE::RAWSXP),
             "{err:?}"
@@ -336,43 +329,40 @@ fn strict_input_vec_option_i64_rejects_raw() {
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_i64` accepts INTSXP,
+/// Strict INPUT: `Strict<Vec<Option<i64>>>` accepts INTSXP,
 /// mapping `NA_integer_` elements to `None`.
 #[test]
 fn strict_input_vec_option_i64_accepts_int_with_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_i64;
         let mut g = Guard(0);
         let s = unsafe { vec_int(&[1, NA_INTEGER, 3], &mut g) };
-        let val = checked_vec_option_try_from_sexp_i64(s).unwrap();
+        let Strict(val) = Strict::<Vec<Option<i64>>>::try_from(s).unwrap();
         assert_eq!(val, vec![Some(1i64), None, Some(3i64)]);
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_i64` accepts REALSXP,
+/// Strict INPUT: `Strict<Vec<Option<i64>>>` accepts REALSXP,
 /// mapping `NA_real_` elements to `None`.
 #[test]
 fn strict_input_vec_option_i64_accepts_real_with_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_i64;
         let mut g = Guard(0);
         let s = unsafe { vec_real(&[1.0, NA_REAL, 3.0], &mut g) };
-        let val = checked_vec_option_try_from_sexp_i64(s).unwrap();
+        let Strict(val) = Strict::<Vec<Option<i64>>>::try_from(s).unwrap();
         assert_eq!(val, vec![Some(1i64), None, Some(3i64)]);
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_i64` — an out-of-range
+/// Strict INPUT: `Strict<Vec<Option<i64>>>` — an out-of-range
 /// `Some` element is still an error (range checking, not just the type
 /// gate), at its 1-based position.
 #[test]
 fn strict_input_vec_option_i64_out_of_range_is_an_error() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_i64;
         let mut g = Guard(0);
         // f64 above i64 range fails the i64-from-f64 TryCoerce step.
         let s = unsafe { vec_real(&[1.0, 1e300], &mut g) };
-        let err = checked_vec_option_try_from_sexp_i64(s).unwrap_err();
+        let err = Strict::<Vec<Option<i64>>>::try_from(s).unwrap_err();
         assert!(
             matches!(&err, SexpError::Elements { error, index } if index == &[2] && error.r_reason(false) == "value out of range (element 2)"),
             "{err:?}"
@@ -380,62 +370,57 @@ fn strict_input_vec_option_i64_out_of_range_is_an_error() {
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_u64` rejects LGLSXP.
+/// Strict INPUT: `Strict<Vec<Option<u64>>>` rejects LGLSXP.
 #[test]
 fn strict_input_vec_option_u64_rejects_logical() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_u64;
         let mut g = Guard(0);
         let lgl = unsafe { vec_logical(&[1, 0], &mut g) };
-        let err = checked_vec_option_try_from_sexp_u64(lgl).unwrap_err();
+        let err = Strict::<Vec<Option<u64>>>::try_from(lgl).unwrap_err();
         assert!(matches!(err, SexpError::Type(_)), "{err:?}");
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_isize` rejects LGLSXP.
+/// Strict INPUT: `Strict<Vec<Option<isize>>>` rejects LGLSXP.
 #[test]
 fn strict_input_vec_option_isize_rejects_logical() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_isize;
         let mut g = Guard(0);
         let lgl = unsafe { vec_logical(&[1, 0], &mut g) };
-        let err = checked_vec_option_try_from_sexp_isize(lgl).unwrap_err();
+        let err = Strict::<Vec<Option<isize>>>::try_from(lgl).unwrap_err();
         assert!(matches!(err, SexpError::Type(_)), "{err:?}");
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_usize` rejects LGLSXP.
+/// Strict INPUT: `Strict<Vec<Option<usize>>>` rejects LGLSXP.
 #[test]
 fn strict_input_vec_option_usize_rejects_logical() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_usize;
         let mut g = Guard(0);
         let lgl = unsafe { vec_logical(&[1, 0], &mut g) };
-        let err = checked_vec_option_try_from_sexp_usize(lgl).unwrap_err();
+        let err = Strict::<Vec<Option<usize>>>::try_from(lgl).unwrap_err();
         assert!(matches!(err, SexpError::Type(_)), "{err:?}");
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_isize` accepts INTSXP with NA.
+/// Strict INPUT: `Strict<Vec<Option<isize>>>` accepts INTSXP with NA.
 #[test]
 fn strict_input_vec_option_isize_accepts_int_with_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_isize;
         let mut g = Guard(0);
         let s = unsafe { vec_int(&[5, NA_INTEGER], &mut g) };
-        let val = checked_vec_option_try_from_sexp_isize(s).unwrap();
+        let Strict(val) = Strict::<Vec<Option<isize>>>::try_from(s).unwrap();
         assert_eq!(val, vec![Some(5isize), None]);
     });
 }
 
-/// Strict INPUT: `checked_vec_option_try_from_sexp_usize` accepts INTSXP with NA.
+/// Strict INPUT: `Strict<Vec<Option<usize>>>` accepts INTSXP with NA.
 #[test]
 fn strict_input_vec_option_usize_accepts_int_with_na() {
     r_test_utils::with_r_thread(|| {
-        use miniextendr_api::strict::checked_vec_option_try_from_sexp_usize;
         let mut g = Guard(0);
         let s = unsafe { vec_int(&[5, NA_INTEGER], &mut g) };
-        let val = checked_vec_option_try_from_sexp_usize(s).unwrap();
+        let Strict(val) = Strict::<Vec<Option<usize>>>::try_from(s).unwrap();
         assert_eq!(val, vec![Some(5usize), None]);
     });
 }

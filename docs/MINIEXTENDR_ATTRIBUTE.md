@@ -864,8 +864,12 @@ time. Both markers also refuse factor codes in Rust, even when R
 preconditions are disabled. See
 [what callers can rely on](ARGUMENT_CHECKS.md#what-callers-can-rely-on).
 
-In direct Rust code, use `Vec::<Strict<i64>>::try_from(sexp)?` to read
-and `SEXP::try_from(values)?` to write on R's main thread. Both return
+On R's main thread, `let Strict(values) = Strict::<Vec<i64>>::try_from(sexp)?;`
+reads a plain `Vec<i64>`. Use `Vec::<Strict<i64>>::try_from(sexp)?` instead
+to mark each element. Both forms also accept `Option<i64>` elements. Strict
+reads allocate the Rust vector but request ALTREP values in bounded regions
+rather than asking R for a contiguous copy. Write either marked vector with
+`SEXP::try_from(marked)?`. The conversions return
 `SexpError` on failure. The message lists the first ten one-based positions
 and counts further failures. A generated argument error also includes the
 parameter name. The direct `TryFrom` conversions also cover `Strict<T>`
