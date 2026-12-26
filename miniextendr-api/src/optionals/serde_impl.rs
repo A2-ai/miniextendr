@@ -251,8 +251,6 @@ impl JsonOptions {
         self
     }
 }
-use std::fmt::Write as _;
-
 use crate::coerce::TryCoerce;
 use crate::from_r::{
     BatchedErrors, SexpClassError, SexpError, TryFromSexp, impl_option_try_from_sexp,
@@ -351,15 +349,12 @@ impl<T: for<'de> Deserialize<'de>> RDeserialize for T {
 /// let json = json_from_sexp_with(sexp, &opts)?;
 /// ```
 pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
-    let mut path = String::new();
-    sexp_to_json_value(sexp, opts, false, &mut path).map_err(|error| {
-        if path.is_empty() {
-            return error;
-        }
-        SexpError::Entry {
-            name: path.strip_prefix('$').unwrap_or(&path).to_owned(),
-            error: Box::new(error),
-        }
+    sexp_to_json_value(sexp, opts, false).map_err(|error| match error {
+        SexpError::Entry { name, error } => SexpError::Entry {
+            name: name.strip_prefix('$').unwrap_or(&name).to_owned(),
+            error,
+        },
+        other => other,
     })
 }
 
@@ -508,13 +503,12 @@ fn json_array(
 }
 
 /// `column` says that `sexp` is a column of a data frame: an array of one value
-/// per row, whatever its length and names. `path` is where `sexp` is in the
-/// value being converted. After an error, it is where the error is.
+/// per row, whatever its length and names. An error inside a list is a
+/// [`SexpError::Entry`] named by the steps to it, such as `$visits[[2]]$dose`.
 fn sexp_to_json_value(
     sexp: SEXP,
     opts: &JsonOptions,
     column: bool,
-    path: &mut String,
 ) -> Result<JsonValue, SexpError> {
     let sexp_type = sexp.type_of();
 
@@ -609,17 +603,24 @@ fn sexp_to_json_value(
             let is_frame = sexp.is_data_frame();
             let names = sexp.get_names();
             let has_names = names.type_of() == SEXPTYPE::STRSXP;
-            let outer = path.len();
+            let within = |mut step: String, error| match error {
+                SexpError::Entry { name, error } => {
+                    step.push_str(&name);
+                    SexpError::Entry { name: step, error }
+                }
+                error => SexpError::Entry {
+                    name: step,
+                    error: Box::new(error),
+                },
+            };
 
             // The names of a list column name rows, not keys.
             if !has_names || (column && !is_frame) {
                 let mut array = Vec::with_capacity(sexp.len());
                 for i in 0..len {
-                    let _ = write!(path, "[[{}]]", i + 1);
-                    // A nested element's error carries its own positions, so
-                    // the first one is reported as is.
-                    array.push(sexp_to_json_value(sexp.vector_elt(i), opts, false, path)?);
-                    path.truncate(outer);
+                    let value = sexp_to_json_value(sexp.vector_elt(i), opts, false)
+                        .map_err(|e| within(format!("[[{}]]", i + 1), e))?;
+                    array.push(value);
                 }
                 return Ok(JsonValue::Array(array));
             }
@@ -636,15 +637,9 @@ fn sexp_to_json_value(
                 };
                 match map.entry(key) {
                     serde_json::map::Entry::Vacant(slot) => {
-                        path.push('$');
-                        path.push_str(slot.key());
-                        slot.insert(sexp_to_json_value(
-                            sexp.vector_elt(i),
-                            opts,
-                            is_frame,
-                            path,
-                        )?);
-                        path.truncate(outer);
+                        let value = sexp_to_json_value(sexp.vector_elt(i), opts, is_frame)
+                            .map_err(|e| within(format!("${}", slot.key()), e))?;
+                        slot.insert(value);
                     }
                     serde_json::map::Entry::Occupied(slot) => {
                         return Err(SexpError::DuplicateName(slot.key().clone()));
