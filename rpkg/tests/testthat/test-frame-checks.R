@@ -78,6 +78,8 @@ test_that("a wrong type or length is refused before the next argument is evaluat
   expect_refused("strict_elements", TRUE, "got logical", "integer or whole-number numeric", "Vec<i64>")
   expect_refused("number_or_text", as.raw(1), "got raw", "a single number", "AsNumeric")
   expect_refused("number_or_text", day, day_class, "a single number", "AsNumeric")
+  expect_refused("lazy", "a", "got character", "numeric", "RVector<f64>")
+  expect_refused("lazy", f, "got a factor", "numeric", "RVector<f64>")
 
   expect_refused("optional", TRUE, "got logical", "NULL or a single integer", "Option<i32>")
   expect_refused("optional", c(NA, NA), "got logical", "NULL or a single integer", "Option<i32>")
@@ -105,6 +107,9 @@ test_that("a value of the right type and length passes, whatever its elements", 
   expect_passed("strict", 1)
   expect_passed("number_or_text", "1")
   expect_passed("number_or_text", factor("1"))
+  for (x in list(1:2, c(1, NA), TRUE, as.raw(1), as.Date("2024-01-01"))) {
+    expect_passed("lazy", x)
+  }
   expect_passed("optional", NULL)
   expect_passed("optional", NA)
   expect_passed("optional", 1L)
@@ -151,7 +156,7 @@ test_that("a refusal is the condition the C wrapper's conversion returns", {
   names <- c(
     "integer", "integers", "double", "logical", "string", "raw", "complex", "atomic", "list",
     "function", "count", "wholes", "flag", "whole", "strict", "strict_elements",
-    "number_or_text", "optional", "optional_vector"
+    "number_or_text", "lazy", "optional", "optional_vector"
   )
   for (name in names) {
     routine <- get(paste0("C_miniextendr_frame_check_", name), envir = ns)
