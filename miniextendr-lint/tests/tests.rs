@@ -285,6 +285,22 @@ fn mxl121_marked_constructor() {
     assert!(diags.is_empty(), "{diags:?}");
 }
 
+/// A return marker around the type, or inside a `Result`, returns the type.
+#[test]
+fn mxl121_marked_return() {
+    for output in [
+        "Experimental<Self>",
+        "Result<SoftDeprecated<Invisible<Self>>, String>",
+        "AsResult<Widget, String>",
+    ] {
+        let source = format!(
+            "#[miniextendr(r6)]\nimpl Widget {{\n    pub fn open(id: i32) -> {output} {{ todo!() }}\n}}\n"
+        );
+        let diags = mxl121(&[("lib.rs", &source)]);
+        assert!(diags.is_empty(), "{output}: {diags:?}");
+    }
+}
+
 /// `new` returning a handle is a constructor.
 #[test]
 fn mxl121_pointer_constructor() {
