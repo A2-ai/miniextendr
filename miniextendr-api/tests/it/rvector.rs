@@ -5542,3 +5542,97 @@ fn returned_altrep_errors_are_not_panics_in_r_or_rust() {
         assert!(reports[0].contains("provider panic"));
     });
 }
+
+#[test]
+fn coerced_vectors_keep_the_source_lazy_but_return_converted_values() {
+    use miniextendr_api::from_r::TryFromSexpCoerced;
+    r_test_utils::with_r_thread(|| {
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let calls = reads.clone();
+        let source = RVector::<i32>::try_from(0..600).unwrap().map(move |n| {
+            calls.set(calls.get() + 1);
+            match n {
+                0 | 256 | 599 => 0.25,
+                1 => f64::from(i32::MIN),
+                2 => f64::R_NA,
+                _ => f64::from(n),
+            }
+        });
+        let x = source.as_sexp();
+        let converted = RVector::<Option<i32>>::try_from_sexp_coerced(x).unwrap();
+        assert_ne!(converted.as_sexp(), x);
+        assert_eq!(
+            RVector::<Option<f64>>::try_from_sexp_coerced(x)
+                .unwrap()
+                .as_sexp(),
+            x
+        );
+        assert_eq!(reads.get(), 0);
+        drop(source);
+        unsafe { sys::R_gc() };
+        assert_eq!(converted.get(598).unwrap(), Some(598));
+        assert_eq!(reads.replace(0), 1);
+        let err = converted.try_copy(0..600).unwrap_err().r_reason(false);
+        assert!(err.contains("elements 1, 257, 600"), "{err}");
+        assert_eq!(reads.get(), 600);
+        assert_eq!(converted.try_copy(1..3).unwrap(), [Some(i32::MIN), None]);
+        for sexp in [x, converted.as_sexp()] {
+            assert!(unsafe { sys::DATAPTR_OR_NULL(sexp) }.is_null());
+        }
+    });
+}
+
+#[test]
+fn coerced_vectors_match_eager_numeric_and_logical_values() {
+    use miniextendr_api::from_r::TryFromSexpCoerced;
+    r_test_utils::with_r_thread(|| {
+        for code in [
+            "1:4",
+            "c(1, NA_real_)",
+            "c(TRUE,NA,FALSE)",
+            "as.raw(c(1,255))",
+            "integer()",
+            "matrix(1:4,2)",
+            "c(name=1)",
+        ] {
+            let input = r(code);
+            let x = input.get();
+            let ints = RVector::<i32>::try_from_sexp_coerced(x).unwrap();
+            assert_eq!(
+                ints.try_copy(0..ints.len()).unwrap(),
+                Vec::<i32>::try_from_sexp_coerced(x).unwrap()
+            );
+            let reals = RVector::<Option<f64>>::try_from_sexp_coerced(x).unwrap();
+            assert_eq!(
+                reals.try_copy(0..reals.len()).unwrap(),
+                Vec::<Option<f64>>::try_from_sexp_coerced(x).unwrap()
+            );
+            assert!(!ints.as_sexp().has_attributes());
+            assert!(!reals.as_sexp().has_attributes());
+        }
+        for code in ["c(1L,NA_integer_,0L)", "c(TRUE,NA,FALSE)"] {
+            let input = r(code);
+            let x = input.get();
+            let flags = RVector::<Option<bool>>::try_from_sexp_coerced(x).unwrap();
+            assert_eq!(
+                flags.try_copy(0..3).unwrap(),
+                [Some(true), None, Some(false)]
+            );
+            let required = RVector::<bool>::try_from_sexp_coerced(x).unwrap();
+            assert!(required.get(1).is_err());
+            assert!(!required.get(2).unwrap());
+        }
+        let invalid = r("c(NaN, Inf, 1.5, -2147483648, NA_real_)");
+        let ints = RVector::<i32>::try_from_sexp_coerced(invalid.get()).unwrap();
+        for i in 0..4 {
+            assert!(ints.get(i).is_err());
+        }
+        assert_eq!(ints.get(4).unwrap(), i32::R_NA);
+        for code in ["factor('1')", "'1'", "NULL"] {
+            let input = r(code);
+            assert!(RVector::<Option<f64>>::try_from_sexp_coerced(input.get()).is_err());
+            assert!(RVector::<i32>::try_from_sexp_coerced(input.get()).is_err());
+            assert!(RVector::<bool>::try_from_sexp_coerced(input.get()).is_err());
+        }
+    });
+}

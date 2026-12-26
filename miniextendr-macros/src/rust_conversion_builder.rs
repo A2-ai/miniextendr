@@ -445,10 +445,14 @@ impl RustConversionBuilder {
                 {
                     return None;
                 }
-                // Numeric delegates to TryFromSexp, so retain that converter's metadata.
+                // Only eager native conversions detach from the argument. Lazy
+                // coercions keep reading its storage, including through Missing.
+                use crate::miniextendr_fn::CoercionShape;
                 if self.should_coerce(&param_name)
-                    && let Some(mapping) = CoercionMapping::from_type(ty)
-                    && !matches!(mapping, CoercionMapping::Numeric)
+                    && let Some(CoercionMapping::Native {
+                        shape: CoercionShape::Scalar | CoercionShape::Vec,
+                        ..
+                    }) = CoercionMapping::from_type(ty)
                 {
                     return None;
                 }

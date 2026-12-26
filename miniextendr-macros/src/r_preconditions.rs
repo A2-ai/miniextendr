@@ -225,7 +225,7 @@ pub(crate) fn plain_na_check(param: &str) -> String {
 /// checks to accept integers as well as logicals, widens the native
 /// `i32` / `Vec<i32>` gates to whole-number doubles and the native `f64` /
 /// `Vec<f64>` gates to every numeric source, in the `Option<T>` and
-/// `Vec<Option<T>>` forms too (see `coerce_widened`). Other types keep their checks.
+/// `Vec<Option<T>>` forms too (see `parameter_check`). Other types keep their checks.
 /// A parameter read by a strict reader gets numeric checks without the
 /// logical and raw alternatives (see [`RTypeCheck::assertions`]); its range
 /// and precision failures stay in Rust, where they carry contextual
@@ -340,8 +340,8 @@ pub(crate) fn unchecked_params(
 /// whether `Checked` / `Unchecked` and the per-parameter keywords have
 /// anything to keep or drop (`SEXP`, `Missing<T>`, `ExternalPtr<T>`,
 /// `&Dots` and unknown types have none).
-pub(crate) fn has_type_check(ty: &syn::Type) -> bool {
-    r_check_for_type(ty).is_some()
+pub(crate) fn has_type_check(ty: &syn::Type, coerced: bool) -> bool {
+    parameter_check(ty, coerced).is_some()
 }
 
 // endregion
@@ -723,7 +723,7 @@ fn is_vector_valued(ty: &syn::Type) -> bool {
         || matches!(
             ty,
             syn::Type::Path(tp)
-                if tp.path.segments.last().is_some_and(|s| s.ident.to_string().ends_with("Vec"))
+                if tp.path.segments.last().is_some_and(|s| s.ident == "RVector" || s.ident.to_string().ends_with("Vec"))
         )
 }
 
@@ -779,6 +779,8 @@ enum RTypeCheck {
     /// [`RTypeCheck::Vector`] with `"double"` because the native path reads
     /// REALSXP only.
     VectorNumeric,
+    /// Check storage only. Narrowing a lazy input must not visit skipped slots.
+    LazyNumeric,
     /// **INTSXP-only** integer vector: `is.integer(x)` (1 assertion). Used *only*
     /// for `Vec<i32>` / `&[i32]` (issue #616). These use the native `RNativeType`
     /// inbound path (`impl_vec_try_from_sexp_native!(i32)`), which requires
@@ -948,6 +950,11 @@ impl RTypeCheck {
                 length_one(),
             ],
             RTypeCheck::VectorNumeric => vec![numeric_assertion(param, false)],
+            RTypeCheck::LazyNumeric => vec![RAssertion::type_predicate(
+                param,
+                "must be numeric, logical, or raw",
+                &["integer", "double", "logical", "raw"],
+            )],
             RTypeCheck::VectorIntegerStrict => vec![RAssertion::type_predicate(
                 param,
                 "must be an integer vector",
@@ -1018,6 +1025,7 @@ impl RTypeCheck {
         match self {
             RTypeCheck::VectorLogicalOrInteger
             | RTypeCheck::VectorNumeric
+            | RTypeCheck::LazyNumeric
             | RTypeCheck::VectorIntegerStrict
             | RTypeCheck::VectorIntegerWide
             | RTypeCheck::VectorNonNegIntegerWide
@@ -1078,7 +1086,9 @@ impl RTypeCheck {
                 // `raw`, `complex`.
                 other => format!("a single {other} value"),
             },
-            RTypeCheck::VectorNumeric | RTypeCheck::VectorNumericOrText => "numeric".into(),
+            RTypeCheck::LazyNumeric
+            | RTypeCheck::VectorNumeric
+            | RTypeCheck::VectorNumericOrText => "numeric".into(),
             RTypeCheck::VectorIntegerStrict | RTypeCheck::VectorIntegerOrText => "integer".into(),
             RTypeCheck::VectorIntegerWide => "integer or whole-number numeric".into(),
             RTypeCheck::VectorNonNegIntegerWide => {
@@ -1113,15 +1123,9 @@ impl RTypeCheck {
 /// `invalid '<p>' argument: <reason>`.
 pub(crate) fn conversion_expectation(ty: &syn::Type, coerced: bool) -> Option<String> {
     let ty = crate::miniextendr_fn::get_missing_inner_type(ty).unwrap_or(ty);
-    let Some(check) = r_check_for_type(ty) else {
-        return unchecked_expectation(ty);
-    };
-    let check = if coerced {
-        coerce_widened(check, ty)
-    } else {
-        check
-    };
-    Some(check.expectation())
+    parameter_check(ty, coerced)
+        .map(|check| check.expectation())
+        .or_else(|| unchecked_expectation(ty))
 }
 
 /// The R-facing expectation of a type that has no R-side check, so its
@@ -1193,27 +1197,38 @@ pub(crate) fn strict_conversion_expectation(ty: &syn::Type) -> Option<String> {
 /// check under [`RTypeCheck::Nullable`], and `Vec<Option<T>>` its vector's
 /// (#2274): the vector checks already let `NA` elements through, and a
 /// `Vec<Option<T>>` reads `NULL` no more than a `Vec<T>` does.
-fn coerce_widened(check: RTypeCheck, ty: &syn::Type) -> RTypeCheck {
-    use crate::miniextendr_fn::CoercionMapping;
-    let nullable = |inner| RTypeCheck::Nullable(Box::new(inner));
-    match CoercionMapping::from_type(ty) {
-        Some(CoercionMapping::Bool) => RTypeCheck::ScalarLogicalOrInteger,
-        Some(CoercionMapping::OptionBool) => nullable(RTypeCheck::ScalarLogicalOrInteger),
-        Some(CoercionMapping::BoolVec | CoercionMapping::OptionBoolVec) => {
-            RTypeCheck::VectorLogicalOrInteger
-        }
-        Some(CoercionMapping::NativeInt) => RTypeCheck::ScalarIntegerWide,
-        Some(CoercionMapping::OptionNativeInt) => nullable(RTypeCheck::ScalarIntegerWide),
-        Some(CoercionMapping::NativeIntVec | CoercionMapping::OptionNativeIntVec) => {
-            RTypeCheck::VectorIntegerWide
-        }
-        Some(CoercionMapping::NativeReal) => RTypeCheck::ScalarNumeric,
-        Some(CoercionMapping::OptionNativeReal) => nullable(RTypeCheck::ScalarNumeric),
-        Some(CoercionMapping::NativeRealVec | CoercionMapping::OptionNativeRealVec) => {
-            RTypeCheck::VectorNumeric
-        }
-        Some(CoercionMapping::Numeric) | None => check,
+fn parameter_check(ty: &syn::Type, coerced: bool) -> Option<RTypeCheck> {
+    // Missing's sentinel must reach Rust without forcing an omitted argument.
+    if !coerced || crate::miniextendr_fn::is_missing_type(ty) {
+        return r_check_for_type(ty);
     }
+    use crate::miniextendr_fn::{CoercionMapping, CoercionShape};
+    let Some(CoercionMapping::Native {
+        element,
+        shape,
+        optional,
+    }) = CoercionMapping::from_type(ty)
+    else {
+        return r_check_for_type(ty);
+    };
+    Some(match shape {
+        CoercionShape::Scalar => {
+            let check = match element {
+                "bool" => RTypeCheck::ScalarLogicalOrInteger,
+                "i32" => RTypeCheck::ScalarIntegerWide,
+                _ => RTypeCheck::ScalarNumeric,
+            };
+            if optional {
+                RTypeCheck::Nullable(Box::new(check))
+            } else {
+                check
+            }
+        }
+        _ if element == "bool" => RTypeCheck::VectorLogicalOrInteger,
+        CoercionShape::RVector => RTypeCheck::LazyNumeric,
+        CoercionShape::Vec if element == "i32" => RTypeCheck::VectorIntegerWide,
+        CoercionShape::Vec => RTypeCheck::VectorNumeric,
+    })
 }
 
 /// Map a Rust type to its R-side type check, if applicable.
@@ -1247,7 +1262,7 @@ fn r_check_for_type_path(type_path: &syn::TypePath) -> Option<RTypeCheck> {
         // is INTSXP-only, `f64` REALSXP-only), so the R gate names that storage
         // instead of letting a double reach Rust and fail with "expected INTSXP,
         // got REALSXP" (#1112). Under `coerce` the gate widens with the conversion
-        // (see `coerce_widened`).
+        // (see `parameter_check`).
         "i32" => Some(RTypeCheck::Scalar("integer")),
         "f64" => Some(RTypeCheck::Scalar("double")),
 
@@ -1621,8 +1636,8 @@ pub fn build_precondition_checks(
         // by match.arg()) and for the parameters that drop them.
         if !opts.unchecked.contains(&r_name) && !skip_params.contains(&r_name) {
             // Preserve the ordinary input domain and include any coercion extensions.
-            if let Some(mut check) = r_check_for_type(pt.ty.as_ref()) {
-                let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
+            let conversion = opts.conversions.get(&r_name).copied().unwrap_or_default();
+            if let Some(check) = parameter_check(&pt.ty, conversion.coerce(opts.coerce_all)) {
                 // The reader the C wrapper picks for the parameter decides:
                 // a strict one refuses logical and raw storage, so the guard
                 // does too, before later arguments are evaluated.
@@ -1641,9 +1656,6 @@ pub fn build_precondition_checks(
                         &["integer", "double"],
                     )]
                 } else {
-                    if conversion.coerce(opts.coerce_all) {
-                        check = coerce_widened(check, pt.ty.as_ref());
-                    }
                     // Scalars still need length checks and unsigned vectors need a
                     // sign check. Keep those after the whole-number check, and
                     // preserve the message of any explicit check.

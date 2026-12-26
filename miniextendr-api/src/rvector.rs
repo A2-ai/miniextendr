@@ -25,7 +25,8 @@ use std::{
 
 use crate::externalptr::PoolRoot;
 use crate::from_r::{
-    ElementErrors, NativeBorrow, native_slice_type, optional_i32_from_real, try_charsxp_to_cow,
+    ElementErrors, NativeBorrow, TryFromSexpCoerced, native_slice_type, optional_i32_from_real,
+    try_charsxp_to_cow,
 };
 use crate::unwind_protect::call_r_callback;
 use crate::{
@@ -212,6 +213,95 @@ impl<T: RVectorElement> TryFromSexp for RVector<T> {
     crate::owned_sexp!();
     fn try_from_sexp(x: SEXP) -> Result<Self, Self::Error> {
         RObject::root(x).vector()
+    }
+}
+
+// A coercion produces a plain vector, not a view of the original attributes.
+// Share matching bare storage; map only when the representation must change.
+impl TryFromSexpCoerced for RVector<f64> {
+    fn try_from_sexp_coerced(x: SEXP) -> Result<Self, SexpError> {
+        Ok(match x.type_of() {
+            SEXPTYPE::INTSXP => {
+                RVector::<Option<i32>>::try_from_sexp(x)?.map(|v| v.map_or(f64::R_NA, f64::from))
+            }
+            SEXPTYPE::LGLSXP => RVector::<Option<RLogical>>::try_from_sexp(x)?
+                .map(|v| v.map_or(f64::R_NA, |b| f64::from(b.to_i32()))),
+            SEXPTYPE::RAWSXP => RVector::<u8>::try_from_sexp(x)?.map(f64::from),
+            _ => {
+                let values = Self::try_from_sexp(x)?;
+                if !x.has_attributes() {
+                    return Ok(values);
+                }
+                values.map(std::convert::identity)
+            }
+        })
+    }
+}
+
+impl TryFromSexpCoerced for RVector<Option<f64>> {
+    fn try_from_sexp_coerced(x: SEXP) -> Result<Self, SexpError> {
+        Self::try_from(&RVector::<f64>::try_from_sexp_coerced(x)?)
+    }
+}
+
+impl TryFromSexpCoerced for RVector<i32> {
+    fn try_from_sexp_coerced(x: SEXP) -> Result<Self, SexpError> {
+        use crate::coerce::TryCoerce;
+        Ok(match x.type_of() {
+            SEXPTYPE::REALSXP => RVector::<f64>::try_from_sexp(x)?.try_map(|v| {
+                if v.is_na() {
+                    Ok(i32::R_NA)
+                } else {
+                    v.try_coerce()
+                }
+            }),
+            SEXPTYPE::LGLSXP => RVector::<RLogical>::try_from_sexp(x)?.map(|v| v.to_i32()),
+            SEXPTYPE::RAWSXP => RVector::<u8>::try_from_sexp(x)?.map(i32::from),
+            _ => {
+                let values = Self::try_from_sexp(x)?;
+                if !x.has_attributes() {
+                    return Ok(values);
+                }
+                values.map(std::convert::identity)
+            }
+        })
+    }
+}
+
+impl TryFromSexpCoerced for RVector<Option<i32>> {
+    fn try_from_sexp_coerced(x: SEXP) -> Result<Self, SexpError> {
+        if x.type_of() == SEXPTYPE::REALSXP {
+            // Returning a retyped view alone would expose unchecked fractional
+            // slots to R. Decode on every read, retaining Some(i32::MIN) as real.
+            return Ok(Self::try_from_sexp(x)?.map(std::convert::identity));
+        }
+        Self::try_from(&RVector::<i32>::try_from_sexp_coerced(x)?)
+    }
+}
+
+impl TryFromSexpCoerced for RVector<bool> {
+    fn try_from_sexp_coerced(x: SEXP) -> Result<Self, SexpError> {
+        use crate::coerce::TryCoerce;
+        if x.type_of() == SEXPTYPE::INTSXP {
+            return Ok(RVector::<i32>::try_from_sexp(x)?.try_map(TryCoerce::try_coerce));
+        }
+        // A bare logical can contain NA. R must see the same rejection as Rust.
+        Ok(Self::try_from_sexp(x)?.map(std::convert::identity))
+    }
+}
+
+impl TryFromSexpCoerced for RVector<Option<bool>> {
+    fn try_from_sexp_coerced(x: SEXP) -> Result<Self, SexpError> {
+        use crate::coerce::TryCoerce;
+        if x.type_of() == SEXPTYPE::INTSXP {
+            return Ok(RVector::<Option<i32>>::try_from_sexp(x)?
+                .try_map(|v| v.map(TryCoerce::try_coerce).transpose()));
+        }
+        let values = Self::try_from_sexp(x)?;
+        if !x.has_attributes() {
+            return Ok(values);
+        }
+        Ok(values.map(std::convert::identity))
     }
 }
 

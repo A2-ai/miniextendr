@@ -730,7 +730,7 @@ overflow-checked conversion, nor the thread-checked FFI variants.
 
 | Attribute | Effect |
 |-----------|--------|
-| `coerce` | Auto-coerce R types (e.g., double → int) |
+| `coerce` | Convert numeric and logical inputs, eagerly for `Vec` or [on access for `RVector`](TYPE_CONVERSIONS.md#coercion-on-access) |
 | `no_coerce` | Reject type mismatches |
 | `wrap = "r6"` | Explicitly wrap the return in R6 (also `s7`, `s4`, `s3`, `env`, `vctrs`); see explicit cross-class return wrapping above |
 | `serialize` | Return the complete value through serde, equivalent to `AsSerialize<T>`; requires the `serde` feature (see [serde return transport](SERDE_R.md#returning-serde-values)) |

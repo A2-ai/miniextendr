@@ -74,10 +74,10 @@ pub fn rarray_zip_sub(x: RMatrix<f64>, y: RMatrix<f64>) -> Result<RMatrix<f64>, 
     x.zip_map(&y, |a, b| a - b)
 }
 
-/// Does this matrix provider currently expose a contiguous double buffer?
-/// @param x A double matrix.
+/// Does this provider currently expose a contiguous double buffer?
+/// @param x A double vector or matrix.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_has_buffer(x: RMatrix<f64>) -> bool {
+pub fn rarray_matrix_has_buffer(x: RVector<f64>) -> bool {
     !unsafe { miniextendr_api::sys::REAL_OR_NULL(x.as_sexp()) }.is_null()
 }
 
