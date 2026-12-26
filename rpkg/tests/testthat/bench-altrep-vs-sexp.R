@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 # ALTREP vs Eager SEXP Benchmark (D2)
 #
-# Compares into_sexp() (eager materialization) vs into_altrep() (lazy) for
+# Compares into_sexp() (eager materialization) vs into_sexp_altrep() (lazy) for
 # integer and real vectors at various sizes. Measures creation time, element
 # access, full iteration (sum), and length query.
 
