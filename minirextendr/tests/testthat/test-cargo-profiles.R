@@ -1,6 +1,6 @@
 # Cargo validates the rendered manifests without fetching any dependencies.
 # Its metadata omits profile settings, so check which tables own the keys too.
-expect_bridge_profiles <- function(path, bridge, core = NULL) {
+expect_bridge_profiles <- function(path, bridge) {
   manifest <- file.path(path, "src", "rust", "Cargo.toml")
   metadata <- minirextendr:::read_workspace_metadata(manifest)
   expect_identical(metadata$packages[[1L]]$name, bridge)
@@ -8,7 +8,7 @@ expect_bridge_profiles <- function(path, bridge, core = NULL) {
   lines <- trimws(readLines(manifest))
   header <- startsWith(lines, "[")
   section <- c("", lines[header])[1L + cumsum(header)]
-  packages <- c(bridge, "miniextendr-api", core)
+  packages <- c(bridge, "miniextendr-api")
   expect_setequal(section[lines == "codegen-units = 1"], c(
     sprintf('[profile.dev.package."%s"]', packages),
     sprintf('[profile.release.package."%s"]', packages)
@@ -32,7 +32,7 @@ test_that("bridge profiles keep native registrations together and leave other de
     mono, package = "some.dice", crate_name = "dice-core", rpkg_name = "bindings",
     open = FALSE
   ))
-  expect_bridge_profiles(file.path(mono, "bindings"), "some_dice-r", "dice-core")
+  expect_bridge_profiles(file.path(mono, "bindings"), "some_dice-r")
 
   repo <- find_miniextendr_repo()
   if (!is.null(repo)) expect_bridge_profiles(file.path(repo, "rpkg"), "miniextendr")

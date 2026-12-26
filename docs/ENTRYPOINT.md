@@ -128,9 +128,9 @@ crate spans multiple object files, the linker can skip an object whose
 only contribution is a distributed slice entry.
 
 In `src/rust/Cargo.toml`, the scaffold sets `codegen-units = 1` for both
-packages in the dev and release profiles. The monorepo scaffold also keeps
-the core library together for inlining. Other dependencies use Cargo’s
-defaults. The dev profile sets `debug = 0` to omit Rust debug information
+packages in the dev and release profiles. The pure Rust core library in a
+monorepo and other dependencies use Cargo’s defaults, so Cargo can compile
+them in parallel. The dev profile sets `debug = 0` to omit Rust debug information
 while preserving debug assertions. For source-level debugging, set
 `CARGO_PROFILE_DEV_DEBUG=2` when building. The macOS exemplar still
 sets `opt-level = 1` in its dev configuration to keep compact-unwind
@@ -160,10 +160,11 @@ codegen-units = 1
 codegen-units = 1
 ```
 
-For the monorepo layout the bridge is `my_pkg-r`. Add the core library’s
-Cargo package name to both profiles as well. The wasm32 build reads the
-registry generated from the host library, so native registration also
-determines which classes are available on webR.
+For the monorepo layout the bridge is `my_pkg-r`. If the core library only
+contains Rust logic, remove its package overrides from both profiles. Keep
+`codegen-units = 1` for any crate that contributes native registrations.
+The wasm32 build reads the registry generated from the host library, so
+native registration also determines which classes are available on webR.
 
 ## R Wrapper Generation
 
