@@ -5886,7 +5886,8 @@ fn s7_wrapper_parent() {
 #[test]
 fn s7_parent_arguments_apply_to_both_constructor_paths() {
     // Argument order in the attribute does not matter. The class settings
-    // must include both keys so that split impls agree on the initializer.
+    // must include the arguments so that split impls agree on the initializer.
+    // The wrapper writer compares the parent by itself.
     let attrs = syn::parse_str(
         r#"s7(parent_args = "label = 'child', source = .ptr", parent = "otherpkg::Base")"#,
     )
@@ -5900,10 +5901,9 @@ fn s7_parent_arguments_apply_to_both_constructor_paths() {
         },
     )
     .unwrap();
-    assert!(
-        parsed.class_settings().contains(
-            r#"parent = "otherpkg::Base", parent_args = "label = 'child', source = .ptr""#
-        )
+    assert_eq!(
+        parsed.class_settings(),
+        r#"s7(parent_args = "label = 'child', source = .ptr")"#
     );
     let wrapper = generate_s7_r_wrapper(&parsed);
     for expected in [
@@ -5921,9 +5921,8 @@ fn s7_parent_arguments_apply_to_both_constructor_paths() {
 }
 
 #[test]
-fn s7_parent_arguments_require_one_nonempty_value_and_a_parent() {
+fn s7_parent_arguments_require_one_nonempty_value() {
     for (input, message) in [
-        (r#"s7(parent_args = "x = 1")"#, "requires a parent"),
         (
             r#"s7(parent = "Base", parent_args = " ")"#,
             "must not be empty",
@@ -5935,6 +5934,67 @@ fn s7_parent_arguments_require_one_nonempty_value_and_a_parent() {
     ] {
         let err = syn::parse_str::<ImplAttrs>(input).unwrap_err();
         assert!(err.to_string().contains(message), "{err}");
+    }
+}
+
+/// The rendering for a type whose `RSubclass` impl names the parent is the
+/// one of the attribute, with the parent's name left to the wrapper writer.
+#[test]
+fn typed_parent_renders_as_the_attribute_does() {
+    let methods: [syn::ItemImpl; 2] = [
+        syn::parse_quote! {
+            /// A circle.
+            impl Circle {
+                pub fn new(radius: f64) -> Self { unimplemented!() }
+                pub fn unit() -> Self { unimplemented!() }
+                pub fn grow(&mut self, by: f64) { unimplemented!() }
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+        syn::parse_quote! {
+            impl Circle {
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+    ];
+    for (silent, named) in [
+        ("s7", r#"s7(parent = "Shape")"#),
+        ("s7(abstract)", r#"s7(parent = "Shape", abstract)"#),
+        (
+            r#"s7(parent_args = "x = 1")"#,
+            r#"s7(parent = "Shape", parent_args = "x = 1")"#,
+        ),
+        ("r6", r#"r6(inherit = "Shape")"#),
+        (
+            "r6(portable = false, cloneable)",
+            r#"r6(inherit = "Shape", portable = false, cloneable)"#,
+        ),
+    ] {
+        for methods in &methods {
+            let parse =
+                |attrs| ParsedImpl::parse(syn::parse_str(attrs).unwrap(), methods.clone()).unwrap();
+            let mut attribute = parse(named);
+            let (attribute_text, None) = generate_class_wrapper(&mut attribute) else {
+                panic!("a block that names its parent has one rendering");
+            };
+            let mut typed = parse(silent);
+            let (plain, Some(subclass)) = generate_class_wrapper(&mut typed) else {
+                panic!("a block that names no parent has a rendering for each case");
+            };
+            assert_eq!(typed.class_settings(), attribute.class_settings());
+            assert!(typed.parent_name_mut().unwrap().is_none());
+
+            let written = subclass.render().replace("11.__mx_parent__", "Shape__");
+            assert_eq!(written, attribute_text.render());
+            assert!(!plain.render().contains("__mx_parent"));
+        }
+    }
+
+    // The other class systems have no parent, so there is nothing to choose.
+    for system in ["env", "s3", "s4"] {
+        let mut parsed =
+            ParsedImpl::parse(syn::parse_str(system).unwrap(), methods[0].clone()).unwrap();
+        assert!(generate_class_wrapper(&mut parsed).1.is_none());
     }
 }
 
@@ -7475,8 +7535,8 @@ fn impl_call_none_covers_constructors_statics_and_guards() {
                 }
             }
         };
-        let parsed = ParsedImpl::parse(attrs, methods).unwrap();
-        let wrapper = generate_class_wrapper(&parsed).render();
+        let mut parsed = ParsedImpl::parse(attrs, methods).unwrap();
+        let wrapper = generate_class_wrapper(&mut parsed).0.render();
         for line in wrapper.lines().filter(|line| line.contains(".Call(")) {
             calls.push(format!("{system} {}", line.trim()));
         }
@@ -7498,7 +7558,7 @@ fn impl_call_none_covers_constructors_statics_and_guards() {
 
 #[test]
 fn method_call_none_overrides_dispatch_without_affecting_siblings() {
-    let parsed = parse_impl(
+    let mut parsed = parse_impl(
         ClassSystem::S3,
         syn::parse_quote! {
             impl Score {
@@ -7510,7 +7570,7 @@ fn method_call_none_overrides_dispatch_without_affecting_siblings() {
             }
         },
     );
-    let wrapper = generate_class_wrapper(&parsed).render();
+    let wrapper = generate_class_wrapper(&mut parsed).0.render();
     for expected in [
         "Score__select, .call = FALSE",
         "Score__text, .call = FALSE",
