@@ -281,7 +281,7 @@ impl GroupsAttr {
             let name = if charsxp.is_na_string() {
                 ""
             } else {
-                match text_key(charsxp, i, "", &mut errors) {
+                match text_key(charsxp, i, &mut errors) {
                     Some(name) => name,
                     None => continue,
                 }
@@ -918,68 +918,94 @@ fn column_keys(column: SEXP, col: &str) -> Result<Vec<GroupKey>, DataFrameError>
 }
 
 /// The text of the non-`NA` key `charsxp` (element `i`), or the failure
-/// recorded in `errors`, its reason after `what`: a key marked as bytes, or
+/// recorded in `errors`: a key marked as bytes, or
 /// not valid UTF-8, has no `String` (see
 /// [`crate::from_r::try_charsxp_to_str`]).
 fn text_key(
     charsxp: SEXP,
     i: usize,
-    what: &str,
     errors: &mut crate::from_r::BatchedErrors,
 ) -> Option<&'static str> {
     // SAFETY: a non-NA CHARSXP of the key column (or its levels), which the
     // frame roots.
     unsafe { crate::from_r::try_charsxp_to_str(charsxp) }
-        .map_err(|e| errors.push(i, || format!("{what}{}", e.r_reason(false))))
+        .map_err(|e| errors.push(i, || e.r_reason(false)))
         .ok()
-}
-
-/// The error of a key column with keys that are not text, every one listed:
-/// `cannot group by column 'x': marked as bytes, not text (elements 2, 4)`.
-fn keys_not_text(col: &str, errors: crate::from_r::BatchedErrors) -> DataFrameError {
-    DataFrameError::Conversion(format!(
-        "cannot group by column '{col}': {}",
-        errors.element_message()
-    ))
 }
 
 /// Factor fast path: levels are the keys (level order, empty levels kept).
 /// NA codes — and a literal NA level from `addNA()` — land in [`GroupKey::Na`].
 /// A level that is not text (marked as bytes) is an error.
 fn factor_groups(column: SEXP, col: &str) -> Result<Vec<(GroupKey, Vec<usize>)>, DataFrameError> {
-    // SAFETY: factor columns are INTSXP; as_slice handles empty vectors.
-    let codes: &[i32] = unsafe { column.as_slice() };
-    let levels = column.get_levels();
-    let n_levels: usize = if levels.is_nil() { 0 } else { levels.len() };
+    // SAFETY: the live column holds its levels now. An ALTREP callback can
+    // detach them while we are reading labels.
+    let levels = unsafe { crate::OwnedProtect::new(column.get_levels()) };
+    if levels.type_of() != SEXPTYPE::STRSXP {
+        return Err(DataFrameError::Conversion(format!(
+            "cannot group by column '{col}': factor levels must be character"
+        )));
+    }
+    let lazy_levels = levels.is_altrep();
+    let n_levels = levels.len();
+    let mut groups = Vec::with_capacity(n_levels + 1);
+    let mut level_errors = crate::from_r::BatchedErrors::default();
+    let mut has_na_level = false;
+    for i in 0..n_levels {
+        let level = levels.string_elt(isize::try_from(i).unwrap());
+        // SAFETY: STRING_ELT may return a fresh CHARSXP not retained by the
+        // provider. Keep it live through translation, then drop it this iteration.
+        let _child = lazy_levels.then(|| unsafe { crate::OwnedProtect::new(level) });
+        let key = if level.is_na_string() {
+            has_na_level = true;
+            GroupKey::Na
+        } else {
+            // Keep each level's slot until the code scan is complete, even on
+            // a text error. Level positions and row positions are independent.
+            text_key(level, i, &mut level_errors)
+                .map_or(GroupKey::Na, |s| GroupKey::Str(s.to_owned()))
+        };
+        groups.push((key, Vec::new()));
+    }
 
-    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); n_levels];
-    let mut na_bucket: Vec<usize> = Vec::new();
+    let mut na_bucket = Vec::new();
+    let mut bad_codes = crate::from_r::BatchedErrors::default();
+    // SAFETY: Rf_isFactor requires INTSXP. No R calls while borrowing the codes.
+    let codes: &[i32] = unsafe { column.as_slice() };
     for (row, &code) in codes.iter().enumerate() {
         if code.is_na() {
             na_bucket.push(row);
-        } else {
-            buckets[(code - 1) as usize].push(row);
+            continue;
+        }
+        // The only i32 that would overflow on subtraction is NA, handled above.
+        match usize::try_from(code - 1)
+            .ok()
+            .and_then(|i| groups.get_mut(i))
+        {
+            Some((GroupKey::Na, _)) => na_bucket.push(row),
+            Some((_, bucket)) => bucket.push(row),
+            None => bad_codes.push(row, || match n_levels {
+                0 => format!("factor code {code} with no levels"),
+                _ => format!("factor code {code} outside 1..={n_levels}"),
+            }),
         }
     }
-
-    let mut groups: Vec<(GroupKey, Vec<usize>)> = Vec::with_capacity(n_levels + 1);
-    let mut errors = crate::from_r::BatchedErrors::default();
-    for (lvl, bucket) in buckets.into_iter().enumerate() {
-        let level = levels.string_elt(lvl as isize);
-        let key = if level.is_na_string() {
-            GroupKey::Na // addNA() level
-        } else {
-            match text_key(level, lvl, "level ", &mut errors) {
-                Some(label) => GroupKey::Str(label.to_string()),
-                None => continue,
-            }
-        };
-        groups.push((key, bucket));
+    if !bad_codes.is_empty() || !level_errors.is_empty() {
+        let mut problems = Vec::new();
+        if !bad_codes.is_empty() {
+            problems.push(bad_codes.position_message("row"));
+        }
+        if !level_errors.is_empty() {
+            problems.push(level_errors.position_message("level"));
+        }
+        return Err(DataFrameError::Conversion(format!(
+            "cannot group by column '{col}': {}",
+            problems.join("; ")
+        )));
     }
-    if !errors.is_empty() {
-        return Err(keys_not_text(col, errors));
+    if has_na_level {
+        groups.retain(|(key, _)| *key != GroupKey::Na);
     }
-    if !na_bucket.is_empty() {
+    if has_na_level || !na_bucket.is_empty() {
         groups.push((GroupKey::Na, na_bucket));
     }
     Ok(groups)
@@ -999,12 +1025,15 @@ fn character_groups(
         let charsxp = column.string_elt(i as isize);
         if charsxp.is_na_string() {
             na_bucket.push(i);
-        } else if let Some(s) = text_key(charsxp, i, "", &mut errors) {
+        } else if let Some(s) = text_key(charsxp, i, &mut errors) {
             map.entry(s.to_string()).or_default().push(i);
         }
     }
     if !errors.is_empty() {
-        return Err(keys_not_text(col, errors));
+        return Err(DataFrameError::Conversion(format!(
+            "cannot group by column '{col}': {}",
+            errors.element_message()
+        )));
     }
     let mut groups: Vec<(GroupKey, Vec<usize>)> = map
         .into_iter()

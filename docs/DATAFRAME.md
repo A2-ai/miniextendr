@@ -1117,7 +1117,13 @@ have the same labels as double-backed dates. Every integer key is represented
 exactly by `value()`. Equality ignores the label.
 
 **NA keys form one group, ordered last.** This deliberately deviates from R's
-`split()`, which silently drops NA-keyed rows.
+`split()`, which silently drops NA-keyed rows. A factor's literal `NA` level
+(as created by `addNA()`) and its missing codes share that group, in input
+row order. An unused `NA` level still contributes an empty group.
+
+For malformed factors, out-of-range codes are reported by row and unreadable
+labels by level, both numbered from one. The same check applies to each
+factor used in a composite key.
 
 ### Composite keys: `DataFrame::group_by_multi`
 
