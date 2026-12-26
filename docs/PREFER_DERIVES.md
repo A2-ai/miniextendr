@@ -64,17 +64,18 @@ pub fn default_config() -> Config {
 ```
 
 Requires: `IntoList` (the generated `IntoR` calls `into_list`). Add
-`TryFromList` to reconstruct `Config` from an R `List`.
+`TryFromList` to generate `TryFrom<List>` and read a `Config` with
+`Config::try_from(list)` or `list.try_into()`.
 
 ### Returning data frames
 
 `#[derive(DataFrameRow)]` generates a `{Row}DataFrame` companion that already
-converts to a data.frame. Return that companion, a `BuiltDataFrame`, or wrap
+converts to a data.frame. Return that companion, a `DataFrame`, or wrap
 rows in `AsDataFrame`:
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{AsDataFrame, BuiltDataFrame, DataFrameRow, IntoDataFrame, miniextendr};
+use miniextendr_api::{AsDataFrame, DataFrame, DataFrameRow, IntoDataFrame, miniextendr};
 
 #[derive(DataFrameRow)]
 pub struct Measurement {
@@ -83,7 +84,7 @@ pub struct Measurement {
 }
 
 #[miniextendr]
-pub fn measurements() -> BuiltDataFrame {
+pub fn measurements() -> DataFrame {
     vec![Measurement { time: 0.0, value: 1.5 }].into_dataframe().unwrap()
 }
 
@@ -169,18 +170,43 @@ pub fn point_as_ptr() -> Point {
 // R: <externalptr>
 ```
 
-| Value | Wraps In | Routes Through |
-|-------|----------|----------------|
-| `"list"` | `AsList<T>` | `IntoList` |
-| `"externalptr"` | `AsExternalPtr<T>` | `ExternalPtr::new()` |
-| `"vector"` / `"native"` | `AsRNative<T>` | Native R vector |
-| `"auto"` | (none) | Default `IntoR` impl |
+| Value | R representation | Conversion |
+|-------|------------------|------------|
+| `"list"` | List | `IntoList` |
+| `"dataframe"` | Data frame | `IntoDataFrame` |
+| `"externalptr"` | External pointer | `ExternalPtr::new()` |
+| `"vector"` / `"native"` | Native scalar | `RNativeType` |
+| `"named_list"` | Named list | Collect name/value pairs into `NamedList` |
+| `"named_vector"` | Named atomic vector | Write pairs through `NamedVector` |
+| `"lazy"` | ALTREP vector or data frame with lazy columns | `IntoLazy` |
+| `"auto"` | Default representation | Normal return handling |
 
-There is no function-level `"dataframe"`: return `AsDataFrame<Vec<Row>>` or a
-`BuiltDataFrame` instead.
+An explicit choice other than `"auto"` also works on an inherent method or on
+one outer `Option<T>` or `Result<T, E>`. It converts `Some(value)` or `Ok(value)`
+and returns `NULL` for `None` or `Err(())`. Other errors follow the usual R error
+path. This is different from letting `Option<i32>` use its default conversion,
+where `None` is `NA_integer_`.
 
-The function-level `prefer` is a one-off override. The type-level derive sets the
-permanent default.
+For example, the Rust caller can use the rows directly. Only the R wrapper
+builds a data frame:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{DataFrameRow, miniextendr};
+
+#[derive(DataFrameRow)]
+pub struct Reading { pub id: i32 }
+
+#[miniextendr(prefer = "dataframe")]
+pub fn readings(n: i32) -> Result<Vec<Reading>, String> {
+    if n < 0 { return Err("negative count".into()); }
+    Ok((0..n).map(|id| Reading { id }).collect())
+}
+```
+
+The preference changes only this export, not the type's default conversion.
+Use `AsDataFrame(rows)` if the Rust value itself needs to carry the conversion
+choice, or `rows.into_dataframe()?` to build a rooted frame immediately.
 
 ## Via `#[miniextendr]` on Structs
 
@@ -188,7 +214,7 @@ On a struct, `prefer = "..."` selects what `#[miniextendr]` generates:
 
 | Attribute | Generates |
 |-----------|-----------|
-| `prefer = "list"` | Same as `#[miniextendr(list)]`: `IntoList` + `TryFromList` + `PreferList` |
+| `prefer = "list"` | Same as `#[miniextendr(list)]`: `IntoList` + `TryFromList` + `PreferList` + `TryFromSexp` |
 | `prefer = "dataframe"` | Same as `#[miniextendr(dataframe)]`: `DataFrameRow` |
 | `prefer = "externalptr"` | Same as the default: `ExternalPtr` |
 | `prefer = "native"` | `ExternalPtr` with `#[externalptr(no_into_r)]`, plus `PreferRNativeType` |
@@ -202,7 +228,7 @@ use miniextendr_api::{RNativeType, miniextendr};
 
 #[miniextendr(prefer = "list")]
 pub struct Config { pub name: String, pub value: f64 }
-// Generates: IntoList + TryFromList + PreferList
+// Generates: IntoList + TryFromList + PreferList + TryFromSexp
 
 #[miniextendr(prefer = "native")]
 #[repr(transparent)]

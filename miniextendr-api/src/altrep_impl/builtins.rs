@@ -12,28 +12,48 @@ macro_rules! impl_register_altrep_builtin {
     ($ty:ty, $class_name:expr) => {
         impl crate::altrep::RegisterAltrep for $ty {
             fn get_or_init_class() -> crate::sys::altrep::R_altrep_class_t {
-                use crate::altrep::ClassCell;
-                static CLASS: ClassCell = ClassCell::new();
-                CLASS.get_or_init(|| {
-                    // Class name as null-terminated C string
-                    const CLASS_NAME: &[u8] = concat!($class_name, "\0").as_bytes();
-                    let cls = unsafe {
-                        <$ty as crate::altrep_data::InferBase>::make_class(
-                            CLASS_NAME.as_ptr().cast::<std::ffi::c_char>(),
-                            crate::AltrepPkgName::as_ptr(),
-                        )
-                    };
-                    unsafe {
-                        <$ty as crate::altrep_data::InferBase>::install_methods(cls);
-                    }
-                    cls
-                })
+                // Reuse the per-load TypeId registry so scoped readers can
+                // recognize an existing owner without registering a class.
+                crate::altrep::generic_altrep_class::<Self>(|| $class_name.to_owned())
             }
         }
     };
 }
 
 pub(crate) use impl_register_altrep_builtin;
+
+// These built-ins only expose writable pointers to R's private cache. Sharing
+// their immutable source is safe even for an otherwise unique Rc or Arc.
+macro_rules! snapshot {
+    ($family:ident, {$($gen:tt)*} $ty:ty) => {
+        super::builtins::snapshot!(@base {$($gen)*} $ty);
+        super::builtins::snapshot!(@$family {$($gen)*} $ty);
+    };
+    (@base {$($gen:tt)*} $ty:ty) => {
+        crate::__impl_altrep_base!({$($gen)*} $ty {}, RUnwind, extra = {
+            const HAS_DUPLICATE: bool = true;
+            fn duplicate(x: crate::SEXP, _deep: bool) -> crate::SEXP {
+                unsafe { crate::altrep_impl::duplicate_altrep_snapshot(x) }
+            }
+        });
+    };
+    (@string {$($gen:tt)*} $ty:ty) => {
+        crate::__impl_altvec_string_dataptr!({$($gen)*} $ty {});
+        crate::__impl_altstring_methods!({$($gen)*} $ty {});
+        crate::impl_inferbase_string!({$($gen)*} $ty {});
+    };
+    (@logical {$($gen:tt)*} $ty:ty) => {
+        crate::__impl_altvec_materializing_dataptr!({$($gen)*} $ty {}, crate::RLogical);
+        crate::__impl_altlogical_methods!({$($gen)*} $ty {});
+        crate::impl_inferbase_logical!({$($gen)*} $ty {});
+    };
+    ($family:ident, $ty:ty, $name:literal) => {
+        super::builtins::snapshot!($family, {} $ty);
+        super::builtins::impl_register_altrep_builtin!($ty, $name);
+    };
+}
+
+pub(super) use snapshot;
 
 // Keep each class name and its callbacks together.
 macro_rules! builtin {
@@ -51,24 +71,12 @@ builtin!(
     impl_altlogical_from_data,
     dataptr
 );
-builtin!(Vec<bool>, "Vec_bool", impl_altlogical_from_data);
+snapshot!(logical, Vec<bool>, "Vec_bool");
 builtin!(Vec<u8>, "Vec_u8", impl_altraw_from_data, dataptr);
-builtin!(Vec<String>, "Vec_String", impl_altstring_from_data);
-builtin!(
-    Vec<Option<String>>,
-    "Vec_Option_String",
-    impl_altstring_from_data
-);
-builtin!(
-    Vec<Cow<'static, str>>,
-    "Vec_Cow_str",
-    impl_altstring_from_data
-);
-builtin!(
-    Vec<Option<Cow<'static, str>>>,
-    "Vec_Option_Cow_str",
-    impl_altstring_from_data
-);
+snapshot!(string, Vec<String>, "Vec_String");
+snapshot!(string, Vec<Option<String>>, "Vec_Option_String");
+snapshot!(string, Vec<Cow<'static, str>>, "Vec_Cow_str");
+snapshot!(string, Vec<Option<Cow<'static, str>>>, "Vec_Option_Cow_str");
 builtin!(
     Vec<crate::Rcomplex>,
     "Vec_Rcomplex",
@@ -83,9 +91,9 @@ builtin!(
     impl_altlogical_from_data,
     dataptr
 );
-builtin!(Box<[bool]>, "Box_bool", impl_altlogical_from_data);
+snapshot!(logical, Box<[bool]>, "Box_bool");
 builtin!(Box<[u8]>, "Box_u8", impl_altraw_from_data, dataptr);
-builtin!(Box<[String]>, "Box_String", impl_altstring_from_data);
+snapshot!(string, Box<[String]>, "Box_String");
 builtin!(
     Box<[crate::Rcomplex]>,
     "Box_Rcomplex",
@@ -136,29 +144,46 @@ builtin!(
     impl_altcomplex_from_data,
     dataptr
 );
-builtin!(Vec<Box<str>>, "Vec_Box_str", impl_altstring_from_data);
-builtin!(
-    Vec<Option<Box<str>>>,
-    "Vec_Option_Box_str",
-    impl_altstring_from_data
-);
-builtin!(Vec<Rc<str>>, "Vec_Rc_str", impl_altstring_from_data);
-builtin!(
-    Vec<Option<Rc<str>>>,
-    "Vec_Option_Rc_str",
-    impl_altstring_from_data
-);
-builtin!(Vec<Arc<str>>, "Vec_Arc_str", impl_altstring_from_data);
-builtin!(
-    Vec<Option<Arc<str>>>,
-    "Vec_Option_Arc_str",
-    impl_altstring_from_data
-);
+snapshot!(string, Vec<Box<str>>, "Vec_Box_str");
+snapshot!(string, Vec<Option<Box<str>>>, "Vec_Option_Box_str");
+snapshot!(string, Vec<Rc<str>>, "Vec_Rc_str");
+snapshot!(string, Vec<Option<Rc<str>>>, "Vec_Option_Rc_str");
+snapshot!(string, Vec<Arc<str>>, "Vec_Arc_str");
+snapshot!(string, Vec<Option<Arc<str>>>, "Vec_Option_Arc_str");
+
+snapshot!(logical, Rc<[bool]>, "Rc_bool");
+snapshot!(logical, Arc<[bool]>, "Arc_bool");
+snapshot!(string, Rc<[String]>, "Rc_String");
+snapshot!(string, Arc<[String]>, "Arc_String");
 
 // The wasm snapshot refers to the reader by Rust path, not by a C export.
 macro_rules! range_reader {
-    ($ty:ty, $name:literal, $family:ident, $register:ident) => {
-        builtin!(Range<$ty>, $name, $family, serialize);
+    ($ty:ty, $name:literal, $slot:ty, $methods:ident, $infer:ident, $register:ident) => {
+        crate::__impl_altrep_base!(
+            Range<$ty>,
+            RUnwind,
+            with_serialize,
+            extra = {
+                const HAS_DUPLICATE: bool = true;
+                fn duplicate(x: crate::SEXP, _deep: bool) -> crate::SEXP {
+                    // The endpoints are immutable. Rebuild even a read-only cache
+                    // on demand, but let R copy the actual values after a write.
+                    unsafe {
+                        if crate::altrep_data::altrep_values_written(x) {
+                            return crate::SEXP::null();
+                        }
+                        let class = crate::sys::altrep::R_altrep_class_t::from_sexp(
+                            crate::sys::ALTREP_CLASS(x),
+                        );
+                        class.new_altrep_unchecked(x.altrep_data1_raw(), crate::SEXP::nil())
+                    }
+                }
+            }
+        );
+        crate::__impl_altvec_materializing_dataptr!(Range<$ty>, $slot);
+        crate::$methods!(Range<$ty>);
+        crate::$infer!(Range<$ty>);
+        impl_register_altrep_builtin!(Range<$ty>, $name);
 
         #[doc(hidden)]
         #[cfg_attr(not(target_arch = "wasm32"), unsafe(no_mangle))]
@@ -182,18 +207,27 @@ macro_rules! range_reader {
 range_reader!(
     i32,
     "Range_i32",
-    impl_altinteger_from_data,
+    i32,
+    __impl_altinteger_methods,
+    impl_inferbase_integer,
     __mx_altrep_reg_builtin_Range_i32
 );
 range_reader!(
     i64,
     "Range_i64",
-    impl_altinteger_from_data,
+    i32,
+    __impl_altinteger_methods,
+    impl_inferbase_integer,
     __mx_altrep_reg_builtin_Range_i64
 );
 range_reader!(
     f64,
     "Range_f64",
-    impl_altreal_from_data,
+    f64,
+    __impl_altreal_methods,
+    impl_inferbase_real,
     __mx_altrep_reg_builtin_Range_f64
 );
+
+#[cfg(test)]
+mod tests;

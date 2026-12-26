@@ -3,18 +3,18 @@
 //! method of the same name can't stand in for it.
 
 use miniextendr_api::{
-    AsNamedVector, JiffDate, JiffDateTime, JiffTime, NamedListBuilder, RDateTime, RSignedDuration,
+    JiffDate, JiffDateTime, JiffTime, NamedListBuilder, NamedVector, RDateTime, RSignedDuration,
     RSpan, RTime, RTimestamp, RZoned, SignedDuration, Span, Timestamp, Zoned, miniextendr,
 };
 
-type Parts = AsNamedVector<Vec<(&'static str, f64)>>;
+type Parts = NamedVector<Vec<(&'static str, f64)>>;
 
 /// Every component of a span.
 /// @param span An ISO 8601 duration, such as `"P1Y2M3DT4H"`.
 #[miniextendr]
 pub fn jiff_trait_span_parts(span: &str) -> Result<Parts, String> {
     let span: Span = span.parse().map_err(|e| format!("not a span: {e}"))?;
-    Ok(AsNamedVector(vec![
+    Ok(NamedVector(vec![
         ("years", RSpan::get_years(&span) as f64),
         ("months", RSpan::get_months(&span) as f64),
         ("weeks", RSpan::get_weeks(&span) as f64),
@@ -45,7 +45,7 @@ pub fn jiff_trait_span_signs(span: &str) -> Result<[String; 2], String> {
 /// @param dur A difftime.
 #[miniextendr]
 pub fn jiff_trait_duration_parts(dur: SignedDuration) -> Parts {
-    AsNamedVector(vec![
+    NamedVector(vec![
         ("seconds", RSignedDuration::as_seconds_f64(&dur)),
         (
             "milliseconds",

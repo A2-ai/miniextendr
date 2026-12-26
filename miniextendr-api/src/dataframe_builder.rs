@@ -194,7 +194,7 @@ struct ColumnReg {
 /// one protect-stack entry (two while the `names` are set) however many columns
 /// the frame has. Before that guard drops, [`build`][RDataFrameBuilder::build]
 /// transfers the assembled frame into a GC-rooted
-/// [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame). The root is released
+/// [`DataFrame`](crate::dataframe::DataFrame). The root is released
 /// when the handle is returned to R via `IntoR` or dropped in Rust.
 pub struct RDataFrameBuilder {
     nrow: usize,
@@ -307,21 +307,13 @@ impl RDataFrameBuilder {
     }
 
     /// Allocate, fill, and assemble the data.frame, returning an owned,
-    /// GC-rooted [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame) (it
-    /// `Deref`s to [`DataFrame`](crate::dataframe::DataFrame)).
+    /// GC-rooted [`DataFrame`](crate::dataframe::DataFrame).
     ///
     /// With `rayon`, flattens every column into a single `(column_index,
     /// row-range)` work-list and runs one parallel pass over it (see the
     /// type-level docs for the scheduling argument); without `rayon`, fills each
     /// column serially. Then assembles the `data.frame` on the R thread.
-    pub fn build(self) -> crate::dataframe::BuiltDataFrame {
-        // SAFETY: `build_sexp` returns a well-formed data.frame VECSXP; root it
-        // immediately (no allocation between assembly and adopt).
-        unsafe { crate::dataframe::BuiltDataFrame::adopt_sexp(self.build_sexp()) }
-    }
-
-    /// Assemble and return the raw `VECSXP` SEXP (internal; prefer [`build`](Self::build)).
-    fn build_sexp(self) -> SEXP {
+    pub fn build(self) -> crate::dataframe::DataFrame {
         let RDataFrameBuilder {
             nrow,
             names,
@@ -333,14 +325,6 @@ impl RDataFrameBuilder {
             ncol,
             "RDataFrameBuilder: names/columns length mismatch"
         );
-        // Compact row.names `c(NA, -nrow)` are emitted as INTSXP, so `nrow` must
-        // fit in `i32`. Validate up front (panic → R error) rather than letting
-        // `-(nrow as i32)` below silently wrap for >2^31-row frames.
-        assert!(
-            nrow <= i32::MAX as usize,
-            "RDataFrameBuilder: nrow {nrow} exceeds i32 maximum for compact row.names"
-        );
-
         // The frame's list comes first and roots each column from its
         // allocation on, so the build holds one protect-stack entry whatever
         // `ncol`. The guard also pops it when a fill panics.
@@ -442,10 +426,7 @@ impl RDataFrameBuilder {
             let row_names = crate::sys::Rf_allocVector_unchecked(INTSXP, 2);
             crate::sys::Rf_protect_unchecked(row_names);
             row_names.set_integer_elt(0, i32::MIN); // NA_integer_
-            // SAFETY: `nrow <= i32::MAX` asserted in `build_sexp`, so the
-            // narrowing cast cannot truncate the compact row.names count.
-            #[allow(clippy::cast_possible_truncation)]
-            let neg_nrow = -(nrow as i32);
+            let neg_nrow = -i32::try_from(nrow).expect("checked by RDataFrameBuilder::new");
             row_names.set_integer_elt(1, neg_nrow);
             df.set_row_names(row_names);
             crate::sys::Rf_unprotect_unchecked(1); // row_names now reachable via df
@@ -454,9 +435,8 @@ impl RDataFrameBuilder {
             df.set_class(crate::cached_class::data_frame_class_sexp());
             df
         });
-        // No allocation follows, so `df` survives until the caller roots it.
-        drop(frame);
-        df
+        // SAFETY: the complete frame is still protected during pool insertion.
+        unsafe { crate::dataframe::DataFrame::from_built_sexp(df) }
     }
 }
 

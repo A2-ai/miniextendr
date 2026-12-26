@@ -70,8 +70,17 @@ struct Dual {
     value: f64,
 }
 
-fn list_contract<T: IntoR + TryFromList>() {}
-fn list_reader<T: TryFromList>() {}
+#[miniextendr(list)]
+struct Container<T> { inner: T }
+
+#[miniextendr(list)]
+struct Unit;
+
+#[miniextendr]
+fn roundtrip(x: Container<Cfg>) -> Container<Cfg> { x }
+
+fn list_contract<T: IntoR + miniextendr_api::TryFromSexp + TryFrom<miniextendr_api::List, Error = miniextendr_api::from_r::SexpError>>() {}
+fn list_reader<T: TryFrom<miniextendr_api::List>>() {}
 
 fn main() {
     list_contract::<Cfg>();
@@ -81,6 +90,8 @@ fn main() {
     list_reader::<with_list_macro::Reader>();
     let _ = with_list_macro::macro_call;
     list_contract::<Dual>();
+    list_contract::<Unit>();
+    list_contract::<Container<Tuple>>();
     list_reader::<Obs>();
     let cfg = Cfg {
         label: String::from("label"),

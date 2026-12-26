@@ -273,7 +273,7 @@ impl RustConversionBuilder {
     /// sees holds the inner type, so the conversion and its failure context
     /// (`e$rust_type`) are the inner type's; after the parameter's last
     /// statement (the conversion or its `no_na` check) the value is rebound
-    /// through each marker's `__mx_from_inner`, innermost first, so the call
+    /// through each marker's constructor, innermost first, so the call
     /// receives the declared type.
     pub fn with_param_markers(
         mut self,
@@ -445,10 +445,14 @@ impl RustConversionBuilder {
                 {
                     return None;
                 }
-                // Numeric delegates to TryFromSexp, so retain that converter's metadata.
+                // Only eager native conversions detach from the argument. Lazy
+                // coercions keep reading its storage, including through Missing.
+                use crate::miniextendr_fn::CoercionShape;
                 if self.should_coerce(&param_name)
-                    && let Some(mapping) = CoercionMapping::from_type(ty)
-                    && !matches!(mapping, CoercionMapping::Numeric)
+                    && let Some(CoercionMapping::Native {
+                        shape: CoercionShape::Scalar | CoercionShape::Vec,
+                        ..
+                    }) = CoercionMapping::from_type(ty)
                 {
                     return None;
                 }
