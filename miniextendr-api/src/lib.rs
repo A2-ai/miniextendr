@@ -787,9 +787,12 @@ mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;
+pub mod return_marker;
 /// Return-visibility markers (`Invisible<T>` / `Visible<T>`).
 pub mod visibility;
 pub use visibility::{Invisible, Visible};
+pub mod lifecycle;
+pub use lifecycle::{Defunct, Experimental, SoftDeprecated, Superseded};
 /// The `NULL`-on-`None` optional (`Nullable<T>`): a return, an `#[r_data]` field, or an
 /// argument read as `Option<T>`.
 pub mod nullable;
@@ -843,7 +846,7 @@ pub use convert::AsVctrs;
 pub use convert::{
     AsCharacter, AsCharacterVec, AsDataFrame, AsDenseNumericVec, AsDisplay, AsDisplayVec,
     AsExternalPtr, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsList, AsNumeric,
-    AsNumericVec, AsRNative, ColumnSource,
+    AsNumericVec, AsRNative, AsResult, ColumnSource,
 };
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
