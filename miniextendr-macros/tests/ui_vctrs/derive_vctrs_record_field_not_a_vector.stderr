@@ -1,0 +1,20 @@
+error[E0277]: `std::string::String` doesn't say which R vector the vctrs class holds
+  --> tests/ui_vctrs/derive_vctrs_record_field_not_a_vector.rs:11:15
+   |
+11 |     currency: String,
+   |               ^^^^^^ the R type of this isn't fixed by its Rust type
+   |
+   = help: the trait `VctrsPayload` is not implemented for `std::string::String`
+   = note: write it in the attribute: `base = "double"` in `#[vctrs(...)]`, `kind = "vctr", base = "double"` in `#[miniextendr(vctrs(...))]`; a list_of also takes `ptype = "integer()"`
+   = note: a struct field that is not part of the vector takes `#[vctrs(skip)]`
+   = note: for a type of your own, implement `VctrsPayload`, or `VctrsElement` for the element of a vector
+   = help: the following other types implement trait `VctrsPayload`:
+             &[T]
+             AsList<T>
+             Box<[T]>
+             Cow<'_, [T]>
+             Option<T>
+             Result<T, E>
+             Vec<T>
+             VecDeque<T>
+             [T; N]

@@ -74,6 +74,7 @@
 //! - `ndarray_tests`: N-dimensional array tests (feature: `ndarray`)
 //! - `vctrs_tests`: vctrs compatibility tests (feature: `vctrs`)
 //! - `vctrs_class_example`: vctrs class implementation example (feature: `vctrs`)
+//! - `vctrs_payload_tests`: vctrs classes that read their base from the Rust type (feature: `vctrs`)
 //! - `connection_tests`: R connection handling tests (feature: `connections`)
 //!
 //! # Adapter Tests (Feature-Gated)
@@ -371,6 +372,7 @@ mod r6_noexport_field_tests;
 mod r6_tests;
 #[cfg(all(feature = "nalgebra", feature = "ndarray"))]
 mod r_backed_tests;
+mod r_coerce_form_tests;
 mod r_coerce_target_tests;
 mod r_coerce_tests;
 mod r_wrapper_attrs;
@@ -410,6 +412,7 @@ mod roxygen_prose_links_tests;
 mod roxygen_rustdoc_links_tests;
 mod rvector_tests;
 mod s3_call_tests;
+mod s3_methods_on_s7_tests;
 mod s3_nonsyntactic_tests;
 mod s3_replacement_tests;
 mod s3_subscript_tests;
@@ -2264,12 +2267,14 @@ pub fn sparse_iter_raw(n: i32) -> SEXP {
 
 // endregion
 
-// region: vctrs module (optional vctrs C API support)
+// region: vctrs classes
 
 #[cfg(feature = "vctrs")]
 mod vctrs_class_example;
 #[cfg(feature = "vctrs")]
 mod vctrs_derive_example;
+#[cfg(feature = "vctrs")]
+mod vctrs_payload_tests;
 #[cfg(feature = "vctrs")]
 mod vctrs_tests;
 

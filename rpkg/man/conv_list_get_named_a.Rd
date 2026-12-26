@@ -11,5 +11,6 @@ conv_list_get_named_a(lst)
 }
 \description{
 Test \code{List::get_named}: the element named \code{a} as a double (\code{NA} when
-absent). With a repeated \code{a}, R's \code{x[["a"]]} gives the first; so does this.
+absent, an error when it is not a number). With a repeated \code{a}, R's
+\code{x[["a"]]} gives the first; so does this.
 }
