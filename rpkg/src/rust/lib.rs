@@ -368,6 +368,7 @@ mod r6_noexport_field_tests;
 mod r6_tests;
 #[cfg(all(feature = "nalgebra", feature = "ndarray"))]
 mod r_backed_tests;
+mod r_coerce_form_tests;
 mod r_coerce_target_tests;
 mod r_coerce_tests;
 mod r_wrapper_attrs;
