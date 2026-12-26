@@ -358,8 +358,10 @@ fn children<T: RVectorElement, E: Display + 'static>(
     let reading = Cell::new(false);
     let failures = RefCell::new(BTreeMap::new());
     let read = move |holder: SEXP, i: usize| {
+        // Only a one-pass source loses its place in a panic. The borrow of
+        // positions stops a recursive read of an indexed one.
         assert!(
-            !reading.replace(true),
+            indexed || !reading.replace(true),
             "recursive read or previously panicked ALTREP iterator"
         );
         let mut positions = positions.borrow_mut();
@@ -419,7 +421,6 @@ fn children<T: RVectorElement, E: Display + 'static>(
                     if let Err(message) = result {
                         if indexed {
                             // Failed conversions occupy no slot and may be retried.
-                            reading.set(false);
                             return Err(message);
                         }
                         failures.borrow_mut().insert(index, message);
