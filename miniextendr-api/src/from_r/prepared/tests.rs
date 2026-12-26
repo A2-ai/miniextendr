@@ -42,7 +42,7 @@ fn prepared_states_borrow_what_their_conversion_will() {
         Prepared::<i32>::Failed(SexpError::InvalidValue("x".into())).borrow(declared),
         None
     );
-    let deferred = Prepared::<i32>::Deferred {
+    let deferred: Prepared<i32> = Prepared::Deferred {
         borrow: leaf,
         arms: Arms::LEAF,
     };
@@ -54,7 +54,7 @@ fn prepared_states_borrow_what_their_conversion_will() {
 fn an_arm_nests_its_path_and_gives_up_past_the_limit() {
     let either = Some(NativeBorrow::scalar(SEXPTYPE::INTSXP, true));
     let leaf = Some(NativeBorrow::scalar(SEXPTYPE::INTSXP, false));
-    let deferred = Prepared::<&'static i32>::Deferred {
+    let deferred: Prepared<&'static i32> = Prepared::Deferred {
         borrow: leaf,
         arms: Arms::LEAF,
     };
@@ -70,7 +70,7 @@ fn an_arm_nests_its_path_and_gives_up_past_the_limit() {
     for _ in 0..64 {
         full = full.under(false).unwrap();
     }
-    let deep = Prepared::<&'static i32>::Deferred {
+    let deep: Prepared<&'static i32> = Prepared::Deferred {
         borrow: leaf,
         arms: full,
     };
