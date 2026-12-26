@@ -942,6 +942,36 @@ fn err_parts_probe_prefers_rconditionerror() {
 
 /// The probe's last resort: a type that is neither `RConditionData` nor
 /// `Serialize` renders with `Debug`, no class, no data.
+/// A conversion error that a function returns is worded for R, and a check's
+/// refusal inside it keeps its class and fields.
+#[test]
+fn err_parts_probe_words_conversion_errors() {
+    use crate::from_r::{SexpError, SexpTypeError};
+    let wrong_type = SexpTypeError {
+        expected: crate::SEXPTYPE::REALSXP,
+        actual: crate::SEXPTYPE::STRSXP,
+    };
+    let parts = crate::__mx_result_err_parts!(wrong_type, "p", NoShapes);
+    assert_eq!(parts.message, "expected numeric, got character");
+
+    let entry = |error: SexpError| SexpError::Entry {
+        name: "dose".into(),
+        error: Box::new(error),
+    };
+    let parts = crate::__mx_result_err_parts!(entry(wrong_type.into()), "p", NoShapes);
+    assert_eq!(
+        parts.message,
+        "entry 'dose': expected numeric, got character"
+    );
+    assert!(parts.class.is_empty() && parts.data.is_none());
+
+    let refusal = RError::new("too high").class("pkg_dose").data("limit", 5);
+    let parts = crate::__mx_result_err_parts!(entry(refusal.into()), "p", NoShapes);
+    assert_eq!(parts.message, "entry 'dose': too high");
+    assert_eq!(parts.class, ["pkg_dose"]);
+    assert_eq!(parts.data.expect("the field")[0].0, "limit");
+}
+
 #[test]
 fn err_parts_probe_falls_back_to_debug() {
     #[derive(Debug)]
