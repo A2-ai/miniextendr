@@ -26,7 +26,6 @@
 //! | `as.logical` | [`RCoerceLogical`] | `as_logical(&self)` |
 //! | `as.matrix` | [`RCoerceMatrix`] | `as_matrix(&self)` |
 //! | `as.vector` | [`RCoerceVector`] | `as_vector(&self)` |
-//! | `as.factor` | [`RCoerceFactor`] | `as_factor(&self)` |
 //! | `as.Date` | [`RCoerceDate`] | `as_date(&self)` |
 //! | `as.POSIXct` | [`RCoercePOSIXct`] | `as_posixct(&self)` |
 //! | `as.complex` | [`RCoerceComplex`] | `as_complex(&self)` |
@@ -151,6 +150,14 @@ impl fmt::Display for RCoerceError {
 
 impl std::error::Error for RCoerceError {}
 
+/// The condition an `RCoerceError` raises in R: its message, no class or
+/// fields.
+impl crate::condition::RConditionData for RCoerceError {
+    fn message(&self) -> String {
+        self.to_string()
+    }
+}
+
 // Implement From<String> for convenient error creation
 impl From<String> for RCoerceError {
     fn from(s: String) -> Self {
@@ -259,14 +266,6 @@ pub trait RCoerceVector {
     fn as_vector(&self) -> Result<crate::SEXP, RCoerceError>;
 }
 
-/// Trait for types that can be coerced to `factor` via `as.factor()`.
-///
-/// The result should be an R factor (integer vector with levels attribute).
-pub trait RCoerceFactor {
-    /// Convert to an R factor.
-    fn as_factor(&self) -> Result<crate::SEXP, RCoerceError>;
-}
-
 /// Trait for types that can be coerced to `Date` via `as.Date()`.
 ///
 /// The result should be an R Date object (numeric with "Date" class).
@@ -338,7 +337,6 @@ pub const fn r_generic_to_method(generic: &str) -> Option<&'static str> {
         b"logical" => "as_logical",
         b"matrix" => "as_matrix",
         b"vector" => "as_vector",
-        b"factor" => "as_factor",
         b"Date" => "as_date",
         b"POSIXct" => "as_posixct",
         b"complex" => "as_complex",
@@ -362,7 +360,6 @@ pub const SUPPORTED_AS_GENERICS: &[&str] = &[
     "logical",
     "matrix",
     "vector",
-    "factor",
     "Date",
     "POSIXct",
     "complex",

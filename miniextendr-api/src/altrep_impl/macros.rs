@@ -316,10 +316,9 @@ macro_rules! __impl_altvec_dataptr {
 
 /// Internal macro: impl AltVec with dataptr support for string ALTREP.
 ///
-/// String vectors (STRSXP) store CHARSXP pointers, not contiguous data. This macro
-/// materializes remaining uncached elements into the data2 STRSXP cache (which may
-/// already have some elements from prior `Elt` calls). Returns the cached STRSXP's
-/// data pointer.
+/// `Dataptr` promotes a sparse cache if present, fills missing elements,
+/// and returns the contiguous array of CHARSXP pointers. `Dataptr_or_null`
+/// only exposes an already completed buffer.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __impl_altvec_string_dataptr {
@@ -338,11 +337,7 @@ macro_rules! __impl_altvec_string_dataptr {
             const HAS_DATAPTR_OR_NULL: bool = true;
 
             fn dataptr_or_null(x: $crate::SEXP) -> *const ::core::ffi::c_void {
-                // Always return null. The data2 cache may still hold unfilled
-                // (C NULL) slots, which R must never read; null makes R go
-                // through Elt. Dataptr fills every slot before exposing it.
-                let _ = x;
-                ::core::ptr::null()
+                unsafe { $crate::altrep_impl::altstring_dataptr_or_null(x) }
             }
         }
     };
@@ -1110,6 +1105,8 @@ macro_rules! __impl_altstring_methods {
     // Generic form: `[$gen] $ty [$where]`.
     ({$($gen:tt)*} $ty:ty {$($whr:tt)*}) => {
         impl<$($gen)*> $crate::altrep_traits::AltString for $ty where $($whr)* {
+            const USES_STRING_CACHE: bool = true;
+
             // Each element is computed once into the data2 cache; see
             // `altrep_impl::altstring_elt` for the cache convention.
             fn elt(x: $crate::SEXP, i: $crate::R_xlen_t) -> $crate::SEXP {

@@ -18,7 +18,28 @@ fn record_batch_checks_row_names_even_without_columns() {
     let err = batch(max + 1).try_into_sexp().unwrap_err();
     assert_eq!(err.message_str(), "data frame nrow exceeds i32::MAX");
 
+    // The rows of all batches count together, and their sum may not overflow.
+    for rows in [vec![max, 1], vec![usize::MAX, usize::MAX]] {
+        let batches = rows.into_iter().map(batch);
+        let err = RecordBatches::try_new(std::sync::Arc::new(Schema::empty()), batches)
+            .unwrap()
+            .try_into_sexp()
+            .unwrap_err();
+        assert_eq!(err.message_str(), "data frame nrow exceeds i32::MAX");
+    }
+
     crate::tests::with_r_thread(move || {
+        let batches = RecordBatches::try_new(
+            std::sync::Arc::new(Schema::empty()),
+            [batch(max - 2), batch(0), batch(2)],
+        );
+        let frame = crate::Preserved::new(batches.unwrap().try_into_sexp().unwrap());
+        assert_eq!(
+            crate::dataframe::DataFrame::try_from_sexp(*frame)
+                .unwrap()
+                .nrow(),
+            max
+        );
         for n in [0, 3, max] {
             let frame = crate::Preserved::new(batch(n).try_into_sexp().unwrap());
             assert_eq!(

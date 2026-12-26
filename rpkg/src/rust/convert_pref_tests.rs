@@ -213,3 +213,10 @@ pub fn pref_rows_as_data_frame() -> Vec<PrefRow> {
     ]
 }
 // endregion
+
+/// Read the value behind a `Hybrid` pointer.
+/// @param ptr Pointer from `hybrid_as_ptr()`.
+#[miniextendr]
+pub fn hybrid_ptr_value(ptr: &Hybrid) -> i32 {
+    ptr.0
+}

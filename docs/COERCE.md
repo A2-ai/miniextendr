@@ -47,7 +47,7 @@ pub trait Coerce<R> {
 | `u8` | `u16`, `i16`, `u32` | Widening |
 | `i8` | `i16` | Widening |
 | `u16` | `u32` | Widening |
-| `i32` | `i64`, `isize` | Widening |
+| `i32` | `i64`, `i128`, `isize` | Widening |
 | `u8` | `i64`, `isize`, `u64`, `usize`, `f32` | Widening |
 | `i32` | `f32` | Lossy (f32 has 24-bit mantissa) |
 | `f64` | `f32` | Lossy narrowing |
@@ -106,8 +106,8 @@ pub enum CoerceError {
 | `i32`, `i64`, `u16`, `u32`, `u64`, `usize`, `isize` | `i16` | Value outside `i16` range |
 | `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize`, `isize` | `i8` | Value outside `i8` range |
 | `f64` | `u16`, `i16`, `i8` | NaN, out of range, or has fractional part |
-| `f64` | `u32`, `u64`, `isize`, `usize` | NaN, out of range, or has fractional part |
-| `i32` | `u32`, `u64`, `usize` | Negative value |
+| `f64` | `u32`, `i64`, `u64`, `i128`, `u128`, `isize`, `usize` | NaN, out of range, or has fractional part |
+| `i32` | `u32`, `u64`, `u128`, `usize` | Negative value |
 | `i32`, `Rboolean`, `RLogical` | `bool` | NA or invalid value (`LogicalCoerceError`) |
 
 **NonZero conversions** (error: `CoerceError::Zero` or `CoerceError::Overflow`):
@@ -203,7 +203,9 @@ fn process_f32(x: f32) -> f64 {
 
 The non-native numeric types (`u16`, `i64`, `f32`, ...) already read every
 numeric source without the attribute, so `coerce` keeps their conversion, in
-their `Option<T>` and `Vec<Option<T>>` forms too.
+their `Option<T>` and `Vec<Option<T>>` forms too. `i128` and `u128` read
+integers, whole doubles and decimal text, and no logical or raw input;
+`coerce` on the function doesn't widen them.
 [`CONVERSION_MATRIX.md`](CONVERSION_MATRIX.md) ("Coerce Mode") has the NA rules.
 
 `no_na` on a coerced parameter refuses an `NA` before the coerced conversion
@@ -289,6 +291,12 @@ compile error:
 the option names the parameter, so doing nothing would hide a mistake. A
 function-wide `#[miniextendr(coerce)]` or the `coerce-default` feature leaves
 such parameters with their ordinary conversion.
+
+On a custom reference (`&T` / `&mut T`, or an `Option` or `Nullable` of
+either) the parameter's `coerce` reads the argument through the reference's own
+`TryFromSexp` instead of borrowing an external value. That converter may still
+require exact storage. A function-wide `coerce` never does this. See
+[EXTERNALPTR.md](EXTERNALPTR.md#arguments).
 
 **Example in R:**
 
@@ -593,11 +601,23 @@ approx <- rust_decimal_from_numeric(123.456789012345)
 
 ### String-Based Types
 
+#### `i128` and `u128` (no feature)
+
+| Target Type | Accepts | Behavior |
+|-------------|---------|----------|
+| `i128` | R character (`STRSXP`), integer or double | Text: decimal digits with an optional sign. Numbers: whole and in range |
+| `u128` | Same | Same, but rejects negative values |
+| `Option<i128>` | Same + NA | `NA` → `None` |
+| `Vec<i128>` | Same, as a vector | Element-wise, NA values error |
+
+They return to R as decimal text. A double above 2^53 is read as the integer
+it holds, which may already be rounded, so use text for such values.
+
 #### `num-bigint` Feature
 
 | Target Type | Accepts | Behavior |
 |-------------|---------|----------|
-| `BigInt` | R character (`STRSXP`) | Parses string, supports hex (`0x`), octal (`0o`), binary (`0b`) |
+| `BigInt` | R character (`STRSXP`) | Decimal digits with an optional sign |
 | `BigUint` | R character (`STRSXP`) | Same, but rejects negative values |
 | `Vec<BigInt>` | Character vector | Element-wise, NA values error |
 
@@ -607,10 +627,19 @@ approx <- rust_decimal_from_numeric(123.456789012345)
 ```r
 # Correct - string input preserves full precision
 big <- bigint_from_str("123456789012345678901234567890")
-
-# Also supported
-hex <- bigint_from_str("0xDEADBEEF")
 ```
+
+#### `num-rational` Feature
+
+| Target Type | Accepts | Behavior |
+|-------------|---------|----------|
+| `Ratio<i32>`, `Ratio<i64>` | R character (`STRSXP`), integer or double | Text: `"p/q"` or `"p"`, reduced. Numbers: whole ones, as `p/1` |
+| `BigRational` | Same | Same, without a range; needs `num-bigint` too |
+| `Option<Ratio<T>>` | Same + NA | `NA` → `None` |
+| `Vec<Ratio<T>>` | Same, as a vector | Element-wise, NA values error |
+
+A fractional double is an error that names the text form, not a guess at the
+nearest fraction.
 
 #### `uuid` Feature
 
@@ -701,12 +730,10 @@ fn process_matrix(m: DMatrix<Coerced<f32, f64>>) -> f64 {
 | Target Type | Accepts | Behavior |
 |-------------|---------|----------|
 | `Date` | R Date (numeric with class) | Days since 1970-01-01 |
-| `OffsetDateTime` | R POSIXct (numeric with class) | Seconds since epoch + timezone |
-| `PrimitiveDateTime` | R POSIXlt list | Components: year, month, day, etc. |
-| `Time` | R character (`STRSXP`) | Parses time string |
-| `Duration` | R numeric (`REALSXP`) | Seconds as f64 |
+| `OffsetDateTime` | R POSIXct (numeric with class) | Seconds since epoch, in UTC |
+| `Duration` | R difftime, or a number of seconds | Read in its `units` |
 
-**Note:** R Date/POSIXct are stored as numeric internally. The conversion respects R's epoch (1970-01-01) and timezone handling.
+**Note:** R Date/POSIXct are stored as numeric internally. The conversion uses R's epoch (1970-01-01) and does not look at `tzone`.
 
 ### Summary Table: Input Type by Feature
 
@@ -714,9 +741,11 @@ fn process_matrix(m: DMatrix<Coerced<f32, f64>>) -> f64 {
 |---------|-----------------|-------------|-------|
 | `ordered-float` | numeric | - | Wraps f64/f32 |
 | `rust-decimal` | numeric | character | String for exact values |
+| none (`i128`, `u128`) | character | integer, numeric | Text for values above 2^53 |
 | `num-bigint` | character | - | String only (precision) |
+| `num-rational` | character | integer, whole numeric | Fractions as `"p/q"` |
 | `uuid` | character | - | UUID string formats |
-| `time` | Date/POSIXct/numeric | character | Depends on target type |
+| `time` | Date/POSIXct/difftime/numeric | - | Depends on target type |
 | `tinyvec` | Any via `Coerced` | Direct | Flexible with wrapper |
 | `nalgebra` | Any via `Coerced` | Direct | Flexible with wrapper |
 

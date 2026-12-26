@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: f9bd15d939cb2fcc
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 053225e68c1e900e
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -276,9 +276,8 @@ SharedData <- new.env(parent = emptyenv())
 SharedData$new <- function(x, y, label) {
   .val <- .Call(C_producer_pkg_SharedData__create, .call = sys.call(), x, y, label)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "SharedData"
-  self
+  class(.val) <- "SharedData"
+  .val
 }
 
 # SharedData::get_x (lib.rs:53:8)
@@ -356,9 +355,8 @@ EnvPoint <- new.env(parent = emptyenv())
 EnvPoint$new <- function(x, y) {
   .val <- .Call(C_producer_pkg_EnvPoint__new, .call = sys.call(), x, y)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "EnvPoint"
-  self
+  class(.val) <- "EnvPoint"
+  .val
 }
 
 # EnvPoint::x (lib.rs:86:8)
@@ -1188,9 +1186,8 @@ LabelledValue <- new.env(parent = emptyenv())
 LabelledValue$new <- function(first) {
   .val <- .Call(C_producer_pkg_LabelledValue__new, .call = sys.call(), first)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "LabelledValue"
-  self
+  class(.val) <- "LabelledValue"
+  .val
 }
 
 #' @rdname LabelledValue

@@ -113,17 +113,38 @@ pub fn bitflags_complement(flags: RFlags<Perms>) -> RFlags<Perms> {
 /// @param flags Permission flags as RFlags wrapper.
 #[miniextendr]
 pub fn bitflags_names(flags: RFlags<Perms>) -> Vec<String> {
-    let mut names = Vec::new();
-    if flags.contains(Perms::READ) {
-        names.push("READ".to_string());
+    flags
+        .iter_names()
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+/// Read a flag set from the text bitflags writes: names joined by `|`.
+/// @param text Flag names separated by `|`; an empty string has no flags.
+#[miniextendr]
+pub fn bitflags_parse(text: &str) -> Result<RFlags<Perms>, String> {
+    miniextendr_api::bitflags::parser::from_str_strict(text)
+        .map(RFlags)
+        .map_err(|e| format!("can't read {text:?} as permissions: {e}"))
+}
+
+/// Combine flags given by name, reporting every unknown name at once.
+/// @param names Character vector of flag names.
+#[miniextendr]
+pub fn bitflags_from_names(names: Vec<String>) -> Result<RFlags<Perms>, String> {
+    let mut flags = Perms::empty();
+    let mut unknown = Vec::new();
+    for name in &names {
+        match Perms::from_name(name) {
+            Some(flag) => flags |= flag,
+            None => unknown.push(format!("{name:?}")),
+        }
     }
-    if flags.contains(Perms::WRITE) {
-        names.push("WRITE".to_string());
+    if unknown.is_empty() {
+        Ok(RFlags(flags))
+    } else {
+        Err(format!("unknown flags: {}", unknown.join(", ")))
     }
-    if flags.contains(Perms::EXECUTE) {
-        names.push("EXECUTE".to_string());
-    }
-    names
 }
 
 /// Count the number of flags that are set.

@@ -21,9 +21,8 @@ Reading$new <- function(value) {
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Reading"
-  self
+  class(.val) <- "Reading"
+  .val
 }
 
 # Reading::value (<unspecified>:1:1)

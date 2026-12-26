@@ -71,6 +71,12 @@ pub enum VctrsBuildError {
         size: i32,
     },
 
+    /// The list is too long for the integer `size` attribute of a list_of.
+    ListTooLong {
+        /// Number of list elements.
+        len: isize,
+    },
+
     /// Class vector must not be empty.
     EmptyClass,
 }
@@ -112,6 +118,14 @@ impl std::fmt::Display for VctrsBuildError {
             }
             VctrsBuildError::InvalidSize { size } => {
                 write!(f, "invalid size: {} (must be non-negative)", size)
+            }
+            VctrsBuildError::ListTooLong { len } => {
+                write!(
+                    f,
+                    "a list_of can have at most {} elements, got {}",
+                    i32::MAX,
+                    len
+                )
             }
             VctrsBuildError::EmptyClass => {
                 write!(f, "class vector must not be empty")
@@ -157,8 +171,8 @@ fn is_vector_type(sexptype: SEXPTYPE) -> bool {
 ///
 /// Must be called from R's main thread.
 unsafe fn build_class_vector(classes: &[&str], suffix: &[&str]) -> OwnedProtect {
-    let n =
-        R_xlen_t::try_from(classes.len() + suffix.len()).expect("class length exceeds isize::MAX");
+    let n = R_xlen_t::try_from(classes.len() + suffix.len())
+        .expect("two slices of strings together fit in isize");
     let class_sexp = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, n)) };
     for (i, name) in (0..n).zip(classes.iter().chain(suffix)) {
         class_sexp.get().set_string_elt(i, SEXP::charsxp(name));
@@ -386,7 +400,9 @@ pub fn new_rcrd(
 
     // Validate: check for duplicate names and get expected length from first field
     let mut seen_names = std::collections::HashSet::new();
-    let first_field = fields.get(0).expect("n_fields > 0");
+    let first_field = fields
+        .get(0)
+        .expect("a record without fields was refused above");
     let expected_len = first_field.xlength();
 
     for i in 0..n_fields {

@@ -315,12 +315,23 @@ fn optional_jiff_types_read_a_plain_na_as_none() {
 #[cfg(feature = "time")]
 #[test]
 fn optional_time_types_read_a_plain_na_as_none() {
-    use miniextendr_api::time_impl::{Date, OffsetDateTime};
+    use miniextendr_api::time_impl::{Date, Duration, OffsetDateTime};
     r_test_utils::with_r_thread(|| {
         reads_absent_as_none::<OffsetDateTime>();
+        reads_absent_as_none::<Duration>();
         reads_absent_as_none::<Date>();
         refuses::<OffsetDateTime>(&["c(NA, NA)", "TRUE"]);
         refuses::<Date>(&["c(NA, NA)", "TRUE"]);
+        refuses::<Duration>(&["c(NA, NA)", "TRUE"]);
+    });
+}
+
+#[test]
+fn optional_std_duration_reads_a_plain_na_as_none() {
+    r_test_utils::with_r_thread(|| {
+        reads_absent_as_none::<std::time::Duration>();
+        refuses::<std::time::Duration>(NOT_PLAIN_NA);
+        refuses::<std::time::Duration>(&["TRUE"]);
     });
 }
 

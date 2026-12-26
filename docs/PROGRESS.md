@@ -278,7 +278,39 @@ pub fn parallel_progress() {
 }
 ```
 
+## R's Own Text Progress Bar
+
+Without indicatif, `RTxtProgressBar` drives `utils::txtProgressBar()` from Rust.
+It needs the `connections` feature only:
+
+```rust
+use miniextendr_api::miniextendr;
+use miniextendr_api::txt_progress_bar::RTxtProgressBar;
+
+#[miniextendr]
+pub fn simulate(n: u32) -> Result<(), String> {
+    let bar = RTxtProgressBar::builder(0.0, f64::from(n)).char("#").build();
+    for i in 1..=n {
+        // ... one step ...
+        bar.set(f64::from(i))?;
+    }
+    bar.close()
+}
+```
+
+The `RTxtProgressBarBuilder` options are the arguments of `txtProgressBar()`:
+`initial`, `char`, `width`, `style` (3 unless set) and `file`, an R connection.
+Without a `width` the bar fills the console line, as R's does, and
+`width_auto()` goes back to that after a `width`. The bar closes when it is
+dropped, also when Rust panics. `with_progress(min, max, |bar| ...)` wraps the
+loop instead.
+
+A function can take an `RTxtProgressBar` parameter as well. The caller made that
+bar, so Rust updates it and leaves closing it to the caller.
+
 ## Limitations
+
+These concern `RTerm` and indicatif.
 
 - **Main thread only.** Output from non-main threads is silently dropped. This is by design -- R's console functions are not thread-safe.
 - **Fixed width.** `RTerm` uses a fixed column width (no dynamic terminal size detection). Pass the desired width when constructing.

@@ -45,7 +45,7 @@ pub trait DataFrameRow {}
 
 /// The datetime types `#[derive(DataFrameRow)]` stores as one column (`T`) or
 /// one NA-able column (`Option<T>`) when a field spells them by crate path
-/// (`jiff::Timestamp`, `time::Date`, …).
+/// (`jiff::Timestamp`, `time::Date`, `std::time::Duration`, …).
 ///
 /// The derive asserts this trait for each such field, so a field whose
 /// miniextendr-api feature is off names the feature to enable instead of a
@@ -58,7 +58,8 @@ pub trait DataFrameRow {}
     label = "a column of this type needs miniextendr-api's `jiff` or `time` feature",
     note = "enable the `jiff` feature of miniextendr-api for `jiff::Timestamp`, `jiff::Zoned`, \
             `jiff::SignedDuration` and `jiff::civil::Date`, or its `time` feature for \
-            `time::OffsetDateTime` and `time::Date`",
+            `time::OffsetDateTime`, `time::Date` and `time::Duration`; `std::time::Duration` \
+            needs no feature",
     note = "a local module named `jiff` or `time` hides the crate: spell a local type \
             `self::time::Date` (or `crate::…`) to flatten it as a struct"
 )]
@@ -76,6 +77,9 @@ impl DataFrameDateTime for jiff::civil::Date {}
 impl DataFrameDateTime for time::OffsetDateTime {}
 #[cfg(feature = "time")]
 impl DataFrameDateTime for time::Date {}
+#[cfg(feature = "time")]
+impl DataFrameDateTime for time::Duration {}
+impl DataFrameDateTime for std::time::Duration {}
 
 /// Reflection trait for `#[derive(DataFrameRow)]` types, used for compile-time
 /// collision detection in outer `DataFrameRow` enums.

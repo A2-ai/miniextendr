@@ -39,7 +39,7 @@ Pages builds Zola, copies nightly rustdoc into `site/public/rustdoc/`, then adds
 Verify links after editing:
 
 ```bash
-just site-check   # = bash scripts/docs-to-site.sh + cd site && zola check
+just site-check   # = bash scripts/docs-to-site.sh + just tutorial-check + cd site && zola check
 ```
 
 `zola check` validates both internal links (anchors, page paths) and
@@ -64,6 +64,13 @@ preceded by the line `<!-- docs-examples-check -->` is `cargo check`ed by
 `<!-- docs-examples-check: name -->` with the same name compile as one module.
 A marked block must compile as written, its own `use` lines included. Mark a
 block once it is complete; leave fragments (`...`, `/* ... */`) unmarked.
+
+**The full-project tutorial quotes `examples/pigworld/`**: the line before a
+fence in `content/full-project-tutorial.md` names the file the block is copied
+from (`<!-- from: src/rust/lib.rs -->`, or `<!-- all of: ... -->` when the
+marked blocks add up to the whole file). `just tutorial-check` compares them
+line for line, and Rust and TOML blocks can't leave the marker out. Commands and
+output have no marker: run them yourself when you change them.
 
 **Content is not templated**: Zola 0.23 (Tera2) renders every content file
 as a Tera template, so `{{`/`{%` in Markdown would be evaluated. The docs

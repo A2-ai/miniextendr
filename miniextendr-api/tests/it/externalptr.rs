@@ -2,7 +2,7 @@
 
 use crate::r_test_utils;
 
-use miniextendr_api::externalptr::{ExternalPtr, ExternalSlice};
+use miniextendr_api::externalptr::{ExternalPtr, ExternalSlice, TypedExternal};
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::sys::Rf_install;
 use std::ffi::CString;
@@ -78,4 +78,51 @@ fn test_into_raw() {
         assert_eq!(*boxed, 99);
         drop(boxed);
     }
+}
+
+#[derive(miniextendr_api::ExternalPtr)]
+struct Cached;
+
+#[derive(miniextendr_api::ExternalPtr)]
+struct OtherCached;
+
+struct Listed<T: 'static>(std::marker::PhantomData<T>);
+miniextendr_api::impl_typed_external!(Listed<i32>);
+miniextendr_api::impl_typed_external!(Listed<f64>);
+
+struct HandWritten;
+impl TypedExternal for HandWritten {
+    const TYPE_NAME: &'static str = "HandWritten";
+    const TYPE_NAME_CSTR: &'static [u8] = b"HandWritten\0";
+    const TYPE_ID_CSTR: &'static [u8] = b"tests::HandWritten\0";
+}
+
+/// Every pointer of `T`, the first and those reading the kept symbols (#2333),
+/// has `T`'s own type name and type ID.
+fn assert_type_symbols<T: TypedExternal>(make: impl Fn() -> T) {
+    let expected = unsafe { Rf_install(T::TYPE_NAME_CSTR.as_ptr().cast()) };
+    let id = std::str::from_utf8(T::TYPE_ID_CSTR.strip_suffix(b"\0").unwrap()).unwrap();
+    for _ in 0..2 {
+        for ptr in [ExternalPtr::new(make()), unsafe {
+            ExternalPtr::new_unchecked(make())
+        }] {
+            assert!(std::ptr::eq(ptr.tag().0, expected.0));
+            assert_eq!(ptr.stored_type_name(), Some(id));
+        }
+    }
+}
+
+#[test]
+fn type_symbols_belong_to_their_type() {
+    r_test_utils::with_r_thread(|| {
+        assert_type_symbols(|| Cached);
+        assert_type_symbols(|| OtherCached);
+        assert_type_symbols(|| Listed::<i32>(std::marker::PhantomData));
+        assert_type_symbols(|| Listed::<f64>(std::marker::PhantomData));
+        assert_type_symbols(|| HandWritten);
+
+        assert!(Cached::__mx_type_symbols().is_some());
+        assert!(Listed::<i32>::__mx_type_symbols().is_some());
+        assert!(HandWritten::__mx_type_symbols().is_none());
+    });
 }

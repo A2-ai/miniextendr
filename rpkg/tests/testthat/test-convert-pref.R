@@ -41,6 +41,10 @@ test_that("struct-level prefer = 'native' compiles and returns the native type (
   expect_identical(result, hybrid_as_native(3L))
 })
 
+test_that("a pointer returned through its wrapper reads back", {
+  expect_identical(hybrid_ptr_value(hybrid_as_ptr(8L)), 8L)
+})
+
 test_that("prefer = dataframe converts plain rows", {
   df <- pref_rows_as_data_frame()
   expect_s3_class(df, "data.frame")

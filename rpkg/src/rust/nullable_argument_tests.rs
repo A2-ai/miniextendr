@@ -191,7 +191,7 @@ pub fn nullable_arg_borrowed_text(x: Nullable<&str>, words: Nullable<Vec<&str>>)
 /// @noRd
 #[miniextendr(noexport)]
 pub fn nullable_arg_slice(
-    #[miniextendr(convert)] x: Nullable<&crate::converted_reference_tests::Integers>,
+    #[miniextendr(coerce)] x: Nullable<&crate::converted_reference_tests::Integers>,
 ) -> i32 {
     x.0.map_or(-1, |values| values.iter().sum())
 }

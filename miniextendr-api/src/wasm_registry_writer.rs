@@ -25,7 +25,7 @@ use crate::registry::{
     AltrepRegistration, MX_ALTREP_REGISTRATIONS, MX_TRAIT_DISPATCH, TraitDispatchEntry,
 };
 use std::ffi::CStr;
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 // Bumped whenever the generated-file shape changes in a way the receiving
 // build must reject (e.g. registry struct fields renamed so an old file no
@@ -112,207 +112,193 @@ pub fn format_wasm_registry(
         )
     });
 
-    let body = format_body(
+    let mut body = String::new();
+    format_body(
+        &mut body,
         &call_defs,
         &altrep_regs,
         &trait_dispatches,
         conversion_error_class,
         receiver_classes,
-    );
+    )
+    .expect("writing to a String never fails");
     let content_hash = fnv1a_64(body.as_bytes());
 
-    let mut out = String::new();
-    writeln!(&mut out, "// AUTO-GENERATED — DO NOT EDIT.").unwrap();
-    writeln!(&mut out, "//").unwrap();
-    writeln!(
-        &mut out,
-        "// Produced on host by `miniextendr_write_wasm_registry`. Compiled on"
+    format!(
+        "// AUTO-GENERATED — DO NOT EDIT.\n\
+         //\n\
+         // Produced on host by `miniextendr_write_wasm_registry`. Compiled on\n\
+         // wasm32-* targets in place of the linkme distributed_slices.\n\
+         //\n\
+         // generator-version: {GENERATOR_VERSION}\n\
+         // content-hash:      {content_hash:016x}\n\
+         \n\
+         {body}"
     )
-    .unwrap();
-    writeln!(
-        &mut out,
-        "// wasm32-* targets in place of the linkme distributed_slices."
-    )
-    .unwrap();
-    writeln!(&mut out, "//").unwrap();
-    writeln!(&mut out, "// generator-version: {GENERATOR_VERSION}").unwrap();
-    writeln!(&mut out, "// content-hash:      {content_hash:016x}").unwrap();
-    writeln!(&mut out).unwrap();
-    out.push_str(&body);
-    out
 }
 
 fn format_body(
+    out: &mut String,
     call_defs: &[&CallDefRow],
     altrep_regs: &[&AltrepRegRow],
     trait_dispatches: &[&TraitDispatchRow],
     conversion_error_class: &[&str],
     receiver_classes: &[(&str, &str)],
-) -> String {
-    let mut out = String::new();
-
+) -> fmt::Result {
     // `mx_tag` and `c_void` are referenced only by trait-dispatch entries and
     // deliberately NOT imported here: a minimal package with an empty dispatch
     // table would get `unused_imports` warnings on wasm32 (#1307). The
     // dispatch entries spell both fully qualified instead. `SEXP` appears only
     // in the call-table entries, so it is imported only when there are some.
     if !call_defs.is_empty() {
-        writeln!(&mut out, "use ::miniextendr_api::SEXP;").unwrap();
+        writeln!(out, "use ::miniextendr_api::SEXP;")?;
     }
-    writeln!(&mut out, "use ::miniextendr_api::sys::R_CallMethodDef;").unwrap();
+    writeln!(out, "use ::miniextendr_api::sys::R_CallMethodDef;")?;
     writeln!(
-        &mut out,
+        out,
         "use ::miniextendr_api::registry::{{AltrepRegistration, TraitDispatchEntry}};"
-    )
-    .unwrap();
-    writeln!(&mut out).unwrap();
+    )?;
+    writeln!(out)?;
 
-    format_extern_unwind_block(&mut out, call_defs);
-    format_extern_registration_block(&mut out, altrep_regs, trait_dispatches);
-    format_call_defs_slice(&mut out, call_defs);
-    format_altrep_regs_slice(&mut out, altrep_regs);
-    format_trait_dispatch_slice(&mut out, trait_dispatches);
-    format_conversion_error_class_slice(&mut out, conversion_error_class);
+    format_extern_unwind_block(out, call_defs)?;
+    format_extern_registration_block(out, altrep_regs, trait_dispatches)?;
+    format_call_defs_slice(out, call_defs)?;
+    format_altrep_regs_slice(out, altrep_regs)?;
+    format_trait_dispatch_slice(out, trait_dispatches)?;
+    format_conversion_error_class_slice(out, conversion_error_class)?;
     writeln!(
         out,
         "pub static MX_RECEIVER_CLASSES_WASM: &[(&str, &str)] = &["
-    )
-    .unwrap();
+    )?;
     // Several impl blocks can register the same class. The snapshot must be
     // independent of their link order.
     let mut classes = receiver_classes.to_vec();
     classes.sort_unstable();
     classes.dedup();
     for (ty, class) in classes {
-        writeln!(out, "    ({ty:?}, {class:?}),").unwrap();
+        writeln!(out, "    ({ty:?}, {class:?}),")?;
     }
-    writeln!(out, "];").unwrap();
-
-    out
+    writeln!(out, "];")
 }
 
-fn format_extern_unwind_block(out: &mut String, call_defs: &[&CallDefRow]) {
-    writeln!(out, "unsafe extern \"C-unwind\" {{").unwrap();
+fn format_extern_unwind_block(out: &mut String, call_defs: &[&CallDefRow]) -> fmt::Result {
+    writeln!(out, "unsafe extern \"C-unwind\" {{")?;
     for row in call_defs {
         let params = sexp_param_list(row.num_args);
-        writeln!(out, "    pub fn {}({params}) -> SEXP;", row.name).unwrap();
+        writeln!(out, "    pub fn {}({params}) -> SEXP;", row.name)?;
     }
-    writeln!(out, "}}").unwrap();
-    writeln!(out).unwrap();
+    writeln!(out, "}}")?;
+    writeln!(out)
 }
 
 fn format_extern_registration_block(
     out: &mut String,
     altrep_regs: &[&AltrepRegRow],
     trait_dispatches: &[&TraitDispatchRow],
-) {
-    writeln!(out, "unsafe extern \"C-unwind\" {{").unwrap();
+) -> fmt::Result {
+    writeln!(out, "unsafe extern \"C-unwind\" {{")?;
     // ALTREP register fns get the 2024-edition `safe` qualifier so the fn
     // type stays `extern "C-unwind" fn()` (not `unsafe extern "C-unwind" fn()`), allowing
     // direct assignment to `AltrepRegistration.register`. The dispatcher
     // calls them on R's main thread inside the package-init unwind boundary.
     for row in altrep_regs {
         if !row.symbol.starts_with("::") {
-            writeln!(out, "    pub safe fn {}();", row.symbol).unwrap();
+            writeln!(out, "    pub safe fn {}();", row.symbol)?;
         }
     }
     // Vtable shape is opaque from wasm_registry.rs' perspective — we only
     // need the address. Declaring as `u8` is the convention used in the
     // plan sketch and keeps the file independent of trait-specific types.
     for row in trait_dispatches {
-        writeln!(out, "    #[allow(non_upper_case_globals)]").unwrap();
-        writeln!(out, "    pub static {}: u8;", row.vtable_symbol).unwrap();
+        writeln!(out, "    #[allow(non_upper_case_globals)]")?;
+        writeln!(out, "    pub static {}: u8;", row.vtable_symbol)?;
     }
-    writeln!(out, "}}").unwrap();
-    writeln!(out).unwrap();
+    writeln!(out, "}}")?;
+    writeln!(out)
 }
 
-fn format_call_defs_slice(out: &mut String, call_defs: &[&CallDefRow]) {
-    writeln!(out, "pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[").unwrap();
+fn format_call_defs_slice(out: &mut String, call_defs: &[&CallDefRow]) -> fmt::Result {
+    writeln!(out, "pub static MX_CALL_DEFS_WASM: &[R_CallMethodDef] = &[")?;
     for row in call_defs {
         // The transmute target signature here is positional-only — Rust's
         // `extern fn` *type* doesn't carry parameter names, only types — so
         // it differs from the `extern { fn ... }` declaration form, which
         // does require named or `_`-bound parameters.
         let arg_types = sexp_type_list(row.num_args);
-        writeln!(out, "    R_CallMethodDef {{").unwrap();
-        writeln!(out, "        name: c\"{}\".as_ptr(),", row.name).unwrap();
+        writeln!(out, "    R_CallMethodDef {{")?;
+        writeln!(out, "        name: c\"{}\".as_ptr(),", row.name)?;
         writeln!(
             out,
             "        fun: Some(unsafe {{ ::core::mem::transmute::<unsafe extern \"C-unwind\" fn({arg_types}) -> SEXP, _>({}) }}),",
             row.name
-        )
-        .unwrap();
-        writeln!(out, "        numArgs: {},", row.num_args).unwrap();
-        writeln!(out, "    }},").unwrap();
+        )?;
+        writeln!(out, "        numArgs: {},", row.num_args)?;
+        writeln!(out, "    }},")?;
     }
-    writeln!(out, "];").unwrap();
-    writeln!(out).unwrap();
+    writeln!(out, "];")?;
+    writeln!(out)
 }
 
-fn format_altrep_regs_slice(out: &mut String, altrep_regs: &[&AltrepRegRow]) {
+fn format_altrep_regs_slice(out: &mut String, altrep_regs: &[&AltrepRegRow]) -> fmt::Result {
     writeln!(
         out,
         "pub static MX_ALTREP_REGISTRATIONS_WASM: &[AltrepRegistration] = &["
-    )
-    .unwrap();
+    )?;
     for row in altrep_regs {
-        writeln!(out, "    AltrepRegistration {{").unwrap();
-        writeln!(out, "        register: {},", row.symbol).unwrap();
-        writeln!(out, "        symbol: {:?},", row.symbol).unwrap();
-        writeln!(out, "    }},").unwrap();
+        writeln!(out, "    AltrepRegistration {{")?;
+        writeln!(out, "        register: {},", row.symbol)?;
+        writeln!(out, "        symbol: {:?},", row.symbol)?;
+        writeln!(out, "    }},")?;
     }
-    writeln!(out, "];").unwrap();
-    writeln!(out).unwrap();
+    writeln!(out, "];")?;
+    writeln!(out)
 }
 
-fn format_trait_dispatch_slice(out: &mut String, trait_dispatches: &[&TraitDispatchRow]) {
+fn format_trait_dispatch_slice(
+    out: &mut String,
+    trait_dispatches: &[&TraitDispatchRow],
+) -> fmt::Result {
     writeln!(
         out,
         "pub static MX_TRAIT_DISPATCH_WASM: &[TraitDispatchEntry] = &["
-    )
-    .unwrap();
+    )?;
     for row in trait_dispatches {
-        writeln!(out, "    TraitDispatchEntry {{").unwrap();
+        writeln!(out, "    TraitDispatchEntry {{")?;
         // `mx_tag` / `c_void` are fully qualified (no header import) so
         // dispatch-free files carry no unused imports — see format_body.
         writeln!(
             out,
             "        concrete_tag: ::core::option::Option::Some(::miniextendr_api::abi::mx_tag::new(0x{:016x}, 0x{:016x})),",
             row.concrete_tag.lo, row.concrete_tag.hi
-        )
-        .unwrap();
+        )?;
         writeln!(
             out,
             "        trait_tag: ::miniextendr_api::abi::mx_tag::new(0x{:016x}, 0x{:016x}),",
             row.trait_tag.lo, row.trait_tag.hi
-        )
-        .unwrap();
+        )?;
         writeln!(
             out,
             "        vtable: unsafe {{ ::core::ptr::from_ref(&{}).cast::<::core::ffi::c_void>() }},",
             row.vtable_symbol
-        )
-        .unwrap();
-        writeln!(out, "        vtable_symbol: {:?},", row.vtable_symbol).unwrap();
-        writeln!(out, "    }},").unwrap();
+        )?;
+        writeln!(out, "        vtable_symbol: {:?},", row.vtable_symbol)?;
+        writeln!(out, "    }},")?;
     }
-    writeln!(out, "];").unwrap();
-    writeln!(out).unwrap();
+    writeln!(out, "];")?;
+    writeln!(out)
 }
 
-fn format_conversion_error_class_slice(out: &mut String, classes: &[&str]) {
+fn format_conversion_error_class_slice(out: &mut String, classes: &[&str]) -> fmt::Result {
     writeln!(
         out,
         "pub static MX_CONVERSION_ERROR_CLASS_WASM: &[&str] = &["
-    )
-    .unwrap();
+    )?;
     for class in classes {
         // `{:?}` renders a valid Rust string literal (quotes, backslashes and
         // control characters escaped).
-        writeln!(out, "    {class:?},").unwrap();
+        writeln!(out, "    {class:?},")?;
     }
-    writeln!(out, "];").unwrap();
+    writeln!(out, "];")
 }
 
 /// Comma-joined `_: SEXP` parameter list for an `extern { fn ...; }` decl.
@@ -370,7 +356,7 @@ fn read_runtime_slices() -> (Vec<CallDefRow>, Vec<AltrepRegRow>, Vec<TraitDispat
             // ASCII string.
             let name = unsafe { CStr::from_ptr(d.name) }
                 .to_str()
-                .expect("a registered routine name is not valid UTF-8")
+                .expect("a routine is registered under a Rust string")
                 .to_string();
             CallDefRow {
                 name,

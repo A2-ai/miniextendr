@@ -319,7 +319,7 @@ test_that("Env: message!() raises rust_message", {
 
 # region: Vctrs — static methods + format protocol override
 #
-# vctrs codegen forbids `&self` receivers (MXL120), so the raiser exposes
+# vctrs codegen forbids `&self` receivers, so the raiser exposes
 # static methods that take the vctrs payload (Vec<f64>) explicitly. Two shapes
 # are exercised:
 #

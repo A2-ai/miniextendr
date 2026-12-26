@@ -108,7 +108,6 @@ ILLUSTRATIVE_TOKENS=(
     'foo.rs' 'foo/mod.rs' 'my_rule.rs' 'bar.rs'
     'MyStruct' 'MyType' 'MyTrait'
     'fn_unchecked' 's4_something' 's4_s4_something'
-    's4_my_method' 's4_s4_my_method'
 )
 
 # Generated / gitignored artifacts: absence in a clean tree is expected.

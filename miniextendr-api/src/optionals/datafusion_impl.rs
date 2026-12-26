@@ -244,9 +244,10 @@ impl RDataFrame {
             return Ok(RecordBatch::new_empty(schema));
         }
 
-        if batches.len() == 1 {
-            return Ok(batches.into_iter().next().expect("len checked == 1"));
-        }
+        let batches = match <[RecordBatch; 1]>::try_from(batches) {
+            Ok([batch]) => return Ok(batch),
+            Err(batches) => batches,
+        };
 
         let schema = batches[0].schema();
         arrow_select::concat::concat_batches(&schema, &batches).map_err(Into::into)

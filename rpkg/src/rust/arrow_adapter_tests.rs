@@ -1,8 +1,10 @@
 //! Arrow adapter tests — zero-copy conversions between R and Arrow.
 
 use miniextendr_api::arrow_impl::{
-    Array, ArrayRef, BooleanArray, Float64Array, Int32Array, RecordBatch, StringArray, UInt8Array,
+    Array, ArrayRef, BooleanArray, Float64Array, Int32Array, RecordBatch, RecordBatches,
+    StringArray, UInt8Array,
 };
+use miniextendr_api::condition::RError;
 use miniextendr_api::miniextendr;
 
 // region: Float64Array (zero-copy)
@@ -228,9 +230,9 @@ pub fn arrow_date_len(v: miniextendr_api::arrow_impl::Date32Array) -> i32 {
 
 // endregion
 
-// region: POSIXct (TimestampSecondArray via helper)
+// region: POSIXct (TimestampMicrosecondArray via helper)
 
-/// Test POSIXct roundtrip through Arrow TimestampSecondArray.
+/// Test POSIXct roundtrip through Arrow TimestampMicrosecondArray.
 /// @param v R POSIXct SEXP to convert to Arrow timestamp.
 #[miniextendr]
 pub fn arrow_posixct_roundtrip(v: miniextendr_api::SEXP) -> miniextendr_api::SEXP {
@@ -258,6 +260,111 @@ pub fn arrow_posixct_len(v: miniextendr_api::SEXP) -> i32 {
 #[miniextendr]
 pub fn arrow_recordbatch_typed_roundtrip(rb: RecordBatch) -> RecordBatch {
     rb
+}
+
+/// The Arrow type of each column of a data frame, by column name.
+/// @param rb Arrow RecordBatch from R.
+#[miniextendr(noexport)]
+pub fn arrow_recordbatch_types(rb: RecordBatch) -> std::collections::BTreeMap<String, String> {
+    rb.schema()
+        .fields()
+        .iter()
+        .map(|field| (field.name().clone(), field.data_type().to_string()))
+        .collect()
+}
+
+/// A batch whose types R holds in vectors of another layout: an unsigned
+/// 64-bit integer, a string with 64-bit offsets, a list and a struct. The
+/// second row is null in every column.
+#[miniextendr(noexport)]
+pub fn arrow_converted_types() -> RecordBatch {
+    use miniextendr_api::arrow_impl::arrow_array::{
+        LargeStringArray, ListArray, StructArray, UInt64Array, types::Int32Type,
+    };
+    use miniextendr_api::arrow_impl::arrow_buffer::NullBuffer;
+    use std::sync::Arc;
+
+    let count: ArrayRef = Arc::new(UInt64Array::from(vec![Some(1 << 40), None, Some(3)]));
+    let label: ArrayRef = Arc::new(LargeStringArray::from(vec![Some("a"), None, Some("")]));
+    let doses: ArrayRef = Arc::new(ListArray::from_iter_primitive::<Int32Type, _, _>([
+        Some(vec![Some(1), None]),
+        None,
+        Some(vec![]),
+    ]));
+    let subject: ArrayRef = {
+        let id: ArrayRef = Arc::new(Int32Array::from(vec![7, 8, 9]));
+        let fields = StructArray::try_from(vec![("id", id)]).expect("one column");
+        let (fields, columns, _) = fields.into_parts();
+        let nulls = NullBuffer::from(vec![true, false, true]);
+        Arc::new(StructArray::new(fields, columns, Some(nulls)))
+    };
+    RecordBatch::try_from_iter_with_nullable([
+        ("count", count, true),
+        ("label", label, true),
+        ("doses", doses, true),
+        ("subject", subject, true),
+    ])
+    .expect("columns of three rows")
+}
+
+/// A batch with two columns whose Arrow types have no R equivalent.
+#[miniextendr(noexport)]
+pub fn arrow_unsupported_types() -> RecordBatch {
+    use miniextendr_api::arrow_impl::arrow_array::new_null_array;
+    use miniextendr_api::arrow_impl::{DataType, arrow_schema::IntervalUnit};
+
+    let interval = DataType::Interval(IntervalUnit::MonthDayNano);
+    RecordBatch::try_from_iter([
+        ("id", new_null_array(&DataType::Int32, 2)),
+        ("gap", new_null_array(&interval, 2)),
+        (
+            "gaps",
+            new_null_array(&DataType::new_list(interval, true), 2),
+        ),
+    ])
+    .expect("columns of two rows")
+}
+
+// endregion
+
+// region: RecordBatches (many batches, one data frame)
+
+/// A data frame cut into batches of `sizes` rows, joined on the way back.
+/// @param rb Data frame.
+/// @param sizes Rows of each batch.
+#[miniextendr(noexport)]
+pub fn arrow_batches_roundtrip(rb: RecordBatch, sizes: Vec<i32>) -> Result<RecordBatches, RError> {
+    let mut batches = RecordBatches::try_new(rb.schema(), [])?;
+    let mut offset = 0;
+    for size in sizes {
+        let size = usize::try_from(size).expect("a number of rows");
+        batches.push(rb.slice(offset, size))?;
+        offset += size;
+    }
+    Ok(batches)
+}
+
+/// The rows of two data frames, each a batch, under the columns of the first.
+/// @param first,second Data frames.
+#[miniextendr(noexport)]
+pub fn arrow_batches_bind(
+    first: RecordBatch,
+    second: RecordBatch,
+) -> Result<RecordBatches, RError> {
+    Ok(RecordBatches::try_new(first.schema(), [first, second])?)
+}
+
+/// A reader that gives two batches and then fails.
+/// @param rb Data frame, both batches.
+#[miniextendr(noexport)]
+pub fn arrow_batches_failing_reader(rb: RecordBatch) -> Result<RecordBatches, RError> {
+    use miniextendr_api::arrow_impl::{arrow_array::RecordBatchIterator, arrow_schema::ArrowError};
+
+    let schema = rb.schema();
+    let error = ArrowError::ParseError("line 7 is not a number".into());
+    let batches = [Ok(rb.clone()), Ok(rb), Err(error)];
+    let reader = RecordBatchIterator::new(batches, schema);
+    Ok(RecordBatches::try_from_reader(reader)?)
 }
 
 // endregion

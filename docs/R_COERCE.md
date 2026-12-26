@@ -64,24 +64,28 @@ as.character.Person <- function(x, ...) {
 
 ## Supported Coercion Types
 
-| `as = "..."` value | R Generic | Use Case |
-|--------------------|-----------|----------|
-| `"data.frame"` | `as.data.frame()` | Tabular data |
-| `"list"` | `as.list()` | Named collections |
-| `"character"` | `as.character()` | String representation |
-| `"numeric"` | `as.numeric()` | Numeric vector |
-| `"double"` | `as.double()` | Double precision vector |
-| `"integer"` | `as.integer()` | Integer vector |
-| `"logical"` | `as.logical()` | Logical vector |
-| `"matrix"` | `as.matrix()` | Matrix representation |
-| `"vector"` | `as.vector()` | Generic vector |
-| `"factor"` | `as.factor()` | Factor conversion |
-| `"Date"` | `as.Date()` | Date objects |
-| `"POSIXct"` | `as.POSIXct()` | DateTime objects |
-| `"complex"` | `as.complex()` | Complex numbers |
-| `"raw"` | `as.raw()` | Raw bytes |
-| `"environment"` | `as.environment()` | Environments |
-| `"function"` | `as.function()` | Functions |
+| `as = "..."` value | R Generic | Rust trait | Use Case |
+|--------------------|-----------|------------|----------|
+| `"data.frame"` | `as.data.frame()` | `RCoerceDataFrame` | Tabular data |
+| `"list"` | `as.list()` | `RCoerceList` | Named collections |
+| `"character"` | `as.character()` | `RCoerceCharacter` | String representation |
+| `"numeric"` or `"double"` | `as.numeric()` and `as.double()` | `RCoerceNumeric` | Double precision vector |
+| `"integer"` | `as.integer()` | `RCoerceInteger` | Integer vector |
+| `"logical"` | `as.logical()` | `RCoerceLogical` | Logical vector |
+| `"matrix"` | `as.matrix()` | `RCoerceMatrix` | Matrix representation |
+| `"vector"` | `as.vector()` | `RCoerceVector` | Generic vector |
+| `"Date"` | `as.Date()` | `RCoerceDate` | Date objects |
+| `"POSIXct"` | `as.POSIXct()` | `RCoercePOSIXct` | DateTime objects |
+| `"complex"` | `as.complex()` | `RCoerceComplex` | Complex numbers |
+| `"raw"` | `as.raw()` | `RCoerceRaw` | Raw bytes |
+| `"environment"` | `as.environment()` | `RCoerceEnvironment` | Environments |
+| `"function"` | `as.function()` | `RCoerceFunction` | Functions |
+
+R uses one generic for `as.numeric()` and `as.double()`, so give a type only one
+of those two.
+
+There is no `"factor"`: base R's `as.factor()` is not a generic and never looks for
+a method. Offer an ordinary method that returns the factor.
 
 ## Error Handling
 
@@ -204,7 +208,13 @@ All of these generate proper S3 method wrappers that R can dispatch to.
 
 ## Traits (Optional)
 
-The `miniextendr_api::r_coerce` module also provides traits you can implement directly:
+The `miniextendr_api::r_coerce` module has one trait per target, for Rust code
+that is generic over what a type converts to. The attribute implements it too,
+when the method has the trait's signature: `&self` alone, returning
+`Result<List, RCoerceError>` for `"data.frame"` and `"list"` and
+`Result<SEXP, RCoerceError>` for every other target. A method with more
+parameters or another return type, such as `Result<String, RCoerceError>`, gets
+its R method only. You can also implement a trait by hand:
 
 ```rust
 use miniextendr_api::r_coerce::{RCoerceDataFrame, RCoerceError};

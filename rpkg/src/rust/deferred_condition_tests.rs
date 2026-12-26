@@ -412,8 +412,9 @@ impl miniextendr_api::connection::RConnectionImpl for DeferredConnection {
         );
         bytes.len()
     }
-    fn close(&mut self) {
+    fn close(&mut self) -> std::io::Result<()> {
         defer_warning!("connection close must not escape finalization");
+        Ok(())
     }
     fn destroy(&mut self) {
         defer_warning!("connection destroy must not escape finalization");

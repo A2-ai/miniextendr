@@ -3,8 +3,8 @@
 use miniextendr_macros::IntoList;
 
 #[derive(IntoList)]
-#[into_list(ignore)]
-struct IgnoreOnStruct {
+#[into_list(typo)]
+struct UnknownOnStruct {
     x: f64,
 }
 

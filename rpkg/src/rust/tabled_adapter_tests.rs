@@ -154,18 +154,44 @@ pub fn tabled_compact(col1: Vec<String>, col2: Vec<String>) -> String {
     builder.build().to_string()
 }
 
-/// Concatenate two tables side-by-side by merging columns.
+/// Put two one-column tables side by side. Empty cells fill the shorter one.
 /// @param left_keys Character vector for the left table keys.
 /// @param right_vals Character vector for the right table values.
 #[miniextendr]
 pub fn tabled_concat_horizontal(left_keys: Vec<String>, right_vals: Vec<String>) -> String {
-    use miniextendr_api::tabled_impl::Builder;
-    let mut builder = Builder::new();
-    builder.push_record(["Key", "Value"]);
-    for (k, v) in left_keys.iter().zip(right_vals.iter()) {
-        builder.push_record([k.as_str(), v.as_str()]);
+    use miniextendr_api::tabled_impl::{Builder, Concat};
+    let mut left = Builder::new();
+    left.push_record(["Key"]);
+    for key in &left_keys {
+        left.push_record([key]);
     }
-    builder.build().to_string()
+    let mut right = Builder::new();
+    right.push_record(["Value"]);
+    for value in &right_vals {
+        right.push_record([value]);
+    }
+    let mut table = left.build();
+    table.with(Concat::horizontal(right.build()));
+    table.to_string()
+}
+
+/// A two-column table whose first row is one title cell across both columns.
+/// @param title Text of the spanning cell.
+/// @param span Number of columns the title cell covers.
+#[miniextendr]
+pub fn tabled_column_span(
+    title: &str,
+    span: i32,
+) -> Result<String, miniextendr_api::condition::RError> {
+    use miniextendr_api::tabled_impl::{Builder, Span, Style};
+    let mut builder = Builder::new();
+    builder.push_record([title, "hidden"]);
+    builder.push_record(["name", "year"]);
+    builder.push_record(["Rust", "2010"]);
+    let mut table = builder.build();
+    table.with(Style::ascii());
+    table.modify((0, 0), Span::column(isize::try_from(span)?));
+    Ok(table.to_string())
 }
 
 // endregion

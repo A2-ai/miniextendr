@@ -92,7 +92,7 @@ pub(super) fn derive_enum_dataframe(
                 let mut skipped = Vec::new();
                 for f in &fields.named {
                     let fa = parse_field_attrs(f)?;
-                    let rust_name = f.ident.as_ref().unwrap().clone();
+                    let rust_name = f.ident.clone().expect("a named field has a name");
                     if fa.skip {
                         skipped.push(rust_name);
                         continue;

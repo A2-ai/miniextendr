@@ -34,6 +34,21 @@ fn churn() {
 }
 
 #[test]
+fn low_level_character_data2_is_not_a_cache() {
+    use miniextendr_api::{OwnedProtect, SexpExt};
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let x = OwnedProtect::new(TransientStrings.into_sexp());
+        let metadata = OwnedProtect::new(vec!["first", "second"].into_sexp());
+        x.get().set_altrep_data2(metadata.get());
+        assert_eq!(x.get().xlength(), 1);
+        let first = x.get().string_elt_str(0).unwrap().to_owned();
+        assert!(first.starts_with("borrowed-"));
+        assert_ne!(x.get().string_elt_str(0).unwrap(), first);
+    });
+}
+
+#[test]
 fn scalar_reference_optional_and_cow_survive_gc() {
     r_test_utils::with_r_thread(|| unsafe {
         let scope = ProtectScope::new();
@@ -44,10 +59,14 @@ fn scalar_reference_optional_and_cow_survive_gc() {
         let optional_expected = optional.to_owned();
         let cow = Cow::<str>::try_from_root(root).unwrap();
         let cow_expected = cow.to_string();
+        let optional_cow = Option::<Cow<str>>::try_from_root(root).unwrap().unwrap();
+        assert!(matches!(optional_cow, Cow::Borrowed(_)));
+        let optional_cow_expected = optional_cow.to_string();
         churn();
         assert_eq!(plain, plain_expected);
         assert_eq!(optional, optional_expected);
         assert_eq!(cow, cow_expected);
+        assert_eq!(optional_cow, optional_cow_expected);
     });
 }
 

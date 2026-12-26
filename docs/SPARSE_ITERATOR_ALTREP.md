@@ -331,6 +331,28 @@ Note that raw vectors have no NA concept in R, so skipped raw elements return `0
 
 ---
 
+## Windowed Iterators: Forward Reads in Bounded Memory
+
+A third state sits between the two: `WindowedIterState<I, T>` keeps the last
+`window_size` elements. `WindowedIterIntData<I>` and `WindowedIterRealData<I>`
+wrap it for `i32` and `f64`:
+
+```rust
+use miniextendr_api::{AltIntegerData, WindowedIterIntData};
+
+let squares = WindowedIterIntData::from_iter((1..=6).map(|i| i * i), 6, 3);
+assert_eq!(squares.elt(2), 9);
+assert_eq!(squares.elt(1), 4); // still in the window
+assert_eq!(squares.elt(4), 25); // the window moves on
+```
+
+Reading an element that has left the window is an error that names it, not an
+`NA` as with a sparse iterator. So use it for a long vector that R reads once,
+from front to back. Asking for the whole vector as one slice works only while
+no element has left the window.
+
+---
+
 ## Construction Reference
 
 All sparse data types support two constructors:

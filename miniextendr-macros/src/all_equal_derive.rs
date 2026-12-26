@@ -579,7 +579,7 @@ fn r_method(c_name: &str, struct_settings: &Settings, fields: &[ComparedField]) 
         "  .bare_pointer <- function(x) {".to_owned(),
         "    if (is.object(x)) return(FALSE)".to_owned(),
         "    if (typeof(x) != \"list\") return(typeof(x) == \"externalptr\")".to_owned(),
-        "    for (element in x) if (.bare_pointer(element)) return(TRUE)".to_owned(),
+        "    for (.element in x) if (.bare_pointer(.element)) return(TRUE)".to_owned(),
         "    FALSE".to_owned(),
         "  }".to_owned(),
         "  .settings <- list()".to_owned(),

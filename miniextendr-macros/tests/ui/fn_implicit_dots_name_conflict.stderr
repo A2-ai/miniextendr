@@ -1,4 +1,4 @@
-error: parameter named `__miniextendr_dots` conflicts with the binding of unnamed dots (`_: ...`); name the dots instead, e.g. `args: ...`
+error: parameter `__miniextendr_dots` starts with `__miniextendr_`, a prefix of the names the generated Rust code uses itself. Rename the parameter.
  --> tests/ui/fn_implicit_dots_name_conflict.rs:7:25
   |
 7 | pub fn conflicting_name(__miniextendr_dots: i32, _: ...) -> i32 {

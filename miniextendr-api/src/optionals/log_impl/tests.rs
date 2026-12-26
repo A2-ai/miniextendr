@@ -218,7 +218,7 @@ fn real_thread_buffering() {
         init_trace();
 
         // The spawned thread has no fake override and is not R's main thread
-        // (R_MAIN_THREAD_ID is unset or another thread), so it sends.
+        // (`IS_R_MAIN_THREAD` is false here), so it sends.
         thread::spawn(|| {
             log::info!("from spawned thread");
         })

@@ -20,4 +20,9 @@ pub fn keep_text<'a: 'static>(text: Cow<'a, str>) {
     unsafe { KEPT_TEXT = Some(text) };
 }
 
+#[miniextendr]
+pub fn keep_optional_text<'a: 'static>(text: Option<Cow<'a, str>>) {
+    unsafe { KEPT_TEXT = text };
+}
+
 fn main() {}

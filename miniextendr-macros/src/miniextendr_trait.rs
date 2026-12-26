@@ -83,7 +83,7 @@
 //!   them with `IntoR`); a borrowed external value (`&T` / `&mut T`, the
 //!   views, an `Option` of one), which the View takes as its R object and the
 //!   shim borrows for the call; `&Dots`, which the View passes as its list.
-//!   An alias reference takes `#[miniextendr(convert(p))]` (#2134)
+//!   An alias reference takes `#[miniextendr(coerce(p))]` (#2134)
 //! - **Return**: Types that implement `IntoR`, or `()`
 //! - **No generics**: Methods cannot have generic type parameters
 //! - **No async**: Async methods are not supported
@@ -434,13 +434,13 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
 
                 #[inline]
                 unsafe fn from_raw_parts(
-                    data: *mut ::std::os::raw::c_void,
-                    vtable: *const ::std::os::raw::c_void,
-                    owner: ::core::option::Option<::miniextendr_api::SEXP>,
+                    __mx_data: *mut ::std::os::raw::c_void,
+                    __mx_vtable: *const ::std::os::raw::c_void,
+                    __mx_owner: ::core::option::Option<::miniextendr_api::SEXP>,
                 ) -> Self {
                     Self {
                         __mx_view: unsafe {
-                            ::miniextendr_api::trait_abi::TraitViewData::new(data, vtable, owner)
+                            ::miniextendr_api::trait_abi::TraitViewData::new(__mx_data, __mx_vtable, __mx_owner)
                         },
                     }
                 }
@@ -524,7 +524,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
                 .as_ref()
                 .map(|name| quote::quote!(#[miniextendr(r_name = #name)]));
             let skip_attr = info.skip.then(|| quote::quote!(#[miniextendr(skip)]));
-            // Every impl converts the declaration's `convert` parameters
+            // Every impl converts the declaration's `coerce` references
             // (#2134): its written methods, inherited defaults and empty impls.
             let convert_attr = info.convert_attr();
             // Copied signatures name every parameter as the declaration's
@@ -666,8 +666,7 @@ fn generate_trait_abi(trait_item: &ItemTrait) -> TokenStream {
 /// Length-prefix every component so custom R names cannot change its framing.
 fn trait_abi_tag_path(trait_name: &syn::Ident, methods: &[MethodInfo]) -> String {
     fn push(out: &mut String, component: &str) {
-        use std::fmt::Write;
-        write!(out, "{}:{component}", component.len()).unwrap();
+        out.push_str(&format!("{}:{component}", component.len()));
     }
 
     let mut tag = String::from("miniextendr::trait-abi/v2;");
@@ -688,11 +687,11 @@ fn trait_abi_tag_path(trait_name: &syn::Ident, methods: &[MethodInfo]) -> String
         );
         push(&mut tag, &method.param_types.len().to_string());
         for (name, ty) in method.param_names.iter().zip(&method.param_types) {
-            // A `convert` reference crosses as its converted value, any other
+            // A `coerce` reference crosses as its converted value, any other
             // as an external object (#2134): different ABIs for one type.
             let ty = quote::ToTokens::to_token_stream(ty).to_string();
             if method.converts(name) {
-                push(&mut tag, &format!("convert {ty}"));
+                push(&mut tag, &format!("coerce {ty}"));
             } else {
                 push(&mut tag, &ty);
             }
@@ -769,11 +768,24 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     }
 
     let method_name = &method.name;
+    if method_name == "from_sexp" || method_name == "try_from_sexp" {
+        return Some(
+            syn::Error::new(
+                method_name.span(),
+                format!(
+                    "trait method `{method_name}` has the name of a constructor of the generated \
+                     View. Rename the method (`#[miniextendr(r_name = \"{method_name}\")]` keeps \
+                     its R name), or mark it `#[miniextendr(skip)]`."
+                ),
+            )
+            .into_compile_error(),
+        );
+    }
     let param_names = &method.param_names;
     let param_types = &method.param_types;
 
     // Generate function parameters. A borrowed external value (`&T`, `&mut
-    // T`, a view, or an `Option` of one) is the R object here: the View has
+    // T`, a view, a `Vec` or an `Option` of one) is the R object here: the View has
     // no owner to pass for a bare reference, and the shim borrows the value
     // from the object (#2134).
     let params: Vec<_> = param_names
@@ -832,9 +844,9 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     let (args_binding, argv) = if argc > 0 {
         (
             quote::quote! {
-                let args: [::miniextendr_api::SEXP; #argc as usize] =
+                let __mx_args: [::miniextendr_api::SEXP; #argc as usize] =
                     [#(__mx_roots.protect_raw(#arg_conversions)),*];
-                let __mx_argv = <[_]>::as_ptr(&args);
+                let __mx_argv = <[_]>::as_ptr(&__mx_args);
             },
             quote::quote! { __mx_argv },
         )
@@ -857,17 +869,17 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
     let (return_sig, result_binding, result_conversion) = if let Some(ret_ty) = return_type {
         (
             quote::quote! { -> #ret_ty },
-            quote::quote! { let result = __mx_roots.protect_raw({ #vtable_call }); },
+            quote::quote! { let __mx_result = __mx_roots.protect_raw({ #vtable_call }); },
             quote::quote! {
-                ::miniextendr_api::trait_abi::from_sexp::<#ret_ty>(result)
+                ::miniextendr_api::trait_abi::from_sexp::<#ret_ty>(__mx_result)
             },
         )
     } else {
         (
             quote::quote! {},
-            quote::quote! { let result = { #vtable_call }; },
+            quote::quote! { let __mx_result = { #vtable_call }; },
             quote::quote! {
-                let _ = result;
+                let _ = __mx_result;
             },
         )
     };
@@ -895,7 +907,7 @@ fn generate_view_method(method: &MethodInfo) -> Option<TokenStream> {
                 // Approach 1 (issue #345): if the shim returned a tagged error SEXP,
                 // re-panic with the reconstructed RCondition so the consumer's outer
                 // `with_r_unwind_protect` guard can apply rust_* class layering.
-                ::miniextendr_api::trait_abi::repanic_if_rust_error(result);
+                ::miniextendr_api::trait_abi::repanic_if_rust_error(__mx_result);
                 #result_conversion
             }
         }
@@ -927,15 +939,15 @@ fn generate_method_shim(
     let method_name = &method.name;
     let shim_name = crate::naming::trait_method_shim_ident(trait_name, method_name);
     let impl_t = quote::format_ident!("__ImplT");
-    // User argument bindings keep their source spans. The shim's own
-    // bindings must remain distinct even when a parameter has the same name.
-    let data = syn::Ident::new("data", proc_macro2::Span::mixed_site());
-    let argc = syn::Ident::new("argc", proc_macro2::Span::mixed_site());
-    let argv = syn::Ident::new("argv", proc_macro2::Span::mixed_site());
-    let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
+    // User argument bindings keep their source spans and names; the shim's
+    // own bindings have the framework's prefix, which no parameter has.
+    let data = syn::Ident::new("__mx_data", proc_macro2::Span::mixed_site());
+    let argc = syn::Ident::new("__mx_argc", proc_macro2::Span::mixed_site());
+    let argv = syn::Ident::new("__mx_argv", proc_macro2::Span::mixed_site());
+    let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
     let cell = syn::Ident::new("__mx_cell", proc_macro2::Span::mixed_site());
     let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
-    let owner = syn::Ident::new("owner", proc_macro2::Span::mixed_site());
+    let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
     let owner_parameter = method.owner_receiver.map(|_| {
         quote::quote! {
             #owner: ::miniextendr_api::SEXP,
@@ -1050,12 +1062,12 @@ fn generate_method_shim(
     // condition (#2272), returned to the View like any other tagged value.
     let result_conversion = if method.return_type.is_some() {
         crate::c_wrapper_builder::return_conversion(
-            &quote::quote!(result),
+            &quote::quote!(__mx_result),
             &quote::quote!(::core::option::Option::None),
         )
     } else {
         quote::quote! {
-            let _ = result;
+            let _ = __mx_result;
             unsafe { ::miniextendr_api::trait_abi::nil() }
         }
     };
@@ -1115,7 +1127,7 @@ fn generate_method_shim(
 
                 // Call method
                 #receiver
-                let result = #method_call;
+                let __mx_result = #method_call;
 
                 // Convert result
                 #result_conversion
@@ -1142,9 +1154,14 @@ fn associated_method_shim(tokens: TokenStream) -> syn::TraitItemFn {
         }
     }
 
-    let mut shim: syn::TraitItemFn = syn::parse2(tokens).expect("generated method shim");
-    let syn::GenericParam::Type(implementation) =
-        shim.sig.generics.params.pop().unwrap().into_value()
+    let mut shim: syn::TraitItemFn =
+        syn::parse2(tokens).expect("the generated shim is a trait method");
+    let Some(syn::GenericParam::Type(implementation)) = shim
+        .sig
+        .generics
+        .params
+        .pop()
+        .map(|param| param.into_value())
     else {
         unreachable!("the final generated parameter is __ImplT")
     };
@@ -1183,19 +1200,19 @@ struct MethodInfo {
     /// Override the R-facing method name (from `#[miniextendr(r_name = "...")]`).
     /// When set, R wrappers and TPIE metadata use this name instead of the Rust ident.
     r_name: Option<String>,
-    /// The parameters `#[miniextendr(convert(...))]` names (#2110), sorted:
+    /// The parameters `#[miniextendr(coerce(...))]` names (#2110), sorted:
     /// references converted through their own `TryFromSexp`, not borrowed as
     /// external values.
     convert: Vec<String>,
 }
 
 impl MethodInfo {
-    /// Whether the parameter `name` is `convert`.
+    /// Whether the parameter `name` converts through its own `TryFromSexp`.
     fn converts(&self, name: &syn::Ident) -> bool {
         self.convert.contains(&crate::naming::ident_name(name))
     }
 
-    /// The `#[miniextendr(convert(...))]` attribute the metadata hands every
+    /// The `#[miniextendr(coerce(...))]` attribute the metadata hands every
     /// impl (#2134), if any.
     fn convert_attr(&self) -> Option<TokenStream> {
         (!self.convert.is_empty()).then(|| {
@@ -1203,7 +1220,7 @@ impl MethodInfo {
                 .convert
                 .iter()
                 .map(|name| crate::naming::name_ident(name));
-            quote::quote!(#[miniextendr(convert(#(#names),*))])
+            quote::quote!(#[miniextendr(coerce(#(#names),*))])
         })
     }
 }
@@ -1544,7 +1561,7 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
     let name = method.sig.ident.clone();
 
     // Check for #[miniextendr(skip)], #[miniextendr(r_name = "...")] and
-    // #[miniextendr(convert(p, ...))]
+    // #[miniextendr(coerce(p, ...))]
     let mut skip = false;
     let mut r_name: Option<String> = None;
     let mut per_param = std::collections::HashMap::new();
@@ -1557,17 +1574,18 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             if meta.path.is_ident("skip") {
                 skip = true;
             } else if meta.path.is_ident("r_name") {
+                if meta.input.peek(syn::token::Paren) {
+                    return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
+                }
                 let value: syn::LitStr = meta.value()?.parse()?;
                 r_name = Some(value.value());
-            } else if meta.path.is_ident("convert") {
+            } else if meta.path.is_ident("coerce") && meta.input.peek(syn::token::Paren) {
                 convert_span.get_or_insert(syn::spanned::Spanned::span(&meta.path));
-                crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)?;
-            } else if meta.path.is_ident("formal") {
-                return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
+                crate::conversion_policy::Conversion::COERCE.parse_method(&meta, &mut per_param)?;
             } else {
                 return Err(meta.error(
                     "unknown #[miniextendr] option on trait method; expected `skip`, `r_name` \
-                     or `convert`",
+                     or `coerce(p)`",
                 ));
             }
             Ok(())
@@ -1579,9 +1597,9 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
         &mut per_param,
         &mut std::collections::HashMap::new(),
     )?;
-    // `convert(p)` (#2110) names references the shims, the View and every
+    // `coerce(p)` (#2110) names references the shims, the View and every
     // impl's wrapper convert through their own `TryFromSexp`, not borrow as
-    // external values (#2134).
+    // external values (#2134). A scalar's coercion belongs to an impl's wrapper.
     if !skip || !per_param.is_empty() || convert_span.is_some() {
         crate::miniextendr_fn::finalize_method_param_attrs(
             &mut per_param,
@@ -1590,6 +1608,12 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             &std::collections::HashMap::new(),
             convert_span.unwrap_or_else(|| method.sig.ident.span()),
         )?;
+        if per_param.values().any(|attrs| !attrs.convert) {
+            return Err(syn::Error::new(
+                convert_span.unwrap_or_else(|| method.sig.ident.span()),
+                crate::miniextendr_fn::TRAIT_DECLARATION_OPTION,
+            ));
+        }
     }
     let mut convert: Vec<String> = per_param
         .into_iter()
@@ -1649,10 +1673,13 @@ fn extract_method_info(method: &syn::TraitItemFn) -> syn::Result<MethodInfo> {
             }
             param_types.push((*pat_type.ty).clone());
             if let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() {
+                if !skip {
+                    crate::naming::check_parameter_name(&pat_ident.ident)?;
+                }
                 param_names.push(pat_ident.ident.clone());
             } else {
                 // A pattern has no declared name. Reserve even later names
-                // before assigning its fallback: `convert(arg0)` belongs to
+                // before assigning its fallback: `coerce(arg0)` belongs to
                 // the named argument, and `_arg0` also becomes `arg0` in R.
                 let taken = declared_formals.get_or_insert_with(|| {
                     let formals = crate::r_wrapper_builder::Formals::default();

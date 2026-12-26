@@ -76,11 +76,11 @@ fn main() {
     let product = matrix_product(2, 1, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], &[1.0, 1.0, 1.0]);
     assert_eq!(product, Ok(vec![9.0, 12.0]));
     assert_eq!(
-        solve(2, 1, &[2.0, 1.0, 1.0, 3.0], &[3.0, 4.0]),
+        solve(2, 1, &[2.0, 1.0, 1.0, 3.0], &[3.0, 4.0], f64::EPSILON),
         Ok(vec![1.0, 1.0])
     );
     assert_eq!(
-        solve(2, 1, &[1.0, 2.0, 2.0, 4.0], &[1.0, 1.0]),
+        solve(2, 1, &[1.0, 2.0, 2.0, 4.0], &[1.0, 1.0], 0.0),
         Err(LinalgError::Singular { index: 2 })
     );
 

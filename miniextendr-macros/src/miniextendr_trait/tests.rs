@@ -322,7 +322,7 @@ fn view_keeps_typed_runtime_storage_and_forwards_its_owner() {
         "{output}"
     );
     assert!(
-        output.contains("TraitViewData :: new (data , vtable , owner)"),
+        output.contains("TraitViewData :: new (__mx_data , __mx_vtable , __mx_owner)"),
         "{output}"
     );
     assert!(!output.contains("pub data :"), "{output}");
@@ -352,17 +352,17 @@ fn view_method_roots_arguments_and_result() {
         );
     }
     assert!(
-        view.contains("let result = __mx_roots . protect_raw ({"),
+        view.contains("let __mx_result = __mx_roots . protect_raw ({"),
         "{view}"
     );
 }
 
 /// The View takes a borrowed external value as its R object and passes the
-/// dots' list; a `convert` reference keeps its type (#2134).
+/// dots' list; a `coerce` reference keeps its type (#2134).
 #[test]
 fn view_method_takes_external_values_as_objects() {
     let method: syn::TraitItemFn = syn::parse2(quote::quote! {
-        #[miniextendr(convert(values))]
+        #[miniextendr(coerce(values))]
         fn mix(&self, other: &mut Counter, maybe: Option<&Counter>, values: &Values, dots: &Dots) -> i32;
     })
     .unwrap();
@@ -389,8 +389,8 @@ fn view_method_takes_external_values_as_objects() {
 #[test]
 fn pattern_names_avoid_later_r_formals_without_stealing_convert() {
     let method = syn::parse_quote! {
-        #[miniextendr(convert(arg0))]
-        fn total(&self, _: i32, arg0: &[i32], _arg0_: i32, _: i32);
+        #[miniextendr(coerce(arg0))]
+        fn total(&self, _: i32, arg0: &Values, _arg0_: i32, _: i32);
     };
     let info = extract_method_info(&method).unwrap();
     let names = info
@@ -403,12 +403,12 @@ fn pattern_names_avoid_later_r_formals_without_stealing_convert() {
     assert!(info.converts(&info.param_names[1]));
 }
 
-/// `convert` names declared parameters, and changes the trait's ABI tag: the
+/// `coerce` names declared references, and changes the trait's ABI tag: the
 /// same type crosses as a converted value instead of an object (#2134).
 #[test]
 fn declaration_convert_is_checked_and_tagged() {
     let method: syn::TraitItemFn = syn::parse2(quote::quote! {
-        #[miniextendr(convert(missing))]
+        #[miniextendr(coerce(missing))]
         fn total(&self, values: &Values) -> i32;
     })
     .unwrap();
@@ -419,18 +419,59 @@ fn declaration_convert_is_checked_and_tagged() {
         trait_abi_tag_path(&quote::format_ident!("Reads"), &[info])
     };
     let converted = tag(quote::quote! {
-        #[miniextendr(convert(values))]
+        #[miniextendr(coerce(values))]
         fn total(&self, values: &Values) -> i32;
     });
     let inline = tag(quote::quote! {
-        fn total(&self, #[miniextendr(convert)] values: &Values) -> i32;
+        fn total(&self, #[miniextendr(coerce)] values: &Values) -> i32;
     });
     assert_eq!(converted, inline);
     let borrowed = tag(quote::quote! {
         fn total(&self, values: &Values) -> i32;
     });
     assert_ne!(converted, borrowed);
-    assert!(converted.contains("convert & Values"), "{converted}");
+    assert!(converted.contains("coerce & Values"), "{converted}");
+}
+
+/// Only a custom reference's `coerce` crosses the trait ABI: a scalar's, or
+/// any other conversion option, belongs to an impl's wrapper.
+#[test]
+fn declaration_refuses_other_conversion_options() {
+    for method in [
+        quote::quote! {
+            #[miniextendr(coerce(n))]
+            fn read(&self, n: i32);
+        },
+        quote::quote!(
+            fn read(&self, #[miniextendr(coerce)] n: i32);
+        ),
+        quote::quote!(
+            fn read(&self, #[miniextendr(strict)] n: i64);
+        ),
+        quote::quote!(
+            fn read(&self, #[miniextendr(coerce, no_strict)] n: &Values);
+        ),
+        quote::quote!(
+            fn read(&self, #[miniextendr(coerce, no_na)] n: &Values);
+        ),
+    ] {
+        let method: syn::TraitItemFn = syn::parse2(method).unwrap();
+        let err = extract_method_info(&method).expect_err("refused");
+        assert_eq!(
+            err.to_string(),
+            crate::miniextendr_fn::TRAIT_DECLARATION_OPTION
+        );
+    }
+    // A bare `coerce` on the declaration is an impl's option too.
+    let method: syn::TraitItemFn = syn::parse_quote! {
+        #[miniextendr(coerce)]
+        fn read(&self, n: &Values);
+    };
+    let err = extract_method_info(&method).expect_err("refused");
+    assert!(
+        err.to_string().contains("unknown #[miniextendr] option"),
+        "{err}"
+    );
 }
 
 /// A method with no arguments and no return value has nothing to root.
@@ -448,25 +489,33 @@ fn view_method_without_arguments_or_result_opens_no_scope() {
 
 // region: MethodInfo extraction tests
 
-/// `formal` on a trait method declaration is refused (#1842): the
-/// declaration's parameter names are the R formals of every implementation.
+/// `r_name` for a parameter of a trait method declaration is refused (#1842):
+/// the declared names are the R formals of every implementation. A bare
+/// `r_name = ".."` on the method names the method.
 #[test]
 fn extract_method_info_refuses_formal() {
-    for attr in [
-        quote::quote!(#[miniextendr(formal(k = "k.factor"))]),
-        quote::quote!(#[miniextendr(formal = "k.factor")]),
-    ] {
-        let method: syn::TraitItemFn = syn::parse2(quote::quote! {
-            #attr
+    for method in [
+        quote::quote! {
+            #[miniextendr(r_name(k = "k.factor"))]
             fn scaled(&self, k: f64) -> f64;
-        })
-        .unwrap();
+        },
+        quote::quote! {
+            fn scaled(&self, #[miniextendr(r_name = "k.factor")] k: f64) -> f64;
+        },
+    ] {
+        let method: syn::TraitItemFn = syn::parse2(method).unwrap();
         let err = extract_method_info(&method).expect_err("refused");
         assert_eq!(
             err.to_string(),
             crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED
         );
     }
+    let method: syn::TraitItemFn = syn::parse_quote! {
+        #[miniextendr(r_name = "scaled.by")]
+        fn scaled(&self, k: f64) -> f64;
+    };
+    let info = extract_method_info(&method).unwrap();
+    assert_eq!(info.r_name.as_deref(), Some("scaled.by"));
 }
 
 #[test]
@@ -839,11 +888,14 @@ fn declaration_shims_live_on_the_trait_and_are_excluded_from_trait_objects() {
         // `result_err` condition with no call slot (#2272).
         assert!(
             text.contains(
-                "match :: miniextendr_api :: into_r :: IntoR :: try_into_sexp (result) {"
+                "match :: miniextendr_api :: into_r :: IntoR :: try_into_sexp (__mx_result) {"
             ),
             "{text}"
         );
-        assert!(!text.contains("trait_abi :: to_sexp (result)"), "{text}");
+        assert!(
+            !text.contains("trait_abi :: to_sexp (__mx_result)"),
+            "{text}"
+        );
     }
     assert!(!file.items.iter().any(|item| {
         matches!(item, syn::Item::Fn(function) if function.sig.ident.to_string().ends_with("_shim"))

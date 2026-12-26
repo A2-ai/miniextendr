@@ -15,7 +15,7 @@ pub fn policy_markers(a: Lax<i32>, b: Lax<i64>, c: Checked<Strict<i64>>) -> i64 
 #[miniextendr(noexport, strict, coerce)]
 pub fn policy_flags(
     #[miniextendr(no_strict)] x: i64,
-    #[miniextendr(no_coerce, formal = "other.value")] y: i32,
+    #[miniextendr(no_coerce, r_name = "other.value")] y: i32,
     #[miniextendr(coerce)] z: i64,
 ) -> i64 {
     x + i64::from(y) + z
@@ -131,7 +131,7 @@ impl PolicyProbe {
         *x + i64::from(y)
     }
 
-    #[miniextendr(coerce, no_strict, formal(x = "wide.values"))]
+    #[miniextendr(coerce, no_strict, r_name(x = "wide.values"))]
     pub fn checked_elements(&self, x: Checked<Vec<Strict<i64>>>) -> Vec<Strict<i64>> {
         x.into_inner()
     }

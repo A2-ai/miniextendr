@@ -1351,8 +1351,11 @@ existing scalar conversion.
 
 `Altrep<Vec<Box<str>>>`, `Altrep<Vec<Rc<str>>>` and `Altrep<Vec<Arc<str>>>`,
 including optional elements, retain their string owners and create CHARSXPs on
-demand. R writes update the character cache. The UTF-8 bytes of a
-single `str` are not exposed as a mutable R character-vector buffer.
+demand. Reading or editing a few positions in a large vector does not allocate
+one pointer per element. A full pointer request or sufficiently many distinct
+positions switch the cache to a contiguous character vector. R edits survive
+that switch. The UTF-8 bytes of a single `str` are never exposed as a mutable
+R character-vector buffer.
 
 ### Sparse character reads
 
@@ -1404,7 +1407,8 @@ both share their immutable source even for a unique owner. Duplicating a fresh
 applies to boxed, `Rc`, `Arc`, array and explicit `Altrep(&'static [bool])`
 inputs. Ordinary borrowed boolean slices still convert eagerly.
 
-All shared slices save the current values as ordinary R
+A partly read string vector keeps its own cache and computes missing slots
+from its owner. All shared slices save the current values as ordinary R
 vectors, including partially cached strings and R-written missing values.
 
 The owner is only safe to share while R can't write through it. Don't clone or
@@ -1832,6 +1836,10 @@ pub fn double_constant_int(x: ConstantIntDataMut) {
 }
 ```
 
+A vector of any other class is an argument error. The classes miniextendr
+defines itself have these types too, such as `JiffTimestampVecRef` and
+`JiffZonedVecMut`.
+
 ---
 
 ## Low-Level Trait Macros
@@ -1876,6 +1884,15 @@ miniextendr_api::impl_altinteger_from_data_generic!(
 Every family has a matching `_generic!` macro. Prefer the derive path for
 concrete types; use this explicit form when a low-level implementation itself
 must stay generic.
+
+What the macros implement is one trait per layer of R's class hierarchy:
+`Altrep` (length, duplication, serialization), `AltVec` (the data pointer and
+subsetting), and one of `AltInteger`, `AltReal`, `AltLogical`, `AltRaw`,
+`AltComplex`, `AltString` and `AltList` for the elements. Their methods take the
+ALTREP `SEXP` itself. Its `data1` slot holds the Rust value, which
+`AltrepExtract` reads, and the extension trait `AltrepSexpExt` reads and sets
+its `data2` slot, the cache. Registration takes the class's name and its family,
+an `RBase` value, from `AltrepClass`, which the derives implement too.
 
 | Option | What it does | Requires |
 |--------|--------------|----------|
@@ -2671,11 +2688,26 @@ methods to the inner adaptor — see the wrapper walkthrough in
 `into_altrep_data_exact()` constructor uses `ExactSizeIterator::len()`;
 `into_altrep_data(n)` declares a finite prefix without consuming the source.
 `AltrepIteratorItem` selects the data family for `i32`, `f64`, `u8`,
-`Rcomplex`, `RLogical`, `bool` and `String`. `Option<T>` also works when
-`T: IsNA + AltrepIteratorItem`: missing items become `T::R_NA` lazily. This
-includes integer, real, native logical and complex items, and excludes raw bytes.
-Local element types can select
-an existing coercing adapter or their own data adapter by implementing that trait.
+`Rcomplex`, `RLogical`, `bool` and `String`. Both logical types make an R
+logical vector: `IterLogicalData` reads `bool`, which has no missing value, and
+`IterRLogicalData` reads `RLogical`, which does. Items of another integer type
+or `bool` can become R integers through `IterIntCoerceData` and
+`IterIntFromBoolData`. For `Option<T>`,
+`NullableIteratorItem::Slot` selects storage before the first read:
+
+- `Option<i32>` always uses doubles. A one-pass source cannot be scanned for
+  `Some(i32::MIN)` in advance. Doubles represent every `i32` exactly and keep
+  that value distinct from `None` (`NA_real_`). Plain `i32` still uses R
+  integer storage, where `i32::MIN` means `NA_integer_`.
+- `Option<bool>` uses `RLogical` for `FALSE`, `TRUE` and `NA`.
+- `Option<f64>`, `Option<RLogical>` and `Option<Rcomplex>` use their native
+  NA sentinels. Raw bytes have no missing slot.
+
+Local types can implement `AltrepIteratorItem` for their own data adapter.
+For nullable items, implement `NullableIteratorItem` on the inner type and
+choose a slot with an infallible `From` conversion. A native type implementing
+`IsNA` and `AltrepIteratorItem` can use `type Slot = Self` if its sentinel
+already means missing.
 Because the item type picks the family, integer literals need a suffix
 (`0..20i32`).
 

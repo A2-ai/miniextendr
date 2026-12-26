@@ -213,7 +213,7 @@ impl RngSamplerS7 {
     }
 }
 
-/// vctrs class: vctrs impls take no instance methods (MXL120), so the
+/// vctrs class: vctrs impls take no instance methods, so the
 /// constructor draws.
 pub struct RngNoise;
 

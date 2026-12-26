@@ -395,9 +395,8 @@ fn push_param_tags(lines: &mut Vec<String>, method: &TraitMethod) {
 }
 
 /// Check the R formals of every trait method
-/// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)). Every
-/// dispatching class system defaults an instance method's receiver to `x`.
-/// S3/S4 existing-generic overrides can select another receiver. S7
+/// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)). An S3 or
+/// S4 instance method's receiver is [`TraitMethod::receiver`], an S7 one's `x`. S7
 /// shortcuts and Env/R6 trait methods use the injected receiver
 /// `.mx_self`, which cannot be spelled by a Rust parameter.
 fn check_trait_method_formals(
@@ -449,7 +448,7 @@ fn check_trait_method_formals(
         let mut reserved = Vec::new();
         if dispatches {
             reserved.push((
-                method.receiver.as_deref().unwrap_or("x").to_string(),
+                method.receiver(class_system).into_owned(),
                 format!("is the receiver of the generated {system} trait method"),
             ));
         }
@@ -703,7 +702,7 @@ fn generate_trait_s3_r_wrapper(
             .clone()
             .unwrap_or_else(|| method.r_method_name());
         let (generic_package, generic_name) = crate::naming::split_generic(&qualified_generic);
-        let receiver = method.receiver.as_deref().unwrap_or("x");
+        let receiver = method.receiver(ClassSystem::S3);
         let s3_method_name = format!("{generic_name}.{class_str}");
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions)
@@ -712,7 +711,7 @@ fn generate_trait_s3_r_wrapper(
         if method.generic.is_none() {
             if !opts.internal && !opts.noexport && !opts.class_has_no_rd {
                 lines.push(format!(
-                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_str}", export=true)"#
+                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_str}", export=true, dispatch="{receiver}")"#
                 ));
             }
             // S3 generic roxygen (only create if doesn't exist). The type-qualified
@@ -738,13 +737,14 @@ fn generate_trait_s3_r_wrapper(
                 .name(&s3_method_name)
                 .rdname(method_page(method, &type_str));
             // On an author topic its own block describes the method and documents
-            // `x` and `...` (#1590); the structural lines would only compete.
+            // the receiver and `...` (#1590); the structural lines would only
+            // compete.
             let generic_roxygen = if joins_author_topic(method, &type_str) {
                 generic_roxygen
             } else {
                 generic_roxygen
                     .description(format!("S3 generic for `{}`", generic_name))
-                    .custom("@param x An object")
+                    .custom(format!("@param {receiver} An object"))
                     .custom("@param ... Additional arguments passed to methods")
             };
             let generic_roxygen = if crate::roxygen::orders_after_topic_blocks(tags, &type_str) {
@@ -770,14 +770,15 @@ fn generate_trait_s3_r_wrapper(
             }
 
             // S3 generic definition
-            lines.push(emit_s3_generic_guard(generic_name));
+            lines.push(emit_s3_generic_guard(generic_name, &receiver));
             lines.push(String::new());
         }
 
         // S3 method: generic.class
+        let receiver_code = crate::naming::r_def_name(&receiver);
         let full_params = crate::r_class_formatter::instance_formals(
             &ctx.params,
-            receiver,
+            &receiver_code,
             !method.no_dispatch_dots,
         );
 
@@ -815,7 +816,7 @@ fn generate_trait_s3_r_wrapper(
         push_method_param_docs(&mut lines, &ctx, &type_str);
 
         // Build .Call() invocation
-        let call = ctx.instance_call(receiver);
+        let call = ctx.instance_call(&receiver_code);
 
         // Always define the S3 method (roxygen expects it for NAMESPACE export)
         lines.push(format!(
@@ -825,7 +826,7 @@ fn generate_trait_s3_r_wrapper(
         ));
         ctx.emit_method_prelude(&mut lines, "  ", generic_name, &full_params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::S3));
-        finish_instance_body(&mut lines, method, receiver);
+        finish_instance_body(&mut lines, method, &receiver_code);
         lines.push("}".to_string());
 
         // Additionally register as S7 method if the generic is S7
@@ -969,7 +970,7 @@ fn generate_trait_s4_r_wrapper(
             .generic
             .clone()
             .unwrap_or_else(|| format!("s4_trait_{}_{}", trait_name, method.r_method_name()));
-        let receiver = method.receiver.as_deref().unwrap_or("x");
+        let receiver = &*method.receiver(ClassSystem::S4);
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
 

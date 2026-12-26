@@ -6,11 +6,14 @@
 //! refuses a vector of class `fahrenheit` before anything is read, with its
 //! own condition classes.
 //!
+//! `Labels` holds the R object itself (`Inner = SEXP`), whose `Option` reads
+//! a plain `NA` as a value, so its check sees that `NA` (#2879).
+//!
 //! See `tests/testthat/test-element-trait.R`.
 
 use miniextendr_api::condition::RError;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
-use miniextendr_api::{SEXP, SexpExt, TryFromSexpElement, miniextendr};
+use miniextendr_api::{Nullable, SEXP, SexpExt, TryFromSexpElement, miniextendr};
 
 /// A temperature in degrees Celsius.
 pub struct Celsius(f64);
@@ -74,4 +77,50 @@ pub fn celsius_known(x: Vec<Option<Celsius>>) -> i32 {
 #[miniextendr(noexport)]
 pub fn celsius_scalar(x: Celsius) -> f64 {
     x.0
+}
+
+/// An R character vector, kept as the R object.
+pub struct Labels(SEXP);
+
+impl TryFromSexpElement for Labels {
+    type Inner = SEXP;
+
+    fn from_inner(inner: SEXP) -> Self {
+        Labels(inner)
+    }
+
+    fn check_sexp(sexp: SEXP) -> Result<(), SexpError> {
+        if sexp.is_character() {
+            return Ok(());
+        }
+        Err(RError::new("expected a character vector")
+            .class("labels_error")
+            .into())
+    }
+}
+
+impl TryFromSexp for Labels {
+    type Error = SexpError;
+
+    ::miniextendr_api::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
+        Self::check_sexp(sexp)?;
+        SEXP::try_from_sexp(sexp).map(Self::from_inner)
+    }
+}
+
+/// The number of labels, or -1 when `x` is `NULL`.
+/// @param x A character vector or `NULL`.
+#[miniextendr(noexport)]
+pub fn optional_labels(x: Option<Labels>) -> i32 {
+    x.map_or(-1, |x| {
+        i32::try_from(x.0.len()).expect("fewer than i32::MAX labels")
+    })
+}
+
+/// Whether `x` holds labels: `FALSE` when it is `NULL`.
+/// @param x A character vector or `NULL`.
+#[miniextendr(noexport)]
+pub fn has_labels(x: Nullable<Labels>) -> bool {
+    x.0.is_some()
 }

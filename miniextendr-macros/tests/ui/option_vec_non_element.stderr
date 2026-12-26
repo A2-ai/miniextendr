@@ -1,4 +1,4 @@
-error[E0277]: this `Vec` or `Option` of `Local` has no conversion from R
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Local` has no conversion from R
   --> tests/ui/option_vec_non_element.rs:22:27
    |
 22 | pub fn optional_local(_x: Option<Local>) {}
@@ -9,7 +9,8 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
    |
 11 | pub struct Local;
    | ^^^^^^^^^^^^^^^^
-   = note: `Vec<T>`, `Option<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
    = help: the following other types implement trait `TryFromSexp`:
              Option<&RLogical>
              Option<&Rcomplex>
@@ -22,7 +23,7 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
            and $N others
    = note: required for `Option<Local>` to implement `TryFromSexp`
 
-error[E0277]: this `Vec` or `Option` of `Local` has no conversion from R
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Local` has no conversion from R
   --> tests/ui/option_vec_non_element.rs:22:27
    |
 22 | pub fn optional_local(_x: Option<Local>) {}
@@ -33,7 +34,8 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
    |
 11 | pub struct Local;
    | ^^^^^^^^^^^^^^^^
-   = note: `Vec<T>`, `Option<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
    = help: the following other types implement trait `TryFromSexp`:
              Option<&RLogical>
              Option<&Rcomplex>
@@ -46,7 +48,7 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
            and $N others
    = note: required for `Option<Local>` to implement `TryFromSexp`
 
-error[E0277]: this `Vec` or `Option` of `Local` has no conversion from R
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Local` has no conversion from R
   --> tests/ui/option_vec_non_element.rs:25:25
    |
 25 | pub fn local_vector(_x: Vec<Local>) {}
@@ -57,7 +59,8 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
    |
 11 | pub struct Local;
    | ^^^^^^^^^^^^^^^^
-   = note: `Vec<T>`, `Option<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
    = help: the following other types implement trait `TryFromSexp`:
              Vec<&RLogical>
              Vec<&Rcomplex>
@@ -70,7 +73,7 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
            and $N others
    = note: required for `Vec<Local>` to implement `TryFromSexp`
 
-error[E0277]: this `Vec` or `Option` of `Local` has no conversion from R
+error[E0277]: this `Vec`, `Option` or `Nullable` of `Local` has no conversion from R
   --> tests/ui/option_vec_non_element.rs:25:25
    |
 25 | pub fn local_vector(_x: Vec<Local>) {}
@@ -81,7 +84,8 @@ help: the trait `TryFromSexpElement` is not implemented for `Local`
    |
 11 | pub struct Local;
    | ^^^^^^^^^^^^^^^^
-   = note: `Vec<T>`, `Option<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: `Vec<T>`, `Option<T>`, `Nullable<T>` and `Vec<Option<T>>` convert from R for the built-in types, `#[derive(TryFromSexp)]` newtypes over a type whose container converts, `#[derive(RFactor)]` enums, and types given `try_from_sexp_via_str_parse!`
+   = note: for `Option<T>` or `Nullable<T>` of a type with a hand-written `TryFromSexp`, implement `TryFromSexpElement` by hand too, with `type Inner = SEXP` and the check in `check_sexp`
    = help: the following other types implement trait `TryFromSexp`:
              Vec<&RLogical>
              Vec<&Rcomplex>

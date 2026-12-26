@@ -398,7 +398,7 @@ This generates coercion methods for both `double` and `integer`.
 
 For types that need Rust-backed vctrs protocol methods (like a custom `format`), use the impl block approach with `#[miniextendr(vctrs(...))]`.
 
-### Constructors and static methods only (MXL120)
+### Constructors and static methods only
 
 A `#[miniextendr(vctrs(...))]` impl may only contain:
 
@@ -411,7 +411,7 @@ A `#[miniextendr(vctrs(...))]` impl may only contain:
   (or other protocol names). These are emitted as `format.<Class>` S3 methods.
 
 `&self`, `&mut self`, `self`, and the `ExternalPtrRef` / `ExternalPtrMut` / `ExternalPtr<Self>` receivers are **rejected at
-compile time** (MXL120). A vctrs object is an S3-classed base vector — there is no Rust
+compile time**. A vctrs object is an S3-classed base vector — there is no Rust
 `Self` stored in the SEXP. The C wrapper would call `ErasedExternalPtr::from_sexp` on a
 REALSXP/INTSXP and then panic when the downcast fails. Static methods with explicit
 parameters are the correct pattern.
@@ -469,6 +469,13 @@ miniextendr supports two ways to create vctrs classes:
 **Use derive when**: You want standard vctrs behavior with minimal code.
 
 **Use manual when**: You need custom coercion logic, non-standard behavior, or need to work directly with R's SEXP values.
+
+A type can also describe itself to Rust code without the derive. Implement
+`VctrsClass`, whose `KIND` is a `VctrsKind`: `Vctr` for an atomic vector, `Rcrd`
+for a record or `ListOf` for a list of one element type. A record adds
+`VctrsRecord` for its field names and a list-of adds `VctrsListOf` for its
+prototype. `IntoVctrs` then builds the object, and `AsVctrs(value)` returns it
+from a `#[miniextendr]` function. The derive writes all of these.
 
 The manual approach is demonstrated in `rpkg/src/rust/vctrs_class_example.rs` where a `percent` class implements all vctrs methods explicitly using `#[miniextendr(s3(generic = "vec_proxy", class = "percent"))]` and similar attributes.
 

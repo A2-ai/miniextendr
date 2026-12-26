@@ -43,6 +43,10 @@ fn test_vctrs_build_error_display() {
         "invalid size: -1 (must be non-negative)"
     );
     assert_eq!(
+        VctrsBuildError::ListTooLong { len: 1 << 31 }.to_string(),
+        "a list_of can have at most 2147483647 elements, got 2147483648"
+    );
+    assert_eq!(
         VctrsBuildError::EmptyClass.to_string(),
         "class vector must not be empty"
     );

@@ -60,6 +60,7 @@ pub use slice::{
 };
 
 pub use buffer::AltrepBuffer;
+pub(crate) use core::cached_altrep_data2;
 pub use core::{
     AltrepDataptr, AltrepExtract, AltrepExtractSubset, AltrepLen, AltrepRead, AltrepSerialize,
     InferBase, Logical, Sortedness, altrep_values_written, cached_numeric_dataptr,

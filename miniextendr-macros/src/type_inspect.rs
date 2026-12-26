@@ -304,6 +304,14 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
     if let Some(inner) = nullable_result_inner(ty) {
         return is_rooted_view(inner);
     }
+    // Of the `Cow`s, only `Cow<str>` converts under `Option` / `Nullable`.
+    if let Some(syn::Type::Path(inner)) = optional_inner_type(ty) {
+        return inner.qself.is_none()
+            && inner.path.segments.last().is_some_and(|s| {
+                s.ident == "Cow"
+                    && first_type_argument(s).is_some_and(crate::r_preconditions::is_str)
+            });
+    }
     seg.ident == "Vec"
         && first_type_argument(seg).is_some_and(|elem| {
             let elem = option_inner_type(elem).unwrap_or(elem);
@@ -314,7 +322,8 @@ pub(crate) fn is_rooted_view(ty: &syn::Type) -> bool {
 
 /// Explicit shared reference forms whose main-thread conversions borrow a root:
 /// the references, their `Option`s, and `Vec`s of either (nested `Vec`s too).
-/// An explicit shared `convert` reference, including a type alias, also borrows its root.
+/// A shared reference read through its own converter (`convert`), including a
+/// type alias, also borrows its root.
 pub(crate) fn is_rooted_reference(ty: &syn::Type, convert: bool) -> bool {
     native_reference(ty, convert, false)
 }
@@ -1318,9 +1327,8 @@ pub(crate) fn r_value_noun(ty: &syn::Type) -> String {
                     "List" | "ListMut" | "NamedList" | "HashMap" | "BTreeMap" => Some("a list"),
                     "String" | "str" | "char" | "PathBuf" | "Path" => Some("a string"),
                     "f64" | "f32" => Some("a number"),
-                    "i8" | "i16" | "i32" | "i64" | "isize" | "u16" | "u32" | "u64" | "usize" => {
-                        Some("an integer")
-                    }
+                    "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u16" | "u32" | "u64"
+                    | "u128" | "usize" => Some("an integer"),
                     "bool" | "Rbool" | "Rboolean" => Some("TRUE or FALSE"),
                     "Rcomplex" => Some("a complex number"),
                     "ExternalPtr" => Some("an external pointer"),
@@ -1342,9 +1350,8 @@ fn vector_noun(elem: &syn::Type) -> Option<&'static str> {
     let seg = tp.path.segments.last()?;
     match seg.ident.to_string().as_str() {
         "f64" | "f32" => Some("a numeric vector"),
-        "i8" | "i16" | "i32" | "i64" | "isize" | "u16" | "u32" | "u64" | "usize" => {
-            Some("an integer vector")
-        }
+        "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u16" | "u32" | "u64" | "u128"
+        | "usize" => Some("an integer vector"),
         "String" | "str" => Some("a character vector"),
         "bool" | "Rbool" | "Rboolean" => Some("a logical vector"),
         "u8" => Some("a raw vector"),

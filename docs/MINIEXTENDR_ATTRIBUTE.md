@@ -146,7 +146,7 @@ rustdoc-only target or move it to a rustdoc-only line (both below). The key
 must be `"strip"` or `"keep"`, set once. Anything else is a compile error
 (see [MACRO_ERRORS.md](MACRO_ERRORS.md)).
 
-A block that renders no help page (`noexport` without `internal`, or an
+A block that renders no help page (`noexport`, or an
 explicit `@noRd`; on an impl block, its methods too) keeps no links whatever
 the setting: every link in its leading prose and in its non-code tag text loses
 its brackets, since none could render and roxygen2 would still try to resolve
@@ -875,7 +875,7 @@ and `Strict<Option<T>>` for individual values.
 for example `#[miniextendr(strict)] x: i64`. A method can also name
 parameters in a list, for example `#[miniextendr(strict(x), coerce(y))]`.
 For values, use `key = "..."` on the parameter or `key(param = "...")`
-on the method. Use the Rust parameter names, even with `formal`. On a trait, put
+on the method. Use the Rust parameter names, even with `r_name`. On a trait, put
 conversion policies on the impl method. The trait's View passes R values
 to the implementation.
 
@@ -918,8 +918,7 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | Attribute | Effect |
 |-----------|--------|
 | `strict` / `no_strict` | Select or disable checked integer conversion for this argument |
-| `coerce` / `no_coerce` | Select or disable coercion for this argument (see [COERCE.md](COERCE.md)) |
-| `convert` | On a `&T` / `&mut T` (or an `Option` of either): convert through the reference's own `TryFromSexp` instead of borrowing an external value. For a type alias (`type Text = str`) or a custom `impl TryFromSexp for &MyView`, which the macro cannot tell from an `ExternalPtr` type; not with `coerce`, `match_arg` or `choices` (see [EXTERNALPTR.md](EXTERNALPTR.md#arguments)) |
+| `coerce` / `no_coerce` | Select or disable coercion for this argument (see [COERCE.md](COERCE.md)). On a custom `&T` / `&mut T` (or an `Option` or `Nullable` of either), `coerce` reads through the reference's own `TryFromSexp` instead of borrowing an external value: for a type alias (`type Text = str`) or a custom `impl TryFromSexp for &MyView`, which the macro cannot tell from an `ExternalPtr` type (see [EXTERNALPTR.md](EXTERNALPTR.md#arguments)). Not on a `Vec` of references, whose elements are borrowed external values unless the type is written as an R one (`Vec<&str>`). Not with `strict`, `match_arg` or `choices` |
 | `default = "..."` | R formal default (an R expression). On a `Missing<T>` parameter it only writes the formal (#2161): an omitted argument is still `Absent` and the default is never evaluated, while a supplied value is `Present`, even one `identical()` to the default, as R's `missing()` says. The generated `@param` line reads "Omitting the argument means the function's own handling." Not on a `Missing<..>` `match_arg` / `choices` parameter (see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)) |
 | `match_arg` | Validate against the parameter type's `MatchArg` choices (`Option<T>`: `NULL` is no choice; `Missing<..>`: the formal keeps the choices (none under `no_default`) and an omitted argument is `Absent`, as is the formal's own vector passed whole unless `several_ok`; `Either<T, R>` / `Either<Vec<T>, R>` (`several_ok`): non-character input goes to `R`, so `R` must read more than character or factor input; see [ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#omitted-choice)). The type's aliases (`#[match_arg(alias = "grey")]` on a variant) are accepted when typed in full, and the errors name them after the choices unless `listed = false` ([ENUMS_AND_FACTORS.md](ENUMS_AND_FACTORS.md#aliases)) |
 | `choices("a", "b")` | Validate a string against a literal choice list (the formal is `c("a", "b")`; the same type layers and `no_default` as `match_arg`) |
@@ -936,7 +935,7 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `no_na(message = "...")` | The same check, failing with your message |
 | `NonNa<T>` (a type, not an attribute) | `no_na` written in the parameter type: the body receives a `NonNa<T>`, which holds no `NA` (see [Refusing NA in the type](#refusing-na-in-the-type-nonna)) |
 | `preconditions` / `no_preconditions` | Keep or drop this argument's type-derived R checks, whatever the function, impl or crate says (the `Checked<T>` / `Unchecked<T>` spelling; see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
-| `formal = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals-formal)) |
+| `r_name = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals)) |
 
 ```rust
 #[miniextendr]
@@ -1148,17 +1147,17 @@ impl Fit {
 }
 ```
 
-On a trait declaration only `convert` applies to a parameter. Each impl
+On a trait declaration only `coerce` on a custom reference applies to a parameter. Each impl
 inherits that conversion. Put R checks, defaults and other wrapper options
 on the impl. The R argument name still comes from the declaration.
-Trait impls accept literal `choices`. Use `match_arg` and `formal` on
-functions or inherent methods.
+Trait impls accept literal `choices`. Use `match_arg` and a parameter's
+`r_name` on functions or inherent methods.
 
 The method-level spellings include `strict(p)`, `no_strict(p)`,
 `coerce(p)`, `no_coerce(p)`, `match_arg(p)`,
 `match_arg_several_ok(p)`, `choices(p = "a, b")`, `choices_several_ok(p = "a, b")`,
 `aliases(p(grey = "gray"))`, `option(p = "pkg.mode")`, `no_default(p, q)`, `inherits(p = "cls_a, cls_b")`, `not_inherits(p = "cls_a, cls_b")`,
-`no_na(p, q)`, `convert(p, q)`. A message goes in parentheses after the parameter:
+`no_na(p, q)`. A message goes in parentheses after the parameter:
 `inherits(p(class = "cls_a, cls_b", message = "..."))`,
 `not_inherits(p(class = "cls_a, cls_b", message = "..."))`,
 `no_na(p(message = "..."), q)`. At method level the classes are one
@@ -1279,12 +1278,13 @@ class in both is a compile error.
 matched, so `NULL` gets your message instead of becoming the first choice; see
 [Refusing an Explicit `NULL`](ENUMS_AND_FACTORS.md#refusing-an-explicit-null).
 
-#### Declared R formals (`formal`)
+#### Declared R formals
 
 A parameter's R formal is its Rust name without leading underscores, so it
 can't be an R name with a `.` (`row.names`, `na.rm`, `conf.level`, `.data`).
-`formal = "..."` gives the parameter that name. It combines with the other
-parameter attributes. An inherent method also accepts `formal(p = "...")`.
+`r_name = "..."` gives the parameter that name. It combines with the other
+parameter attributes. An inherent method also accepts `r_name(p = "...")`,
+next to the `r_name = "..."` that names the method itself.
 
 ```rust
 /// @param x A `fit`.
@@ -1295,7 +1295,7 @@ parameter attributes. An inherent method also accepts `formal(p = "...")`.
 #[miniextendr(s3(generic = "as.data.frame", class = "fit"))]
 pub fn as_data_frame_fit(
     x: List,
-    #[miniextendr(formal = "row.names", default = "NULL")] row_names: Option<String>,
+    #[miniextendr(r_name = "row.names", default = "NULL")] row_names: Option<String>,
     #[miniextendr(default = "FALSE")] optional: bool,
     _dots: ...
 ) -> DataFrame { /* ... */ }
@@ -1304,7 +1304,7 @@ pub fn as_data_frame_fit(
 impl Tally {
     /// @param by.value The amount.
     /// @param na.rm Whether an `NA` amount is skipped.
-    #[miniextendr(formal(by = "by.value", na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
+    #[miniextendr(r_name(by = "by.value", na_rm = "na.rm"), defaults(na_rm = "FALSE"))]
     pub fn add(&mut self, by: f64, na_rm: bool) -> f64 { /* ... */ }
 }
 ```
@@ -1324,7 +1324,7 @@ R-facing uses the formal: the usage line, the `.Call()` arguments, a
 argument checks and their errors (`e$param` is `"row.names"`, also for a
 conversion that fails in Rust), and the generated `@param` lines. Your own
 `@param` line names the formal (`@param row.names`). The Rust name stays the
-key of the method-level attributes (`formal(row_names = "row.names")`,
+key of the method-level attributes (`r_name(row_names = "row.names")`,
 `defaults(row_names = "NULL")`).
 
 The formal is checked when the function compiles; each error points at the
@@ -1333,17 +1333,17 @@ string:
 - It must be a syntactic R name: letters, digits, `.` and `_`, starting with a
   letter or with a `.` not followed by a digit, and not a reserved word (`if`,
   `TRUE`, `NA_real_`, ...). `...`, `..1` are refused: the dots parameter is
-  always `...` and takes no `formal`.
+  always `...` and takes no `r_name`.
 - It must not be a name the generated wrapper uses itself: `.call`, `.val`,
   `.ptr`, the S3 dispatch variables (`.Generic`, `.Class`, `.Method`,
   `.Group`, `.GenericCallEnv`, `.GenericDefEnv`), and names starting `.mx_`,
   `.miniextendr_`, `.rdata_` or `.__MX_`; nor a method's receiver (`x`, or
   R6's `self` and `private`).
 - It must differ from the other formals, declared or not.
-- `formal` is given once per parameter, as a string.
+- `r_name` is given once per parameter, as a string.
 
 An `NArgs` parameter (no formal) and the parameters of trait methods take no
-`formal`: a trait method's R formals are its declaration's parameter names,
+`r_name`: a trait method's R formals are its declaration's parameter names,
 shared by every implementing type. Nor does an S7 property getter, setter or
 validator, whose arguments S7 fixes. An R6 setter's `set_*` method takes the
 declared formal; its active binding's formal stays `value`.
@@ -1352,7 +1352,7 @@ declared formal; its active binding's formal stays `value`.
 
 A parameter may share its name with a base function that generated wrappers
 call, such as `length`, `c`, `list`, `missing`, `attr` or `inherits`, or,
-declared with `formal`, `is.null`, `sys.call` or `.Call`. The
+declared with `r_name`, `is.null`, `sys.call` or `.Call`. The
 wrapper then writes each call to that function as `base::length(...)`, so
 omitting the argument, or passing a function there, affects only that argument:
 
@@ -1659,6 +1659,7 @@ is described in [Field syntax on S3, S4 and env classes](CLASS_SYSTEMS.md#field-
 | Option alongside `r_data_accessors` | Where | Effect |
 |---|---|---|
 | `lookup = "strict"` (default) or `lookup = "list"` | `s3(...)` | Strict lookup reports an unknown field name. List lookup returns `NULL` for an unknown name. Both match names exactly. |
+| `list_methods` | `s3(...)`, alongside `lookup = "list"` | Also generate `length`, `[`, `c`, `unlist` and `with` methods that work on `as.list(x)`. See [The other list operations](CLASS_SYSTEMS.md#the-other-list-operations). |
 | `fallback = "Self::column"` | `s3(...)`, `s4(...)`, `env(...)` | Call `fn(&Self, &str) -> Option<T>` for a name the fields do not supply. `Some(value)` supplies the result. |
 | `fallback_names = "Self::column_names"` | Alongside `fallback` | Call `fn(&Self) -> Vec<String>` to include the dynamic names in completion. See [A fallback for names no field has](CLASS_SYSTEMS.md#a-fallback-for-names-no-field-has). |
 
@@ -1718,7 +1719,7 @@ impl Person {
 | `ignore` | Don't generate an R wrapper for this method, spelled `<system>(ignore)` (`r6(ignore)`; `s3(ignore)` in a vctrs block). The method stays Rust-only and may be `unsafe` |
 | `constructor` | Mark as the constructor, spelled `<system>(constructor)` (`r6(constructor)`). Without a mark, a receiver-less `new` returning `Self` or `ExternalPtr<Self>` is the constructor, else the type's one receiver-less method returning `Self`. A constructor not named `new` is also a static method under its own name (see [Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)) |
 | `generic = "..."` | Override S3/S4/S7 generic name |
-| `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for a generic whose first argument is not `x` (`summary(object, ...)`); see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |
+| `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for another package's generic whose first argument is not `x`. R's own generics (`summary(object, ...)`) are known; see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |
 | `no_dots` | S3/S4 with `generic`: no `...` after the parameters (`show(object)`, `length(x)`); S7: see below |
 | `class = "..."` | Override S3 class suffix |
 | `as = "..."` | Generate `as.<target>()` coercion method |
@@ -1747,23 +1748,23 @@ impl Person {
 | `not_inherits(p(class = "cls_a, cls_b", message = "..."))` | The same check, failing with your message |
 | `no_na(p, q)` | R check `!anyNA(p)`; on a type that reads more values as missing than `anyNA()` sees (`AsNumeric*`, `AsInteger*`, `AsCharacter*`, and aliases or derived newtypes of them), the converted value is checked too; on an `Either`, only after the conversion, for the arm taken ([Parameter Attributes](#parameter-attributes)) |
 | `no_na(p(message = "..."))` | The same check, failing with your message |
-| `convert(p, q)` | Convert the reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait declarations, whose impls take it from the declaration ([TRAIT_ABI.md](TRAIT_ABI.md#argument-types)) |
+| `coerce(p, q)` on references | Convert the custom reference parameters `p` and `q` through their own `TryFromSexp` instead of borrowing external values ([Parameter Attributes](#parameter-attributes)); also on trait declarations, whose impls take it from the declaration ([TRAIT_ABI.md](TRAIT_ABI.md#argument-types)) |
 | `preconditions` / `no_preconditions` | Keep or drop the type-derived R checks of this method's parameters, over the impl block's (see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `call = none` | Omit the call on this method, including on S3 dispatch. Omit the option on both method and impl for [normal attribution](CALL_ATTRIBUTION.md#omitting-calls-on-class-and-trait-methods). |
 | `preconditions(p, q)` / `no_preconditions(p)` | The same for the named parameters only, over the method's own |
-| `formal(p = "p.name")` | The R formal of `p` ([Declared R formals](#declared-r-formals-formal)); not on trait methods or S7 property accessors |
+| `r_name(p = "p.name")` | The R formal of `p` ([Declared R formals](#declared-r-formals)); not on trait methods or S7 property accessors |
 
 An S4 instance method uses `s4_<R method name>` as its default generic:
 `r#type` becomes `s4_type`, `r_name = "kind"` gives `s4_kind`, and
 `postfix = "_code"` gives `s4_type_code`. An explicit `s4(generic = "category")`
 uses exactly `category`, without the prefix (it can't be combined with
 `r_name`), and defines it only when no generic or function of that name is
-visible, so `s4(generic = "show", receiver = "object", no_dots)` adds a method
+visible, so `s4(generic = "show", no_dots)` adds a method
 to `methods::show`. Two instance methods of one impl block on the same generic
 are a compile error, since the second `setMethod()` would replace the first.
 
 Valid `as = "..."` targets: `data.frame`, `list`, `character`, `numeric`, `double`,
-`integer`, `logical`, `matrix`, `vector`, `factor`, `Date`, `POSIXct`, `complex`,
+`integer`, `logical`, `matrix`, `vector`, `Date`, `POSIXct`, `complex`,
 `raw`, `environment`, `function`, `tibble`, `data.table`, `array`, `ts`.
 
 #### R6-Specific Method Attributes
@@ -1880,7 +1881,7 @@ three options describe the interface inherited by its implementations:
 |---|---|
 | `#[miniextendr(skip)]` | Leave this Rust method out of the vtable and R wrappers. |
 | `#[miniextendr(r_name = "size")]` | Name the method in R. An explicit `r_name` on an impl method overrides the inherited name. |
-| `#[miniextendr(convert(values))]` or `#[miniextendr(convert)] values: &Values` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
+| `#[miniextendr(coerce(values))]` or `#[miniextendr(coerce)] values: &Values` | Use the named reference parameter's own conversion in the view, vtable shim and implementing wrappers. See [Trait ABI argument types](TRAIT_ABI.md#argument-types). |
 
 **Constraints:**
 - Methods must take `&self` or `&mut self` (not `self` by value)
@@ -2024,9 +2025,9 @@ pub fn make_record() -> Record {
 | Tuple (`struct R(A, B)`)    | unnamed list — `list(…, …)` (positional) |
 | Unit (`struct R`)           | empty list — `list()` |
 
-**Field type requirements.** Each non-ignored field's type must implement
-`IntoR` (for `IntoList`) and an owned `TryFromSexp` conversion (for
-`TryFromList`). Use `Vec<f64>` rather than `&[f64]` for a numeric field.
+**Field type requirements.** Each field's type must implement `IntoR` where the
+field is written (`IntoList`) and an owned `TryFromSexp` conversion where it is
+read (`TryFromList`). Use `Vec<f64>` rather than `&[f64]` for a numeric field.
 Use `RVector<f64>` instead to keep a numeric child rooted without copying it
 into Rust or forcing ALTREP storage. Nested list-mode structs work as fields
 too. The list holds each element at its natural R type. This
@@ -2047,23 +2048,43 @@ its own names and class vectors. Editing the attributes in place leaves other
 results and future calls unchanged. Literal labels are cached as UTF-8 once
 per expansion, including repeated or empty names in `list!`.
 
-**Skipping fields.** `#[into_list(ignore)]` drops a field from the list. On the
-way back (`TryFromList`) an ignored field is filled with `Default::default()`,
-so its type must implement `Default`. The helper works with both
-`#[miniextendr(list)]` and the individual list derives:
+**Skipping fields.** `#[list(...)]` on a field omits it. Reading is R to Rust
+(`TryFromList`), writing is Rust to R (`IntoList`):
+
+| Field option | Reading an R list | Writing an R list | The field's type needs |
+|---|---|---|---|
+| none | read | written | `TryFromSexp`, `IntoR` |
+| `#[list(skip)]` | `Default::default()` | left out | `Default` |
+| `#[list(skip_read)]` | `Default::default()` | written | `Default`, `IntoR` |
+| `#[list(skip_write)]` | read | left out | `TryFromSexp` |
+
+`skip_read` and `skip_write` together mean the same as `skip`. The options work
+with `#[miniextendr(list)]` and with `#[derive(IntoList)]` and
+`#[derive(TryFromList)]`, alone or together; a derive on its own asks only for
+the traits of its direction. An element of the R list named like a field that is
+not read is ignored, as any other unknown name is.
 
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::miniextendr;
-use std::cell::RefCell;
 
 #[miniextendr(list)]
-pub struct Cfg {
-    pub label: String,
-    #[into_list(ignore)]
-    cache: RefCell<Option<Vec<u8>>>,  // not in the R list; Default on the way back
+pub struct Fit {
+    pub coefficients: Vec<f64>,
+    #[list(skip)]
+    temporary: Vec<f64>,           // never in the list; empty after reading
+    #[list(skip_read)]
+    pub converged: bool,           // in the list; `false` after reading
+    #[list(skip_write)]
+    pub starting_values: Vec<f64>, // read from the list, not written back
 }
+// Reads:  list(coefficients = ..., starting_values = ...)
+// Writes: list(coefficients = ..., converged = ...)
 ```
+
+In a tuple struct, each direction counts only its own fields. `struct
+P(#[list(skip_read)] bool, i32)` writes `list(TRUE, 1L)` and reads `list(1L)`,
+so it does not read back the list it writes.
 
 **Classing the list.** `#[into_list(class = "...")]` on the struct sets the
 list's `class` attribute, with one name or a bracketed list of them. The list
@@ -2281,7 +2302,7 @@ These are separate from `#[miniextendr]` but complementary:
 
 The `#[miniextendr]` attribute on structs/enums is a convenience that calls the
 appropriate derives internally. List and dataframe modes expand to normal
-`#[derive(...)]` invocations, so `#[into_list(...)]` in list mode and
+`#[derive(...)]` invocations, so `#[into_list(...)]` and `#[list(...)]` in list mode and
 `#[dataframe(...)]` in dataframe mode work alongside other derives on the struct.
 
 ## See Also

@@ -139,7 +139,7 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             }
             None => "#' @export".to_string(),
         };
-        let receiver = ctx.method.method_attrs.receiver.as_deref().unwrap_or("x");
+        let receiver = ctx.method.receiver(super::ClassSystem::S3);
         let full_params = ctx.s3_method_formals(); // x, params, ... (`value` last for `*<-`)
 
         // Only create the S3 generic if no generic/class override was provided
@@ -147,7 +147,7 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         if !ctx.has_generic_override() && !ctx.has_class_override() {
             if should_export && !class_has_no_rd {
                 lines.push(format!(
-                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_name}", export=true)"#
+                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_name}", export=true, dispatch="{receiver}")"#
                 ));
             }
             if class_has_no_rd {
@@ -180,9 +180,11 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 lines.push(format!("#' @name {}.{}", generic_name, class_name));
                 super::push_member_rdname(&mut lines, method_tags, &class_name);
                 if !joined {
-                    // On the author's topic its own block documents `x` and
+                    // On the author's topic its own block documents the receiver and
                     // `...`; a generated line would replace that text (#1590).
-                    lines.push(super::member_default("#' @param x An object".to_string()));
+                    lines.push(super::member_default(format!(
+                        "#' @param {receiver} An object"
+                    )));
                     lines.push(super::member_default(
                         "#' @param ... Additional arguments passed to methods".to_string(),
                     ));
@@ -203,7 +205,7 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     lines.push(format!("#' @export {}", generic_name));
                 }
             }
-            lines.push(emit_s3_generic_guard(generic_name));
+            lines.push(emit_s3_generic_guard(generic_name, &receiver));
             lines.push(String::new());
         }
 
@@ -257,7 +259,8 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
         ctx.emit_method_prelude(&mut lines, "  ", &s3_method_name, &full_params);
 
-        let call = ctx.instance_call(receiver);
+        let receiver = crate::naming::r_def_name(&receiver);
+        let call = ctx.instance_call(&receiver);
         let strategy = crate::ReturnStrategy::for_method(ctx.method);
         let return_builder = ctx
             .return_builder(call)
@@ -265,7 +268,7 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             .with_invisible(ctx.method.is_invisible())
             .with_class_name(class_name.clone())
             .with_return_class_from_method(ctx.method, &type_ident.to_string())
-            .with_chain_var(receiver.to_string());
+            .with_chain_var(receiver);
         lines.extend(return_builder.build_s3_body());
 
         lines.push("}".to_string());

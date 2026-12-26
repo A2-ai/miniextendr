@@ -28,6 +28,29 @@ fn jumping_to_the_last_slot_promotes_only_the_requested_prefix() {
 }
 
 #[test]
+fn cache_grows_only_through_the_requested_prefix() {
+    let draws = std::cell::Cell::new(0);
+    let source = std::iter::repeat_with(|| {
+        let next = draws.get();
+        draws.set(next + 1);
+        next
+    });
+    // The infinite source hints at usize::MAX. Reserving that instead of
+    // the requested prefix would overflow Vec's capacity.
+    let state = IterState::new(source, usize::MAX);
+    assert_eq!(state.len(), usize::MAX);
+    assert_eq!(state.cache.borrow().capacity(), 0);
+    assert_eq!(draws.get(), 0);
+    assert_eq!(state.get_element(0), Some(0));
+    assert_eq!(draws.get(), 1);
+    assert_eq!(state.get_element(511), Some(511));
+    assert_eq!(state.get_element(2), Some(2));
+    assert_eq!(state.get_element(511), Some(511));
+    assert_eq!(draws.get(), 512);
+    assert!(state.as_materialized().is_none());
+}
+
+#[test]
 fn materialization_never_probes_past_the_declared_prefix() {
     for len in [0, 3] {
         let source = (0..len)

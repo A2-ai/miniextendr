@@ -728,7 +728,7 @@ fn several_ok_aliases_agree_with_the_wrapper_helper() {
 #[test]
 #[should_panic(expected = "does not match any choice")]
 fn match_arg_formal_refuses_a_default_that_is_no_choice() {
-    match_arg_formal(Mode::CHOICES, "Slow", ".__MX_MATCH_ARG_CHOICES_run_mode__");
+    match_arg_formal(Mode::CHOICES, "Slow", ".__MX_MATCH_ARG_CHOICES_C_run.mode.");
 }
 
 /// `match_arg_from_sexp` (what the derived `TryFromSexp` and the generated C

@@ -112,6 +112,12 @@ or method formals before adding a second layer of defaults in R.
 | no receiver, returns `Self` or `ExternalPtr<Self>` | constructor (`new`) or static factory |
 | no receiver, other return | static method: `Type$method()` / `Type_method()` |
 
+Objects as other arguments: `&T` / `&mut T` borrow one for the call, and
+`Vec<&T>` / `Vec<&mut T>` borrow every element of an R `list()` of them. The
+same object twice where one borrow is mutable raises an error of class
+`miniextendr_borrow_conflict`; take `Vec<ExternalPtr<T>>` and `borrow_mut()`
+one element at a time for a list that may repeat an object.
+
 The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
 with the class system), else a receiver-less `new` returning `Self` or
 `ExternalPtr<Self>`, else the type's one receiver-less method returning bare
@@ -172,12 +178,13 @@ otherwise.
   by another package.
 - **S4**: the struct is held in a single `ptr` slot; generics/methods are
   registered via `methods::setGeneric`/`setMethod`. Don't name Rust methods
-  `s4_*` — the generator prefixes `s4_` itself (the MXL111 lint catches the
-  resulting `s4_s4_*`).
-- **Existing S3/S4 generics**: `s3(generic = "summary", receiver = "object")`
-  or `s4(generic = "show", receiver = "object", no_dots)` adds a method to a
-  generic another package owns, with that generic's receiver formal, instead
-  of defining a new generic.
+  `s4_*` — the generator prefixes `s4_` itself, and the macro refuses a name
+  that would become `s4_s4_*`.
+- **Existing S3/S4 generics**: `s3(generic = "summary")` or
+  `s4(generic = "show", no_dots)` adds a method to a generic another package
+  owns instead of defining a new one. The wrapper takes the generic's first
+  argument as the receiver (`object` here) for R's own generics; for another
+  package's, name it with `receiver = "..."` unless it is `x`.
 - **S7**: properties come from `#[miniextendr(s7(getter))]` /
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.

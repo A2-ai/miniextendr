@@ -487,6 +487,14 @@ One long-lived object, such as a field of a value R owns?
 | Building lists with unknown length | `collect::<BuiltList>()` or `collect::<NamedList>()`, or `ListAccumulator` |
 | Building string vectors | `StrVecBuilder` |
 
+### Bundles and block-scoped roots
+
+`Protected<'a, T>` keeps a Rust value next to the root of the vector it borrows
+from, so the borrow can't outlive the root. `TlsRoot` is a root held by the
+innermost `tls::with_protect_scope(|| ...)` block, for a function several calls
+deep that is not handed a scope. No lifetime ties it to that block, so don't let
+one leave it. Prefer passing a `&ProtectScope`.
+
 ### The `Protector` trait
 
 Code that allocates several intermediate SEXPs can take `&mut impl Protector`
@@ -679,7 +687,7 @@ unsafe {
     // Protect (O(1) amortized)
     let sexp = ThreadLocalArena::protect(my_sexp);
 
-    // RAII guard alternative
+    // RAII alternative: an `ArenaGuard`, which unprotects when dropped
     // let guard = arena.guard(my_sexp);
 
     // Unprotect (O(1))
@@ -719,7 +727,7 @@ and trait shims create one scope per borrowed parameter and keep it through the
 return conversion. A native list conversion reports every invalid element
 together.
 
-A scalar `&str`, `Option<&str>` or `Cow<str>` and the `StrVec` accessors still
+A scalar `&str`, `Option<&str>`, `Cow<str>` or `Option<Cow<str>>` and the `StrVec` accessors still
 read a CHARSXP that only the ALTREP class keeps (#2086). R's deferred strings
 and miniextendr's string ALTREP classes cache their elements, so they are safe.
 

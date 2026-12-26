@@ -6,7 +6,8 @@
 //! through serde's buffered `Content`, which sees only what `deserialize_any`
 //! visits. The general `to_r` / `from_r` mapping is unchanged. An
 //! [`RObject`] comes back as its R object, in a snapshot and in `to_r` /
-//! `from_r`.
+//! `from_r`. The tests reach the encoding through its public marker, [`Exact`]
+//! (#2848).
 #![cfg(feature = "serde")]
 
 use crate::r_test_utils;
@@ -15,9 +16,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Debug;
 
 use miniextendr_api::expression::RCall;
+use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::into_r::IntoR;
-use miniextendr_api::serde::{__from_r_exact, __to_r_exact, RObject, from_r, to_r, to_rvalue};
-use miniextendr_api::{OwnedProtect, SEXP, SEXPTYPE, SexpExt};
+use miniextendr_api::serde::{AsDeserialize, AsSerialize, Exact, RObject, from_r, to_r, to_rvalue};
+use miniextendr_api::{OwnedProtect, SEXP, SEXPTYPE, SexpExt, r_str};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -28,8 +30,11 @@ fn try_reload<T: Serialize + DeserializeOwned>(value: &T) -> Result<T, String> {
     // SAFETY: on R's main thread; each value is rooted before the next call
     // allocates, and the guards drop in reverse order.
     unsafe {
-        let encoded =
-            OwnedProtect::new(__to_r_exact(value).map_err(|e| format!("encoding failed: {e}"))?);
+        let encoded = OwnedProtect::new(
+            Exact(value)
+                .try_into_sexp()
+                .map_err(|e| format!("encoding failed: {e}"))?,
+        );
         let bytes = OwnedProtect::new(
             RCall::new("serialize")
                 .arg(encoded.get())
@@ -43,7 +48,9 @@ fn try_reload<T: Serialize + DeserializeOwned>(value: &T) -> Result<T, String> {
                 .eval_base()
                 .expect("unserialize"),
         );
-        __from_r_exact(back.get()).map_err(|e| format!("decoding failed: {e}"))
+        Exact::try_from_sexp(back.get())
+            .map(Exact::into_inner)
+            .map_err(|e| format!("decoding failed: {e}"))
     }
 }
 
@@ -207,7 +214,7 @@ const NA_REAL_BITS: u64 = 0x7ff0_0000_0000_07a2;
 
 #[test]
 fn serde_exact_suite() {
-    let cases: [(&str, fn()); 15] = [
+    let cases: [(&str, fn()); 19] = [
         (
             "one-element sequences in buffered enums",
             one_element_sequences_in_buffered_enums,
@@ -231,6 +238,19 @@ fn serde_exact_suite() {
         (
             "the general mapping is unchanged",
             the_general_mapping_is_unchanged,
+        ),
+        ("the marker's companion impls", exact_companion_impls),
+        (
+            "a wide integer is marked decimal text",
+            a_wide_integer_is_marked_decimal_text,
+        ),
+        (
+            "malformed encodings are refused",
+            malformed_encodings_are_refused,
+        ),
+        (
+            "the general mapping refuses what only `Exact` carries",
+            the_general_mapping_refuses_what_only_exact_carries,
         ),
         (
             "R objects come back in every context",
@@ -423,11 +443,13 @@ fn strings_holding_a_nul_byte() {
 fn a_million_floats_stay_one_double_vector() {
     let values: Vec<f64> = (0..1_000_000).map(f64::from).collect();
     // SAFETY: on R's main thread; rooted while inspected.
-    let encoded = unsafe { OwnedProtect::new(__to_r_exact(&values).expect("encodes")) };
+    let encoded = unsafe { OwnedProtect::new(Exact(&values).try_into_sexp().expect("encodes")) };
     assert_eq!(encoded.get().type_of(), SEXPTYPE::REALSXP);
     assert_eq!(encoded.get().len(), 1_000_000);
     assert_eq!(
-        __from_r_exact::<Vec<f64>>(encoded.get()).expect("decodes"),
+        Exact::<Vec<f64>>::try_from_sexp(encoded.get())
+            .expect("decodes")
+            .0,
         values
     );
     drop(encoded);
@@ -439,12 +461,128 @@ fn values_outside_the_encoding_are_refused() {
     // encoding writes none, and won't guess.
     // SAFETY: on R's main thread; rooted while decoded.
     let unmarked = unsafe { OwnedProtect::new(vec![1.0, 2.0].into_sexp()) };
-    let err = __from_r_exact::<Vec<f64>>(unmarked.get()).expect_err("not the encoding");
+    let err = Exact::<Vec<f64>>::try_from_sexp(unmarked.get()).expect_err("not the encoding");
     assert!(
         err.to_string()
             .contains("not a value of the snapshot encoding: numeric of length 2"),
         "{err}"
     );
+}
+
+fn exact_companion_impls() {
+    let mut wrapped = Exact::new(vec![1u128]);
+    wrapped.as_mut().push(u128::MAX);
+    assert_eq!(wrapped.as_ref(), &[1, u128::MAX]);
+    assert_eq!(wrapped, Exact::from(vec![1, u128::MAX]));
+    assert_eq!(Exact::<Vec<u128>>::default().into_inner(), []);
+}
+
+/// The error of reading the R value `src` as an `Exact<T>`.
+fn refusal<T: DeserializeOwned + Debug>(src: &str) -> String {
+    // SAFETY: on R's main thread; rooted while decoded.
+    let value = unsafe { OwnedProtect::new(r_str!(src).expect("R source should evaluate")) };
+    Exact::<T>::try_from_sexp(value.get())
+        .expect_err(src)
+        .to_string()
+}
+
+/// Coordinates to counts: neither the keys nor the values have a place in the
+/// general mapping.
+type Counts = BTreeMap<(u8, u8), u128>;
+
+fn a_wide_integer_is_marked_decimal_text() {
+    // SAFETY: on R's main thread; rooted while inspected.
+    let wide =
+        unsafe { OwnedProtect::new(Exact(3_000_000_000i64).try_into_sexp().expect("encodes")) };
+    // SAFETY: as above.
+    let expected =
+        unsafe { OwnedProtect::new(r_str!("structure('3000000000', serde = 'int')").unwrap()) };
+    assert!(identical(wide.get(), expected.get()));
+    assert_eq!(
+        Exact::<i64>::try_from_sexp(wide.get()).expect("decodes").0,
+        3_000_000_000
+    );
+}
+
+fn malformed_encodings_are_refused() {
+    // A decimal string that is no integer, or one no Rust integer holds
+    // (`u128::MAX + 1`).
+    for digits in [
+        "",
+        "-",
+        "1.5",
+        "12x",
+        " 12",
+        "1e3",
+        "340282366920938463463374607431768211456",
+    ] {
+        let expected = format!("{digits:?} is not an integer");
+        let err = refusal::<u128>(&format!("structure('{digits}', serde = 'int')"));
+        assert!(err.contains(&expected), "{err}");
+        let err = refusal::<Vec<u128>>(&format!("structure(c('1', '{digits}'), serde = 'ints')"));
+        assert!(err.contains(&expected), "{err}");
+    }
+    let err = refusal::<u128>("structure(NA_character_, serde = 'int')");
+    assert!(err.contains("NA"), "{err}");
+    // An integer, but not one of the target type.
+    refusal::<u128>("structure('-3000000000', serde = 'int')");
+    refusal::<u8>("structure('3000000000', serde = 'int')");
+
+    // Keys and values of unequal length, either way round.
+    for (keys, values) in [
+        ("list(list(1L, 2L), list(3L, 4L))", "c(1L)"),
+        ("list(list(1L, 2L))", "c(1L, 2L)"),
+    ] {
+        let err = refusal::<Counts>(&format!(
+            "structure(list(keys = {keys}, values = structure({values}, serde = 'seq')), \
+             serde = 'map')"
+        ));
+        assert!(err.contains("length mismatch"), "{err}");
+    }
+    let err = refusal::<Counts>("structure(list(keys = list()), serde = 'map')");
+    assert!(
+        err.contains("not a value of the snapshot encoding"),
+        "{err}"
+    );
+
+    // A value that lost its attribute, and an attribute the encoding has not.
+    refusal::<u128>("'340282366920938463463374607431768211455'");
+    refusal::<Vec<i32>>("1L");
+    refusal::<Counts>("list(keys = list(list(1L, 2L)), values = structure(1L, serde = 'seq'))");
+    let err = refusal::<Vec<i32>>("structure(1:2, serde = 'other')");
+    assert!(err.contains("`serde` attribute is \"other\""), "{err}");
+}
+
+fn the_general_mapping_refuses_what_only_exact_carries() {
+    let counts = Counts::from([((3, 5), u128::MAX)]);
+    assert_eq!(reload(&counts), counts);
+    assert_eq!(reload(&Counts::new()), Counts::new());
+
+    let keyed: BTreeMap<(u8, u8), i32> = [((3, 5), 1)].into();
+    assert!(to_r(&counts).is_err());
+    assert!(to_rvalue(&counts).is_err());
+    assert!(to_r(&keyed).is_err());
+    assert!(to_rvalue(&keyed).is_err());
+    assert!(AsSerialize(&counts).try_into_sexp().is_err());
+    for wide in [i128::MIN, 1, i128::MAX] {
+        assert!(to_r(&wide).is_err());
+        assert!(to_rvalue(&wide).is_err());
+    }
+    assert!(to_r(&u128::MAX).is_err());
+
+    // Nor do the general readers take the exact encoding of them.
+    // SAFETY: on R's main thread; rooted while decoded.
+    let encoded = unsafe { OwnedProtect::new(Exact(&counts).try_into_sexp().expect("encodes")) };
+    assert!(from_r::<Counts>(encoded.get()).is_err());
+    assert!(AsDeserialize::<Counts>::try_from_sexp(encoded.get()).is_err());
+    drop(encoded);
+    // SAFETY: as above.
+    let encoded = unsafe { OwnedProtect::new(Exact(u128::MAX).try_into_sexp().expect("encodes")) };
+    assert!(from_r::<u128>(encoded.get()).is_err());
+    drop(encoded);
+    // SAFETY: as above.
+    let small = unsafe { OwnedProtect::new(1i32.into_sexp()) };
+    assert!(from_r::<u128>(small.get()).is_err());
 }
 
 fn the_general_mapping_is_unchanged() {
@@ -539,7 +677,7 @@ fn r_objects_come_back_in_every_context() {
     // A snapshot value that holds no R object isn't one.
     // SAFETY: on R's main thread; rooted while decoded.
     let scalar = unsafe { OwnedProtect::new(1.5.into_sexp()) };
-    let err = __from_r_exact::<RObject>(scalar.get()).expect_err("not an R object");
+    let err = Exact::<RObject>::try_from_sexp(scalar.get()).expect_err("not an R object");
     assert!(
         err.to_string()
             .contains("an R object (`serde = \"robject\"`)"),
@@ -647,8 +785,8 @@ fn the_columnar_builders_put_r_objects_in_a_list_column() {
 }
 
 fn other_serializers_refuse_r_objects() {
-    let refusal = "`serde::RObject` holds an R object, which only `serde::to_r` and an \
-                   `ExternalPtr` snapshot can write";
+    let refusal = "`serde::RObject` holds an R object, which only `serde::to_r`, \
+                   `serde::Exact` and an `ExternalPtr` snapshot can write";
     let err = to_rvalue(&data_frame()).expect_err("refused");
     assert!(err.to_string().contains(refusal), "{err}");
     // serde's internally tagged serializer, for a newtype variant's payload.

@@ -25,7 +25,7 @@ pub(crate) fn call_method_def(
 pub(crate) fn call_method_def_value(c_ident: &syn::Ident, num_args: usize) -> TokenStream {
     let c_name = syn::LitCStr::new(
         std::ffi::CString::new(crate::naming::ident_name(c_ident))
-            .expect("valid C symbol")
+            .expect("an identifier holds no NUL")
             .as_c_str(),
         c_ident.span(),
     );

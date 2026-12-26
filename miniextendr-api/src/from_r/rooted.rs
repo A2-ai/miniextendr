@@ -19,7 +19,7 @@ use std::borrow::Cow;
 /// Nested shared-reference `Vec` inputs retain every list element in the root's
 /// protection scope, even when an ALTREP accessor does not cache that element.
 /// Reference aliases and custom reference converters select this path with
-/// `#[miniextendr(convert)]` on the parameter, or `#[miniextendr(convert(param))]`
+/// `#[miniextendr(coerce)]` on the parameter, or `#[miniextendr(coerce(param))]`
 /// on an inherent or trait impl method. Other aliases can use this trait
 /// explicitly in the function body.
 ///
@@ -51,6 +51,13 @@ use std::borrow::Cow;
 /// use miniextendr_api::{Root, TryFromRoot};
 /// fn escape<'a>(root: Root<'a>) -> Option<&'static str> {
 ///     <Option<&str>>::try_from_root(root).unwrap()
+/// }
+/// ```
+/// ```compile_fail
+/// use miniextendr_api::{Root, TryFromRoot};
+/// use std::borrow::Cow;
+/// fn escape<'a>(root: Root<'a>) -> Option<Cow<'static, str>> {
+///     <Option<Cow<'_, str>>>::try_from_root(root).unwrap()
 /// }
 /// ```
 /// ```compile_fail
@@ -146,6 +153,8 @@ rooted_owned_scalars!(
     u32,
     i64,
     u64,
+    i128,
+    u128,
     isize,
     usize,
     f32,
@@ -239,6 +248,15 @@ impl<'a> TryFromRoot<'a> for Cow<'a, str> {
 
     fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
         <&str>::try_from_root(root).map(Cow::Borrowed)
+    }
+}
+
+/// `NULL`, `NA_character_` and a plain `NA` are `None`, as for `Option<&str>`.
+impl<'a> TryFromRoot<'a> for Option<Cow<'a, str>> {
+    type Error = SexpError;
+
+    fn try_from_root(root: Root<'a>) -> Result<Self, Self::Error> {
+        Option::<&str>::try_from_root(root).map(|value| value.map(Cow::Borrowed))
     }
 }
 

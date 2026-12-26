@@ -10,14 +10,14 @@ pub(crate) enum Unconverted {
     Dots,
     /// The capture or the missing-argument sentinel, as in `.Call()`.
     Unevaluated(crate::type_inspect::UnevaluatedParam),
-    /// `&T` / `&mut T` / a view of an `ExternalPtr` type, or an `Option` of
-    /// one, borrowed for the call as a C wrapper borrows it (#2106). Boxed:
+    /// `&T` / `&mut T` / a view of an `ExternalPtr` type, or a `Vec` or
+    /// `Option` of one, borrowed for the call as a C wrapper borrows it (#2106). Boxed:
     /// it holds the parsed types, the dots nothing.
     External(Box<crate::externalptr_args::ExternalArg>),
 }
 
 impl Unconverted {
-    /// `ty`'s kind, unless the parameter is `convert` (#2110), which takes a
+    /// `ty`'s kind, unless the parameter reads through its own converter (#2110), which takes a
     /// written reference through its own `TryFromSexp`. `&Self` / `&mut Self`
     /// keep their own handle path ([`borrow`], [`alias_checks`]).
     pub(crate) fn of(ty: &syn::Type, convert: bool) -> Option<Self> {
@@ -49,7 +49,8 @@ impl Unconverted {
 /// An argument that [`argument`] converts through plain `TryFromSexp` can be
 /// prepared, so an `Either` is checked against the arm its conversion takes
 /// (#1504): the check declares its [`prepared_binding`], which [`argument`]
-/// converts from. Each argument comes with its `convert` flag.
+/// converts from. Each argument comes with whether it reads through
+/// its own converter.
 pub(crate) fn native_borrow_checks<'a>(
     args: impl IntoIterator<Item = (usize, String, &'a syn::Type, bool)>,
     argv: &syn::Ident,
@@ -148,8 +149,8 @@ fn prepared_binding(index: usize) -> syn::Ident {
 /// Arity and native alias checks must run first. Self handles and borrowed
 /// external values are borrowed later ([`borrow`], [`external_borrow`]),
 /// after the address checks; rooted views retain a local scope until the
-/// method's return has been converted. `convert` is the parameter's
-/// `convert` flag (#2110).
+/// method's return has been converted. `convert` says whether
+/// the parameter reads through its own converter (#2110).
 #[expect(
     clippy::too_many_arguments,
     reason = "one argument's position, names, type and flags, shared by both shim generators"
@@ -320,7 +321,7 @@ pub(crate) fn argument(
     quote! {
         #setup
         let #binding: #read_ty = match #conversion {
-            ::core::result::Result::Ok(value) => value,
+            ::core::result::Result::Ok(__mx_ok) => __mx_ok,
             #err_arm
         };
         #bind
@@ -389,8 +390,8 @@ pub(crate) fn borrow(name: &syn::Ident, mutable: bool) -> TokenStream {
     }
 }
 
-/// Borrow a borrowed external argument (`&T`, `&mut T`, a view, or an
-/// `Option` of one) from the handle [`argument`] converted, for the rest of
+/// Borrow a borrowed external argument (`&T`, `&mut T`, a view, or a `Vec`
+/// or `Option` of one) from the handle [`argument`] converted, for the rest of
 /// the shim, as a C wrapper borrows it (#2106, #2134). Nothing for any other
 /// argument. `inferred`: the handle's type came from a copied signature's
 /// witness, so the borrow infers `T` from it.
@@ -404,6 +405,10 @@ pub(crate) fn external_borrow(
     let Some(Unconverted::External(external)) = Unconverted::of(ty, convert) else {
         return TokenStream::new();
     };
+    // Refused in place of its conversion, which left no handle.
+    if crate::type_inspect::static_lifetime(ty).is_some() {
+        return TokenStream::new();
+    }
     let self_ty: syn::Type = syn::parse_quote!(#impl_ty);
     let value =
         (!inferred).then(|| crate::externalptr_args::replace_self(&external.value, Some(&self_ty)));

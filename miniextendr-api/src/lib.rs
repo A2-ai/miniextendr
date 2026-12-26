@@ -138,10 +138,11 @@
 //! | `uuid` | `Uuid`, `Vec<Uuid>` | `character` | UUID ↔ string |
 //! | `regex` | `Regex`, `RegexSet` | `character` | Compile one pattern or a set of patterns |
 //! | `url` | `Url`, `Vec<Url>` | `character` | Validated URLs |
-//! | `time` | `OffsetDateTime`, `Date` | `POSIXct`, `Date` | Date/time conversions |
+//! | `time` | `OffsetDateTime`, `Date`, `Duration` | `POSIXct`, `Date`, `difftime` | Date/time conversions |
 //! | `jiff` | `Timestamp`, `Zoned`, civil types | R date/time classes | IANA timezone-aware conversions |
 //! | `ordered-float` | `OrderedFloat`, `NotNan` | `numeric` | Order or reject NaN values |
 //! | `num-bigint` | `BigInt`, `BigUint` | `character` | Arbitrary precision via strings |
+//! | `num-rational` | `Ratio<i32>`, `Ratio<i64>`, `BigRational` | `character` | Exact fractions as `"p/q"`; `BigRational` also needs `num-bigint` |
 //! | `rust_decimal` | `Decimal` | `character` | Fixed-point decimals |
 //! | `num-complex` | `Complex<f64>` | `complex` | Native R complex support |
 //! | `indexmap` | `IndexMap<String, T>` | named `list` | Preserves insertion order |
@@ -155,7 +156,7 @@
 //! |---------|-------|-------------|
 //! | `ndarray` | `Array1`–`Array6`, `ArrayD`, views | R vectors/matrices ↔ ndarray |
 //! | `nalgebra` | `DVector`, `DMatrix` | R vectors/matrices ↔ nalgebra |
-//! | `blas-lapack` | `linalg::{matrix_product, solve, symmetric_eigen}`, `sys::{dgemm_, dgesv_, dsyev_}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
+//! | `blas-lapack` | `linalg`: products, solves, Cholesky, QR, SVD, eigenvalues; `sys::{dgemm_, dgesv_, ...}` | R's own BLAS/LAPACK (links `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)`) |
 //!
 //! ### Serialization
 //!
@@ -180,7 +181,7 @@
 //! | `toml` | `TomlValue`, `toml_from_str` | TOML parsing and serialization |
 //! | `tabled` | `table_to_string` | ASCII/Unicode table formatting |
 //! | `sha2` | `sha256_str`, `sha512_bytes` | Cryptographic hashing |
-//! | `blake3` | `blake3_str`, `blake3_bytes` | BLAKE3 hashing (fast, 32-byte digests) |
+//! | `blake3` | `blake3_str`, `blake3_keyed_str`, `blake3_derive_key` | BLAKE3 hashing (fast, 32-byte digests), keyed hashing and key derivation |
 //! | `md5` | `md5_str`, `md5_bytes` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `GlobSet`, `build_globset` | Shell-style glob matching (path-aware) |
 //! | `zstd` | `zstd_compress`, `zstd_decompress`, `zstd_decompress_bounded`, `zstd_compress_stream`, `zstd_decompress_stream` | Buffer and stream compression with optional output limits on decompression |
@@ -228,6 +229,7 @@
 //! | `full-codegen` | Codegen/runtime selectors using `r6-default` (maintenance aggregate) |
 //! | `full-codegen-s7` | Codegen/runtime selectors using `s7-default` (maintenance aggregate) |
 //! | `full` | Integrations + `full-codegen` + diagnostics for local checks |
+
 // Re-export linkme for use by generated code (distributed_slice entries)
 #[doc(hidden)]
 pub use linkme;
@@ -365,6 +367,7 @@ pub use altrep_data::{
     IterState,
     IterStringData,
     Logical,
+    NullableIteratorItem,
     Sortedness,
     // Sparse iterator-backed ALTREP types (compute-on-access)
     SparseIterComplexData,
@@ -445,6 +448,7 @@ pub(crate) fn set_altrep_dll_info(dll: *mut sys::DllInfo) {
 
 mod tuple_macros;
 
+mod exact_numbers;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;
@@ -760,7 +764,6 @@ pub use r_coerce::{
     RCoerceEnvironment,
     // Error type
     RCoerceError,
-    RCoerceFactor,
     RCoerceFunction,
     RCoerceInteger,
     RCoerceList,
@@ -780,6 +783,7 @@ pub use condition::{ArgError, AsRError, ConditionKind, RCondition};
 pub mod deferred_condition;
 pub use deferred_condition::{defer_condition, defer_message, defer_warning};
 pub mod convert;
+mod difftime;
 pub mod dots;
 pub mod list;
 pub mod missing;
@@ -856,7 +860,7 @@ pub use typed_list::{
 // External pointer module - Box-like owned pointer wrapping R's EXTPTRSXP
 pub mod externalptr;
 
-// Matrix products, linear solves and symmetric eigenproblems through R’s BLAS and LAPACK
+// Dense linear algebra through R’s BLAS and LAPACK
 #[cfg(feature = "blas-lapack")]
 pub mod linalg;
 
@@ -1078,6 +1082,13 @@ pub use optionals::num_bigint_impl;
 #[cfg(feature = "num-bigint")]
 pub use optionals::{BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps};
 
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use optionals::BigRational;
+#[cfg(feature = "num-rational")]
+pub use optionals::Ratio;
+#[cfg(feature = "num-rational")]
+pub use optionals::num_rational_impl;
+
 #[cfg(feature = "rust_decimal")]
 pub use optionals::rust_decimal_impl;
 #[cfg(feature = "rust_decimal")]
@@ -1152,8 +1163,9 @@ pub use optionals::toml_impl;
 #[cfg(feature = "serde_json")]
 pub use optionals::{
     FactorHandling, JsonOptions, JsonValue, NaHandling, RDeserialize, RJsonBridge, RJsonValueOps,
-    RSerialize, SpecialFloatHandling, json_from_sexp, json_from_sexp_permissive,
-    json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    RSerialize, SpecialFloatHandling, WholeNumberHandling, json_from_sexp,
+    json_from_sexp_permissive, json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    json_object_from_sexp_with,
 };
 #[cfg(feature = "toml")]
 pub use optionals::{RTomlOps, TomlValue, toml_from_str, toml_to_string, toml_to_string_pretty};
@@ -1171,7 +1183,10 @@ pub use optionals::{sha256_bytes, sha256_str, sha512_bytes, sha512_str};
 #[cfg(feature = "blake3")]
 pub use optionals::blake3_impl;
 #[cfg(feature = "blake3")]
-pub use optionals::{blake3_bytes, blake3_hex, blake3_str};
+pub use optionals::{
+    blake3_bytes, blake3_derive_key, blake3_hex, blake3_keyed_bytes, blake3_keyed_hex,
+    blake3_keyed_str, blake3_str,
+};
 
 #[cfg(feature = "md5")]
 pub use optionals::md5_impl;
@@ -1234,8 +1249,9 @@ pub use optionals::arrow_impl;
 #[cfg(feature = "arrow")]
 pub use optionals::{
     ArrayRef, ArrowArray, BooleanArray, DataType, Date32Array, DictionaryArray, Field,
-    Float64Array, Int32Array, RecordBatch, Schema, StringArray, StringDictionaryArray,
-    TimestampSecondArray, UInt8Array,
+    Float64Array, Int32Array, RecordBatch, RecordBatches, Schema, StringArray,
+    StringDictionaryArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
 };
 
 #[cfg(feature = "datafusion")]
@@ -1254,6 +1270,7 @@ pub use rvector::{IndexedSource, RObject, RString, RVector, RVectorElement};
 /// Provides efficient type-preserving conversions between Rust types and native R objects:
 /// - [`AsDeserialize<T>`][serde::AsDeserialize] - Read an owned `Deserialize` argument from native R data
 /// - [`AsSerialize<T>`][serde::AsSerialize] - Wrapper for returning `Serialize` types from `#[miniextendr]` functions
+/// - [`Exact<T>`][serde::Exact] - Return and read a value unchanged, 128-bit integers and maps with non-string keys included
 /// - [`RSerializeNative`][serde::RSerializeNative] - Convert Rust → R (struct → named list)
 /// - [`RDeserializeNative`][serde::RDeserializeNative] - Convert R → Rust (named list → struct)
 ///

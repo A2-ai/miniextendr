@@ -96,7 +96,7 @@ between omission, `NULL`, plain `NA`, typed missing values and `NaN`.
 expensive scan. Consider a standalone function with a generated native
 wrapper and one signed integer `Vec` whose conversion accepts whole
 doubles, such as a coerced `Vec<i32>`. Exclude methods, explicit checks,
-`convert`, `check_interrupt`, R hooks, dots policies and RNG setup. No
+coerced references, `check_interrupt`, R hooks, dots policies and RNG setup. No
 other user expression may run between the scan and conversion. This
 predicate lets Rust check unclassed doubles during conversion.
 

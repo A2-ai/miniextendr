@@ -29,7 +29,7 @@ fn native_preflight_preserves_argument_positions_around_self_references() {
 }
 
 /// The dots and a borrowed external value convert nothing, so the alias
-/// preflight skips them; a `convert` reference converts and is checked
+/// preflight skips them; a `coerce` reference converts and is checked
 /// (#2134).
 #[test]
 fn native_preflight_skips_dots_and_external_values() {
@@ -57,7 +57,7 @@ fn native_preflight_skips_dots_and_external_values() {
 
 /// How a shim reads each kind of argument (#2134): the dots from their
 /// list, an external value as its object's handle (through the witness of a
-/// copied signature), `&Self` and `convert` references as before.
+/// copied signature), `&Self` and `coerce` references as before.
 #[test]
 fn shim_arguments_by_kind() {
     let argv = format_ident!("argv");

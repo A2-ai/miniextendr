@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 6e0a1c9519a49e40
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 9b2d2e1bfe2e3f6c
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -237,9 +237,8 @@ DoubleCounter$new <- function(initial) {
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__create, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "DoubleCounter"
-  self
+  class(.val) <- "DoubleCounter"
+  .val
 }
 
 # DoubleCounter::get_value (lib.rs:91:8)

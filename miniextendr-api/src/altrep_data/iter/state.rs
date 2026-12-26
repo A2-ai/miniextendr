@@ -67,6 +67,7 @@ where
         Self {
             len,
             iter: RefCell::new(Some(iter)),
+            // A length query alone must not allocate a prefix.
             cache: RefCell::new(Vec::new()),
             materialized: OnceLock::new(),
         }

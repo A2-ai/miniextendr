@@ -129,8 +129,8 @@ impl MyData {
 }
 
 #[miniextendr]
-pub fn total(items: Vec<ExternalPtr<MyData>>) -> f64 {
-    items.iter().map(|d| d.borrow().value).sum()
+pub fn total(items: Vec<&MyData>) -> f64 {
+    items.iter().map(|d| d.value).sum()
 }
 ```
 
@@ -319,6 +319,15 @@ R's GC finalizer handles cleanup when the `ExternalPtr` goes out of scope in Rus
 a running call (or a view of another handle) holds the value. `from_raw` boxes
 the value again, so its address changes too.
 
+A method that takes `self` by value moves the stored value out of the R
+object, and `self -> Self` puts the result back. A method that returns
+something else leaves the object consumed, and so does a panic: the object then
+holds a `ConsumedSlot` marker, and a later method call fails with an error that
+says the value was consumed. A method that can fail (`self -> Result<Self, E>`
+or `self -> Option<Self>`) runs on a clone and replaces the value only when it
+succeeds. That is what the `ConsumingFallible` bound in its compile error asks
+for: derive `Clone` on the type.
+
 ### Panicking destructors are not recoverable
 
 The GC finalizer is an `extern "C"` function. Unwinding through it is
@@ -395,7 +404,8 @@ sits in a `RefCell<T>`, and the generated code borrows that cell for the whole
 call, through the conversion of its result:
 
 - `&self` methods, `ExternalPtrRef` receivers, `&T` and `ExternalPtrRef`
-  arguments (below) and field reads borrow it shared;
+  arguments (below), alone or as list elements, and field reads borrow it
+  shared;
 - `&mut self` and by-value methods, `ExternalPtrMut` receivers, `&mut T` and
   `ExternalPtrMut` arguments and field writes borrow it exclusively.
 
@@ -441,11 +451,47 @@ the object to another function that does. A trait method's `&Self` /
 `&mut Self` arguments borrow the same way, after the check that rejects their
 aliasing each other or the receiver.
 
+A list of objects is a `Vec` of the same forms: `Vec<&T>`, `Vec<&mut T>`,
+`Vec<ExternalPtrRef<'_, T>>` or `Vec<ExternalPtrMut<'_, T>>`, or an `Option`
+of one (`NULL` is `None`). The wrapper borrows every element for the call and
+hands the body the references:
+
+```rust
+#[miniextendr]
+pub fn reset(items: Vec<&mut Counter>) {
+    for item in items {
+        item.value = 0;
+    }
+}
+```
+
+```r
+reset(list(a, b))     # fine
+reset(list(a, a))     # error of class miniextendr_borrow_conflict, naming element 2
+```
+
+- One object twice in a list taken by `&mut T` / `ExternalPtrMut` is a borrow
+  conflict, and nothing runs. In a shared list it is fine. Take
+  `Vec<ExternalPtr<T>>` for a mutable list that may repeat an object, and
+  borrow one element at a time ("Handles Rust code keeps" below).
+- An object that is in the list and also the receiver or another argument
+  follows the rule for two single arguments: fine when every borrow is shared,
+  a conflict otherwise.
+- Elements that aren't a `T` are reported together, with their positions, in
+  one argument error.
+- The element is written out as one of the four forms: `Vec<Option<&T>>` and
+  nested lists don't compile (`Vec<Option<ExternalPtr<T>>>` takes a list with
+  `NULL`s).
+- `coerce` (below) has no list form. Spell a type alias of an R type out
+  (`Vec<&[i32]>`, not `Vec<&Integers>`), or take `Box<[&T]>`, which always uses
+  the elements' own conversion: the alias's, or a hand-written
+  `TryFromSexpElement for &T`.
+
 A `&T` whose `T` isn't `TypedExternal` fails to compile at the parameter
 (`` `T` is not a type an `ExternalPtr` stores ``). The reference parameters
 the macro converts from R vectors keep their meaning: `&str`, `&[T]` /
 `&mut [T]`, `&i32` / `&f64` / `&u8` / `&RLogical` / `&Rcomplex` (a length-one
-vector's element), dots, and types with a `TryFromSexp` precondition. A
+vector's element), a `Vec` of one of these, dots, and types with a `TryFromSexp` precondition. A
 `'static` lifetime on a borrowed parameter is a compile error: the borrow
 ends with the call.
 
@@ -457,23 +503,26 @@ trait implementations while choosing between native and external borrows:
 type Text = str;
 
 #[miniextendr]
-pub fn text_length(#[miniextendr(convert)] text: &Text) -> usize {
+pub fn text_length(#[miniextendr(coerce)] text: &Text) -> usize {
     text.len()
 }
 
 #[miniextendr(env)]
 impl MyType {
-    #[miniextendr(convert(text))]
+    #[miniextendr(coerce(text))]
     pub fn text_length(&self, text: &Text) -> usize {
         text.len()
     }
 }
 ```
 
-Both `#[miniextendr(convert)]` on a parameter and `convert(text, other)`
+Both `#[miniextendr(coerce)]` on a parameter and `coerce(text, other)`
 on a method work on trait declarations. Every impl inherits that choice
 (`TRAIT_ABI.md`, "Argument types").
-The option accepts `&T`, `&mut T`, and `Option` of either. Shared references
+The option accepts `&T`, `&mut T`, and `Option` or `Nullable` of either, for
+a `T` the wrapper would otherwise borrow as an external value; on `&str` or
+`&[T]`, which already read from R, it is a compile error. The converter
+decides what it accepts, and can require exact storage. Shared references
 use `TryFromRoot`, whose blanket implementation delegates to
 `TryFromSexp for &'static T` (or `Option<&'static T>`) and shortens the result
 to the call's root lifetime. Mutable references use the converter's scoped
@@ -487,8 +536,10 @@ skips) is a compile error.
 The option preserves the converter's NULL, NA, and error semantics; an
 optional custom reference therefore needs its own corresponding conversion.
 It does not apply to receivers or `Self` arguments, and cannot be combined
-with a parameter's `coerce`, `match_arg`, or `choices` option. It overrides
-function-wide coercion for that parameter.
+with a parameter's `strict`, `match_arg`, or `choices` option. Only the option
+written for the parameter selects the converter: a `coerce` on the function,
+the method or the impl, or the `coerce-default` feature, leaves every external
+handle as it is.
 
 An `ExternalPtr<T>` parameter is a handle: the wrapper takes no borrow, and
 the body reads the value with `borrow()` / `borrow_mut()`, keeps the handle,
@@ -786,7 +837,8 @@ them (by the exact name, never a prefix; on an S3 bare pointer `[[` also
 takes a whole-number position, and an unknown name is an error unless
 `lookup = "list"` reads `NULL`), `$<-` / `[[<-` methods that write them in place
 and `.DollarNames()` for completion, plus `names()` / `as.list()` on an S3
-class (`r_data_accessors = "get"` for the readers only, `r_data_accessors =
+class, and with `lookup = "list", list_methods` also `length()`, `[`, `c()`,
+`unlist()` and `with()` (`r_data_accessors = "get"` for the readers only, `r_data_accessors =
 "read_only"` for readers and a `$<-` / `[[<-` that refuses every field,
 #2268). On an S3 bare
 pointer `[[`, `as.list()` and `[[<-` refuse an unused argument, as
@@ -1349,7 +1401,9 @@ The save encodes the value with an exact mode of the crate's serde-to-R
 path (#2256): the same R list `serde::to_r` writes where that one is exact,
 and an attribute `serde` naming the kind where the general mapping would
 be ambiguous. `serde::to_r` / `serde::from_r` keep the general mapping,
-which reads better in R but is not exact (#1417, #1419). Only the encoding
+which reads better in R but is not exact (#1417, #1419).
+[`serde::Exact<T>`](SERDE_R.md#exact-round-trips) uses this encoding for an
+argument or a return value. Only the encoding
 writes attributes, so every attribute in it is one of these.
 
 | Rust value | R value |

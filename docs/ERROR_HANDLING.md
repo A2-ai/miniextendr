@@ -849,6 +849,20 @@ it as the condition message unchanged. The receiver check of an S7 method
 registered for `S7::class_any` (`s7(fallback)`) raises the same condition on
 `x`: `'x' must be an S7 object, got integer`.
 
+### The reasons in Rust
+
+A conversion's error type is usually `SexpError`, whose variants carry a small
+struct each: `SexpTypeError` (the storage type), `SexpClassError` (the kind of
+object, for a type told by its class, such as a data frame), `SexpLengthError`
+(the length) and `SexpNaError` (a missing value). A `TryFromSexp` impl of your
+own builds the one that fits and returns it with `.into()` or `?`, and the
+wrapper words the R message from it. A type that is parsed from text gets the
+whole set from `try_from_sexp_via_str_parse!`
+([EXTENDING_MINIEXTENDR.md](EXTENDING_MINIEXTENDR.md#example-type-parsed-from-a-string)).
+In the other direction, `value.into_r_as::<i32>()` (`IntoRAs`) converts to the
+storage type it names and reports a value that doesn't fit as
+`StorageCoerceError`.
+
 ### Conversion wording
 
 The wrapper gets `<expected>` from the same type table as the R-side checks
@@ -878,8 +892,11 @@ give the `<reason>` in R terms.
 | `RFunction` | `a function` |
 | `Option<T>` (or `Nullable<T>`, which reads as `Option<T>`, #2294) | `NULL or <expected of T>` |
 | `i64`, `u64`, `isize`, `usize` under `strict` | `a single whole number` / `a single non-negative whole number` |
+| `i128` / `u128` | `a single whole number or integer string` / `a single non-negative whole number or integer string`, or `integer, whole-number numeric or character` (with `non-negative` in front for `u128`) for their `Vec<T>` and `Vec<Option<T>>` conversions |
+| `Ratio<i32>`, `Ratio<i64>`, `BigRational` | `a single whole number or "p/q" string`, or `integer, whole-number numeric or "p/q" character` for their `Vec<T>` and `Vec<Option<T>>` conversions |
 | `Uuid`, `Url`, `Regex`, `BigInt`, `BigUint` | `a single string`, or `character` for their `Vec<T>` and `Vec<Option<T>>` conversions |
 | `time` and `jiff` date and timestamp adapters | `a single double`, or `double` for vectors. The conversion reads the double storage and does not require an R class |
+| `std::time::Duration`, `time::Duration`, `jiff::SignedDuration` | `a single difftime or number`, or `a difftime or numeric` for vectors |
 | `ExternalPtr<T>` | `an external pointer or a miniextendr class object wrapping one` |
 | a custom `TryFromSexp` type | its `R_EXPECTATION` if declared, else the expectation supplied by the error, if any |
 

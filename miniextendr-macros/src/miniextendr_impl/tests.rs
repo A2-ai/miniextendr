@@ -17,6 +17,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         s7_abstract: false,
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
+        list_methods: false,
         field_fallback: None,
         strict: false,
         // Methods coerce only when they say so, whatever the `coerce-default`
@@ -426,7 +427,7 @@ fn mid_dots_method_param_is_the_one_dots_in_every_class_system() {
         );
     }
 
-    // vctrs impls take no instance methods (MXL120): a static helper.
+    // vctrs impls take no instance methods: a static helper.
     let vctrs: syn::ItemImpl = syn::parse_quote! {
         impl VctrsMidDots {
             pub fn new(x: f64) -> Vec<f64> {
@@ -535,7 +536,7 @@ fn rng_guard_method_param_is_no_formal_in_every_class_system() {
         let c_wrapper = c_wrapper_tokens(&parsed, "draw");
         assert!(
             c_wrapper.contains(
-                "self_ref . draw (n , & unsafe { :: miniextendr_api :: rng :: RngGuard :: \
+                "__mx_self_ref . draw (n , & unsafe { :: miniextendr_api :: rng :: RngGuard :: \
                  __mx_loaded_by_wrapper () } , scale)"
             ),
             "{system:?}: the call\n{c_wrapper}"
@@ -754,7 +755,7 @@ fn env_wrapper_full_snapshot() {
     // Verify constructor
     assert!(wrapper.contains("Counter$new <- function(value)"));
     assert!(wrapper.contains(".Call(C_miniextendr_macros_Counter__new"));
-    assert!(wrapper.contains("class(self) <- \"Counter\""));
+    assert!(wrapper.contains("class(.val) <- \"Counter\""));
 
     // Verify instance methods
     assert!(wrapper.contains("Counter$get <- function()"));
@@ -804,7 +805,7 @@ fn env_wrapper_with_custom_class_name() {
 
     assert!(wrapper.contains("RCounter <- new.env(parent = emptyenv())"));
     assert!(wrapper.contains("RCounter$new <- function()"));
-    assert!(wrapper.contains("class(self) <- \"RCounter\""));
+    assert!(wrapper.contains("class(.val) <- \"RCounter\""));
 }
 
 /// Method-level `inherits(p(class = ..., message = ...))` /
@@ -2044,7 +2045,7 @@ fn s4_generic_collisions_are_rejected_within_one_block() {
             ClassSystem::S4,
             syn::parse_quote! { impl Counter { #members } },
         );
-        let message = check_s4_generic_collisions(&parsed)
+        let message = check_s4_generics(&parsed)
             .expect_err("two methods for one generic and class")
             .to_string();
         assert!(
@@ -2088,7 +2089,7 @@ fn s4_generic_collisions_allow_distinct_generics() {
             ClassSystem::S4,
             syn::parse_quote! { impl Counter { #members } },
         );
-        check_s4_generic_collisions(&parsed).expect("one method per generic");
+        check_s4_generics(&parsed).expect("one method per generic");
     }
     for system in [
         ClassSystem::Env,
@@ -2106,8 +2107,185 @@ fn s4_generic_collisions_allow_distinct_generics() {
                 }
             },
         );
-        check_s4_generic_collisions(&parsed).expect("only S4 emits setMethod()");
+        check_s4_generics(&parsed).expect("only S4 emits setMethod()");
     }
+}
+
+/// The doubled `s4_` is judged on the generic the wrapper defines, not on the
+/// Rust identifier (#1770).
+#[test]
+fn s4_generic_with_a_doubled_prefix_is_refused() {
+    let check = |system: ClassSystem, member: proc_macro2::TokenStream| {
+        check_s4_generics(&parse_impl(
+            system,
+            syn::parse_quote! { impl Counter { #member } },
+        ))
+    };
+    for (member, method, name) in [
+        (
+            quote::quote! { pub fn s4_get(&self) -> i32 { 0 } },
+            "s4_get",
+            "s4_get",
+        ),
+        (
+            quote::quote! { pub fn s4_take(self) -> i32 { 0 } },
+            "s4_take",
+            "s4_take",
+        ),
+        (
+            quote::quote! {
+                #[miniextendr(r_name = "s4_get")]
+                pub fn get(&self) -> i32 { 0 }
+            },
+            "get",
+            "s4_get",
+        ),
+        (
+            quote::quote! {
+                #[miniextendr(postfix = "_code")]
+                pub fn s4(&self) -> i32 { 0 }
+            },
+            "s4",
+            "s4_code",
+        ),
+    ] {
+        let message = check(ClassSystem::S4, member)
+            .expect_err("the generic has a doubled prefix")
+            .to_string();
+        for expected in [
+            format!("the S4 generic of `{method}` would be `s4_{name}`"),
+            format!("Remove `s4_` from the name to get the generic `{name}`"),
+            format!("`#[miniextendr(s4(generic = \"{name}\"))]`"),
+        ] {
+            assert!(message.contains(&expected), "missing {expected}: {message}");
+        }
+    }
+    for member in [
+        // The R name has no prefix, whatever the Rust name.
+        quote::quote! {
+            #[miniextendr(r_name = "get")]
+            pub fn s4_get(&self) -> i32 { 0 }
+        },
+        // An explicit generic is used as written.
+        quote::quote! {
+            #[miniextendr(s4(generic = "s4_get"))]
+            pub fn s4_get(&self) -> i32 { 0 }
+        },
+        quote::quote! {
+            #[miniextendr(s4(generic = "s4_s4_get"))]
+            pub fn get(&self) -> i32 { 0 }
+        },
+        // `Counter_s4_get()` is a static function, `Counter()` the constructor.
+        quote::quote! { pub fn s4_get() -> i32 { 0 } },
+        quote::quote! { pub fn s4_from_value(value: i32) -> Self { Counter } },
+        quote::quote! { pub fn s4get(&self) -> i32 { 0 } },
+    ] {
+        check(ClassSystem::S4, member).expect("no doubled prefix");
+    }
+    for system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::S7,
+    ] {
+        check(system, quote::quote! { pub fn s4_get(&self) -> i32 { 0 } })
+            .expect("only S4 puts the prefix in front");
+    }
+}
+
+/// A vctrs object is its payload vector: a constructor returns that vector,
+/// never a pointer, and no method takes a receiver.
+#[test]
+fn vctrs_impls_refuse_pointer_constructors_and_receivers() {
+    let parse = |system: ClassSystem, member: proc_macro2::TokenStream| {
+        ParsedImpl::parse(
+            default_impl_attrs(system),
+            syn::parse_quote! { impl Money { #member } },
+        )
+    };
+    for output in [
+        quote::quote!(Self),
+        quote::quote!(Money),
+        quote::quote!(Box<Self>),
+        quote::quote!(Result<Self, String>),
+        quote::quote!(Option<Money>),
+        quote::quote!(miniextendr_api::ExternalPtr<Self>),
+    ] {
+        let message = parse(
+            ClassSystem::Vctrs,
+            quote::quote! { pub fn new(x: Vec<f64>) -> #output { todo!() } },
+        )
+        .expect_err("a pointer is no vctrs payload")
+        .to_string();
+        assert!(
+            message.contains("vctrs constructor `new` cannot return `Self`, `Money`"),
+            "{output}: {message}"
+        );
+    }
+    for (receiver, spelling) in [
+        (quote::quote!(&self), "&self"),
+        (quote::quote!(&mut self), "&mut self"),
+        (quote::quote!(self), "self"),
+        (
+            quote::quote!(self: ExternalPtrRef<'_, Self>),
+            "self: ExternalPtrRef<'_, Self>",
+        ),
+        (
+            quote::quote!(self: ExternalPtr<Self>),
+            "self: ExternalPtr<Self>",
+        ),
+    ] {
+        let message = parse(
+            ClassSystem::Vctrs,
+            quote::quote! { pub fn value(#receiver) -> f64 { 0.0 } },
+        )
+        .expect_err("there is no Rust value to borrow")
+        .to_string();
+        assert!(
+            message.contains(&format!(
+                "vctrs impl method `value` uses a `{spelling}` receiver"
+            )),
+            "{message}"
+        );
+    }
+
+    parse(
+        ClassSystem::Vctrs,
+        quote::quote! {
+            pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+            pub fn scale(x: Vec<f64>, by: f64) -> Vec<f64> { x }
+        },
+    )
+    .expect("a payload constructor and a static method");
+    parse(
+        ClassSystem::R6,
+        quote::quote! {
+            pub fn new() -> Self { Money }
+            pub fn value(&self) -> f64 { 0.0 }
+        },
+    )
+    .expect("only vctrs has no Rust value");
+}
+
+/// The pair is refused in either order; each option alone is not (#1770).
+#[test]
+fn impl_internal_and_noexport_exclude_each_other() {
+    for options in [
+        quote::quote!(internal, noexport),
+        quote::quote!(noexport, s7, internal),
+    ] {
+        let message = syn::parse2::<ImplAttrs>(options)
+            .expect_err("the pair is redundant")
+            .to_string();
+        assert!(
+            message.contains("`internal` and `noexport` cannot be used together"),
+            "{message}"
+        );
+    }
+    let internal = syn::parse2::<ImplAttrs>(quote::quote!(s7, internal)).unwrap();
+    assert!(internal.internal && !internal.noexport);
+    let noexport = syn::parse2::<ImplAttrs>(quote::quote!(noexport)).unwrap();
+    assert!(!noexport.internal && noexport.noexport);
 }
 
 #[test]
@@ -4040,7 +4218,7 @@ fn optional_class_returns_let_null_through_in_every_class_system() {
     ] {
         let mut wrappers = vec![];
         for code in [&statics, &instance] {
-            // vctrs methods take no receiver (MXL120).
+            // vctrs methods take no receiver.
             if system == ClassSystem::Vctrs && std::ptr::eq(code, &instance) {
                 continue;
             }
@@ -4535,7 +4713,7 @@ fn vctrs_wrapper_vctr_full_snapshot() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Percent {
             pub fn new(x: f64) -> Vec<f64> { unimplemented!() }
-            // Static helpers — &self is not allowed on vctrs impls (MXL120)
+            // Static helpers — &self is not allowed on vctrs impls
             pub fn scale(amounts: Vec<f64>, factor: f64) -> Vec<f64> { unimplemented!() }
         }
     };
@@ -4554,9 +4732,8 @@ fn vctrs_wrapper_vctr_full_snapshot() {
     // Verify constructor (vctrs convention: new_<class>)
     assert!(wrapper.contains("new_percent <- function(x)"));
     assert!(wrapper.contains(".val <- .Call(C_miniextendr_macros_Percent__new"));
-    assert!(wrapper.contains("data <- .val"));
     assert!(
-        wrapper.contains("vctrs::new_vctr(data, class = \"Percent\", inherit_base_type = FALSE)")
+        wrapper.contains("vctrs::new_vctr(.val, class = \"Percent\", inherit_base_type = FALSE)")
     );
 
     // Verify vec_ptype_abbr
@@ -4582,7 +4759,7 @@ fn vctrs_wrapper_rcrd_full_snapshot() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Rational {
             pub fn new(n: i32, d: i32) -> Vec<i32> { unimplemented!() }
-            // Static helpers — &self is not allowed on vctrs impls (MXL120)
+            // Static helpers — &self is not allowed on vctrs impls
             pub fn numerator(n: Vec<i32>, _d: Vec<i32>) -> Vec<i32> { unimplemented!() }
         }
     };
@@ -4600,7 +4777,7 @@ fn vctrs_wrapper_rcrd_full_snapshot() {
 
     // Verify constructor uses new_rcrd
     assert!(wrapper.contains("new_rational <- function(n, d)"));
-    assert!(wrapper.contains("vctrs::new_rcrd(data, class = \"Rational\")"));
+    assert!(wrapper.contains("vctrs::new_rcrd(.val, class = \"Rational\")"));
 
     // Verify vec_ptype_abbr
     assert!(wrapper.contains("vec_ptype_abbr.Rational <- function(x, ...) \"rat\""));
@@ -4623,7 +4800,7 @@ fn vctrs_wrapper_list_of_full_snapshot() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl IntList {
             pub fn new(data: Vec<Vec<i32>>) -> Vec<Vec<i32>> { unimplemented!() }
-            // Static helper — &self is not allowed on vctrs impls (MXL120)
+            // Static helper — &self is not allowed on vctrs impls
             pub fn len(data: Vec<Vec<i32>>) -> i32 { unimplemented!() }
         }
     };
@@ -4641,7 +4818,7 @@ fn vctrs_wrapper_list_of_full_snapshot() {
 
     // Verify constructor uses new_list_of with ptype
     assert!(wrapper.contains("new_intlist <- function(data)"));
-    assert!(wrapper.contains("vctrs::new_list_of(data, class = \"IntList\", ptype = integer())"));
+    assert!(wrapper.contains("vctrs::new_list_of(.val, class = \"IntList\", ptype = integer())"));
 
     // Verify vec_ptype_abbr
     assert!(wrapper.contains("vec_ptype_abbr.IntList <- function(x, ...) \"int[]\""));
@@ -4682,7 +4859,7 @@ fn vctrs_wrapper_no_abbr() {
 
 #[test]
 fn vctrs_protocol_method_override() {
-    // vctrs protocol overrides must use static methods (MXL120 rejects &self receivers).
+    // vctrs protocol overrides must use static methods (&self receivers are refused).
     // The vctrs(format) attribute maps a static method to the format.<Class> S3 method.
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Currency {
@@ -4736,7 +4913,7 @@ fn vctrs_noexport_suppresses_all_rd() {
     // generator owns itself.
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Hidden {
-            // Static helper — &self is not allowed on vctrs impls (MXL120)
+            // Static helper — &self is not allowed on vctrs impls
             pub fn payload_sum(values: Vec<f64>) -> f64 { unimplemented!() }
         }
     };
@@ -6563,7 +6740,7 @@ fn method_choice_params_get_choice_text() {
     };
     let color = "@param color One of \"red\", \"green\"; omitting the argument or passing the whole list means no choice.";
     let tags = "@param tags One or more of \"a\", \"b\".";
-    let mode = "@param mode .__MX_MATCH_ARG_PARAM_DOC_miniextendr_macros_Picker__pick_mode__";
+    let mode = "@param mode .__MX_MATCH_ARG_PARAM_DOC_C_miniextendr_macros_Picker__pick.mode.";
     for (class_system, wrapper) in [
         (
             ClassSystem::S3,
@@ -6597,7 +6774,7 @@ fn method_choice_params_get_choice_text() {
     for item in [
         "\\item{\\code{color}}{One of \"red\", \"green\"; omitting the argument or passing the whole list means no choice.}",
         "\\item{\\code{tags}}{One or more of \"a\", \"b\".}",
-        "\\item{\\code{mode}}{.__MX_MATCH_ARG_PARAM_DOC_miniextendr_macros_Picker__pick_mode__}",
+        "\\item{\\code{mode}}{.__MX_MATCH_ARG_PARAM_DOC_C_miniextendr_macros_Picker__pick.mode.}",
     ] {
         assert!(
             pick_block.contains(item),
@@ -6649,7 +6826,7 @@ fn constructor_choice_params_get_choice_text() {
         }
     };
     let lines = [
-        "#' @param mode .__MX_MATCH_ARG_PARAM_DOC_miniextendr_macros_Picker__new_mode__",
+        "#' @param mode .__MX_MATCH_ARG_PARAM_DOC_C_miniextendr_macros_Picker__new.mode.",
         "#' @param color One of \"red\", \"green\"; omitting the argument or passing the whole list means no choice.",
         "#' @param size (undocumented)",
     ];
@@ -7010,7 +7187,7 @@ fn snapshot_vctrs_vctr() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Percent {
             pub fn new(x: f64) -> Vec<f64> { unimplemented!() }
-            // Static methods only — &self not allowed on vctrs impls (MXL120)
+            // Static methods only — &self not allowed on vctrs impls
             pub fn value(amounts: Vec<f64>) -> Vec<f64> { unimplemented!() }
             pub fn scale(amounts: Vec<f64>, factor: f64) -> Vec<f64> { unimplemented!() }
         }
@@ -7033,7 +7210,7 @@ fn snapshot_vctrs_rcrd() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl Rational {
             pub fn new(n: i32, d: i32) -> Vec<i32> { unimplemented!() }
-            // Static helper — &self not allowed on vctrs impls (MXL120)
+            // Static helper — &self not allowed on vctrs impls
             pub fn numerator(n: Vec<i32>) -> Vec<i32> { unimplemented!() }
         }
     };
@@ -7510,7 +7687,7 @@ fn method_serde_error_selects_serde_err_parts() {
     );
     assert!(
         tokens.contains(
-            "__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&__MX_SERDE_ERROR_SHAPE])"
+            "__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&__MX_SERDE_ERROR_SHAPE])"
         ),
         "{tokens}"
     );
@@ -7531,7 +7708,9 @@ fn method_serde_error_selects_serde_err_parts() {
     // A named shape, alone and before the method's own options (#2207).
     let tokens = flat("shaped");
     assert!(
-        tokens.contains("__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&ENGINE])"),
+        tokens.contains(
+            "__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&ENGINE])"
+        ),
         "{tokens}"
     );
     assert!(!tokens.contains("__MX_SERDE_ERROR_SHAPE"), "{tokens}");
@@ -7541,14 +7720,14 @@ fn method_serde_error_selects_serde_err_parts() {
         "{tokens}"
     );
     assert!(
-        tokens.contains("__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
+        tokens.contains("__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
         "{tokens}"
     );
     // `Self::` names the impl's type: the C wrapper is a free function.
     let tokens = flat("shaped_self");
     assert!(
         tokens.contains(
-            "__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&Checker::SHAPE])"
+            "__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&Checker::SHAPE])"
         ),
         "{tokens}"
     );
@@ -7598,7 +7777,7 @@ fn method_serde_error_as_options_and_refusals() {
             "{attr}: {tokens}"
         );
         assert!(
-            tokens.contains("__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
+            tokens.contains("__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker),&ENGINE,&__MX_SERDE_ERROR_SHAPE])"),
             "{attr}: {tokens}"
         );
     }
@@ -8096,6 +8275,44 @@ fn as_coercion_method_rdname_honoured_once() {
     );
 }
 
+/// The page of an Env, R6, S4 or S7 class documents neither `x` nor `...`, so
+/// the coercion block does, unless the author did or owns the topic.
+#[test]
+fn as_coercion_documents_its_formals() {
+    let parsed = parse_impl(
+        ClassSystem::Env,
+        syn::parse_quote! {
+            impl Counter {
+                #[miniextendr(as = "list")]
+                pub fn to_list(&self) -> List { unimplemented!() }
+                /// @param x A counter.
+                #[miniextendr(as = "integer")]
+                pub fn count(&self) -> i32 { unimplemented!() }
+                /// @rdname counter_text
+                #[miniextendr(as = "character")]
+                pub fn text(&self) -> String { unimplemented!() }
+            }
+        },
+    );
+    let wrapper = generate_as_coercion_methods(&parsed);
+    let block = |generic: &str| {
+        let end = wrapper.find(&format!("as.{generic}.Counter <- ")).unwrap();
+        let start = wrapper[..end].rfind("}\n").map_or(0, |i| i + 2);
+        wrapper[start..end].to_owned()
+    };
+    let list = block("list");
+    assert!(list.contains("#' @param x An object."), "{list}");
+    assert!(
+        list.contains("#' @param ... Additional arguments."),
+        "{list}"
+    );
+    let integer = block("integer");
+    assert_eq!(integer.matches("@param x").count(), 1, "{integer}");
+    assert!(integer.contains("#' @param x A counter."), "{integer}");
+    let character = block("character");
+    assert!(!character.contains("@param"), "{character}");
+}
+
 #[test]
 fn as_coercion_respects_class_help_and_registration() {
     let code: syn::ItemImpl = syn::parse_quote! {
@@ -8144,6 +8361,44 @@ fn as_coercion_applies_choice_formals_and_checks_before_calling_rust() {
         "{wrapper}"
     );
     assert!(wrapper[..call].contains("anyNA(separator)"), "{wrapper}");
+}
+
+/// The `RCoerce*` trait has a fixed signature. A method that returns another
+/// type, as `docs/R_COERCE.md` shows for `as = "character"`, gets its R method
+/// and no trait impl, which could not compile.
+#[test]
+fn as_coercion_trait_impl_needs_the_trait_signature() {
+    let parsed = parse_impl(
+        ClassSystem::S3,
+        syn::parse_quote! {
+            impl Counter {
+                #[miniextendr(as = "character")]
+                pub fn text(&self) -> Result<String, RCoerceError> { unimplemented!() }
+                #[miniextendr(as = "list")]
+                pub fn to_list(&self) -> List { unimplemented!() }
+                #[miniextendr(as = "integer")]
+                pub fn count(&self) -> Result<SEXP, String> { unimplemented!() }
+                #[miniextendr(as = "logical")]
+                pub fn any(&self) -> Result<miniextendr_api::SEXP, r_coerce::RCoerceError> {
+                    unimplemented!()
+                }
+                #[miniextendr(as = "data.frame")]
+                pub fn frame(&self) -> Result<List, RCoerceError> { unimplemented!() }
+            }
+        },
+    );
+    let impls = generate_as_coercion_trait_impls(&parsed).to_string();
+    assert_eq!(impls.matches("impl ::").count(), 2, "{impls}");
+    assert!(impls.contains("RCoerceLogical for Counter"), "{impls}");
+    assert!(impls.contains("RCoerceDataFrame for Counter"), "{impls}");
+
+    let wrapper = generate_as_coercion_methods(&parsed);
+    for generic in ["character", "list", "integer", "logical", "data.frame"] {
+        assert!(
+            wrapper.contains(&format!("as.{generic}.Counter <- function(x, ...)")),
+            "{wrapper}"
+        );
+    }
 }
 
 /// Without a user tag the coercion block still lands on the class page.
@@ -8819,7 +9074,14 @@ fn s7_conversion_docs_do_not_claim_the_external_generic() {
 
 #[test]
 fn s3_operator_names_are_quoted_in_methods_and_generic_guards() {
-    for generic in ["[", "[[", "$", "==", "+", "%custom%"] {
+    for (generic, receiver) in [
+        ("[", "x"),
+        ("[[", "x"),
+        ("$", "x"),
+        ("==", "e1"),
+        ("+", "e1"),
+        ("%custom%", "x"),
+    ] {
         for override_generic in [true, false] {
             let attr = if override_generic {
                 quote::quote!(#[miniextendr(s3(generic = #generic))])
@@ -8837,7 +9099,7 @@ fn s3_operator_names_are_quoted_in_methods_and_generic_guards() {
             );
             let wrapper = generate_s3_r_wrapper(&parsed);
             assert!(
-                wrapper.contains(&format!("`{generic}.Foo` <- function(x, ...)")),
+                wrapper.contains(&format!("`{generic}.Foo` <- function({receiver}, ...)")),
                 "{wrapper}"
             );
             assert!(
@@ -8847,7 +9109,7 @@ fn s3_operator_names_are_quoted_in_methods_and_generic_guards() {
             if !override_generic {
                 assert!(
                     wrapper.contains(&format!(
-                        "`{generic}` <- function(x, ...) UseMethod(\"{generic}\")"
+                        "`{generic}` <- function({receiver}, ...) UseMethod(\"{generic}\")"
                     )),
                     "{wrapper}"
                 );
@@ -10067,6 +10329,115 @@ fn parse_lookup_option() {
     assert!(!parse_attrs_err("s4(r_data_accesors)").contains("lookup"));
 }
 
+/// `list_methods` (#2896): `length`, `[`, `c`, `unlist` and `with` on
+/// `as.list(x)`, registered and documented as the other readers are, each
+/// starting with the `every_read` check. `length()` counts the names and
+/// reads no value. A class without the flag gets none of them.
+#[test]
+fn s3_field_methods_list_methods() {
+    let generate = |attrs: &str| {
+        let item_impl: syn::ItemImpl = syn::parse_quote! {
+            impl Engine {}
+        };
+        let mut attrs: ImplAttrs = syn::parse_str(attrs).unwrap();
+        attrs.preconditions = Some(true);
+        generate_s3_r_wrapper(&ParsedImpl::parse(attrs, item_impl).unwrap())
+    };
+    let wrapper = generate("s3(r_data_accessors, lookup = \"list\", list_methods)");
+    let plain = generate("s3(r_data_accessors, lookup = \"list\")");
+    for (generic, formals, receiver) in [
+        ("length", "x", "x"),
+        ("[", "x, i, ...", "x"),
+        ("c", "..., recursive = FALSE, use.names = TRUE", "..1"),
+        ("unlist", "x, recursive = TRUE, use.names = TRUE", "x"),
+        ("with", "data, expr, ...", "data"),
+    ] {
+        let name = crate::naming::r_def_name(&format!("{generic}.Engine"));
+        assert!(
+            wrapper.contains(&format!(
+                "#' @method {generic} Engine\n#' @export\n{name} <- function({formals}) {{\n  if (.rdata_every_read_Engine && typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\")) {{\n    .val <- .rdata_live_Engine({receiver}, TRUE)\n"
+            )),
+            "{generic}: {wrapper}"
+        );
+        assert!(
+            !plain.contains(&format!("@method {generic} Engine")),
+            "{generic}: {plain}"
+        );
+    }
+    insta::assert_snapshot!(wrapper);
+}
+
+/// `list_methods` needs `r_data_accessors` and `lookup = "list"`, and is an
+/// S3 option.
+#[test]
+fn parse_list_methods_option() {
+    let attrs: ImplAttrs =
+        syn::parse_str("s3(list_methods, lookup = \"list\", r_data_accessors = \"get\")").unwrap();
+    assert!(attrs.list_methods);
+    let attrs: ImplAttrs = syn::parse_str("s3(r_data_accessors, lookup = \"list\")").unwrap();
+    assert!(!attrs.list_methods);
+    for (attrs, expected) in [
+        ("s3(list_methods)", "add `r_data_accessors`"),
+        (
+            "s3(lookup = \"list\", list_methods)",
+            "`list_methods` adds `length`",
+        ),
+        (
+            "s3(r_data_accessors, list_methods)",
+            "add `lookup = \"list\"`",
+        ),
+        (
+            "s3(r_data_accessors, lookup = \"strict\", list_methods)",
+            "add `lookup = \"list\"`",
+        ),
+        (
+            "s3(r_data_accessors, lookup = \"list\", list_methods, list_methods)",
+            "`list_methods` is given twice",
+        ),
+        (
+            "s4(r_data_accessors, list_methods)",
+            "unknown s4 option: list_methods",
+        ),
+        (
+            "env(r_data_accessors, list_methods)",
+            "unknown env option: list_methods",
+        ),
+    ] {
+        let err = parse_attrs_err(attrs);
+        assert!(err.contains(expected), "{attrs}: {err}");
+    }
+    assert!(parse_attrs_err("s3(r_data_accesors)").contains("list_methods"));
+    assert!(!parse_attrs_err("s4(r_data_accesors)").contains("list_methods"));
+}
+
+/// An impl method on a generic `list_methods` covers is refused, naming the
+/// option, and is the package's own without the flag.
+#[test]
+fn list_methods_collisions() {
+    for generic in ["length", "[", "c", "unlist", "with"] {
+        let parse = |attrs: &str| {
+            let item_impl: syn::ItemImpl = syn::parse_quote! {
+                impl Engine {
+                    #[miniextendr(s3(generic = #generic))]
+                    pub fn own(&self) -> i32 { unimplemented!() }
+                }
+            };
+            ParsedImpl::parse(syn::parse_str(attrs).unwrap(), item_impl)
+        };
+        let Err(err) = parse("s3(r_data_accessors, lookup = \"list\", list_methods)") else {
+            panic!("two `{generic}` methods")
+        };
+        let err = err.to_string();
+        assert!(
+            err.contains(&format!(
+                "`own` defines the `{generic}` method of `Engine`, which `s3(list_methods)` generates"
+            )),
+            "{err}"
+        );
+        assert!(parse("s3(r_data_accessors, lookup = \"list\")").is_ok());
+    }
+}
+
 /// The getters-only form generates the readers (`$`, `[[`, `names`,
 /// `as.list`, `.DollarNames`) and no `$<-` / `[[<-`.
 #[test]
@@ -10423,7 +10794,7 @@ fn env_field_methods() {
     // `.DollarNames` lists the fields, then the class's methods, since `$`
     // reaches both; it follows `[[` (and ends the wrapper in the
     // getters-only form, so no trailing newline is expected).
-    let dollar_names = "  obj\n}\n#' @rdname Engine\n#' @param x An object.\n#' @param pattern A regular expression; the names matching it are the completions.\n#' @exportS3Method utils::.DollarNames\n.DollarNames.Engine <- function(x, pattern = \"\") {\n  grep(pattern, c(.rdata_fields_Engine, ls(Engine)), value = TRUE)\n}";
+    let dollar_names = "  .mx_member\n}\n#' @rdname Engine\n#' @param x An object.\n#' @param pattern A regular expression; the names matching it are the completions.\n#' @exportS3Method utils::.DollarNames\n.DollarNames.Engine <- function(x, pattern = \"\") {\n  grep(pattern, c(.rdata_fields_Engine, ls(Engine)), value = TRUE)\n}";
     assert!(wrapper.contains(dollar_names), "{wrapper}");
     insta::assert_snapshot!(wrapper);
 
@@ -10693,7 +11064,7 @@ fn env_field_methods_with_a_fallback() {
         "env(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
     let lookup = format!(
-        "  obj <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(obj)) {{\n    if (.rdata_every_read_Engine) {{\n      .val <- .rdata_live_Engine(self, TRUE)\n      if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n    }}\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  obj\n}}\n",
+        "  .mx_member <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(.mx_member)) {{\n    if (.rdata_every_read_Engine) {{\n      .val <- .rdata_live_Engine(self, TRUE)\n      if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n    }}\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  .mx_member\n}}\n",
         fallback_read("self", "name", "      ")
     );
     assert!(wrapper.contains(&lookup), "{wrapper}");
@@ -11013,7 +11384,7 @@ fn snapshot_lazy_dots_s7() {
     insta::assert_snapshot!(wrapper);
 }
 
-/// vctrs methods are static (MXL120): a plain static helper and a `format()`
+/// vctrs methods are static: a plain static helper and a `format()`
 /// protocol method, each with `LazyDots`.
 #[test]
 fn snapshot_lazy_dots_vctrs() {
@@ -11149,6 +11520,115 @@ fn existing_generics_keep_their_receiver_formals() {
     assert!(!r.contains(".__MX_GENERIC_DOC__"), "{r}");
     assert!(r.contains(".call = sys.call(), object@ptr)"), "{r}");
     assert!(r.contains("  object\n})"), "{r}");
+}
+
+/// A method on one of R's own generics takes the generic's first formal as its
+/// receiver, whether the method's name or a `generic` attaches it (#1677).
+#[test]
+fn methods_on_r_generics_take_their_receiver() {
+    let s3 = parse_impl(
+        ClassSystem::S3,
+        syn::parse_quote! {
+            impl Fit {
+                pub fn summary(&self, digits: i32) -> f64 { unimplemented!() }
+                pub fn close(&mut self) {}
+                pub fn solve(&self, b: f64) -> f64 { unimplemented!() }
+                pub fn transform(&mut self, x: f64) {}
+                #[miniextendr(s3(generic = "stats::predict"))]
+                pub fn forecast(&self, x: f64) -> f64 { unimplemented!() }
+                #[miniextendr(s3(generic = "update", receiver = "x"))]
+                pub fn refit(&self) -> f64 { unimplemented!() }
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    check_method_formals(&s3).unwrap();
+    let r = generate_s3_r_wrapper(&s3);
+    for text in [
+        "summary.Fit <- function(object, digits, ...) {",
+        "  summary <- function(object, ...) UseMethod(\"summary\")\n",
+        "    function(object, ...) .mx_masked(object, ...)\n",
+        "#' @param object An object.\n",
+        "close.Fit <- function(con, ...) {",
+        "solve.Fit <- function(a, b, ...) {",
+        ".call = environment(), a, b)",
+        "transform.Fit <- function(`_data`, x, ...) {",
+        ".call = environment(), `_data`, x)",
+        "  `_data`\n}",
+        "#' @param _data An object.\n",
+        "predict.Fit <- function(object, x, ...) {",
+        "update.Fit <- function(x, ...) {",
+        "area.Fit <- function(x, ...) {",
+        "  area <- function(x, ...) UseMethod(\"area\")\n",
+    ] {
+        assert!(r.contains(text), "no `{text}` in:\n{r}");
+    }
+
+    let s4 = parse_impl(
+        ClassSystem::S4,
+        syn::parse_quote! {
+            impl Fit {
+                #[miniextendr(s4(generic = "show", no_dots))]
+                pub fn display(&self) {}
+                #[miniextendr(s4(generic = "update", own))]
+                pub fn update(&self) -> f64 { unimplemented!() }
+                pub fn summary(&self) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    check_method_formals(&s4).unwrap();
+    let r = generate_s4_r_wrapper(&s4);
+    for text in [
+        "methods::setMethod(\"show\", \"Fit\", function(object) {",
+        ".call = sys.call(), object@ptr)",
+        // The package's own generics keep `x`.
+        "methods::setMethod(\"update\", \"Fit\", function(x, ...) {",
+        "methods::setMethod(\"s4_summary\", \"Fit\", function(x, ...) {",
+    ] {
+        assert!(r.contains(text), "no `{text}` in:\n{r}");
+    }
+
+    let s7 = parse_impl(
+        ClassSystem::S7,
+        syn::parse_quote! {
+            impl Fit {
+                pub fn summary(&self, digits: i32) -> f64 { unimplemented!() }
+                #[miniextendr(s7(generic = "stats::predict"))]
+                pub fn forecast(&self) -> f64 { unimplemented!() }
+                pub fn transform(&self) -> f64 { unimplemented!() }
+                pub fn area(&self) -> f64 { unimplemented!() }
+            }
+        },
+    );
+    check_method_formals(&s7).unwrap();
+    check_s7_dispatch(&s7).unwrap();
+    let r = generate_s7_r_wrapper(&s7);
+    for text in [
+        "S7::new_generic(\"summary\", \"object\", function(object, ...) S7::S7_dispatch())",
+        "function(object, digits, ...)",
+        "S7::new_external_generic(\"stats\", \"predict\", \"object\")",
+        "S7::new_generic(\"transform\", \"x\", function(x, ...) S7::S7_dispatch())",
+        "S7::new_generic(\"area\", \"x\", function(x, ...) S7::S7_dispatch())",
+    ] {
+        assert!(r.contains(text), "no `{text}` in:\n{r}");
+    }
+
+    for system in [ClassSystem::S3, ClassSystem::S7] {
+        let parsed = parse_impl(
+            system,
+            syn::parse_quote! {
+                impl Fit { pub fn summary(&self, object: i32) -> f64 { unimplemented!() } }
+            },
+        );
+        let error = check_method_formals(&parsed).unwrap_err().to_string();
+        assert!(
+            error.starts_with(
+                "parameter `object` becomes the R argument `object`, which is the receiver of \
+                 the generated S"
+            ),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -12038,7 +12518,7 @@ fn without_placeholders(text: &str) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start + ".__MX_".len()..];
         let end = after
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.')))
             .unwrap_or(after.len());
         rest = &after[end..];
     }
@@ -12053,18 +12533,18 @@ fn assert_no_rust_names(wrapper: &str) {
 }
 
 /// The impl every class system's test renders: a constructor and an instance
-/// method whose parameters declare dotted formals with `formal(...)`, next to
+/// method whose parameters declare dotted formals with `r_name(...)`, next to
 /// a default, a `no_na` and a `match_arg`.
 fn formal_impl(type_name: &str, method_attrs: proc_macro2::TokenStream) -> syn::ItemImpl {
     let ty = syn::Ident::new(type_name, proc_macro2::Span::call_site());
     syn::parse_quote! {
         impl #ty {
-            #[miniextendr(formal(fml_start = "start.value"))]
+            #[miniextendr(r_name(fml_start = "start.value"))]
             pub fn new(fml_start: f64) -> Self { unimplemented!() }
             #[miniextendr(
                 #method_attrs
-                formal(fml_na_rm = "na.rm", fml_conf_level = "conf.level"),
-                formal(fml_trim_mode = "trim.mode"),
+                r_name(fml_na_rm = "na.rm", fml_conf_level = "conf.level"),
+                r_name(fml_trim_mode = "trim.mode"),
                 defaults(fml_na_rm = "FALSE"),
                 no_na(fml_conf_level),
                 match_arg(fml_trim_mode)
@@ -12081,7 +12561,7 @@ fn formal_impl(type_name: &str, method_attrs: proc_macro2::TokenStream) -> syn::
     }
 }
 
-/// `defaults(..)` on a `Missing<T>` parameter (#2161) whose `formal(..)` is
+/// `defaults(..)` on a `Missing<T>` parameter (#2161) whose `r_name(..)` is
 /// declared, in every class system: the formal shows the default under the
 /// declared name, the `.Call()` argument tests `missing()` of it, and the
 /// omission note documents it.
@@ -12099,7 +12579,7 @@ fn method_formal_missing_default_in_each_class_system() {
         let code = if system == ClassSystem::Vctrs {
             syn::parse_quote! {
                 impl FmlFitter {
-                    #[miniextendr(formal(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
+                    #[miniextendr(r_name(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
                     pub fn fit(fml_tol: Missing<f64>) -> f64 {
                         unimplemented!()
                     }
@@ -12108,7 +12588,7 @@ fn method_formal_missing_default_in_each_class_system() {
         } else {
             syn::parse_quote! {
                 impl FmlFitter {
-                    #[miniextendr(formal(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
+                    #[miniextendr(r_name(fml_tol = "tol.abs"), defaults(fml_tol = "1e-8"))]
                     pub fn fit(&self, fml_tol: Missing<f64>) -> f64 {
                         unimplemented!()
                     }
@@ -12213,7 +12693,8 @@ fn s3_method_formals_are_declared_names() {
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("summary.FmlS3 <- function(x, na.rm = FALSE, conf.level, trim.mode = "),
+        wrapper
+            .contains("summary.FmlS3 <- function(object, na.rm = FALSE, conf.level, trim.mode = "),
         "{wrapper}"
     );
     assert_formal_checks(&wrapper);
@@ -12262,7 +12743,7 @@ fn vctrs_static_formals_are_declared_names() {
     let item_impl: syn::ItemImpl = syn::parse_quote! {
         impl FmlVctrs {
             pub fn new(x: f64) -> Vec<f64> { unimplemented!() }
-            #[miniextendr(formal(fml_scale_by = "scale.by"), defaults(fml_scale_by = "1"))]
+            #[miniextendr(r_name(fml_scale_by = "scale.by"), defaults(fml_scale_by = "1"))]
             pub fn scale(amounts: Vec<f64>, fml_scale_by: f64) -> Vec<f64> { unimplemented!() }
         }
     };
@@ -12297,7 +12778,7 @@ fn s3_receiver_method_takes_dotted_formals() {
                 pub fn new() -> Self { unimplemented!() }
                 #[miniextendr(
                     s3(generic = "summary", receiver = "object"),
-                    formal(fml_conf_int = "conf.int", fml_conf_level = "conf.level"),
+                    r_name(fml_conf_int = "conf.int", fml_conf_level = "conf.level"),
                     defaults(fml_conf_int = "FALSE", fml_conf_level = "0.95")
                 )]
                 pub fn summary(&self, fml_conf_int: bool, fml_conf_level: f64) -> Vec<f64> {
@@ -12330,7 +12811,7 @@ fn as_coercion_formals_are_declared_names() {
             pub fn new() -> Self { unimplemented!() }
             #[miniextendr(
                 as = "data.frame",
-                formal(fml_row_names = "row.names", fml_optional = "optional"),
+                r_name(fml_row_names = "row.names", fml_optional = "optional"),
                 defaults(fml_row_names = "NULL", fml_optional = "FALSE")
             )]
             pub fn as_data_frame(&self, fml_row_names: Option<Vec<String>>, fml_optional: bool) -> List {
@@ -12359,7 +12840,7 @@ fn r6_setter_formal_names_the_method_not_the_binding() {
             pub fn new() -> Self { unimplemented!() }
             #[miniextendr(r6(active))]
             pub fn celsius(&self) -> f64 { unimplemented!() }
-            #[miniextendr(r6(setter, prop = "celsius"), formal(fml_temp = "new.celsius"))]
+            #[miniextendr(r6(setter, prop = "celsius"), r_name(fml_temp = "new.celsius"))]
             pub fn set_celsius(&mut self, fml_temp: f64) { unimplemented!() }
         }
     };
@@ -12382,7 +12863,31 @@ fn r6_setter_formal_names_the_method_not_the_binding() {
     assert_no_rust_names(&wrapper);
 }
 
-/// The method-level refusals: an unknown parameter, `formal` twice, a value
+/// `r_name = ".."` names the method and `r_name(p = "..")` its parameters, in
+/// either order.
+#[test]
+fn method_and_parameter_r_names_combine() {
+    for attr in [
+        quote::quote!(#[miniextendr(r_name = "add.all", r_name(fml_by = "by.value"))]),
+        quote::quote!(#[miniextendr(r_name(fml_by = "by.value"), r_name = "add.all")]),
+    ] {
+        let parsed = parse_impl(
+            ClassSystem::S3,
+            syn::parse_quote! {
+                impl FmlBoth {
+                    pub fn new() -> Self { unimplemented!() }
+                    #attr
+                    pub fn add(&self, fml_by: i32) {}
+                }
+            },
+        );
+        let add = parsed.methods.iter().find(|m| m.ident == "add").unwrap();
+        assert_eq!(add.method_attrs.r_name.as_deref(), Some("add.all"));
+        assert_eq!(add.formals().of("fml_by"), "by.value");
+    }
+}
+
+/// The method-level refusals: an unknown parameter, `r_name` twice, a value
 /// that is no string, the dots, and an S7 property accessor; and the
 /// signature checks (a declared formal shadowing the receiver).
 #[test]
@@ -12392,37 +12897,37 @@ fn method_formal_refusals() {
     };
     let err = parse(syn::parse_quote! {
         impl FmlBad {
-            #[miniextendr(formal(fml_nope = "a.b"))]
+            #[miniextendr(r_name(fml_nope = "a.b"))]
             pub fn f(&self, fml_x: i32) {}
         }
     })
     .expect_err("unknown parameter");
     assert_eq!(
         err.to_string(),
-        "`formal(fml_nope = \"a.b\")` names a parameter this method doesn't have: there is no \
+        "`r_name(fml_nope = \"a.b\")` names a parameter this method doesn't have: there is no \
          `fml_nope`"
     );
     for (code, message) in [
         (
             quote::quote! {
-                #[miniextendr(formal(fml_x = "a.b"), formal(fml_x = "c.d"))]
+                #[miniextendr(r_name(fml_x = "a.b"), r_name(fml_x = "c.d"))]
                 pub fn f(&self, fml_x: i32) {}
             },
-            "`formal` is given twice on this parameter",
+            "`r_name` is given twice on this parameter",
         ),
         (
             quote::quote! {
-                #[miniextendr(formal(fml_x = 1))]
+                #[miniextendr(r_name(fml_x = 1))]
                 pub fn f(&self, fml_x: i32) {}
             },
-            "`formal` takes the R argument name as a string",
+            "`r_name` takes the R argument name as a string",
         ),
         (
             quote::quote! {
-                #[miniextendr(formal(rest = "rest"))]
+                #[miniextendr(r_name(rest = "rest"))]
                 pub fn f(&self, rest: &Dots) {}
             },
-            "`formal` on the variadic (...) parameter `rest`",
+            "`r_name` on the variadic (...) parameter `rest`",
         ),
     ] {
         let err = parse(syn::parse_quote! { impl FmlBad { #code } }).expect_err(message);
@@ -12434,7 +12939,7 @@ fn method_formal_refusals() {
         syn::parse_quote! {
             impl FmlS7Prop {
                 pub fn new() -> Self { unimplemented!() }
-                #[miniextendr(s7(setter, prop = "level"), formal(fml_v = "new.level"))]
+                #[miniextendr(s7(setter, prop = "level"), r_name(fml_v = "new.level"))]
                 pub fn set_level(&mut self, fml_v: f64) { unimplemented!() }
             }
         },
@@ -12442,7 +12947,7 @@ fn method_formal_refusals() {
     let err = check_method_formals(&s7).expect_err("S7 accessor");
     assert!(
         err.to_string()
-            .starts_with("`formal(...)` on an S7 property getter, setter or validator"),
+            .starts_with("`r_name(...)` on an S7 property getter, setter or validator"),
         "{err}"
     );
 
@@ -12451,7 +12956,7 @@ fn method_formal_refusals() {
         syn::parse_quote! {
             impl FmlRecv {
                 pub fn new() -> Self { unimplemented!() }
-                #[miniextendr(formal(fml_x = "x"))]
+                #[miniextendr(r_name(fml_x = "x"))]
                 pub fn f(&self, fml_x: i32) {}
             }
         },
@@ -12533,7 +13038,7 @@ fn explicit_reference_conversion_is_shared_by_all_class_systems() {
             system,
             syn::parse_quote! {
                 impl Host {
-                    #[miniextendr(convert(value))]
+                    #[miniextendr(coerce(value))]
                     pub fn read(value: &Text) -> String { value.to_owned() }
                 }
             },

@@ -103,9 +103,8 @@ Counter$new <- function(initial) {
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_mypkg_Counter__new, .call = sys.call(), initial)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "Counter"
-  self
+  class(.val) <- "Counter"
+  .val
 }
 
 Counter$value <- function() {
@@ -501,7 +500,7 @@ impl Gene {
 
     /// `Invisible<()>`: a void method returns the object, and `show()` at
     /// the console would print it again (#1213)
-    #[miniextendr(s4(generic = "show", receiver = "object", no_dots))]
+    #[miniextendr(s4(generic = "show", no_dots))]
     pub fn display(&self) -> Invisible<()> {
         println!("Gene {} on chr{}", self.symbol, self.chromosome);
         Invisible(())
@@ -551,18 +550,33 @@ already exists: base's `print`, `format` or `summary`, `methods::show`, the
 primitive `length`, or a generic of an imported package. An S3 generic of a
 suggested package is named with its package, `s3(generic = "dplyr::dplyr_reconstruct")`,
 and the method is registered when that package loads
-([S3_METHODS.md](S3_METHODS.md#generics-from-a-suggests-package)). The method's receiver
-formal is `x`; when the generic names its first argument differently, say so
-with `receiver`, and drop the `...` the wrapper otherwise appends with
-`no_dots` when the generic has none:
+([S3_METHODS.md](S3_METHODS.md#generics-from-a-suggests-package)). Without
+`generic`, an S3 method attaches to the generic of its own R name: `fn summary`
+is a method of base's `summary()`.
+
+A method has to take its generic's arguments. Otherwise `summary(object = fit)`
+fails with `argument "x" is missing`, and `R CMD check` reports "S3
+generic/method consistency". The wrapper therefore names the receiver after the
+generic's first argument, which it knows for R's own generics (packages base,
+stats, utils, methods and graphics): `object` for `summary()`, `predict()` and
+`show()`, `con` for `close()`, `a` for `solve()`, `target` for `all.equal()`, and
+`x` for the rest. For a generic of another package that starts with something
+else, name it with `receiver`. When the generic has no `...`, `no_dots` drops the
+one the wrapper otherwise appends:
 
 ```rust
-#[miniextendr(s3(generic = "summary", receiver = "object"))]
+#[miniextendr(s3(generic = "summary"))]
 pub fn summarise(&self) -> String { ... }  // summary.Gene <- function(object, ...)
 
-#[miniextendr(s4(generic = "show", receiver = "object", no_dots))]
-pub fn display(&self) -> Invisible<()> { ... }  // setMethod("show", c(object = "Gene"), function(object) ...)
+#[miniextendr(s4(generic = "show", no_dots))]
+pub fn display(&self) -> Invisible<()> { ... }  // setMethod("show", "Gene", function(object) ...)
+
+#[miniextendr(s3(generic = "dplyr::dplyr_reconstruct", receiver = "data"))]
+pub fn reconstruct(&self, template: List) -> List { ... }  // dplyr_reconstruct.Gene <- function(data, template, ...)
 ```
+
+If your package defines its own generic under one of these names, with `x`
+first, write `receiver = "x"`.
 
 For a generic your package defines under an explicit name, use
 `s4(generic = "category", own)`. The package defines `category` in its
@@ -571,7 +585,7 @@ This works for inherent and trait instance methods.
 
 The receiver is what the wrapper reads the pointer from and what a void or
 `&mut self` method hands back. The generic's other formals are ordinary Rust
-parameters (`all.equal(target, current, ...)` is `receiver = "target"` plus a
+parameters (`all.equal(target, current, ...)` is the receiver `target` plus a
 `current` parameter); a parameter whose R name is the receiver is a compile
 error. A `&Dots` parameter still supplies `...` under `no_dots`. `receiver` and
 `no_dots` need `generic` and an instance method; trait impl methods accept all
@@ -801,8 +815,10 @@ and finds the package's S3 methods for them.
 ### Multiple dispatch
 
 `s7(dispatch = "x, other")` makes the generic dispatch on several arguments.
-The first name is the receiver (the object the method is defined on, `x` by
-default); the others are the method's leading parameters, in order:
+The first name is the receiver (the object the method is defined on; by default
+the generic's first argument, as for
+[S3 and S4](#methods-on-an-existing-generic-s3-and-s4)); the others are the
+method's leading parameters, in order:
 
 ```rust
 #[miniextendr(s7)]
@@ -1949,7 +1965,8 @@ conversion raises the setter's argument error with the call as written
 - **A write changes the object in place.** The field lives in the Rust value
   or the pointer's protection list, and every copy of the R object shares the
   pointer, so `y <- x; y$score <- 2` also changes `x$score`. That is the
-  semantics of an R6 or env object, not of a list. A class that needs a
+  semantics of an R6 or env object, not of a list. An attribute is shared the
+  same way ([below](#attributes-of-a-pointer-are-shared)). A class that needs a
   copy-on-modify `$<-` takes `r_data_accessors = "get"` and writes its own
   `$<-` method that returns a new object. Wrapper generation reports both
   Rust declarations if separate expansions supply the same field method.
@@ -2046,7 +2063,8 @@ pending values and copies the public slots into a new list. If any exposed
 field needs conversion or a computed getter, the method reads the fields
 individually in declaration order. Both paths keep `NULL` elements and omit
 private fields. `lapply(x, f)` and `vapply(x, f, ...)` iterate these values
-(`length(x)` stays a pointer's `1`). On a list or environment receiver
+(`length(x)` stays a pointer's `1` unless the class has
+[`list_methods`](#the-other-list-operations)). On a list or environment receiver
 both are R's own, so `names(x)` agrees with `length(x)` and `x[[i]]` there
 (`.DollarNames()` still lists both); an environment gets
 `as.list.environment()` by name, since its class attribute would otherwise
@@ -2070,7 +2088,8 @@ same S3 method.
 The class can't define these methods itself next to the option: the impl
 block is refused at compile time when one of its methods is a method the
 option generates (`$`, `[[`, `names`, `as.list`, `.DollarNames`, `$<-` and
-`[[<-` on S3, or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
+`[[<-` on S3, plus `length`, `[`, `c`, `unlist` and `with` under
+`list_methods`, or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
 that writes its own `$<-` or `[[<-` takes `r_data_accessors = "get"`, which
 generates the readers only. The impl block needs no constructor. A package that builds its
 objects itself (`structure(make_engine(), class = "engine")`) writes
@@ -2087,6 +2106,77 @@ impl with statics or consts on such a class therefore binds `engine`, and the
 package's own `engine()` must take another name. The readers are documented
 on the class's topic (or the impl's `@rdname`) under
 `#[miniextendr(internal)]` too, which only drops the exports (#1918).
+
+#### The other list operations
+
+With `lookup = "list"` a pointer answers `$`, `[[`, `names()` and `as.list()`
+like a list, but `length(x)` is 1, and `x[1]`, `rev(x)`, `head(x)` and
+`with(x, ...)` fail. A class that takes the place of a classed list adds
+`list_methods` (#2896):
+
+```rust
+#[miniextendr(s3(r_data_accessors, lookup = "list", list_methods))]
+impl Record { /* ... */ }
+```
+
+It generates five more S3 methods. Each gives for the pointer what the
+operation gives for `as.list(x)`, so a private field and a name only the
+class's `fallback` answers are not there, and a computed field is:
+
+| Operation | Without `list_methods` | With it |
+|---|---|---|
+| `length(x)` | `1` | `length(as.list(x))`, without reading a field's value |
+| `x[i]` | error | `as.list(x)[i]`, a plain list, for every index a list takes |
+| `rev(x)`, `head(x)`, `tail(x)` | error | as on the list |
+| `Map(f, x)` | one call, on the first field | one call per field |
+| `c(x, ...)` | a list holding the pointer | the fields and the other arguments in one plain list |
+| `unlist(x)` | the pointer | `unlist(as.list(x))` |
+| `with(x, expr)` | error | the fields first, then the caller's variables |
+
+- `c()` converts a later pointer of a class with these methods too. A pointer
+  of any other class stays one element. R picks the method by the first
+  argument, so `c(list(1), x)` holds the pointer: write
+  `c(list(1), as.list(x))`. As in every S3 method for `c()`, R evaluates a
+  bare language object passed next to `x` again; pass `list(quote(a + b))`.
+- `unlist()` keeps a pointer held in a field as one element, whatever its
+  class, because `unlist(as.list(x))` does. The result is then a list, as it
+  is for any list with an element that is not a vector.
+- `x[i]` refuses a second index or any other argument, as `x[[i]]` does.
+- `x[i] <- value` has no method: R refuses it (`object of type 'externalptr'
+  is not subsettable`) and the object keeps its fields. Write one field at a
+  time, with `x$name <- value` or `x[["name"]] <- value`.
+- On a list or an environment carrying the pointer in `.ptr` all five are R's
+  own, as `names()` and `as.list()` are.
+- A restored pointer of a type with `restored(refuse = "every_read")` is
+  refused by all five, `length()` included.
+
+The object is still a pointer. These call no method, or ask for a real list,
+so they need `as.list(x)`: `for (e in x)`, `is.list(x)` (`FALSE`),
+`unclass(x)` (an error), `modifyList(x, ...)` and `lengths(x)`.
+
+`length(x) == 1` no longer tells the object from a vector. Test the class
+(`inherits(x, "Record")`) instead. The object passes to a `#[miniextendr]`
+function as before.
+
+#### Attributes of a pointer are shared
+
+R never copies an external pointer, so setting an attribute changes the
+caller's object, where a list would be copied first. This holds for every
+bare pointer, with or without field syntax:
+
+```r
+relabel <- function(o) {
+  class(o) <- "other"
+  invisible()
+}
+relabel(x)
+class(x)                      # "other": the caller's object changed
+y <- structure(x, note = "a") # x has the attribute `note` too
+```
+
+`class(x) <- value`, `attr(x, "a") <- value` and `structure(x, ...)` all do
+this. To change a copy, take `as.list(x)` and set the attribute on that, or
+construct a new object.
 
 #### A fallback for names no field has
 
@@ -2525,8 +2615,8 @@ The table below describes class impl blocks.
 | `internal` | No | Yes | Yes — alias + usage, hidden from index |
 | `noexport` | No | No | No (`@noRd`) — no alias anywhere |
 
-`internal` and `noexport` together on one function is a compile error (on impl
-blocks, `internal` wins).
+`internal` and `noexport` together are a compile error, on a function or an
+impl block.
 
 ---
 

@@ -116,7 +116,7 @@ use crate::coerce::TryCoerce;
 use crate::from_r::{SexpError, SexpLengthError, SexpTypeError, TryFromSexp};
 use crate::gc_protect::ProtectScope;
 use crate::into_r::IntoR;
-use crate::into_r_error::{IntoRError, r_dimension};
+use crate::into_r_error::{IntoRError, r_dimension, r_length};
 use crate::{IsNA, Preserved, RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
 impl From<ndarray::ShapeError> for SexpError {
@@ -668,18 +668,15 @@ macro_rules! impl_string_arrays_try_from_sexp {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let mut data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
-                if data.len() != 1 {
-                    return Err(SexpLengthError {
+                let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
+                match <[$elem; 1]>::try_from(data) {
+                    Ok([value]) => Ok(Array0::from_elem((), value)),
+                    Err(data) => Err(SexpLengthError {
                         expected: 1,
                         actual: data.len(),
                     }
-                    .into());
+                    .into()),
                 }
-                Ok(Array0::from_elem(
-                    (),
-                    data.pop().expect("length checked above"),
-                ))
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -1625,16 +1622,16 @@ impl_te_ndarray!(ArcArray2<i32>, "ndarray::ArcArray2<i32>");
 /// ```
 pub trait RNdArrayOps {
     /// Get the total number of elements.
-    fn len(&self) -> i32;
+    fn len(&self) -> usize;
 
     /// Check if the array is empty.
     fn is_empty(&self) -> bool;
 
     /// Get the number of dimensions (ndim).
-    fn ndim(&self) -> i32;
+    fn ndim(&self) -> usize;
 
     /// Get the shape as a vector of dimensions.
-    fn shape(&self) -> Vec<i32>;
+    fn shape(&self) -> Vec<usize>;
 
     /// Compute the sum of all elements.
     fn sum(&self) -> f64;
@@ -1659,23 +1656,20 @@ pub trait RNdArrayOps {
 }
 
 impl RNdArrayOps for Array1<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array1::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array1::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array1::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array1::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array1::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array1::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array1::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1717,23 +1711,20 @@ impl RNdArrayOps for Array1<f64> {
 }
 
 impl RNdArrayOps for Array2<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array2::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array2::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array2::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array2::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array2::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array2::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array2::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1775,23 +1766,20 @@ impl RNdArrayOps for Array2<f64> {
 }
 
 impl RNdArrayOps for ArrayD<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(ArrayD::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        ArrayD::len(self)
     }
 
     fn is_empty(&self) -> bool {
         ArrayD::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(ArrayD::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        ArrayD::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        ArrayD::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        ArrayD::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1835,23 +1823,20 @@ impl RNdArrayOps for ArrayD<f64> {
 // region: RNdArrayOps for i32 arrays (convert to f64 for stats)
 
 impl RNdArrayOps for Array1<i32> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array1::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array1::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array1::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array1::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array1::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array1::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array1::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1900,23 +1885,20 @@ impl RNdArrayOps for Array1<i32> {
 }
 
 impl RNdArrayOps for Array2<i32> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array2::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array2::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array2::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array2::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array2::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array2::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array2::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1965,23 +1947,20 @@ impl RNdArrayOps for Array2<i32> {
 }
 
 impl RNdArrayOps for ArrayD<i32> {
-    fn len(&self) -> i32 {
-        i32::try_from(ArrayD::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        ArrayD::len(self)
     }
 
     fn is_empty(&self) -> bool {
         ArrayD::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(ArrayD::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        ArrayD::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        ArrayD::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        ArrayD::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -2173,10 +2152,10 @@ pub trait RNdSlice2D {
     fn diag(&self) -> Vec<Self::Elem>;
 
     /// Get the number of rows.
-    fn nrows(&self) -> i32;
+    fn nrows(&self) -> usize;
 
     /// Get the number of columns.
-    fn ncols(&self) -> i32;
+    fn ncols(&self) -> usize;
 }
 
 impl RNdSlice2D for Array2<f64> {
@@ -2218,12 +2197,12 @@ impl RNdSlice2D for Array2<f64> {
         view.diag().to_vec()
     }
 
-    fn nrows(&self) -> i32 {
-        i32::try_from(self.view().nrows()).expect("nrows exceeds i32")
+    fn nrows(&self) -> usize {
+        self.view().nrows()
     }
 
-    fn ncols(&self) -> i32 {
-        i32::try_from(self.view().ncols()).expect("ncols exceeds i32")
+    fn ncols(&self) -> usize {
+        self.view().ncols()
     }
 }
 
@@ -2266,12 +2245,12 @@ impl RNdSlice2D for Array2<i32> {
         view.diag().to_vec()
     }
 
-    fn nrows(&self) -> i32 {
-        i32::try_from(self.view().nrows()).expect("nrows exceeds i32")
+    fn nrows(&self) -> usize {
+        self.view().nrows()
     }
 
-    fn ncols(&self) -> i32 {
-        i32::try_from(self.view().ncols()).expect("ncols exceeds i32")
+    fn ncols(&self) -> usize {
+        self.view().ncols()
     }
 }
 // endregion
@@ -2308,13 +2287,13 @@ pub trait RNdIndex {
     fn slice_nd(&self, start: Vec<i32>, end: Vec<i32>) -> Option<Vec<Self::Elem>>;
 
     /// Get the shape of the array.
-    fn shape_nd(&self) -> Vec<i32>;
+    fn shape_nd(&self) -> Vec<usize>;
 
     /// Get the number of dimensions.
-    fn ndim(&self) -> i32;
+    fn ndim(&self) -> usize;
 
     /// Get the total number of elements.
-    fn len_nd(&self) -> i32;
+    fn len_nd(&self) -> usize;
 
     /// Flatten the array to a 1D vector in Fortran (column-major) order.
     ///
@@ -2418,19 +2397,16 @@ impl RNdIndex for ArrayD<f64> {
         Some(result)
     }
 
-    fn shape_nd(&self) -> Vec<i32> {
-        self.shape()
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape_nd(&self) -> Vec<usize> {
+        self.shape().to_vec()
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(self.ndim()).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        self.ndim()
     }
 
-    fn len_nd(&self) -> i32 {
-        i32::try_from(self.len()).expect("length exceeds i32")
+    fn len_nd(&self) -> usize {
+        self.len()
     }
 
     fn flatten(&self) -> Vec<f64> {
@@ -2561,19 +2537,16 @@ impl RNdIndex for ArrayD<i32> {
         Some(result)
     }
 
-    fn shape_nd(&self) -> Vec<i32> {
-        self.shape()
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape_nd(&self) -> Vec<usize> {
+        self.shape().to_vec()
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(self.ndim()).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        self.ndim()
     }
 
-    fn len_nd(&self) -> i32 {
-        i32::try_from(self.len()).expect("length exceeds i32")
+    fn len_nd(&self) -> usize {
+        self.len()
     }
 
     fn flatten(&self) -> Vec<i32> {
@@ -2724,7 +2697,7 @@ impl<T: RNativeType> RndVec<T> {
     ///
     /// Must be called on R's main thread.
     pub unsafe fn new(len: usize, init: impl FnOnce(&mut [T])) -> Self {
-        let r_len = crate::R_xlen_t::try_from(len).expect("vector length exceeds R_xlen_t");
+        let r_len = r_length(len).unwrap_or_else(|e| e.raise());
         let sexp = unsafe { crate::sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
         let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
@@ -2873,8 +2846,8 @@ impl<T: RNativeType> RndMat<T> {
         let sexp = unsafe {
             crate::sys::Rf_allocMatrix(
                 T::SEXP_TYPE,
-                i32::try_from(nrow).expect("nrow exceeds i32"),
-                i32::try_from(ncol).expect("ncol exceeds i32"),
+                r_dimension(nrow).unwrap_or_else(|e| e.raise()),
+                r_dimension(ncol).unwrap_or_else(|e| e.raise()),
             )
         };
         let root = Preserved::new(sexp);

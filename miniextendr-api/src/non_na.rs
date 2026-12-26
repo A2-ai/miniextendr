@@ -190,7 +190,7 @@ macro_rules! never_na {
 }
 
 never_na!(
-    bool, u8, i8, u16, i16, u32, i64, u64, isize, usize, String, str
+    bool, u8, i8, u16, i16, u32, i64, u64, i128, u128, isize, usize, String, str
 );
 
 impl<T: MaybeNa> MaybeNa for Option<T> {

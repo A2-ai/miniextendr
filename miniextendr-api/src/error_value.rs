@@ -95,7 +95,6 @@ use crate::cached_class::{
 use crate::condition::{
     ConditionCall, ConditionParent, ErrParts, PARENT_FIELD, PARENT_MESSAGE, RCondition,
 };
-use crate::sexp_types::CE_UTF8;
 use crate::sys::{self};
 use crate::{IntoR, SEXP, SEXPTYPE, SexpExt};
 
@@ -140,12 +139,14 @@ pub mod kind {
     pub const OTHER_RUST_ERROR: &str = "other_rust_error";
 }
 
-/// Convert a `&str` to a `CString`, falling back to `fallback` on interior NUL bytes.
+/// A CHARSXP of `s`, or of `fallback` when R can't hold `s`: it contains a
+/// NUL byte or has more than `i32::MAX` bytes.
 ///
-/// Used internally by [`make_rust_condition_value`] to avoid duplicating the
-/// `CString::new(s).unwrap_or_else(…)` pattern across every slot.
-fn to_cstring_lossy(s: &str, fallback: &str) -> std::ffi::CString {
-    std::ffi::CString::new(s).unwrap_or_else(|_| std::ffi::CString::new(fallback).unwrap())
+/// Nothing may fail while a condition is built, so every slot of
+/// [`make_rust_condition_value`] goes through this.
+fn charsxp_or(s: &str, fallback: &str) -> SEXP {
+    let fits = i32::try_from(s.len()).is_ok() && !s.contains('\0');
+    SEXP::charsxp(if fits { s } else { fallback })
 }
 
 /// Build a tagged condition value with no structured `data` payload.
@@ -451,14 +452,12 @@ pub unsafe fn make_rust_condition_value_with_data(
         let list = scope.protect_raw(sys::Rf_allocVector(SEXPTYPE::VECSXP, 5));
 
         // Element 0: error message
-        let msg_cstr = to_cstring_lossy(message, "<invalid error message>");
-        let msg_charsxp = sys::Rf_mkCharCE(msg_cstr.as_ptr(), CE_UTF8);
+        let msg_charsxp = charsxp_or(message, "<invalid error message>");
         let msg_sexp = scope.protect_raw(SEXP::scalar_string(msg_charsxp));
         list.set_vector_elt(0, msg_sexp);
 
         // Element 1: kind string
-        let kind_cstr = to_cstring_lossy(kind, kind::OTHER_RUST_ERROR);
-        let kind_charsxp = sys::Rf_mkCharCE(kind_cstr.as_ptr(), CE_UTF8);
+        let kind_charsxp = charsxp_or(kind, kind::OTHER_RUST_ERROR);
         let kind_sexp = scope.protect_raw(SEXP::scalar_string(kind_charsxp));
         list.set_vector_elt(1, kind_sexp);
 
@@ -468,16 +467,10 @@ pub unsafe fn make_rust_condition_value_with_data(
         let class_sexp = if class.is_empty() {
             SEXP::nil()
         } else {
-            let n: isize = class
-                .len()
-                .try_into()
-                .expect("condition class count exceeds isize::MAX");
+            let n = isize::try_from(class.len()).expect("a slice of strings fits in isize");
             let class_vec = scope.protect_raw(sys::Rf_allocVector(SEXPTYPE::STRSXP, n));
-            for (i, class_name) in class.iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
-                let class_cstr = to_cstring_lossy(class_name, "rust_condition");
-                let class_charsxp = sys::Rf_mkCharCE(class_cstr.as_ptr(), CE_UTF8);
-                class_vec.set_string_elt(idx, class_charsxp);
+            for (i, class_name) in (0..n).zip(class) {
+                class_vec.set_string_elt(i, charsxp_or(class_name, "rust_condition"));
             }
             class_vec
         };
@@ -514,24 +507,20 @@ pub unsafe fn make_rust_condition_value_with_data(
         // The cause's tagged value, when there is one, is the last field.
         let data_sexp = if data.is_some() || parent.is_some() {
             let fields = data.unwrap_or_default();
-            let n: isize = (fields.len() + usize::from(parent.is_some()))
-                .try_into()
-                .expect("condition data length exceeds isize::MAX");
+            let n = isize::try_from(fields.len() + usize::from(parent.is_some()))
+                .expect("a vector of condition fields plus one fits in isize");
             let data_list = scope.protect_raw(sys::Rf_allocVector(SEXPTYPE::VECSXP, n));
             let data_names = scope.protect_raw(sys::Rf_allocVector(SEXPTYPE::STRSXP, n));
             if let Some(parent) = parent {
                 data_list.set_vector_elt(n - 1, parent);
                 data_names.set_string_elt(n - 1, SEXP::charsxp(PARENT_FIELD));
             }
-            for (i, (name, value)) in fields.into_iter().enumerate() {
-                let idx: isize = i.try_into().expect("index exceeds isize::MAX");
+            for (i, (name, value)) in (0..n).zip(fields) {
                 // Materialise the value and immediately root it in data_list
                 // (protected) before the name CHARSXP allocation below.
                 let value_sexp = value.into_sexp();
-                data_list.set_vector_elt(idx, value_sexp);
-                let name_cstr = to_cstring_lossy(&name, "<invalid name>");
-                let name_charsxp = sys::Rf_mkCharCE(name_cstr.as_ptr(), CE_UTF8);
-                data_names.set_string_elt(idx, name_charsxp);
+                data_list.set_vector_elt(i, value_sexp);
+                data_names.set_string_elt(i, charsxp_or(&name, "<invalid name>"));
             }
             data_list.set_names(data_names);
             data_list

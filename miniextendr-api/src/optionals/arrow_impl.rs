@@ -17,7 +17,43 @@
 //! |--------|-----------|-------|
 //! | `logical` (LGLSXP) | `BooleanArray` | R uses i32 per element, Arrow uses bit-packed |
 //! | `character` (STRSXP) | `StringArray` | Different string representations |
+//! | `factor` | `StringDictionaryArray` | Levels become the dictionary |
+//! | `Date` | `Date32Array` | A fractional day takes the floor, as R prints it |
+//! | `POSIXct` | `TimestampMicrosecondArray` | Read by `posixct_to_timestamp()`, rounded to the microsecond |
+//! | `difftime` | `DurationMicrosecondArray` | Read by `difftime_to_duration()` in its `units`, rounded to the microsecond |
+//! | `integer64` (bit64) | `ArrayRef` holding an `Int64Array` | The int64 values, not the doubles that hold their bits |
 //! | `data.frame` | `RecordBatch` | Column-wise conversion |
+//!
+//! An `ArrayRef` and the columns of a `RecordBatch` pick the array from the
+//! vector's class first. A class not listed here is ignored.
+//!
+//! An integer-backed `Date`, `POSIXct` or `difftime` reads like a double one. An
+//! infinite date, time or duration, or one outside Arrow's range, is an error
+//! that lists the positions.
+//!
+//! # Arrow → R
+//!
+//! The columns of a `RecordBatch` and an `ArrayRef` convert by their Arrow type.
+//! [`RecordBatches`] returns many batches, or all that a Parquet, Arrow IPC or
+//! CSV reader gives, as one data frame, by the same table:
+//!
+//! | Arrow type | R |
+//! |------------|---|
+//! | `Boolean`, `Null` | logical (`Null`: all `NA`) |
+//! | `Int8`, `Int16`, `Int32`, `UInt16` | integer |
+//! | `UInt8` | raw (a null becomes `00`) |
+//! | `Float16`, `Float32`, `Float64` | double |
+//! | `Int64`, `UInt32`, `UInt64`, decimals | double (rounded when it needs more than 53 bits) |
+//! | `Utf8`, `LargeUtf8`, `Utf8View` | character |
+//! | `Dictionary` with string values and any integer key | factor |
+//! | `Binary`, `LargeBinary`, `BinaryView`, `FixedSizeBinary` | list of raw vectors, `NULL` for a null |
+//! | `Date32`, `Date64` | `Date` |
+//! | `Timestamp` | `POSIXct`, the time zone as `tzone` |
+//! | `Time32`, `Time64`, `Duration` | `difftime` in seconds |
+//! | `List`, `LargeList`, `FixedSizeList` | list of converted vectors, `NULL` for a null |
+//! | `Struct` | nested data frame, a null struct as `NA` in every field |
+//!
+//! Any other type is an error that names every such column and its Arrow type.
 //!
 //! # NA Handling
 //!
@@ -35,24 +71,34 @@
 //! miniextendr-api = { version = "0.1", features = ["arrow"] }
 //! ```
 
+use std::mem::MaybeUninit;
 use std::ops::Deref;
+use std::slice;
 use std::sync::Arc;
 
 pub use arrow_array::{
-    self, Array, ArrayRef, BooleanArray, Date32Array, DictionaryArray, Float64Array, Int32Array,
-    RecordBatch, StringArray, TimestampSecondArray, UInt8Array,
+    self, Array, ArrayRef, BooleanArray, Date32Array, DictionaryArray, DurationMicrosecondArray,
+    Float64Array, Int32Array, RecordBatch, StringArray, TimestampMicrosecondArray,
+    TimestampMillisecondArray, TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
     types::{Date32Type, Float64Type, Int32Type, TimestampSecondType, UInt8Type},
 };
 pub use arrow_buffer;
 pub use arrow_schema::{self, DataType, Field, Schema};
 
-use arrow_array::types::ArrowPrimitiveType;
+use arrow_array::types::{self, ArrowPrimitiveType};
+use arrow_array::{
+    Int64Array, RecordBatchReader, StructArray, builder::PrimitiveBuilder, cast::AsArray,
+    downcast_dictionary_array,
+};
+use arrow_buffer::{ArrowNativeType, NullBuffer};
+use arrow_schema::{ArrowError, SchemaRef, TimeUnit};
 
 use crate::condition::RError;
+use crate::difftime::DifftimeInput;
 use crate::from_r::{SexpError, SexpTypeError, TryFromSexp};
 use crate::into_r::IntoR;
 use crate::sys;
-use crate::{IsNA, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, Preserved, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
 // region: RSourced trait — R buffer provenance for Arrow types
 
@@ -63,7 +109,9 @@ use crate::{IsNA, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
 /// converting back to R, this enables zero-copy return of the original
 /// vector instead of allocating and copying.
 pub trait RSourced {
-    /// The original R SEXP if this value is zero-copy from R.
+    /// The original R SEXP if this value was read from R.
+    ///
+    /// The value roots it, so it stays valid for as long as `self` lives.
     fn r_source(&self) -> Option<SEXP>;
 
     /// Whether nulls came from R sentinel values (NA_integer_, NA_real_).
@@ -105,7 +153,9 @@ pub trait RSourced {
 /// ```
 pub struct RPrimitive<T: ArrowPrimitiveType> {
     array: arrow_array::PrimitiveArray<T>,
-    source: Option<SEXP>,
+    /// Rooted here as well as by the array's buffer: an empty vector, and an
+    /// ALTREP vector read element by element, have no buffer over R memory.
+    source: Option<Preserved>,
     sentinel_nulls: bool,
 }
 
@@ -128,7 +178,7 @@ impl<T: ArrowPrimitiveType> RPrimitive<T> {
     pub unsafe fn from_r(array: arrow_array::PrimitiveArray<T>, sexp: SEXP) -> Self {
         Self {
             array,
-            source: Some(sexp),
+            source: Some(Preserved::new(sexp)),
             sentinel_nulls: true,
         }
     }
@@ -141,7 +191,7 @@ impl<T: ArrowPrimitiveType> RPrimitive<T> {
 
 impl<T: ArrowPrimitiveType> RSourced for RPrimitive<T> {
     fn r_source(&self) -> Option<SEXP> {
-        self.source
+        self.source.as_ref().map(Preserved::as_sexp)
     }
     fn nulls_from_sentinels(&self) -> bool {
         self.sentinel_nulls
@@ -190,7 +240,8 @@ impl<T: ArrowPrimitiveType> std::fmt::Debug for RPrimitive<T> {
 /// the original STRSXP is returned on IntoR without rebuilding it.
 pub struct RStringArray {
     array: StringArray,
-    source: Option<SEXP>,
+    /// The only root on the vector: the array holds copies of its strings.
+    source: Option<Preserved>,
 }
 
 impl RStringArray {
@@ -211,7 +262,7 @@ impl RStringArray {
     pub unsafe fn from_r(array: StringArray, sexp: SEXP) -> Self {
         Self {
             array,
-            source: Some(sexp),
+            source: Some(Preserved::new(sexp)),
         }
     }
 
@@ -223,7 +274,7 @@ impl RStringArray {
 
 impl RSourced for RStringArray {
     fn r_source(&self) -> Option<SEXP> {
-        self.source
+        self.source.as_ref().map(Preserved::as_sexp)
     }
     fn nulls_from_sentinels(&self) -> bool {
         // String arrays are always copies from R, so this flag is about
@@ -267,7 +318,7 @@ impl std::fmt::Debug for RStringArray {
 
 // Note: RRecordBatch removed — the individual array IntoR impls recover an
 // R-backed column's source vector themselves (see `r_backed_buffers`).
-// RecordBatch.into_sexp() → arrow_array_to_sexp() → Float64Array.into_sexp().
+// RecordBatch.into_sexp() → arrow_chunks_to_sexp() → natives_to_sexp().
 
 // endregion
 
@@ -331,7 +382,7 @@ impl Drop for RPreservedSexp {
 /// Reads no R memory. Main thread only, since the result goes to R.
 fn try_recover_r_backed_array<A>(
     array: &arrow_array::PrimitiveArray<A>,
-    is_na: impl Fn(A::Native) -> bool,
+    is_na: impl Fn(&A::Native) -> bool,
 ) -> Option<SEXP>
 where
     A: ArrowPrimitiveType,
@@ -339,7 +390,7 @@ where
 {
     let sexp = r_backed_buffer_sexp::<A::Native>(array.values().inner(), array.len())?;
     let nulls_hold_na = array.null_count() == 0
-        || (0..array.len()).all(|i| array.is_valid(i) || is_na(array.value(i)));
+        || (0..array.len()).all(|i| array.is_valid(i) || is_na(&array.value(i)));
     nulls_hold_na.then_some(sexp)
 }
 
@@ -697,14 +748,26 @@ fn is_factor(sexp: SEXP) -> bool {
     sexp.type_of() == SEXPTYPE::INTSXP && sexp.inherits_class(c"factor")
 }
 
-/// Check if an R SEXP is a Date (REALSXP with class "Date").
+/// Check if an R SEXP is a Date (REALSXP or INTSXP with class "Date").
 fn is_date(sexp: SEXP) -> bool {
-    sexp.type_of() == SEXPTYPE::REALSXP && sexp.inherits_class(c"Date")
+    matches!(sexp.type_of(), SEXPTYPE::REALSXP | SEXPTYPE::INTSXP) && sexp.inherits_class(c"Date")
 }
 
-/// Check if an R SEXP is POSIXct (REALSXP with class "POSIXct").
+/// Check if an R SEXP is POSIXct (REALSXP or INTSXP with class "POSIXct").
 fn is_posixct(sexp: SEXP) -> bool {
-    sexp.type_of() == SEXPTYPE::REALSXP && sexp.inherits_class(c"POSIXct")
+    matches!(sexp.type_of(), SEXPTYPE::REALSXP | SEXPTYPE::INTSXP)
+        && sexp.inherits_class(c"POSIXct")
+}
+
+/// Check if an R SEXP is a difftime (REALSXP or INTSXP with class "difftime").
+fn is_difftime(sexp: SEXP) -> bool {
+    matches!(sexp.type_of(), SEXPTYPE::REALSXP | SEXPTYPE::INTSXP)
+        && sexp.inherits_class(c"difftime")
+}
+
+/// Check if an R SEXP is a bit64 `integer64`: int64 bits in a REALSXP.
+fn is_integer64(sexp: SEXP) -> bool {
+    sexp.type_of() == SEXPTYPE::REALSXP && sexp.inherits_class(c"integer64")
 }
 
 /// Convert R factor to Arrow `DictionaryArray<Int32Type>` with string values.
@@ -773,9 +836,13 @@ impl TryFromSexp for StringDictionaryArray {
 
 /// Convert R Date to Arrow Date32Array.
 ///
-/// R Date values are doubles (days since 1970-01-01). Arrow Date32 is i32 (same epoch).
+/// R counts days since 1970-01-01 in a double, or in an integer
+/// (`structure(18000L, class = "Date")`, data.table's `IDate`). Arrow Date32 is
+/// i32 from the same epoch. A fractional day takes the floor, the day R prints.
+/// `NA` and `NaN` are null; an infinite date and one outside Date32's range are
+/// refused, with their positions.
 impl TryFromSexp for Date32Array {
-    const R_EXPECTATION: Option<&'static str> = Some("a double vector of class 'Date'");
+    const R_EXPECTATION: Option<&'static str> = Some("a vector of class 'Date'");
     type Error = SexpError;
 
     crate::owned_sexp!();
@@ -785,24 +852,35 @@ impl TryFromSexp for Date32Array {
                 "expected R Date object (numeric with class 'Date')".into(),
             ));
         }
+        if sexp.type_of() == SEXPTYPE::INTSXP {
+            return Ok(Int32Array::try_from_sexp(sexp)?.reinterpret_cast());
+        }
 
-        let n = sexp.len();
         let slice: &[f64] = unsafe { sexp.as_slice() };
-        let mut builder = arrow_array::builder::Date32Builder::with_capacity(n);
-
-        for &v in slice {
-            // `ISNAN`, not `R_IsNA`: R treats a NaN date as missing
-            // (`is.na(as.Date(NaN))`), and the cast below would turn it into day 0.
+        let mut builder = arrow_array::builder::Date32Builder::with_capacity(slice.len());
+        let mut errors = crate::from_r::BatchedErrors::default();
+        for (i, &v) in slice.iter().enumerate() {
+            let day = v.floor();
+            // `ISNAN`, not `R_IsNA`: R treats a NaN date as missing too
+            // (`is.na(as.Date(NaN))`).
             if v.is_nan() {
                 builder.append_null();
-            } else {
-                // Arrow Date32 stores i32 days; R Date is an f64 day count.
-                // Truncation is intentional (fractional days are dropped) and
-                // the cast saturates for out-of-range values (no UB).
+            } else if (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&day) {
+                // A whole number in i32's range, so the cast is exact.
                 #[allow(clippy::cast_possible_truncation)]
-                let days = v as i32; // f64 days → i32 days
-                builder.append_value(days);
+                builder.append_value(day as i32);
+            } else {
+                errors.push(i, || {
+                    if v.is_infinite() {
+                        "infinite date".into()
+                    } else {
+                        "date outside the range of Arrow's Date32".into()
+                    }
+                });
             }
+        }
+        if !errors.is_empty() {
+            return Err(errors.into_element_error());
         }
 
         Ok(builder.finish())
@@ -813,20 +891,20 @@ impl TryFromSexp for Date32Array {
     }
 }
 
-/// Convert R POSIXct to Arrow TimestampSecondArray.
+/// Convert R POSIXct to an Arrow `Timestamp(Microsecond)` array.
 ///
-/// R POSIXct values are doubles (seconds since Unix epoch, possibly fractional).
-/// Arrow TimestampSecondArray uses i64 seconds. Fractional seconds are truncated.
-/// Timezone from R's "tzone" attribute is preserved if present.
-pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampSecondArray, SexpError> {
+/// R counts seconds since the Unix epoch in a double, fractions included, or in
+/// an integer. Each time is rounded to the nearest microsecond; a double holds
+/// today's times to about a quarter of one. The first string of the `tzone`
+/// attribute becomes the array's time zone, unless it is empty. `NA` and `NaN`
+/// are null; an infinite time and one whose microseconds don't fit an i64
+/// (beyond year 294247) are refused, with their positions.
+pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampMicrosecondArray, SexpError> {
     if !is_posixct(sexp) {
         return Err(SexpError::InvalidValue(
             "expected R POSIXct object (numeric with class 'POSIXct')".into(),
         ));
     }
-
-    let n = sexp.len();
-    let slice: &[f64] = unsafe { sexp.as_slice() };
 
     // Extract timezone if present
     let tzone_sexp = sexp.get_attr(crate::cached_class::tzone_symbol());
@@ -842,27 +920,83 @@ pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampSecondArray, SexpErro
         None
     };
 
-    let mut builder = arrow_array::builder::TimestampSecondBuilder::with_capacity(n);
-    for &v in slice {
-        // `ISNAN`, not `R_IsNA`: a NaN time is missing in R too, and the cast
-        // below would turn it into the epoch.
-        if v.is_nan() {
-            builder.append_null();
-        } else {
-            // Arrow stores i64 seconds; R POSIXct is f64 seconds. Fractional
-            // seconds are intentionally truncated (documented above); the cast
-            // saturates for out-of-range values (no UB).
-            #[allow(clippy::cast_possible_truncation)]
-            let secs = v as i64; // f64 seconds → i64 seconds
-            builder.append_value(secs);
-        }
-    }
+    let mut arr: TimestampMicrosecondArray = if sexp.type_of() == SEXPTYPE::INTSXP {
+        Int32Array::try_from_sexp(sexp)?.unary(|secs| i64::from(secs) * 1_000_000)
+    } else {
+        seconds_to_micros(unsafe { sexp.as_slice() }, 1.0, "time", "timestamp")?
+    };
 
-    let mut arr = builder.finish();
     if let Some(tz) = tz {
         arr = arr.with_timezone(tz);
     }
     Ok(arr)
+}
+
+/// Convert an R `difftime` to an Arrow `Duration(Microsecond)` array.
+///
+/// The numbers count the unit of the `units` attribute, in a double or an
+/// integer. Each duration is rounded to the nearest microsecond. `NA` and `NaN`
+/// are null; an infinite duration and one whose microseconds don't fit an i64
+/// (about 292,000 years) are refused, with their positions, and so is a unit
+/// that `difftime` doesn't have.
+pub fn difftime_to_duration(sexp: SEXP) -> Result<DurationMicrosecondArray, SexpError> {
+    if !is_difftime(sexp) {
+        return Err(SexpError::InvalidValue(
+            "expected R difftime object (numeric with class 'difftime')".into(),
+        ));
+    }
+    let input = DifftimeInput::new(sexp)?;
+    seconds_to_micros(
+        unsafe { input.values().as_slice() },
+        input.seconds_per_unit,
+        "duration",
+        "duration",
+    )
+}
+
+/// The whole microseconds in each of `values`, which count units of
+/// `seconds_per_unit` seconds. An error calls a value a `what` and the Arrow
+/// type a microsecond `array`.
+fn seconds_to_micros<T: ArrowPrimitiveType<Native = i64>>(
+    values: &[f64],
+    seconds_per_unit: f64,
+    what: &str,
+    array: &str,
+) -> Result<arrow_array::PrimitiveArray<T>, SexpError> {
+    let mut builder = PrimitiveBuilder::<T>::with_capacity(values.len());
+    let mut errors = crate::from_r::BatchedErrors::default();
+    for (i, &v) in values.iter().enumerate() {
+        // `ISNAN`, not `R_IsNA`: a NaN time is missing in R too.
+        if v.is_nan() {
+            builder.append_null();
+            continue;
+        }
+        // Whole seconds and fraction apart: `seconds * 1e6` is itself rounded,
+        // which gives some of today's times a neighbouring microsecond.
+        // The cast saturates, so an infinite or too large time overflows
+        // the multiplication.
+        let seconds = v * seconds_per_unit;
+        let whole = seconds.trunc();
+        #[allow(clippy::cast_possible_truncation)]
+        let micros = (whole as i64)
+            .checked_mul(1_000_000)
+            .and_then(|us| us.checked_add(((seconds - whole) * 1e6).round() as i64));
+        match micros {
+            Some(us) => builder.append_value(us),
+            None => errors.push(i, || {
+                if v.is_infinite() {
+                    format!("infinite {what}")
+                } else {
+                    format!("{what} outside the range of an Arrow microsecond {array}")
+                }
+            }),
+        }
+    }
+    if errors.is_empty() {
+        Ok(builder.finish())
+    } else {
+        Err(errors.into_element_error())
+    }
 }
 
 // endregion
@@ -870,49 +1004,89 @@ pub fn posixct_to_timestamp(sexp: SEXP) -> Result<TimestampSecondArray, SexpErro
 // region: IntoR — Factor, Date, POSIXct
 
 /// Convert Arrow `DictionaryArray<Int32Type>` to R factor.
+///
+/// A dictionary whose values are not strings is an error.
 impl IntoR for StringDictionaryArray {
-    type Error = std::convert::Infallible;
+    type Error = RError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
+        Ok(dictionaries_to_factor(
+            self.data_type(),
+            slice::from_ref(&self),
+        )?)
+    }
+}
+
+/// Convert dictionary arrays with string values to one R factor.
+///
+/// The levels are the distinct strings of all dictionaries, in the order they
+/// come, used or not. A null dictionary value makes its rows `NA`, and a
+/// repeated one (Arrow allows it, `levels()` does not) shares the level of its
+/// first occurrence.
+fn dictionaries_to_factor(
+    data_type: &DataType,
+    chunks: &[impl Array],
+) -> Result<SEXP, ArrowToRError> {
+    if !matches!(
+        data_type,
+        DataType::Dictionary(_, values)
+            if matches!(**values, DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View)
+    ) {
+        return Err(ArrowToRError::unsupported(data_type));
     }
 
-    fn into_sexp(self) -> SEXP {
-        use arrow_array::cast::AsArray;
+    let mut levels: Vec<&str> = Vec::new();
+    let mut codes_by_level = std::collections::HashMap::new();
+    // The 1-based code each slot of the current dictionary gets.
+    let mut slot_codes: Vec<i32> = Vec::new();
+    let mut dictionary: Option<&ArrayRef> = None;
 
-        let n = self.len();
-        let keys = self.keys();
-        let values = self.values().as_string::<i32>();
-
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
-
-            // Create integer vector for factor codes (0-based → 1-based)
-            let (codes, codes_dst) = crate::into_r::alloc_r_vector::<i32>(n);
-            scope.protect_raw(codes);
-            for (i, slot) in codes_dst.iter_mut().enumerate() {
-                slot.write(if self.is_null(i) {
-                    NA_INTEGER
-                } else {
-                    keys.value(i) + 1 // Arrow 0-based → R 1-based
-                });
-            }
-
-            // Create levels character vector
-            let n_levels = arrow_array::Array::len(&values);
-            let levels = scope.alloc_character(n_levels).into_raw();
-            for i in 0..n_levels {
-                let s = values.value(i);
-                let charsxp = SEXP::charsxp(s);
-                levels.set_string_elt(i as R_xlen_t, charsxp);
-            }
-
-            // Set levels and class attributes
-            codes.set_levels(levels);
-            codes.set_class(crate::factor::factor_class_sexp());
-
-            codes
+    unsafe {
+        let scope = crate::gc_protect::ProtectScope::new();
+        let (codes, mut slots) =
+            crate::into_r::alloc_r_vector::<i32>(chunks.iter().map(Array::len).sum());
+        scope.protect_raw(codes);
+        for chunk in chunks {
+            let chunk: &dyn Array = chunk;
+            downcast_dictionary_array!(
+                chunk => {
+                    let values = chunk.values();
+                    // The batches of one reader usually share their dictionary.
+                    if !dictionary.is_some_and(|last| Arc::ptr_eq(last, values)) {
+                        let strings: Box<dyn Iterator<Item = Option<&str>>> =
+                            match values.data_type() {
+                                DataType::Utf8 => Box::new(values.as_string::<i32>().iter()),
+                                DataType::LargeUtf8 => Box::new(values.as_string::<i64>().iter()),
+                                _ => Box::new(values.as_string_view().iter()),
+                            };
+                        levels.reserve(values.len());
+                        codes_by_level.reserve(values.len());
+                        slot_codes.clear();
+                        slot_codes.extend(strings.map(|string| {
+                            string.map_or(NA_INTEGER, |s| {
+                                *codes_by_level.entry(s).or_insert_with(|| {
+                                    levels.push(s);
+                                    i32::try_from(levels.len())
+                                        .expect("more levels than a factor can have")
+                                })
+                            })
+                        }));
+                        dictionary = Some(values);
+                    }
+                    let keys = chunk.keys();
+                    let slots_of_keys = keys.values().iter().map(|key| key.as_usize());
+                    fill_slots(&mut slots, slots_of_keys, keys.nulls(), |slot| slot_codes[slot]);
+                },
+                _ => unreachable!("the data type is a dictionary"),
+            );
         }
+        let levels_sexp = scope.alloc_character(levels.len()).into_raw();
+        for (i, level) in levels.iter().enumerate() {
+            levels_sexp.set_string_elt(i as R_xlen_t, SEXP::charsxp(level));
+        }
+        codes.set_levels(levels_sexp);
+        codes.set_class(crate::factor::factor_class_sexp());
+        Ok(codes)
     }
 }
 
@@ -925,157 +1099,39 @@ impl IntoR for Date32Array {
     }
 
     fn into_sexp(self) -> SEXP {
-        let n = self.len();
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
-
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<f64>(n);
-            scope.protect_raw(sexp);
-            for (i, slot) in dst.iter_mut().enumerate() {
-                slot.write(if self.is_null(i) {
-                    NA_REAL
-                } else {
-                    // Date32 value is i32 days; widening to f64 is lossless.
-                    f64::from(self.value(i))
-                });
-            }
-
-            // Set class = "Date"
-            sexp.set_class(crate::cached_class::date_class_sexp());
-
-            sexp
-        }
+        // Date32 value is i32 days; widening to f64 is lossless.
+        dates_to_sexp::<Date32Type>(slice::from_ref(&self), f64::from)
     }
 }
 
-/// Convert Arrow TimestampSecondArray to R POSIXct.
-impl IntoR for TimestampSecondArray {
-    type Error = std::convert::Infallible;
+/// Convert an Arrow timestamp array to R POSIXct. The array's time zone becomes
+/// the `tzone` attribute.
+macro_rules! impl_timestamp_into_r {
+    ($($array:ident: $timestamp:ident),+ $(,)?) => {$(
+        impl IntoR for $array {
+            type Error = std::convert::Infallible;
 
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    fn into_sexp(self) -> SEXP {
-        let n = self.len();
-        let tz = match self.data_type() {
-            DataType::Timestamp(_, Some(tz)) => Some(tz.clone()),
-            _ => None,
-        };
-
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
-
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<f64>(n);
-            scope.protect_raw(sexp);
-            for (i, slot) in dst.iter_mut().enumerate() {
-                slot.write(if self.is_null(i) {
-                    NA_REAL
-                } else {
-                    self.value(i) as f64
-                });
+            fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+                Ok(self.into_sexp())
             }
 
-            // Set class = c("POSIXct", "POSIXt")
-            sexp.set_class(crate::cached_class::posixct_class_sexp());
-
-            // Set tzone attribute if present
-            if let Some(tz) = tz {
-                let tz_str = scope.alloc_character(1).into_raw();
-                tz_str.set_string_elt(0, SEXP::charsxp(&tz));
-                sexp.set_attr(crate::cached_class::tzone_symbol(), tz_str);
+            fn into_sexp(self) -> SEXP {
+                timestamps_to_sexp::<types::$timestamp>(slice::from_ref(&self), self.timezone())
             }
-
-            sexp
         }
-    }
+    )+};
 }
+
+impl_timestamp_into_r!(
+    TimestampSecondArray: TimestampSecondType,
+    TimestampMillisecondArray: TimestampMillisecondType,
+    TimestampMicrosecondArray: TimestampMicrosecondType,
+    TimestampNanosecondArray: TimestampNanosecondType,
+);
 
 // endregion
 
-// region: TryFromSexp — RecordBatch from data.frame (class-aware dispatch)
-
-/// Convert a single R column SEXP to an Arrow ArrayRef.
-///
-/// Dispatches on R class attributes first (factor, Date, POSIXct), then
-/// falls back to TYPEOF for plain vectors.
-fn sexp_column_to_arrow(col_sexp: SEXP, col_name: &str) -> Result<(Field, ArrayRef), SexpError> {
-    // Check class-based types first (before plain TYPEOF dispatch)
-    if is_factor(col_sexp) {
-        let arr = StringDictionaryArray::try_from_sexp(col_sexp)?;
-        let nullable = arr.logical_null_count() > 0;
-        return Ok((
-            Field::new(
-                col_name,
-                DataType::Dictionary(Box::new(DataType::Int32), Box::new(DataType::Utf8)),
-                nullable,
-            ),
-            Arc::new(arr),
-        ));
-    }
-    if is_date(col_sexp) {
-        let arr = Date32Array::try_from_sexp(col_sexp)?;
-        let nullable = arr.null_count() > 0;
-        return Ok((
-            Field::new(col_name, DataType::Date32, nullable),
-            Arc::new(arr),
-        ));
-    }
-    if is_posixct(col_sexp) {
-        let arr = posixct_to_timestamp(col_sexp)?;
-        let nullable = arr.null_count() > 0;
-        return Ok((
-            Field::new(col_name, arr.data_type().clone(), nullable),
-            Arc::new(arr),
-        ));
-    }
-
-    // Plain TYPEOF dispatch
-    let (field, array): (Field, ArrayRef) = match col_sexp.type_of() {
-        SEXPTYPE::REALSXP => {
-            let arr = Float64Array::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Float64, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::INTSXP => {
-            let arr = Int32Array::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Int32, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::LGLSXP => {
-            let arr = BooleanArray::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Boolean, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::STRSXP => {
-            let arr = StringArray::try_from_sexp(col_sexp)?;
-            let nullable = arr.null_count() > 0;
-            (
-                Field::new(col_name, DataType::Utf8, nullable),
-                Arc::new(arr),
-            )
-        }
-        SEXPTYPE::RAWSXP => {
-            let arr = UInt8Array::try_from_sexp(col_sexp)?;
-            (Field::new(col_name, DataType::UInt8, false), Arc::new(arr))
-        }
-        other => {
-            return Err(SexpError::InvalidValue(format!(
-                "unsupported column type for Arrow conversion: {other:?}"
-            )));
-        }
-    };
-    Ok((field, array))
-}
+// region: TryFromSexp — RecordBatch from data.frame
 
 impl TryFromSexp for RecordBatch {
     const R_EXPECTATION: Option<&'static str> = Some("a list of equal-length columns");
@@ -1109,11 +1165,34 @@ impl TryFromSexp for RecordBatch {
         let mut fields = Vec::with_capacity(ncol);
         let mut columns: Vec<ArrayRef> = Vec::with_capacity(ncol);
 
+        // Every refused column is reported, with the rows refused in any of them.
+        let mut refused: Vec<String> = Vec::new();
+        let mut rows: Vec<usize> = Vec::new();
         for (i, name) in names.iter().enumerate() {
             let col_sexp = sexp.vector_elt(i as R_xlen_t);
-            let (field, array) = sexp_column_to_arrow(col_sexp, name)?;
-            fields.push(field);
-            columns.push(array);
+            match ArrayRef::try_from_sexp(col_sexp) {
+                Ok(array) => {
+                    let nullable = array.logical_null_count() > 0;
+                    fields.push(Field::new(name, array.data_type().clone(), nullable));
+                    columns.push(array);
+                }
+                Err(e) => {
+                    refused.push(format!("column '{name}': {}", e.r_reason(false)));
+                    rows.extend_from_slice(&e.element_indices());
+                }
+            }
+        }
+        if !refused.is_empty() {
+            let error = SexpError::InvalidValue(refused.join("; "));
+            if rows.is_empty() {
+                return Err(error);
+            }
+            rows.sort_unstable();
+            rows.dedup();
+            return Err(SexpError::Elements {
+                error: Box::new(error),
+                index: rows,
+            });
         }
 
         // Validate that all columns have the same length before calling
@@ -1146,6 +1225,10 @@ impl TryFromSexp for RecordBatch {
 
 // region: TryFromSexp — ArrayRef dynamic dispatch
 
+/// Picks the array from the vector's class, then from its R type: the values
+/// of a factor, a `Date`, a `POSIXct`, a `difftime` and a bit64 `integer64` mean something
+/// their storage type alone doesn't say. Any other class is ignored. The
+/// columns of a [`RecordBatch`] convert the same way.
 impl TryFromSexp for ArrayRef {
     const R_EXPECTATION: Option<&'static str> =
         Some("a double, integer, logical, character or raw vector");
@@ -1153,6 +1236,30 @@ impl TryFromSexp for ArrayRef {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        if sexp.is_object() {
+            if is_factor(sexp) {
+                return Ok(Arc::new(StringDictionaryArray::try_from_sexp(sexp)?));
+            }
+            if is_date(sexp) {
+                return Ok(Arc::new(Date32Array::try_from_sexp(sexp)?));
+            }
+            if is_posixct(sexp) {
+                return Ok(Arc::new(posixct_to_timestamp(sexp)?));
+            }
+            if is_difftime(sexp) {
+                return Ok(Arc::new(difftime_to_duration(sexp)?));
+            }
+            if is_integer64(sexp) {
+                // Each double holds the bits of an int64, the smallest one for NA.
+                let slice: &[f64] = unsafe { sexp.as_slice() };
+                let values: Int64Array = slice
+                    .iter()
+                    .map(|v| v.to_bits().cast_signed())
+                    .map(|v| (v != i64::MIN).then_some(v))
+                    .collect();
+                return Ok(Arc::new(values));
+            }
+        }
         match sexp.type_of() {
             SEXPTYPE::REALSXP => Ok(Arc::new(Float64Array::try_from_sexp(sexp)?)),
             SEXPTYPE::INTSXP => Ok(Arc::new(Int32Array::try_from_sexp(sexp)?)),
@@ -1174,103 +1281,31 @@ impl TryFromSexp for ArrayRef {
 
 // region: IntoR — Arrow arrays to R vectors
 
-impl IntoR for Float64Array {
-    type Error = std::convert::Infallible;
+/// Convert an array whose values R stores as they are. An array over a whole R
+/// vector, whose null slots already hold R's missing value, returns that
+/// vector. Any other array is copied.
+macro_rules! impl_native_into_r {
+    ($($array:ident: $primitive:ident, $is_na:expr);+ $(;)?) => {$(
+        impl IntoR for $array {
+            type Error = std::convert::Infallible;
 
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    fn into_sexp(self) -> SEXP {
-        // Zero-copy: hand back the source R vector when the buffer is one
-        // registered over a whole R vector and its nulls are already NA.
-        if let Some(sexp) = try_recover_r_backed_array(&self, |v| v.is_na()) {
-            return sexp;
-        }
-
-        // Fallback: allocate and copy
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<f64>(self.len());
-            if self.null_count() == 0 {
-                for (slot, &value) in dst.iter_mut().zip(self.values().iter()) {
-                    slot.write(value);
-                }
-            } else {
-                for (i, slot) in dst.iter_mut().enumerate() {
-                    slot.write(if self.is_null(i) {
-                        NA_REAL
-                    } else {
-                        self.value(i)
-                    });
-                }
+            fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+                Ok(self.into_sexp())
             }
-            sexp
+
+            fn into_sexp(self) -> SEXP {
+                natives_to_sexp::<$primitive>(slice::from_ref(&self), $is_na)
+            }
         }
-    }
+    )+};
 }
 
-impl IntoR for Int32Array {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    fn into_sexp(self) -> SEXP {
-        // Zero-copy for a registered R-backed buffer whose nulls are already NA.
-        if let Some(sexp) = try_recover_r_backed_array(&self, |v| v.is_na()) {
-            return sexp;
-        }
-
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<i32>(self.len());
-            if self.null_count() == 0 {
-                for (slot, &value) in dst.iter_mut().zip(self.values().iter()) {
-                    slot.write(value);
-                }
-            } else {
-                for (i, slot) in dst.iter_mut().enumerate() {
-                    slot.write(if self.is_null(i) {
-                        NA_INTEGER
-                    } else {
-                        self.value(i)
-                    });
-                }
-            }
-            sexp
-        }
-    }
-}
-
-impl IntoR for UInt8Array {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    fn into_sexp(self) -> SEXP {
-        // Zero-copy for a registered R-backed buffer whose nulls already hold
-        // 0, what the copy below writes (raw vectors have no NA).
-        if let Some(sexp) = try_recover_r_backed_array(&self, |v| v == 0) {
-            return sexp;
-        }
-
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<u8>(self.len());
-            if self.null_count() == 0 {
-                for (slot, &value) in dst.iter_mut().zip(self.values().iter()) {
-                    slot.write(value);
-                }
-            } else {
-                for (i, slot) in dst.iter_mut().enumerate() {
-                    slot.write(if self.is_null(i) { 0 } else { self.value(i) });
-                }
-            }
-            sexp
-        }
-    }
-}
+impl_native_into_r!(
+    Float64Array: Float64Type, f64::is_na;
+    Int32Array: Int32Type, i32::is_na;
+    // Raw vectors have no NA: a null slot is 0.
+    UInt8Array: UInt8Type, |v| *v == 0;
+);
 
 impl IntoR for BooleanArray {
     type Error = std::convert::Infallible;
@@ -1280,19 +1315,7 @@ impl IntoR for BooleanArray {
     }
 
     fn into_sexp(self) -> SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<crate::RLogical>(self.len());
-            for (i, slot) in dst.iter_mut().enumerate() {
-                slot.write(if self.is_null(i) {
-                    crate::RLogical::NA
-                } else if self.value(i) {
-                    crate::RLogical::TRUE
-                } else {
-                    crate::RLogical::FALSE
-                });
-            }
-            sexp
-        }
+        booleans_to_sexp(slice::from_ref(&self))
     }
 }
 
@@ -1304,23 +1327,7 @@ impl IntoR for StringArray {
     }
 
     fn into_sexp(self) -> SEXP {
-        let n = Array::len(&self);
-        unsafe {
-            // STRSXP literal is the source of truth (#882): R strings are
-            // write-barriered CHARSXP-pointer arrays, not a `RNativeType` element
-            // type, so there is no `alloc_r_vector::<T>` collapse here.
-            let sexp = sys::Rf_allocVector(SEXPTYPE::STRSXP, n as R_xlen_t);
-            let guard = crate::gc_protect::OwnedProtect::new(sexp);
-            for i in 0..n {
-                if self.is_null(i) {
-                    guard.get().set_string_elt(i as R_xlen_t, SEXP::na_string());
-                } else {
-                    let s = self.value(i);
-                    guard.get().set_string_elt(i as R_xlen_t, SEXP::charsxp(s));
-                }
-            }
-            guard.get()
-        }
+        strings_to_sexp(self.len(), self.iter())
     }
 }
 
@@ -1358,8 +1365,8 @@ macro_rules! impl_rprimitive_into_r {
             }
 
             fn into_sexp(self) -> SEXP {
-                if let Some(sexp) = self.source {
-                    return sexp;
+                if let Some(source) = self.source {
+                    return source.into_sexp();
                 }
                 self.array.into_sexp()
             }
@@ -1429,135 +1436,652 @@ impl IntoR for RStringArray {
     }
 
     fn into_sexp(self) -> SEXP {
-        if let Some(sexp) = self.source {
-            return sexp;
+        if let Some(source) = self.source {
+            return source.into_sexp();
         }
         self.array.into_sexp()
     }
 }
 
 // Note: RRecordBatch removed — RecordBatch.into_sexp() already calls
-// arrow_array_to_sexp() per column, which delegates to the individual array
-// IntoR impls that recover an R-backed buffer's vector. No wrapper needed.
+// arrow_chunks_to_sexp() per column, which recovers an R-backed buffer's
+// vector as the individual array IntoR impls do. No wrapper needed.
 
 // endregion
 
 // region: IntoR — RecordBatch to data.frame
 
-/// Convert an Arrow ArrayRef to an R SEXP, dispatching on DataType.
-fn arrow_array_to_sexp(array: &ArrayRef) -> SEXP {
-    use arrow_array::cast::AsArray;
+/// Why an Arrow array has no R equivalent.
+enum ArrowToRError {
+    /// The array's or its columns' types R has no conversion for, each with the
+    /// column holding it: `when`, `s$when` for a struct's field, or empty for
+    /// the array itself.
+    UnsupportedTypes(Vec<(String, DataType)>),
+    /// More rows than a data frame's compact row names can count.
+    TooManyRows,
+}
 
-    match array.data_type() {
-        DataType::Float64 => array.as_primitive::<Float64Type>().clone().into_sexp(),
-        DataType::Float32 => {
-            // Widen f32 → f64 for R
-            let arr = array.as_primitive::<arrow_array::types::Float32Type>();
-            let widened: Float64Array = arr.iter().map(|v| v.map(f64::from)).collect();
-            widened.into_sexp()
-        }
-        DataType::Int32 => array.as_primitive::<Int32Type>().clone().into_sexp(),
-        DataType::Int64 => {
-            // R has no i64 — convert to f64 (may lose precision for values > 2^53)
-            let arr = array.as_primitive::<arrow_array::types::Int64Type>();
-            let converted: Float64Array = arr.iter().map(|v| v.map(|x| x as f64)).collect();
-            converted.into_sexp()
-        }
-        DataType::Int16 => {
-            let arr = array.as_primitive::<arrow_array::types::Int16Type>();
-            let widened: Int32Array = arr.iter().map(|v| v.map(i32::from)).collect();
-            widened.into_sexp()
-        }
-        DataType::Int8 => {
-            let arr = array.as_primitive::<arrow_array::types::Int8Type>();
-            let widened: Int32Array = arr.iter().map(|v| v.map(i32::from)).collect();
-            widened.into_sexp()
-        }
-        DataType::UInt8 => array.as_primitive::<UInt8Type>().clone().into_sexp(),
-        DataType::Boolean => array.as_boolean().clone().into_sexp(),
-        DataType::Utf8 => array.as_string::<i32>().clone().into_sexp(),
-        DataType::Date32 => array.as_primitive::<Date32Type>().clone().into_sexp(),
-        DataType::Timestamp(arrow_schema::TimeUnit::Second, _) => array
-            .as_primitive::<TimestampSecondType>()
-            .clone()
-            .into_sexp(),
-        DataType::Dictionary(key_type, _) if key_type.as_ref() == &DataType::Int32 => {
-            array
-                .as_any()
-                .downcast_ref::<StringDictionaryArray>()
-                .cloned()
-                .map(|a| a.into_sexp())
-                .unwrap_or_else(|| {
-                    // Not a string dictionary, fall through to default
-                    let n = array.len();
-                    unsafe {
-                        let sexp = sys::Rf_allocVector(SEXPTYPE::STRSXP, n as R_xlen_t);
-                        let guard = crate::gc_protect::OwnedProtect::new(sexp);
-                        for i in 0..n {
-                            guard.get().set_string_elt(i as R_xlen_t, SEXP::na_string());
+impl ArrowToRError {
+    fn unsupported(data_type: &DataType) -> Self {
+        Self::UnsupportedTypes(vec![(String::new(), data_type.clone())])
+    }
+}
+
+impl From<ArrowToRError> for RError {
+    fn from(e: ArrowToRError) -> Self {
+        match e {
+            ArrowToRError::UnsupportedTypes(types) => {
+                let types: Vec<String> = types
+                    .into_iter()
+                    .map(|(column, data_type)| {
+                        if column.is_empty() {
+                            format!("Arrow type {data_type}")
+                        } else {
+                            format!("column '{column}' of Arrow type {data_type}")
                         }
-                        guard.get()
-                    }
-                })
+                    })
+                    .collect();
+                RError::new(format!("no R conversion for {}", types.join(", ")))
+            }
+            ArrowToRError::TooManyRows => RError::new("data frame nrow exceeds i32::MAX"),
         }
-        // Fallback for unsupported types: return character vector of NA
+    }
+}
+
+// A column arrives as the chunks its batches hold: one for a `RecordBatch` or a
+// lone array, any number for `RecordBatches`. The functions below allocate the
+// R vector once, at the length of all chunks, and fill it chunk by chunk.
+
+/// Write the values of one chunk to the first of `slots`, a null one as R's
+/// `NA`, and leave the slots after them.
+fn fill_slots<V, R: RNativeType>(
+    slots: &mut &mut [MaybeUninit<R>],
+    values: impl ExactSizeIterator<Item = V>,
+    nulls: Option<&NullBuffer>,
+    to_r: impl Fn(V) -> R,
+) {
+    let filled = slots
+        .split_off_mut(..values.len())
+        .expect("room for each chunk");
+    match nulls {
+        Some(nulls) if nulls.null_count() > 0 => {
+            for ((slot, value), valid) in filled.iter_mut().zip(values).zip(nulls) {
+                slot.write(if valid { to_r(value) } else { R::R_NA });
+            }
+        }
         _ => {
-            let n = array.len();
-            unsafe {
-                let sexp = sys::Rf_allocVector(SEXPTYPE::STRSXP, n as R_xlen_t);
-                let guard = crate::gc_protect::OwnedProtect::new(sexp);
-                for i in 0..n {
-                    guard.get().set_string_elt(i as R_xlen_t, SEXP::na_string());
-                }
-                guard.get()
+            for (slot, value) in filled.iter_mut().zip(values) {
+                slot.write(to_r(value));
             }
         }
     }
 }
 
+/// Copy primitive arrays into a fresh, unprotected R vector.
+fn primitives_to_sexp<T: ArrowPrimitiveType, R: RNativeType>(
+    chunks: &[impl Array],
+    to_r: impl Fn(T::Native) -> R,
+) -> SEXP {
+    let len = chunks.iter().map(Array::len).sum();
+    let (sexp, mut slots) = unsafe { crate::into_r::alloc_r_vector::<R>(len) };
+    for chunk in chunks {
+        let array = (chunk as &dyn Array).as_primitive::<T>();
+        let values = array.values().iter().copied();
+        fill_slots(&mut slots, values, array.nulls(), &to_r);
+    }
+    sexp
+}
+
+/// Convert primitive arrays whose values R stores as they are. A single array
+/// over a whole R vector returns that vector, see [`try_recover_r_backed_array`].
+fn natives_to_sexp<T: ArrowPrimitiveType<Native: RNativeType>>(
+    chunks: &[impl Array],
+    is_na: impl Fn(&T::Native) -> bool,
+) -> SEXP {
+    if let [chunk] = chunks
+        && let Some(sexp) =
+            try_recover_r_backed_array((chunk as &dyn Array).as_primitive::<T>(), is_na)
+    {
+        return sexp;
+    }
+    primitives_to_sexp::<T, _>(chunks, |v| v)
+}
+
+/// Convert boolean arrays to a fresh, unprotected logical vector.
+fn booleans_to_sexp(chunks: &[impl Array]) -> SEXP {
+    let len = chunks.iter().map(Array::len).sum();
+    let (sexp, mut slots) = unsafe { crate::into_r::alloc_r_vector::<crate::RLogical>(len) };
+    for chunk in chunks {
+        let array = (chunk as &dyn Array).as_boolean();
+        let values = array.values().iter();
+        fill_slots(&mut slots, values, array.nulls(), crate::RLogical::from);
+    }
+    sexp
+}
+
+/// Convert dates, `to_days` giving the days since the epoch, to an R `Date`.
+fn dates_to_sexp<T: ArrowPrimitiveType>(
+    chunks: &[impl Array],
+    to_days: impl Fn(T::Native) -> f64,
+) -> SEXP {
+    let sexp = primitives_to_sexp::<T, _>(chunks, to_days);
+    let _root = unsafe { crate::OwnedProtect::new(sexp) };
+    sexp.set_class(crate::cached_class::date_class_sexp());
+    sexp
+}
+
+/// Copy counts of a time unit into a fresh, unprotected double vector of
+/// seconds.
+fn seconds_to_sexp<T: ArrowPrimitiveType>(chunks: &[impl Array], unit: TimeUnit) -> SEXP
+where
+    i64: From<T::Native>,
+{
+    let per_second: i64 = match unit {
+        TimeUnit::Second => 1,
+        TimeUnit::Millisecond => 1_000,
+        TimeUnit::Microsecond => 1_000_000,
+        TimeUnit::Nanosecond => 1_000_000_000,
+    };
+    // Whole seconds and fraction apart: today's time in nanoseconds has more
+    // digits than a double, so `v as f64 / 1e9` would round twice.
+    primitives_to_sexp::<T, _>(chunks, |v| {
+        let v = i64::from(v);
+        (v / per_second) as f64 + (v % per_second) as f64 / per_second as f64
+    })
+}
+
+/// Convert timestamps to an R `POSIXct`, `timezone` as its `tzone`.
+fn timestamps_to_sexp<T: types::ArrowTimestampType>(
+    chunks: &[impl Array],
+    timezone: Option<&str>,
+) -> SEXP {
+    let sexp = seconds_to_sexp::<T>(chunks, T::UNIT);
+    let _root = unsafe { crate::OwnedProtect::new(sexp) };
+    match timezone {
+        Some(timezone) => crate::cached_class::set_posixct_tz(sexp, timezone),
+        None => sexp.set_class(crate::cached_class::posixct_class_sexp()),
+    }
+    sexp
+}
+
+/// Convert times of day or durations to an R `difftime` in seconds.
+fn difftimes_to_sexp<T: ArrowPrimitiveType>(chunks: &[ArrayRef], unit: TimeUnit) -> SEXP
+where
+    i64: From<T::Native>,
+{
+    let sexp = seconds_to_sexp::<T>(chunks, unit);
+    let _root = unsafe { crate::OwnedProtect::new(sexp) };
+    crate::cached_class::set_difftime_secs(sexp);
+    sexp
+}
+
+/// Convert decimals to double, each value to the nearest double.
+fn decimals_to_sexp<T: types::DecimalType>(chunks: &[ArrayRef], scale: i8) -> SEXP
+where
+    T::Native: std::fmt::Display,
+{
+    let scale = i32::from(scale);
+    // Up to 10^22 a power of ten is exact in a double, as an integer is up to
+    // 2^53, so one division rounds once. Other values are read as text.
+    let exact_power: Option<f64> = (0..=22)
+        .contains(&scale)
+        .then(|| format!("1e{scale}").parse().expect("a number literal"));
+    primitives_to_sexp::<T, _>(chunks, |v| match (exact_power, v.to_i64()) {
+        (Some(power), Some(n)) if n.unsigned_abs() <= 1 << 53 => n as f64 / power,
+        _ => format!("{v}e{}", -scale).parse().expect("a number literal"),
+    })
+}
+
+/// Convert `len` strings to a fresh, unprotected character vector.
+fn strings_to_sexp<'a>(len: usize, strings: impl Iterator<Item = Option<&'a str>>) -> SEXP {
+    unsafe {
+        let scope = crate::gc_protect::ProtectScope::new();
+        let sexp = scope.alloc_character(len).into_raw();
+        for (i, string) in strings.enumerate() {
+            let charsxp = string.map_or_else(SEXP::na_string, SEXP::charsxp);
+            sexp.set_string_elt(i as R_xlen_t, charsxp);
+        }
+        sexp
+    }
+}
+
+/// Convert each of `len` rows to one element of an R list, a null row to
+/// `NULL`.
+fn rows_to_sexp<T>(
+    len: usize,
+    rows: impl Iterator<Item = Option<T>>,
+    row_to_sexp: impl Fn(T) -> Result<SEXP, ArrowToRError>,
+) -> Result<SEXP, ArrowToRError> {
+    unsafe {
+        let scope = crate::gc_protect::ProtectScope::new();
+        // A new list holds `NULL` in every slot, and roots each row stored in it.
+        let list = scope.alloc_vecsxp(len).into_raw();
+        for (i, row) in rows.enumerate() {
+            if let Some(row) = row {
+                list.set_vector_elt(i as R_xlen_t, row_to_sexp(row)?);
+            }
+        }
+        Ok(list)
+    }
+}
+
+/// Convert `len` rows of lists of type `data_type`, whose items are `item`s, to
+/// an R list of converted vectors.
+fn lists_to_sexp(
+    data_type: &DataType,
+    item: &Field,
+    len: usize,
+    rows: impl Iterator<Item = Option<ArrayRef>>,
+) -> Result<SEXP, ArrowToRError> {
+    let item = item.data_type();
+    // An item type R has no conversion for is an error without any row too.
+    if arrow_chunks_to_sexp(item, &[]).is_err() {
+        return Err(ArrowToRError::unsupported(data_type));
+    }
+    rows_to_sexp(len, rows, |row| arrow_chunks_to_sexp(item, &[row]))
+}
+
+/// Convert columns to a data frame, collecting every column without an R
+/// conversion in one error.
+///
+/// `columns` gives the chunks of each column, which together hold `nrow` rows.
+/// They are dropped as soon as the column is an R vector, so a column nothing
+/// else holds gives its memory back before the next one is allocated.
+fn columns_to_data_frame(
+    fields: &arrow_schema::Fields,
+    columns: impl Iterator<Item: AsRef<[ArrayRef]>>,
+    nrow: usize,
+) -> Result<SEXP, ArrowToRError> {
+    // A zero-column batch can carry any usize row count. Validate compact
+    // row.names before allocating the frame or converting any columns.
+    let nrow = i32::try_from(nrow).map_err(|_| ArrowToRError::TooManyRows)?;
+    let ncol = fields.len();
+    let mut unsupported = Vec::new();
+
+    unsafe {
+        let scope = crate::gc_protect::ProtectScope::new();
+
+        // Create list for columns
+        let list = scope.alloc_vecsxp(ncol).into_raw();
+
+        // Create names vector
+        let names = scope.alloc_character(ncol).into_raw();
+
+        for (i, (field, chunks)) in fields.iter().zip(columns).enumerate() {
+            let name = field.name();
+            match arrow_chunks_to_sexp(field.data_type(), chunks.as_ref()) {
+                Ok(col_sexp) => list.set_vector_elt(i as R_xlen_t, col_sexp),
+                Err(ArrowToRError::UnsupportedTypes(types)) => {
+                    unsupported.extend(types.into_iter().map(|(inner, data_type)| {
+                        let column = if inner.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{name}${inner}")
+                        };
+                        (column, data_type)
+                    }));
+                }
+                Err(e @ ArrowToRError::TooManyRows) => return Err(e),
+            }
+            names.set_string_elt(i as R_xlen_t, SEXP::charsxp(name));
+        }
+        if !unsupported.is_empty() {
+            return Err(ArrowToRError::UnsupportedTypes(unsupported));
+        }
+
+        // Set names attribute
+        list.set_names(names);
+
+        // Set class = "data.frame"
+        list.set_class(crate::cached_class::data_frame_class_sexp());
+
+        // Set compact row.names: c(NA_integer_, -nrow)
+        let (rownames, rn) = crate::into_r::alloc_r_vector::<i32>(2);
+        scope.protect_raw(rownames);
+        rn[0].write(NA_INTEGER);
+        rn[1].write(-nrow);
+        list.set_row_names(rownames);
+
+        Ok(list)
+    }
+}
+
+/// Convert the chunks of one column, arrays of type `data_type`, to one R
+/// vector. The module docs hold the table of types.
+///
+/// The type decides, not the data: no chunks give an empty vector, and a type R
+/// has no conversion for is an error in an empty column too.
+fn arrow_chunks_to_sexp(data_type: &DataType, chunks: &[ArrayRef]) -> Result<SEXP, ArrowToRError> {
+    let len = || chunks.iter().map(Array::len).sum::<usize>();
+
+    Ok(match data_type {
+        DataType::Null => BooleanArray::new_null(len()).into_sexp(),
+        DataType::Boolean => booleans_to_sexp(chunks),
+
+        DataType::Int8 => primitives_to_sexp::<types::Int8Type, _>(chunks, i32::from),
+        DataType::Int16 => primitives_to_sexp::<types::Int16Type, _>(chunks, i32::from),
+        DataType::Int32 => natives_to_sexp::<Int32Type>(chunks, i32::is_na),
+        DataType::UInt8 => natives_to_sexp::<UInt8Type>(chunks, |v| *v == 0),
+        DataType::UInt16 => primitives_to_sexp::<types::UInt16Type, _>(chunks, i32::from),
+        DataType::UInt32 => primitives_to_sexp::<types::UInt32Type, _>(chunks, f64::from),
+        // R has no 64-bit integer: a value beyond 2^53 is rounded to a double.
+        DataType::Int64 => primitives_to_sexp::<types::Int64Type, _>(chunks, |v| v as f64),
+        DataType::UInt64 => primitives_to_sexp::<types::UInt64Type, _>(chunks, |v| v as f64),
+        DataType::Float16 => primitives_to_sexp::<types::Float16Type, _>(chunks, f64::from),
+        DataType::Float32 => primitives_to_sexp::<types::Float32Type, _>(chunks, f64::from),
+        DataType::Float64 => natives_to_sexp::<Float64Type>(chunks, f64::is_na),
+        DataType::Decimal32(_, scale) => decimals_to_sexp::<types::Decimal32Type>(chunks, *scale),
+        DataType::Decimal64(_, scale) => decimals_to_sexp::<types::Decimal64Type>(chunks, *scale),
+        DataType::Decimal128(_, scale) => decimals_to_sexp::<types::Decimal128Type>(chunks, *scale),
+        DataType::Decimal256(_, scale) => decimals_to_sexp::<types::Decimal256Type>(chunks, *scale),
+
+        DataType::Utf8 => strings_to_sexp(
+            len(),
+            chunks.iter().flat_map(|chunk| chunk.as_string::<i32>()),
+        ),
+        DataType::LargeUtf8 => strings_to_sexp(
+            len(),
+            chunks.iter().flat_map(|chunk| chunk.as_string::<i64>()),
+        ),
+        DataType::Utf8View => strings_to_sexp(
+            len(),
+            chunks.iter().flat_map(|chunk| chunk.as_string_view()),
+        ),
+        DataType::Dictionary(..) => dictionaries_to_factor(data_type, chunks)?,
+
+        DataType::Binary => {
+            let rows = chunks.iter().flat_map(|chunk| chunk.as_binary::<i32>());
+            rows_to_sexp(len(), rows, |bytes| Ok(bytes.into_sexp()))?
+        }
+        DataType::LargeBinary => {
+            let rows = chunks.iter().flat_map(|chunk| chunk.as_binary::<i64>());
+            rows_to_sexp(len(), rows, |bytes| Ok(bytes.into_sexp()))?
+        }
+        DataType::BinaryView => {
+            let rows = chunks.iter().flat_map(|chunk| chunk.as_binary_view());
+            rows_to_sexp(len(), rows, |bytes| Ok(bytes.into_sexp()))?
+        }
+        DataType::FixedSizeBinary(_) => {
+            let rows = chunks.iter().flat_map(|chunk| chunk.as_fixed_size_binary());
+            rows_to_sexp(len(), rows, |bytes| Ok(bytes.into_sexp()))?
+        }
+
+        DataType::Date32 => dates_to_sexp::<Date32Type>(chunks, f64::from),
+        // Milliseconds since the epoch, a whole number of days by the spec.
+        DataType::Date64 => {
+            dates_to_sexp::<types::Date64Type>(chunks, |ms| ms as f64 / 86_400_000.0)
+        }
+        DataType::Timestamp(unit, timezone) => {
+            let timezone = timezone.as_deref();
+            match unit {
+                TimeUnit::Second => timestamps_to_sexp::<TimestampSecondType>(chunks, timezone),
+                TimeUnit::Millisecond => {
+                    timestamps_to_sexp::<types::TimestampMillisecondType>(chunks, timezone)
+                }
+                TimeUnit::Microsecond => {
+                    timestamps_to_sexp::<types::TimestampMicrosecondType>(chunks, timezone)
+                }
+                TimeUnit::Nanosecond => {
+                    timestamps_to_sexp::<types::TimestampNanosecondType>(chunks, timezone)
+                }
+            }
+        }
+        DataType::Time32(unit @ TimeUnit::Second) => {
+            difftimes_to_sexp::<types::Time32SecondType>(chunks, *unit)
+        }
+        DataType::Time32(unit @ TimeUnit::Millisecond) => {
+            difftimes_to_sexp::<types::Time32MillisecondType>(chunks, *unit)
+        }
+        DataType::Time64(unit @ TimeUnit::Microsecond) => {
+            difftimes_to_sexp::<types::Time64MicrosecondType>(chunks, *unit)
+        }
+        DataType::Time64(unit @ TimeUnit::Nanosecond) => {
+            difftimes_to_sexp::<types::Time64NanosecondType>(chunks, *unit)
+        }
+        DataType::Duration(unit) => match unit {
+            TimeUnit::Second => difftimes_to_sexp::<types::DurationSecondType>(chunks, *unit),
+            TimeUnit::Millisecond => {
+                difftimes_to_sexp::<types::DurationMillisecondType>(chunks, *unit)
+            }
+            TimeUnit::Microsecond => {
+                difftimes_to_sexp::<types::DurationMicrosecondType>(chunks, *unit)
+            }
+            TimeUnit::Nanosecond => {
+                difftimes_to_sexp::<types::DurationNanosecondType>(chunks, *unit)
+            }
+        },
+
+        DataType::List(item) => {
+            let rows = chunks
+                .iter()
+                .flat_map(|chunk| chunk.as_list::<i32>().iter());
+            lists_to_sexp(data_type, item, len(), rows)?
+        }
+        DataType::LargeList(item) => {
+            let rows = chunks
+                .iter()
+                .flat_map(|chunk| chunk.as_list::<i64>().iter());
+            lists_to_sexp(data_type, item, len(), rows)?
+        }
+        DataType::FixedSizeList(item, _) => {
+            let rows = chunks
+                .iter()
+                .flat_map(|chunk| chunk.as_fixed_size_list().iter());
+            lists_to_sexp(data_type, item, len(), rows)?
+        }
+        DataType::Struct(fields) => {
+            // Under a null struct a field's own slot can hold any value.
+            let masked = |structs: &StructArray, i: usize| {
+                let column = structs.column(i);
+                let nulls = structs.nulls().filter(|nulls| nulls.null_count() > 0);
+                match (nulls, column.data_type()) {
+                    // These types have no null mask of their own.
+                    (_, DataType::Null | DataType::Union(..) | DataType::RunEndEncoded(..))
+                    | (None, _) => Arc::clone(column),
+                    (nulls, _) => {
+                        let nulls = NullBuffer::union(nulls, column.nulls());
+                        let data = column.to_data().into_builder().nulls(nulls);
+                        // SAFETY: the mask covers the same slots, and only adds nulls.
+                        arrow_array::make_array(unsafe { data.build_unchecked() })
+                    }
+                }
+            };
+            let indices = 0..fields.len();
+            // A lone struct array needs no list of chunks for each field.
+            if let [chunk] = chunks {
+                let columns = indices.map(|i| [masked(chunk.as_struct(), i)]);
+                columns_to_data_frame(fields, columns, chunk.len())?
+            } else {
+                let columns = indices.map(|i| {
+                    let chunks = chunks.iter().map(|chunk| masked(chunk.as_struct(), i));
+                    chunks.collect::<Vec<_>>()
+                });
+                columns_to_data_frame(fields, columns, len())?
+            }
+        }
+        _ => return Err(ArrowToRError::unsupported(data_type)),
+    })
+}
+
 impl IntoR for RecordBatch {
-    type Error = crate::condition::RError;
+    type Error = RError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        // A zero-column batch can carry any usize row count. Validate compact
-        // row.names before allocating the frame or converting any columns.
-        let nrow = i32::try_from(self.num_rows())
-            .map_err(|_| Self::Error::new("data frame nrow exceeds i32::MAX"))?;
-        let ncol = self.num_columns();
-        let schema = self.schema();
+        let (schema, columns, nrow) = self.into_parts();
+        let columns = columns.into_iter().map(|column| [column]);
+        Ok(columns_to_data_frame(schema.fields(), columns, nrow)?)
+    }
+}
 
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
+// endregion
 
-            // Create list for columns
-            let list = scope.alloc_vecsxp(ncol).into_raw();
+// region: RecordBatches, many batches as one data frame
 
-            // Create names vector
-            let names = scope.alloc_character(ncol).into_raw();
+/// Record batches of one schema that return to R as one data frame.
+///
+/// A Parquet, Arrow IPC or CSV reader, a query or a simulation gives its result
+/// in batches. `RecordBatches` holds them with their schema, so a result
+/// without any batch still has its columns: it is a data frame with zero rows
+/// and the right column types. `Vec<RecordBatch>` has no conversion to R, since
+/// an empty one says nothing about the columns.
+///
+/// [`try_from_reader`](Self::try_from_reader) takes any [`RecordBatchReader`],
+/// the trait that the readers of the `parquet`, `arrow-ipc` and `arrow-csv`
+/// crates implement:
+///
+/// ```ignore
+/// use miniextendr_api::{arrow_impl::RecordBatches, condition::RError};
+///
+/// #[miniextendr]
+/// pub fn read_arrow(path: &str) -> Result<RecordBatches, RError> {
+///     let file = std::io::BufReader::new(std::fs::File::open(path)?);
+///     let reader = arrow_ipc::reader::FileReader::try_new(file, None)?;
+///     Ok(RecordBatches::try_from_reader(reader)?)
+/// }
+/// ```
+///
+/// # Conversion
+///
+/// The columns convert as those of a single [`RecordBatch`] do, with the same
+/// errors: see the table in the [module docs](self). The dictionaries of a
+/// column may differ from batch to batch. They give one factor, whose levels
+/// are the distinct strings of all of them in order of appearance.
+///
+/// All batches are in memory before the conversion starts. Each R vector is
+/// allocated once, at its full length, and filled batch by batch, and the Arrow
+/// arrays of a column are dropped before the next column is converted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordBatches {
+    schema: SchemaRef,
+    batches: Vec<RecordBatch>,
+}
 
-            for (i, (col, field)) in self.columns().iter().zip(schema.fields()).enumerate() {
-                let col_sexp = arrow_array_to_sexp(col);
-                list.set_vector_elt(i as R_xlen_t, col_sexp);
-
-                let name = field.name();
-                names.set_string_elt(i as R_xlen_t, SEXP::charsxp(name));
-            }
-
-            // Set names attribute
-            list.set_names(names);
-
-            // Set class = "data.frame"
-            list.set_class(crate::cached_class::data_frame_class_sexp());
-
-            // Set compact row.names: c(NA_integer_, -nrow)
-            let (rownames, rn) = crate::into_r::alloc_r_vector::<i32>(2);
-            scope.protect_raw(rownames);
-            rn[0].write(NA_INTEGER);
-            rn[1].write(-nrow);
-            list.set_row_names(rownames);
-
-            Ok(list)
+impl RecordBatches {
+    /// Hold `batches`, each of which must have the columns of `schema`.
+    ///
+    /// # Errors
+    ///
+    /// As [`push`](Self::push), for the first batch that differs.
+    pub fn try_new(
+        schema: SchemaRef,
+        batches: impl IntoIterator<Item = RecordBatch>,
+    ) -> Result<Self, ArrowError> {
+        let mut all = Self {
+            schema,
+            batches: Vec::new(),
+        };
+        for batch in batches {
+            all.push(batch)?;
         }
+        Ok(all)
+    }
+
+    /// Read every batch of `reader`.
+    ///
+    /// # Errors
+    ///
+    /// The reader's own error, unchanged, if it fails before its end, or the
+    /// error of [`push`](Self::push) if a batch does not have the reader's
+    /// schema. The batches read until then are dropped.
+    pub fn try_from_reader(reader: impl RecordBatchReader) -> Result<Self, ArrowError> {
+        let mut all = Self::try_new(reader.schema(), [])?;
+        for batch in reader {
+            all.push(batch?)?;
+        }
+        Ok(all)
+    }
+
+    /// Add the rows of `batch` after those already held.
+    ///
+    /// # Errors
+    ///
+    /// [`ArrowError::SchemaError`] if the columns of `batch` differ from the
+    /// schema in number, order, name or type. It gives the position of the
+    /// batch, counted from 1, and every column that differs.
+    ///
+    /// The nullability and metadata of a column are not compared: every R column
+    /// can hold `NA`, so a null converts whatever the schema says. The fields
+    /// inside a list or struct are part of its type, their nullability and
+    /// metadata included.
+    pub fn push(&mut self, batch: RecordBatch) -> Result<(), ArrowError> {
+        let expected = self.schema.fields();
+        let found = batch.schema_ref().fields();
+        let mut differences = Vec::new();
+        for i in 0..expected.len().max(found.len()) {
+            match (expected.get(i), found.get(i)) {
+                (Some(expected), Some(found)) if expected.name() != found.name() => {
+                    differences.push(format!(
+                        "column {} is '{}', not '{}'",
+                        i + 1,
+                        found.name(),
+                        expected.name()
+                    ));
+                }
+                (Some(expected), Some(found)) if expected.data_type() != found.data_type() => {
+                    differences.push(format!(
+                        "column '{}' has type {}, not {}",
+                        found.name(),
+                        found.data_type(),
+                        expected.data_type()
+                    ));
+                }
+                (Some(_), Some(_)) => {}
+                (Some(expected), None) => {
+                    differences.push(format!("column '{}' is missing", expected.name()));
+                }
+                (None, Some(found)) => {
+                    differences.push(format!("column '{}' is not in the schema", found.name()));
+                }
+                (None, None) => unreachable!("one of the schemas has a column here"),
+            }
+        }
+        if !differences.is_empty() {
+            return Err(ArrowError::SchemaError(format!(
+                "batch {} does not match the schema: {}",
+                self.batches.len() + 1,
+                differences.join("; ")
+            )));
+        }
+        self.batches.push(batch);
+        Ok(())
+    }
+
+    /// The schema the batches were given with. Every batch has its column names
+    /// and types, in its order.
+    ///
+    /// Its nullable flags say nothing about the rows: a batch can hold nulls in a
+    /// column the schema declares non-nullable. Each batch keeps the schema it
+    /// came with.
+    pub fn schema(&self) -> &SchemaRef {
+        &self.schema
+    }
+
+    /// The batches, in the order of their rows.
+    pub fn batches(&self) -> &[RecordBatch] {
+        &self.batches
+    }
+}
+
+impl IntoR for RecordBatches {
+    type Error = RError;
+
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        // Batches without columns can claim any number of rows.
+        let nrow = self.batches.iter().fold(0, |rows: usize, batch| {
+            rows.saturating_add(batch.num_rows())
+        });
+        let mut batches: Vec<_> = self
+            .batches
+            .into_iter()
+            .map(|batch| batch.into_parts().1.into_iter())
+            .collect();
+        let columns = self.schema.fields().iter().map(|_| {
+            batches
+                .iter_mut()
+                .filter_map(Iterator::next)
+                .collect::<Vec<_>>()
+        });
+        Ok(columns_to_data_frame(self.schema.fields(), columns, nrow)?)
     }
 }
 
@@ -1566,14 +2090,13 @@ impl IntoR for RecordBatch {
 // region: IntoR — ArrayRef dynamic dispatch
 
 impl IntoR for ArrayRef {
-    type Error = std::convert::Infallible;
+    type Error = RError;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    fn into_sexp(self) -> SEXP {
-        arrow_array_to_sexp(&self)
+        Ok(arrow_chunks_to_sexp(
+            self.data_type(),
+            slice::from_ref(&self),
+        )?)
     }
 }
 

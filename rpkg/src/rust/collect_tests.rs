@@ -22,6 +22,12 @@ pub fn test_collect_empty() -> RVector<f64> {
     std::iter::empty().collect()
 }
 
+/// An iterator that borrows the argument, whose type has no name.
+#[miniextendr(noexport)]
+pub fn test_collect_borrowed(x: &[i32]) -> RVector<f64> {
+    x.iter().map(|&x| f64::from(x).powi(2)).collect()
+}
+
 #[miniextendr(noexport)]
 pub fn test_collect_strings_upper(words: Vec<String>) -> RVector<String> {
     words.into_iter().map(|w| w.to_uppercase()).collect()

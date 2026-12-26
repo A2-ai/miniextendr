@@ -45,6 +45,12 @@
 //! index is looked at. Every replacement method puts `value` last and
 //! returns the object (#1853).
 //!
+//! `s3(r_data_accessors, lookup = "list", list_methods)` (#2896) also gives
+//! the S3 class `length()` (the number of fields, which `as.list()` has
+//! too, so no value is read), `[`, `c()`, `unlist()` and `with()`, the last
+//! four on `as.list(x)`: they return what the equivalent plain list does. A
+//! list or environment receiver keeps R's own there too.
+//!
 //! The S3 `[[`, `as.list()` and `[[<-` take `...` because their generics
 //! do, and read none of it on a bare pointer, so there they refuse every
 //! argument in it (#2174) with `dots = empty`'s check (`dots_policy`), on
@@ -215,17 +221,19 @@ impl Helpers {
     /// earlier release may have saved) raise the type's refusal before the
     /// index is looked at, so a position or an unknown name is refused too.
     /// An atomic receiver was never saved; its field reads refuse it.
-    fn every_read_check(&self, delegated: Option<&str>) -> Vec<String> {
+    /// `receiver` is the object in the method's frame (`x`, `with()`'s
+    /// `data`, `c()`'s `..1`).
+    fn every_read_check(&self, receiver: &str, delegated: Option<&str>) -> Vec<String> {
         // On a bare pointer a getter can do this check itself, but only
         // when no other diagnostic or user code can run before that getter.
         let skip = delegated.map_or_else(String::new, |test| {
-            format!(" &&\n      !(typeof(x) == \"externalptr\" && {test})")
+            format!(" &&\n      !(typeof({receiver}) == \"externalptr\" && {test})")
         });
         let mut lines = vec![format!(
-            "  if ({} && typeof(x) %in% c(\"externalptr\", \"list\", \"environment\"){skip}) {{",
+            "  if ({} && typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\"){skip}) {{",
             self.every_read
         )];
-        lines.push(format!("    .val <- {}(x, TRUE)", self.live));
+        lines.push(format!("    .val <- {}({receiver}, TRUE)", self.live));
         lines.extend(guard("    "));
         lines.push("  }".to_string());
         lines
@@ -261,6 +269,9 @@ fn guard(indent: &str) -> Vec<String> {
 /// `[[.data.frame` has it, so R matches it by name and `...` holds only
 /// what the reader refuses (#2174).
 const SUBSET_FORMALS: &str = "x, i, ..., exact = TRUE";
+
+/// The formals of the S3 `[` of `list_methods` (#2896).
+const LIST_SUBSET_FORMALS: &str = "x, i, ...";
 
 /// The formals of the S3 `as.list()` reader, its generic's.
 const AS_LIST_FORMALS: &str = "x, ...";
@@ -434,7 +445,8 @@ fn dollar_names_doc(
 /// `$.Class`, `[[.Class`, `names.Class`, `as.list.Class` and
 /// `.DollarNames.Class`, and with writers `$<-.Class` / `[[<-.Class` (which
 /// refuse every field under `r_data_accessors = "read_only"`, #2268), for an
-/// S3 class with `s3(r_data_accessors)`.
+/// S3 class with `s3(r_data_accessors)`; under `list_methods` (#2896) also
+/// `length.Class`, `[.Class`, `c.Class`, `unlist.Class` and `with.Class`.
 ///
 /// The receiver is the classed pointer the constructor (or the package's own
 /// R code) returns, on which the reads look the fields up as a list's do, or
@@ -462,8 +474,14 @@ pub(super) fn s3_field_methods(
     // One text for `[[`, `as.list()` and `[[<-`, which share the page.
     let dots = (
         "...",
-        "Passed on by a list or an environment carrying the pointer; on the pointer \
-         itself any argument here is refused.",
+        if parsed_impl.list_methods {
+            "For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a \
+             list or an environment carrying the pointer; on the pointer itself any argument \
+             here is refused."
+        } else {
+            "Passed on by a list or an environment carrying the pointer; on the pointer \
+             itself any argument here is refused."
+        },
     );
     let exact = (
         "exact",
@@ -530,6 +548,16 @@ pub(super) fn s3_field_methods(
             ),
         ),
     };
+    // `[` shares the page and takes any index a list does.
+    let list_index = format!(
+        "{} `[` takes any index a list does and returns a plain list.",
+        i.1
+    );
+    let i = if parsed_impl.list_methods {
+        ("i", list_index.as_str())
+    } else {
+        i
+    };
     let value = ("value", value_param(parsed_impl));
 
     // `$`: an exact field name reads the field. On a bare pointer any other
@@ -539,7 +567,7 @@ pub(super) fn s3_field_methods(
     // environment receiver through R's `$`, which is exact there.
     s3_method_doc(&mut lines, parsed_impl, "$", on_page, register, &[x, name]);
     lines.push(format!("{} <- function(x, name) {{", def("$")));
-    lines.extend(h.every_read_check(Some(&h.known_field("name"))));
+    lines.extend(h.every_read_check("x", Some(&h.known_field("name"))));
     lines.push(format!("  if (is.na(match(name, {}))) {{", h.fields));
     // What an unknown name reads on the bare pointer, and what the
     // fallback's `None` reads (#2150).
@@ -589,7 +617,10 @@ pub(super) fn s3_field_methods(
         &[x, i, dots, exact],
     );
     lines.push(format!("{} <- function({SUBSET_FORMALS}) {{", def("[[")));
-    lines.extend(h.every_read_check(Some(&format!("!...length() && {}", h.known_field("i")))));
+    lines.extend(h.every_read_check(
+        "x",
+        Some(&format!("!...length() && {}", h.known_field("i"))),
+    ));
     lines.push("  if (typeof(x) == \"externalptr\") {".to_string());
     lines.push(dots_check(SUBSET_FORMALS, Some(&h.error_class), "    "));
     let field_at = format!(
@@ -674,7 +705,7 @@ pub(super) fn s3_field_methods(
     // (#2174); an environment's `as.list()` takes `all.names` / `sorted`.
     s3_method_doc(&mut lines, parsed_impl, "names", on_page, register, &[x]);
     lines.push(format!("{} <- function(x) {{", def("names")));
-    lines.extend(h.every_read_check(None));
+    lines.extend(h.every_read_check("x", None));
     lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
     lines.push(format!("  {}", h.fields));
     lines.push("}".to_string());
@@ -692,7 +723,7 @@ pub(super) fn s3_field_methods(
         "{} <- function({AS_LIST_FORMALS}) {{",
         def("as.list")
     ));
-    lines.extend(h.every_read_check(Some("!...length()")));
+    lines.extend(h.every_read_check("x", Some("!...length()")));
     lines.push("  if (is.environment(x)) return(as.list.environment(x, ...))".to_string());
     lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
     lines.push(dots_check(AS_LIST_FORMALS, Some(&h.error_class), "  "));
@@ -740,6 +771,123 @@ pub(super) fn s3_field_methods(
     }
     lines.push("}".to_string());
     lines.push(String::new());
+
+    // `list_methods` (#2896): the rest of what a list answers, each method
+    // on `as.list(x)`. `length()` counts the names, which are `as.list()`'s,
+    // and reads no value. A list or environment receiver keeps R's own.
+    if parsed_impl.list_methods {
+        let recursive = (
+            "recursive",
+            "Whether to flatten nested lists too, as for a list. A pointer among the values \
+             stays one element.",
+        );
+        let use_names = ("use.names", "Whether to keep the names, as for a list.");
+
+        s3_method_doc(&mut lines, parsed_impl, "length", on_page, register, &[x]);
+        lines.push(format!("{} <- function(x) {{", def("length")));
+        lines.extend(h.every_read_check("x", None));
+        lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
+        lines.push(format!("  length({})", h.fields));
+        lines.push("}".to_string());
+        lines.push(String::new());
+
+        s3_method_doc(
+            &mut lines,
+            parsed_impl,
+            "[",
+            on_page,
+            register,
+            &[x, i, dots],
+        );
+        lines.push(format!(
+            "{} <- function({LIST_SUBSET_FORMALS}) {{",
+            def("[")
+        ));
+        lines.extend(h.every_read_check("x", None));
+        lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
+        lines.push(dots_check(LIST_SUBSET_FORMALS, Some(&h.error_class), "  "));
+        lines.push("  if (missing(i)) as.list(x) else as.list(x)[i]".to_string());
+        lines.push("}".to_string());
+        lines.push(String::new());
+
+        // `c()` dispatches on its first argument, `..1`. A later pointer
+        // goes through its own `c()`: the plain list of a class with these
+        // methods, and for any other pointer the one-element list `c()`
+        // makes of it anyway. `quote = TRUE` keeps `do.call()` from
+        // evaluating a language object among the values.
+        s3_method_doc(
+            &mut lines,
+            parsed_impl,
+            "c",
+            on_page,
+            register,
+            &[dots, recursive, use_names],
+        );
+        lines.push(format!(
+            "{} <- function(..., recursive = FALSE, use.names = TRUE) {{",
+            def("c")
+        ));
+        lines.extend(h.every_read_check("..1", None));
+        lines.push("  if (typeof(..1) != \"externalptr\") return(NextMethod())".to_string());
+        lines.push("  .args <- list(...)".to_string());
+        lines.push("  .args[[1L]] <- as.list(..1)".to_string());
+        lines.push(
+            "  .args[-1L] <- lapply(.args[-1L], function(.arg) if (typeof(.arg) == \"externalptr\") c(.arg) else .arg)"
+                .to_string(),
+        );
+        lines.push(
+            "  do.call(\"c\", c(.args, list(recursive = recursive, use.names = use.names)), quote = TRUE)"
+                .to_string(),
+        );
+        lines.push("}".to_string());
+        lines.push(String::new());
+
+        s3_method_doc(
+            &mut lines,
+            parsed_impl,
+            "unlist",
+            on_page,
+            register,
+            &[x, recursive, use_names],
+        );
+        lines.push(format!(
+            "{} <- function(x, recursive = TRUE, use.names = TRUE) {{",
+            def("unlist")
+        ));
+        lines.extend(h.every_read_check("x", None));
+        lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
+        lines
+            .push("  unlist(as.list(x), recursive = recursive, use.names = use.names)".to_string());
+        lines.push("}".to_string());
+        lines.push(String::new());
+
+        // `with.default()`'s body for every receiver: through `NextMethod()`
+        // its `substitute(expr)` would give the symbol `expr`.
+        s3_method_doc(
+            &mut lines,
+            parsed_impl,
+            "with",
+            on_page,
+            register,
+            &[
+                ("data", "An object."),
+                (
+                    "expr",
+                    "An expression, evaluated with the fields as variables and then in the \
+                     caller's environment.",
+                ),
+                dots,
+            ],
+        );
+        lines.push(format!("{} <- function(data, expr, ...) {{", def("with")));
+        lines.extend(h.every_read_check("data", None));
+        lines.push(
+            "  eval(substitute(expr), if (typeof(data) == \"externalptr\") as.list(data) else data, enclos = parent.frame())"
+                .to_string(),
+        );
+        lines.push("}".to_string());
+        lines.push(String::new());
+    }
 
     if !parsed_impl.r_data_accessors.writers() {
         return lines;
@@ -1078,13 +1226,18 @@ pub(super) fn env_replacement_methods(parsed_impl: &ParsedImpl, on_page: bool) -
     lines
 }
 
+/// The generics `s3(r_data_accessors, lookup = "list", list_methods)` adds
+/// methods for (#2896).
+const LIST_METHODS: &[&str] = &["length", "[", "c", "unlist", "with"];
+
 /// Refuses an impl method on a generic the field methods define: two
 /// definitions of `$.Class` (or `setMethod("$", "Class")`) would follow, and
 /// the later one would win. The getters-only form generates no `$<-` /
 /// `[[<-`, so a hand-written one is the point of it; the read-only form
 /// generates refusing ones (#2268); the readers (`$`, `[[`, `names`,
 /// `as.list` and `.DollarNames` on S3, `$`, `[[` and `.DollarNames` on S4) are
-/// generated in every form. Env classes have no check: their methods are not
+/// generated in every form, and `list_methods` (#2896) adds
+/// [`LIST_METHODS`]. Env classes have no check: their methods are not
 /// S3 methods.
 pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
     let writers = parsed_impl.r_data_accessors.writers();
@@ -1133,7 +1286,8 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
         {
             continue;
         }
-        if !generated.contains(&generic.as_str()) {
+        let list_method = parsed_impl.list_methods && LIST_METHODS.contains(&generic.as_str());
+        if !list_method && !generated.contains(&generic.as_str()) {
             continue;
         }
         let system = if parsed_impl.class_system == ClassSystem::S3 {
@@ -1149,11 +1303,16 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
         } else {
             String::new()
         };
+        let option = if list_method {
+            "list_methods"
+        } else {
+            "r_data_accessors"
+        };
         return Err(syn::Error::new_spanned(
             &method.ident,
             format!(
                 "`{}` defines the `{generic}` method of `{class_name}`, which \
-                 `{system}(r_data_accessors)` generates for the `#[r_data]` fields: the class \
+                 `{system}({option})` generates for the `#[r_data]` fields: the class \
                  would get two `{generic}` methods. Remove the method or the option.{advice}",
                 method.ident
             ),

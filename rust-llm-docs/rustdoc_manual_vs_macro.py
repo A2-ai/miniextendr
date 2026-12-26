@@ -50,7 +50,11 @@ def container_shape(s: str) -> str:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("json")
-    ap.add_argument("--traits", default="TryFromSexp,IntoR,IntoRAs,Coerce,TryCoerce")
+    ap.add_argument(
+        "--traits",
+        default="From,Into,TryFrom,TryInto",
+        help="comma-separated trait names to audit (terminal path segment)",
+    )
     ap.add_argument(
         "--source-label",
         default="",
@@ -83,9 +87,9 @@ def main():
         "",
         f"Source: `{args.source_label or args.json}`",
         "",
-        "> **Caveat**: the \"macro already exists for this shape\" flags count",
-        "> feature-gated optionals (jiff, uuid, bitvec, ...) as absorbable",
-        "> hand-rolled impls, but most have bespoke element conversions a",
+        "> **Caveat**: the \"macro already exists for this shape\" flag counts",
+        "> any hand-rolled impl whose container shape matches a macro-expanded",
+        "> family, but many hand-rolled impls have a bespoke element conversion a",
         "> shape-macro cannot express. Treat the headline counts as an upper",
         "> bound on the dedup opportunity, not a work list.",
         "",

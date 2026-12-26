@@ -43,7 +43,14 @@ macro_rules! impl_shared_slice {
                     })
                 };
                 let out = unsafe { OwnedProtect::new(crate::Altrep(owner).into_sexp()) };
-                unsafe { super::duplicate_altrep_data2(x, out.get()) };
+                if let Some(data2) = unsafe { crate::altrep_data::cached_altrep_data2(x) } {
+                    // R may have written into data2: copy its current values
+                    // rather than rebuild them from data1.
+                    unsafe {
+                        let copy = super::duplicate_altrep_data2(data2);
+                        out.get().set_altrep_data2(copy);
+                    }
+                }
                 out.get()
             }
         }

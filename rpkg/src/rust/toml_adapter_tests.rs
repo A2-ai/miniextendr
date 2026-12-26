@@ -135,4 +135,67 @@ pub fn toml_array_count(input: String, key: &str) -> Result<usize, miniextendr_a
         .unwrap_or(0))
 }
 
+/// The enum of the upstream `enum_external.rs` example, in all four forms.
+#[cfg(feature = "serde_json")]
+#[derive(crate::serde::Serialize, crate::serde::Deserialize)]
+#[serde(crate = "crate::serde")]
+enum TomlEnum {
+    Plain,
+    Tuple(i64, bool),
+    NewType(String),
+    Struct { value: i64 },
+}
+
+#[cfg(feature = "serde_json")]
+#[derive(crate::serde::Serialize, crate::serde::Deserialize)]
+#[serde(crate = "crate::serde")]
+struct TomlEnums {
+    items: Vec<TomlEnum>,
+}
+
+/// Decode a TOML array of enum values and write it as JSON.
+/// @param input TOML document with an array `items` of enum values.
+#[cfg(feature = "serde_json")]
+#[miniextendr]
+pub fn toml_enums_to_json(input: &str) -> Result<String, miniextendr_api::condition::RError> {
+    use miniextendr_api::serde_impl::RSerialize;
+    let decoded: TomlEnums = toml_from_str(input)?.try_into()?;
+    decoded
+        .to_json()
+        .map_err(miniextendr_api::condition::RError::new)
+}
+
+/// Convert any TOML document to JSON text, as the upstream `toml2json.rs`
+/// example does. JSON has no datetime, NaN or infinity: a datetime becomes
+/// its text and the other two are an error.
+/// @param input TOML document.
+#[cfg(feature = "serde_json")]
+#[miniextendr]
+pub fn toml_to_json(input: TomlValue) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{JsonValue, serde_json::Number};
+
+    fn convert(value: TomlValue) -> Result<JsonValue, String> {
+        Ok(match value {
+            TomlValue::String(s) => JsonValue::String(s),
+            TomlValue::Integer(i) => JsonValue::Number(i.into()),
+            TomlValue::Float(f) => JsonValue::Number(
+                Number::from_f64(f).ok_or_else(|| format!("JSON can't represent {f}"))?,
+            ),
+            TomlValue::Boolean(b) => JsonValue::Bool(b),
+            TomlValue::Datetime(dt) => JsonValue::String(dt.to_string()),
+            TomlValue::Array(items) => {
+                JsonValue::Array(items.into_iter().map(convert).collect::<Result<_, _>>()?)
+            }
+            TomlValue::Table(table) => JsonValue::Object(
+                table
+                    .into_iter()
+                    .map(|(key, value)| Ok((key, convert(value)?)))
+                    .collect::<Result<_, String>>()?,
+            ),
+        })
+    }
+
+    Ok(convert(input)?.to_string())
+}
+
 // endregion

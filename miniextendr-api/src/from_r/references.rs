@@ -400,8 +400,8 @@ macro_rules! impl_ref_conversions_for {
 
             unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_mutable_list::<$t, _>(sexp, true, false, |range| {
-                    // Non-optional scalar ranges were checked above.
-                    unsafe { &mut *range.unwrap().data }
+                    let range = range.expect("only an optional element may be NULL");
+                    unsafe { &mut *range.data }
                 })
             }
         }
@@ -467,7 +467,7 @@ macro_rules! impl_ref_conversions_for {
 
             unsafe fn __mx_read(sexp: SEXP) -> Result<Self, Self::Error> {
                 map_mutable_list::<$t, _>(sexp, false, false, |range| {
-                    let range = range.unwrap();
+                    let range = range.expect("only an optional element may be NULL");
                     unsafe { r_slice_mut(range.data, range.len) }
                 })
             }

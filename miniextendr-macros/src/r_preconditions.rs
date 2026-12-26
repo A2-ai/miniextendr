@@ -1409,7 +1409,7 @@ fn r_check_for_vec_element(elem_ty: &syn::Type) -> Option<RTypeCheck> {
 }
 
 /// Whether `ty` is `str`.
-fn is_str(ty: &syn::Type) -> bool {
+pub(crate) fn is_str(ty: &syn::Type) -> bool {
     matches!(ty, syn::Type::Path(tp) if tp.qself.is_none() && tp.path.is_ident("str"))
 }
 

@@ -7,13 +7,13 @@ description = "Create your first R package with a Rust backend"
 ## Prerequisites
 
 - **Rust** (1.88+): Install from [rustup.rs](https://rustup.rs)
-- **R** (4.0+): Install from [CRAN](https://cran.r-project.org)
+- **R** (4.4+): Install from [CRAN](https://cran.r-project.org)
 - **R development tools**: `install.packages("devtools")`
 
 Verify your setup:
 ```bash
 rustc --version   # Should be 1.88+
-R --version       # Should be 4.0+
+R --version       # Should be 4.4+
 ```
 
 ## Step 1: Create a New Package
@@ -22,7 +22,8 @@ Use the `minirextendr` helper package to scaffold a new project:
 
 ```r
 # Install minirextendr (once, from GitHub)
-remotes::install_github("A2-ai/miniextendr", subdir = "minirextendr")
+# install.packages("pak")
+pak::pak("A2-ai/miniextendr/minirextendr")
 
 # Create a new package
 library(minirextendr)
@@ -225,6 +226,7 @@ When working in the miniextendr monorepo itself, the [`justfile`](https://github
 
 ## Next Steps
 
+- [Full Project Tutorial](/full-project-tutorial/) - Build a small finished package with a class and a data frame, step by step
 - [Architecture](/architecture/) - How miniextendr works
 - [Type Conversions](/type-conversions/) - Full type mapping reference
 - [Class Systems](/class-systems/) - Choosing and using R class systems

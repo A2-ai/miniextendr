@@ -5,6 +5,7 @@ use super::{
     IterStringData,
 };
 use crate::altrep_data::AltrepLen;
+use crate::{IsNA, RLogical, RNativeType, Rcomplex};
 
 /// Choose the ALTREP data family for an iterator's element type.
 ///
@@ -60,8 +61,20 @@ pub trait AltrepIteratorExt: Iterator + Sized {
 
 impl<I: Iterator> AltrepIteratorExt for I {}
 
+/// Select the physical slot for an iterator of `Option<Self>`.
+///
+/// R fixes the storage family before the iterator produces a value. The slot
+/// must represent all present values *and* missingness: `i32` uses `f64`
+/// because `i32::MIN` is a valid `Some` but also R's integer NA. Raw bytes
+/// have no native NA. A local native type with its own [`AltrepIteratorItem`]
+/// can select `type Slot = Self` if its sentinel already means missing.
+pub trait NullableIteratorItem: Sized {
+    /// `Some(value)` uses `Slot::from(value)`; `None` uses `Slot::R_NA`.
+    type Slot: From<Self> + IsNA + AltrepIteratorItem;
+}
+
 macro_rules! iterator_item {
-    ($item:ty => $data:ident) => {
+    ($item:ty => $data:ident $(, nullable = $slot:ty)?) => {
         impl AltrepIteratorItem for $item {
             type Data<I: Iterator<Item = Self>> = $data<I>;
 
@@ -69,23 +82,26 @@ macro_rules! iterator_item {
                 $data::from_iter(iter, len)
             }
         }
+        $(impl NullableIteratorItem for $item {
+            type Slot = $slot;
+        })?
     };
 }
 
-iterator_item!(i32 => IterIntData);
-iterator_item!(f64 => IterRealData);
+iterator_item!(i32 => IterIntData, nullable = f64);
+iterator_item!(f64 => IterRealData, nullable = f64);
 iterator_item!(u8 => IterRawData);
-iterator_item!(crate::Rcomplex => IterComplexData);
-iterator_item!(crate::RLogical => IterRLogicalData);
-iterator_item!(bool => IterLogicalData);
+iterator_item!(Rcomplex => IterComplexData, nullable = Rcomplex);
+iterator_item!(RLogical => IterRLogicalData, nullable = RLogical);
+iterator_item!(bool => IterLogicalData, nullable = RLogical);
 iterator_item!(String => IterStringData);
 
-// IsNA excludes raw bytes: None must not silently become a real zero byte.
-impl<T: crate::IsNA + AltrepIteratorItem> AltrepIteratorItem for Option<T> {
-    type Data<I: Iterator<Item = Self>> = T::Data<std::iter::Map<I, fn(Option<T>) -> T>>;
+impl<T: NullableIteratorItem> AltrepIteratorItem for Option<T> {
+    type Data<I: Iterator<Item = Self>> =
+        <T::Slot as AltrepIteratorItem>::Data<std::iter::Map<I, fn(Self) -> T::Slot>>;
 
     fn into_data<I: Iterator<Item = Self>>(iter: I, len: usize) -> Self::Data<I> {
-        let native: fn(Option<T>) -> T = |value| value.unwrap_or(T::R_NA);
-        T::into_data(iter.map(native), len)
+        let encode: fn(Self) -> T::Slot = |value| value.map_or(T::Slot::R_NA, T::Slot::from);
+        T::Slot::into_data(iter.map(encode), len)
     }
 }

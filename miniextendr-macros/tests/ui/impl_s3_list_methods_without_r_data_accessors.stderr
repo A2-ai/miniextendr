@@ -1,0 +1,5 @@
+error: `list_methods` adds `length`, `[`, `c`, `unlist` and `with` to the readers of `s3(r_data_accessors, lookup = "list")`; add `r_data_accessors` (or `r_data_accessors = "get"`) and `lookup = "list"`
+  --> tests/ui/impl_s3_list_methods_without_r_data_accessors.rs:17:35
+   |
+17 | #[miniextendr(s3(lookup = "list", list_methods))]
+   |                                   ^^^^^^^^^^^^
