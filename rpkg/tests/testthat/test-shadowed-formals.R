@@ -6,7 +6,7 @@
 caught <- function(expr) tryCatch(expr, error = identity)
 missing_length <- 'argument "length" is missing, with no default'
 
-test_that("a formal named length leaves the other guards alone", {
+test_that("a formal named length leaves the other checks alone", {
   expect_identical(miniextendr:::shadowed_length(length = 2), 2)
   expect_identical(miniextendr:::shadowed_length(TRUE, 3), 3)
   # Omitted: the ordinary missing-argument error, not one from `overwrite`'s
@@ -14,10 +14,10 @@ test_that("a formal named length leaves the other guards alone", {
   e <- caught(miniextendr:::shadowed_length())
   expect_identical(conditionMessage(e), missing_length)
   expect_identical(conditionCall(e), quote(miniextendr:::shadowed_length()))
-  # A function: refused by `length`'s own type guard, not by `overwrite`'s
+  # A function: refused by `length`'s own type check, not by `overwrite`'s
   # length check (`mean(FALSE)` is `0`).
   e <- caught(miniextendr:::shadowed_length(length = mean))
-  expect_identical(conditionMessage(e), "'length' must be double")
+  expect_identical(conditionMessage(e), "'length' must be a single double: got closure")
   expect_identical(e$param, "length")
   # `mean(TRUE)` is `1`, which used to pass `overwrite`'s check by accident.
   e <- caught(miniextendr:::shadowed_length(TRUE, mean))

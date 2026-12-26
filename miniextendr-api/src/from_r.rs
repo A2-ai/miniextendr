@@ -961,6 +961,19 @@ impl SexpError {
         }
     }
 
+    /// The refusal of an object whose class says it is no number (R's
+    /// `is.numeric()` is not `TRUE`): `got an object of class "Date"`. The
+    /// frame entry's check and the strict readers share it.
+    pub(crate) fn object_of_class(object: SEXP) -> Self {
+        match <Vec<String>>::try_from_sexp(object.get_class()) {
+            Ok(classes) => {
+                let classes: Vec<_> = classes.iter().map(|c| format!("\"{c}\"")).collect();
+                SexpError::InvalidValue(format!("got an object of class {}", classes.join(", ")))
+            }
+            Err(error) => error,
+        }
+    }
+
     /// The one-based positions to report on the R condition. A nested
     /// collection reports its outer positions. An Either can fail on
     /// distinct elements in both arms of the same input.

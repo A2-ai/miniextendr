@@ -4,14 +4,17 @@
 \alias{fdefault_bare_i32}
 \title{fdefault_bare_i32}
 \usage{
-fdefault_bare_i32(x)
+fdefault_bare_i32(x, .call = NULL)
 }
 \arguments{
 \item{x}{Integer-like scalar.}
+
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for this call, a frame such as \code{environment()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \description{
-i32 identity, bare (no knob attrs): under \code{no-preconditions-default} the
-R-side type check is dropped, so bad input surfaces from \code{TryFromSexp} instead
-(\verb{'x' must be a single integer: ...}); otherwise the R-side check raises
-\verb{'x' must be integer}. Both are the same argument-error condition.
+i32 identity, without a precondition knob. \code{call_arg} keeps the wrapper's
+type guards in R, which raise \verb{'x' must be integer}. Under
+\code{no-preconditions-default} they are dropped, so bad input surfaces from
+\code{TryFromSexp} instead (\verb{'x' must be a single integer: ...}). Both are the
+same argument-error condition.
 }

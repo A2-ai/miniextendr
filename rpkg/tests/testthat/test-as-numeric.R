@@ -101,11 +101,10 @@ test_that("AsNumericVec lists at most 10 values, then counts the rest", {
   expect_no_match(msg, '"x11"', fixed = TRUE)
 })
 
-test_that("AsNumericVec refuses other types at the R boundary", {
-  msg <- "'x' must be numeric, logical, character, or factor"
-  expect_error(as_num_vec(list(1)), msg, fixed = TRUE)
-  expect_error(as_num_vec(as.raw(1)), msg, fixed = TRUE)
-  expect_error(as_num_vec(1i), msg, fixed = TRUE)
+test_that("AsNumericVec refuses other types", {
+  expect_error(as_num_vec(list(1)), "'x' must be numeric: got list", fixed = TRUE)
+  expect_error(as_num_vec(as.raw(1)), "'x' must be numeric: got raw", fixed = TRUE)
+  expect_error(as_num_vec(1i), "'x' must be numeric: got complex", fixed = TRUE)
 })
 
 # endregion
@@ -183,8 +182,8 @@ test_that("no_na refuses the text \"NA\" the marker reads as missing", {
 })
 
 test_that("AsNumeric requires length 1 and names a bad value", {
-  expect_error(as_num(c(1, 2)), "'x' must have length 1", fixed = TRUE)
-  expect_error(as_num(character(0)), "'x' must have length 1", fixed = TRUE)
+  expect_error(as_num(c(1, 2)), "'x' must be a single number: got length 2", fixed = TRUE)
+  expect_error(as_num(character(0)), "'x' must be a single number: got length 0", fixed = TRUE)
   expect_error(
     as_num("n/a"),
     'non-numeric value(s): "n/a" (element 1)',
@@ -192,7 +191,7 @@ test_that("AsNumeric requires length 1 and names a bad value", {
   )
   expect_error(
     as_num(list(1)),
-    "'x' must be numeric, logical, character, or factor",
+    "'x' must be a single number: got list",
     fixed = TRUE
   )
 })
@@ -202,7 +201,7 @@ test_that("Option<AsNumeric> takes NULL and keeps the marker's rules", {
   expect_identical(as_num_opt("4"), 4)
   expect_error(
     as_num_opt(list(1)),
-    "'x' must be NULL or numeric, logical, character, or factor",
+    "'x' must be NULL or a single number: got list",
     fixed = TRUE
   )
 })
