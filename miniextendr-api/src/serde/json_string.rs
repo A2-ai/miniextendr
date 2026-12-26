@@ -60,6 +60,7 @@ pub struct AsJson<T>(pub T);
 /// error of class `miniextendr_serde_error` with serde_json's message.
 impl<T: serde::Serialize> IntoR for AsJson<T> {
     type Error = RSerdeError;
+    // No `OUTLIVES_CALL`: `T` can hold a `&'static str` borrowed from an argument.
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -83,6 +84,7 @@ pub struct AsJsonPretty<T>(pub T);
 /// Refuses what [`AsJson`] refuses, with the same [`RSerdeError`].
 impl<T: serde::Serialize> IntoR for AsJsonPretty<T> {
     type Error = RSerdeError;
+    // No `OUTLIVES_CALL`: `T` can hold a `&'static str` borrowed from an argument.
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -156,6 +158,7 @@ pub struct AsJsonVec<T>(pub Vec<T>);
 /// `miniextendr_serde_error` naming each refused element, and `e$errors`.
 impl<T: serde::Serialize> IntoR for AsJsonVec<T> {
     type Error = IntoRError;
+    // No `OUTLIVES_CALL`: `T` can hold a `&'static str` borrowed from an argument.
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {

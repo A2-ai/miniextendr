@@ -3,7 +3,7 @@
 
 use miniextendr_api::expression::REvalError;
 use miniextendr_api::sys::R_BaseEnv;
-use miniextendr_api::{RFunction, SEXP, SEXPTYPE, SexpExt, Unchecked, miniextendr};
+use miniextendr_api::{RFunction, SEXP, SEXPTYPE, SexpExt, miniextendr};
 
 /// The kind of function received.
 /// @param f A function.
@@ -15,13 +15,6 @@ pub fn rfunction_kind(f: RFunction) -> &'static str {
         SEXPTYPE::SPECIALSXP => "special",
         other => panic!("RFunction holds a {other:?}"),
     }
-}
-
-/// The same function, through the Rust conversion only: no R-side check.
-/// @param f A function.
-#[miniextendr(noexport)]
-pub fn rfunction_kind_unchecked(f: Unchecked<RFunction>) -> &'static str {
-    rfunction_kind(*f)
 }
 
 /// Whether a function was given (`NULL` reads as `None`).

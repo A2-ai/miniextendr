@@ -127,13 +127,13 @@ struct TraitMethod {
     inherited_signature: bool,
     /// Rust method identifier (e.g., `value`, `increment`).
     ident: syn::Ident,
-    /// Full method signature including self receiver and all parameters. A
-    /// return-visibility marker is already peeled (see `invisible`).
+    /// Full method signature including self receiver and all parameters. The
+    /// return markers are already peeled (see `markers`).
     sig: syn::Signature,
-    /// Return-type visibility marker (#1213): `Some(true)` for
-    /// `-> Invisible<T>`, `Some(false)` for `-> Visible<T>`, stripped from
-    /// `sig.output`. The C wrapper unwraps the newtype before conversion.
-    invisible: Option<bool>,
+    /// The return-type markers (`-> Invisible<T>`, #1213, and its siblings),
+    /// stripped from `sig.output`. The C wrapper unwraps the value before
+    /// conversion.
+    markers: crate::type_inspect::ReturnMarkers,
     /// Whether the method has a receiver (`&self`, `&mut self`).
     /// False for static/associated methods.
     has_self: bool,
@@ -258,7 +258,7 @@ impl TraitMethod {
     /// (#1213): set by an `Invisible<T>` return-type marker on the method.
     /// Trait methods are visible by default, void ones included.
     fn is_invisible(&self) -> bool {
-        self.invisible == Some(true)
+        self.markers.invisible == Some(true)
     }
 
     /// Returns true if this method has no return type (returns unit `()`).
@@ -872,7 +872,7 @@ fn rewrite_self_type(ty: &syn::Type, concrete_type: &syn::Type) -> syn::Type {
 /// When a type passes through a `macro_rules!` pattern like `$concrete_type:ty`,
 /// the compiler wraps it in a `Group` with invisible delimiters. This function
 /// recursively unwraps those groups to get the underlying type.
-fn unwrap_group_type(ty: &syn::Type) -> syn::Type {
+pub(crate) fn unwrap_group_type(ty: &syn::Type) -> syn::Type {
     match ty {
         syn::Type::Group(g) => unwrap_group_type(&g.elem),
         _ => ty.clone(),
@@ -937,25 +937,28 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 }
             });
 
-            // Peel a return-visibility marker (#1213) so the return-shape
-            // predicates and the C wrapper see the inner type.
-            let (invisible, sig) = {
-                let (marker, output) = crate::type_inspect::peel_return_visibility(&sig.output);
-                let mut sig = sig;
-                sig.output = output;
-                (marker, sig)
-            };
+            // Peel the return markers (#1213) so the return-shape predicates
+            // and the C wrapper see the inner type.
+            let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&sig.output)
+                .expect("the declaration validated its return markers");
+            sig.output = output;
+            let unwrap_in_r = markers
+                .unwrap_in_r(false, None)
+                .expect("an empty impl has no option to contradict `AsResult`");
+            let lifecycle = markers
+                .lifecycle
+                .map(|(stage, _)| crate::lifecycle::LifecycleSpec::new(stage));
             TraitMethod {
                 inherited_signature: true,
                 ident: sig.ident.clone(),
                 sig,
-                invisible,
+                markers,
                 has_self,
                 is_mut,
                 coerce: false,
                 check_interrupt: false,
                 rng: false,
-                unwrap_in_r: false,
+                unwrap_in_r,
                 serialize: false,
                 return_wrap: None,
                 param_defaults: Default::default(),
@@ -963,7 +966,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 doc_tags: crate::roxygen::declaration_roxygen_tags(&tm.docs),
                 skip: false,
                 strict: false,
-                lifecycle: None,
+                lifecycle,
                 r_entry: None,
                 r_post_checks: None,
                 r_on_exit: None,
@@ -1142,6 +1145,7 @@ fn trait_impl_registration(
                     r6_generator_binding: #r6_generator_binding,
                     default_topic: ::core::stringify!(#type_ident),
                     wrapper: &#wrapper,
+                    coercion: ::core::option::Option::None,
                 };
         };
     }

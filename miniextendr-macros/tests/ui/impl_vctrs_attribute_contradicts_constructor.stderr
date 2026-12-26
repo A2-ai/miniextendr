@@ -1,0 +1,59 @@
+error[E0080]: evaluation panicked: `base = "double"` contradicts the type of the value `new` returns: it is an integer vector in R. Without `base`, the type decides
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:10:43
+   |
+10 | #[miniextendr(vctrs(kind = "vctr", base = "double"))]
+   |                                           ^^^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `base = "interger"` contradicts the type of the value `new` returns: it is an integer vector in R. Without `base`, the type decides
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:19:28
+   |
+19 | #[miniextendr(vctrs(base = "interger"))]
+   |                            ^^^^^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `kind = "list_of"` contradicts the type of the value `new` returns: it is a double vector in R. Without `kind`, the type decides
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:28:28
+   |
+28 | #[miniextendr(vctrs(kind = "list_of"))]
+   |                            ^^^^^^^^^ evaluation of `_::__MX_PAYLOAD` failed here
+
+note: erroneous constant encountered
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:28:1
+   |
+28 | #[miniextendr(vctrs(kind = "list_of"))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `kind = "rcrd"` contradicts the type of the value `new` returns: it is a double vector in R. Without `kind`, the type decides
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:37:28
+   |
+37 | #[miniextendr(vctrs(kind = "rcrd"))]
+   |                            ^^^^^^ evaluation of `_::_` failed here
+
+error[E0080]: evaluation panicked: `ptype = "double(0)"` contradicts the type of the value `new` returns: it is a list of integer vectors in R. Without `ptype`, the type decides
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:46:29
+   |
+46 | #[miniextendr(vctrs(ptype = "double(0)"))]
+   |                             ^^^^^^^^^^^ evaluation of `_::__MX_PAYLOAD` failed here
+
+note: erroneous constant encountered
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:46:1
+   |
+46 | #[miniextendr(vctrs(ptype = "double(0)"))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: `ptype` is the prototype of a list_of's elements, but the value `new` returns is an integer vector in R
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:55:29
+   |
+55 | #[miniextendr(vctrs(ptype = "integer()"))]
+   |                             ^^^^^^^^^^^ evaluation of `_::__MX_PAYLOAD` failed here
+
+note: erroneous constant encountered
+  --> tests/ui/impl_vctrs_attribute_contradicts_constructor.rs:55:1
+   |
+55 | #[miniextendr(vctrs(ptype = "integer()"))]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this note originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

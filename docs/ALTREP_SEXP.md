@@ -25,13 +25,14 @@ because:
 
 ## How miniextendr Handles It
 
-miniextendr uses a two-type strategy:
+The parameter type decides:
 
 | Parameter type | Receives ALTREP? | What happens |
 |---|---|---|
-| **Typed** (`Vec<i32>`, `&[f64]`, `String`, etc.) | Yes | Auto-materializes via `DATAPTR_RO` during conversion. Safe and transparent. |
+| **`RVector<T>`** | Yes | Reads elements and bounded blocks when asked. No buffer is built. `!Send + !Sync`. |
+| **Typed** (`Vec<i32>`, `&[f64]`, etc.) | Yes | Auto-materializes via `DATAPTR_RO` during conversion. R keeps the buffer. Safe and transparent. |
 | **`SEXP`** | Yes | Auto-materializes via `ensure_materialized` before the function body runs. |
-| **`AltrepSexp`** | Only ALTREP | Wraps the ALTREP vector without materializing. `!Send + !Sync`. |
+| **`AltrepSexp`** | Only ALTREP | Roots the ALTREP vector without materializing. `!Send + !Sync`. |
 | **`extern "C-unwind"` with raw `SEXP`** | Yes (raw) | No conversion: receives the raw SEXP as-is, including ALTREP. |
 
 ### Typed Parameters: The Recommended Default
@@ -50,10 +51,11 @@ sum_integers(1:1000000)  # Works - 1:N is ALTREP, auto-materialized
 sum_integers(c(1L, 2L))  # Works - regular vector
 ```
 
-Typed conversions (`Vec<T>`, `&[T]`, scalar types) go through their own
-`TryFromSexp` implementations which call `DATAPTR_RO` internally. This triggers
-materialization for ALTREP vectors as a side effect, producing a stable data
-pointer.
+Conversions to `&[T]` and to a `Vec<T>` of native elements call `DATAPTR_RO`
+internally. This materializes an ALTREP vector as a side effect, producing a
+stable data pointer. A function that reads a few elements, stops early or wants
+to leave the vector lazy takes `RVector<T>`, described in
+[Choosing a Vector Input](TYPE_CONVERSIONS.md#choosing-a-vector-input).
 
 ### SEXP Parameters: Auto-Materialization
 
@@ -84,9 +86,9 @@ types pass through. The returned handle still refers to the same R object.
 When you need to work with ALTREP vectors *without* materializing them (e.g., to
 inspect ALTREP metadata, or to defer materialization), use `AltrepSexp`:
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::AltrepSexp;
-use miniextendr_api::sys::SEXPTYPE;
+use miniextendr_api::{AltrepSexp, miniextendr};
 
 #[miniextendr]
 pub fn altrep_info(x: AltrepSexp) -> Vec<String> {
@@ -102,8 +104,24 @@ altrep_info(1:10)          # Works - 1:10 is ALTREP
 altrep_info(c(1L, 2L, 3L)) # Error: "expected an ALTREP vector"
 ```
 
-`AltrepSexp` is `!Send + !Sync` and cannot be sent to rayon threads or any
-other thread. This is enforced at compile time via `PhantomData<Rc<()>>`.
+`AltrepSexp` keeps the original R object alive even if the argument or
+container it came from is gone. It is `!Send + !Sync`: keep it on R's main
+thread. Dropping the handle releases its root. A raw `SEXP` obtained from it
+does not extend that lifetime.
+
+To retain a Rust owner as an R object, use `try_into()`:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{Altrep, AltrepSexp, SexpError};
+
+fn held_values() -> Result<AltrepSexp, SexpError> {
+    Altrep(vec![3_i32, 5, 7]).try_into()
+}
+```
+
+For an export that only needs to return the vector, use
+`#[miniextendr(prefer = "lazy")]` and return `Vec<i32>` directly.
 
 To extract data from an `AltrepSexp`, materialize it on the R main thread:
 
@@ -120,16 +138,16 @@ pub fn materialize_ints(x: AltrepSexp) -> Vec<i32> {
 
 | Method | Returns | Description |
 |---|---|---|
-| `try_wrap(sexp)` | `Option<AltrepSexp>` | Wrap if ALTREP, `None` otherwise |
-| `from_raw(sexp)` | `AltrepSexp` | Unsafe wrap (caller asserts ALTREP) |
-| `materialize(self)` | `SEXP` | Force materialization, consume self |
+| `try_from_sexp(sexp)` | `Result<AltrepSexp, SexpError>` | Check and root a live object via `TryFromSexp` |
+| `try_from(Altrep(owner))` | `Result<AltrepSexp, SexpError>` | Convert a Rust owner and check the result |
+| `materialize(&self)` | `SEXP` | Prepare the vector without dropping the root |
 | `materialize_integer(&self)` | `&[i32]` | Materialize INTSXP to slice |
 | `materialize_real(&self)` | `&[f64]` | Materialize REALSXP to slice |
 | `materialize_logical(&self)` | `&[i32]` | Materialize LGLSXP to slice |
 | `materialize_raw(&self)` | `&[u8]` | Materialize RAWSXP to slice |
 | `materialize_complex(&self)` | `&[Rcomplex]` | Materialize CPLXSXP to slice |
 | `materialize_strings(&self)` | `Vec<Option<String>>` | Materialize STRSXP (NA-aware) |
-| `as_raw(&self)` | `SEXP` | Get inner SEXP without materializing (unsafe) |
+| `as_sexp(&self)` | `SEXP` | Get the original SEXP without materializing |
 | `sexptype()` | `SEXPTYPE` | Get the R type |
 | `len()` | `usize` | Get the length |
 | `is_empty()` | `bool` | Check if empty |
@@ -197,8 +215,11 @@ pub fn bad_parallel(x: AltrepSexp) {
 What parameter type should I use?
 
 Need the actual data? (sum, transform, filter)
-├─ Yes → Use typed parameter: Vec<i32>, &[f64], etc.
+├─ Yes, all of it → Use typed parameter: Vec<i32>, &[f64], etc.
 │        ✅ Simplest. Handles ALTREP transparently.
+│
+├─ Yes, part of it, or in blocks → Use RVector<T>
+│        ✅ Reads on demand. Leaves a lazy vector lazy.
 │
 └─ No, need the SEXP handle
    │
@@ -248,14 +269,16 @@ pub fn double_values(x: Vec<i32>) -> Vec<i32> {
 
 ### Inspecting ALTREP State
 
+<!-- docs-examples-check -->
 ```rust
+use miniextendr_api::{IntoR, SEXP, SexpExt, miniextendr};
+
 /// Check if a vector is ALTREP (without materializing it).
 #[miniextendr]
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
 pub extern "C-unwind" fn C_is_altrep(x: SEXP) -> SEXP {
-    use miniextendr_api::AltrepSexp;
-    AltrepSexp::try_wrap(x).is_some().into_sexp()
+    x.is_altrep().into_sexp()
 }
 ```
 
@@ -296,7 +319,7 @@ pub extern "C-unwind" fn C_safe_extract(x: SEXP) -> SEXP {
 
 ### Types
 
-- **`AltrepSexp`**: `!Send + !Sync` wrapper for ALTREP vectors. Use as a
+- **`AltrepSexp`**: `!Send + !Sync` root for ALTREP vectors. Use as a
   `#[miniextendr]` parameter to accept only ALTREP input.
   ([source](../miniextendr-api/src/altrep_sexp.rs))
 

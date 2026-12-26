@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: d4497fa6af925ddd
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: d68baaae2692da81
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -439,14 +439,6 @@ World$summary <- function() {
 #' distance(0, 0, 3, 4)
 #' @export
 distance <- function(x1, y1, x2, y2) {
-  if (!is.double(x1)) .miniextendr_arg_error("x1", "must be double")
-  if (!isTRUE(length(x1) == 1L)) .miniextendr_arg_error("x1", "must have length 1")
-  if (!is.double(y1)) .miniextendr_arg_error("y1", "must be double")
-  if (!isTRUE(length(y1) == 1L)) .miniextendr_arg_error("y1", "must have length 1")
-  if (!is.double(x2)) .miniextendr_arg_error("x2", "must be double")
-  if (!isTRUE(length(x2) == 1L)) .miniextendr_arg_error("x2", "must have length 1")
-  if (!is.double(y2)) .miniextendr_arg_error("y2", "must be double")
-  if (!isTRUE(length(y2) == 1L)) .miniextendr_arg_error("y2", "must have length 1")
   .Call(C_pigworld__mx_frame_distance, environment())
 }
 

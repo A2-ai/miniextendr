@@ -10,7 +10,7 @@
 //! writer and reader agree; `df_option_scalar_none_count(df)` looks at the
 //! `None`s from the Rust side so the reader's NA handling is pinned directly.
 
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, IntoList, miniextendr};
 
 /// One observation with an NA-able column per scalar kind.
@@ -51,7 +51,7 @@ fn sample_rows() -> Vec<OptObs> {
 
 /// Three rows; the middle one is `None` in every optional column.
 #[miniextendr]
-pub fn df_option_scalar_rows() -> BuiltDataFrame {
+pub fn df_option_scalar_rows() -> DataFrame {
     sample_rows().into_dataframe().unwrap()
 }
 
@@ -59,8 +59,8 @@ pub fn df_option_scalar_rows() -> BuiltDataFrame {
 ///
 /// @param df A data.frame with the `id`, `weight`, `label`, `flag`, `count` columns.
 #[miniextendr]
-pub fn df_option_scalar_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<OptObs>::from_dataframe(df)
+pub fn df_option_scalar_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<OptObs>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -71,7 +71,7 @@ pub fn df_option_scalar_roundtrip(df: DataFrame) -> BuiltDataFrame {
 /// @param df A data.frame with the `id`, `weight`, `label`, `flag`, `count` columns.
 #[miniextendr]
 pub fn df_option_scalar_none_count(df: DataFrame) -> i32 {
-    Vec::<OptObs>::from_dataframe(df)
+    Vec::<OptObs>::from_dataframe(&df)
         .unwrap()
         .iter()
         .map(|r| {
@@ -99,7 +99,7 @@ struct Measurement {
 }
 
 #[miniextendr(noexport)]
-pub fn df_nan_fields(borrowed: bool) -> BuiltDataFrame {
+pub fn df_nan_fields(borrowed: bool) -> DataFrame {
     let rows = [
         f64::NAN,
         miniextendr_api::altrep_traits::NA_REAL,
@@ -135,7 +135,7 @@ struct Reading {
 }
 
 #[miniextendr(noexport)]
-pub fn df_nan_all() -> BuiltDataFrame {
+pub fn df_nan_all() -> DataFrame {
     let rows = vec![
         Reading {
             id: 1,
@@ -181,7 +181,7 @@ fn sensors() -> Vec<Sensor> {
 }
 
 #[miniextendr(noexport)]
-pub fn df_nan_sensors() -> BuiltDataFrame {
+pub fn df_nan_sensors() -> DataFrame {
     sensors().into_dataframe().unwrap()
 }
 

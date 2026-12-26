@@ -125,12 +125,10 @@ fn read_partition<T: DeserializeOwned>(
         });
     }
     let view = DataFrame::from_sexp(frame).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    // Refuse a frame with a name that is not text, which `Frame` reads lossily.
-    view.names().map_err(RSerdeError::not_text)?;
     // SAFETY: a conversion runs on R's main thread, and the scope drops before
     // the partition's root in the caller.
     let scope = unsafe { ProtectScope::new() };
-    let frame = Frame::new(view, EnumReadConfig::default(), &scope);
+    let frame = Frame::new(&view, EnumReadConfig::default(), &scope)?;
     if let Some(column) = column
         && frame.column(column).is_none()
     {
@@ -160,7 +158,7 @@ fn read_partition<T: DeserializeOwned>(
     })
 }
 
-fn read_rows<T>(
+pub(super) fn read_rows<T>(
     nrow: usize,
     rows: &mut Vec<T>,
     mut read: impl FnMut(usize) -> Result<T, RSerdeError>,
@@ -197,7 +195,7 @@ fn read_result_partition<T: DeserializeOwned, U>(
     let view = DataFrame::from_sexp(frame).map_err(|e| RSerdeError::Message(e.to_string()))?;
     // SAFETY: as in `read_partition`.
     let scope = unsafe { ProtectScope::new() };
-    let frame = Frame::new(view, EnumReadConfig::default(), &scope);
+    let frame = Frame::new(&view, EnumReadConfig::default(), &scope)?;
     read_rows(frame.nrow, rows, |i| {
         let row = Row::new(&frame, i);
         T::deserialize(RowDeserializer { row: &row }).map(&wrap)

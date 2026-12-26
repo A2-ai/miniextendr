@@ -21,10 +21,9 @@
 //! representation: a counter / ID just above `i32::MAX` lands in R as
 //! `REALSXP`, and anything above `2^53` starts colliding silently.
 //!
-//! There is **no `TryFromSexpStrict` trait** — inbound is already
-//! strict-by-default because [`crate::from_r::TryFromSexp`] returns
-//! `Result<T, SexpError>`. The looser inbound path is
-//! [`crate::coerce::Coerce`] / [`crate::coerce::TryCoerce`].
+//! Inbound, the generated wrapper uses `Strict::<T>::try_from(sexp)`. Only
+//! integers and whole-valued doubles are admitted. An optional element maps
+//! `NA` to `None`, and a vector reports all rejected positions together.
 //!
 //! For storage-directed conversions (force `Vec<i64>` into `INTSXP` and error
 //! if any element doesn't fit) see [`crate::into_r_as::IntoRAs`] — it's a
@@ -39,7 +38,7 @@ use crate::unwind_protect::Boundary;
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt, Strict};
 
 /// Fold a batched strict-vec [`BatchedErrors`] into the single panic every
-/// `checked_vec_*_into_sexp` raises for the return value of Rust type
+/// strict vector writer raises for the return value of Rust type
 /// `container` (e.g. `"Vec<i64>"`).
 ///
 /// Uses [`BatchedErrors::element_message`]'s grammar (#1192/#1097), each
@@ -113,7 +112,11 @@ impl_strict_r_int!(signed: i64, isize);
 impl_strict_r_int!(unsigned: u64, usize);
 
 /// The scalar strict conversion: the R integer, or the panic.
-fn checked_scalar_into_sexp<T: StrictRInt>(val: T) -> SEXP {
+#[doc(hidden)]
+pub fn checked_scalar_into_sexp<T: StrictRInt>(val: Option<T>) -> SEXP {
+    let Some(val) = val else {
+        return Option::<i32>::None.into_sexp();
+    };
     match val.to_r_int() {
         Some(v) => v.into_sexp(),
         None => panic!(
@@ -123,15 +126,14 @@ fn checked_scalar_into_sexp<T: StrictRInt>(val: T) -> SEXP {
     }
 }
 
-/// The `Vec<T>` / `Vec<Option<T>>` strict conversion: `None` is `NA_integer_`.
-///
-/// Walks the whole vector, batching every out-of-range element into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-fn checked_elems_into_sexp<T: StrictRInt>(
+/// Checked output for slices, arrays and vectors of required or nullable integers.
+/// Only a missing value may use R's integer NA sentinel.
+#[doc(hidden)]
+pub fn checked_slice_into_sexp<T: StrictRInt>(
     container: &str,
-    elems: impl ExactSizeIterator<Item = Option<T>>,
+    values: &[impl Copy + Into<Option<T>>],
 ) -> SEXP {
-    match try_checked_elems_into_sexp(elems) {
+    match try_checked_elems_into_sexp::<T>(values.iter().copied().map(Into::into)) {
         Ok(sexp) => sexp,
         Err(errors) => panic_strict_vec_batched(container, errors),
     }
@@ -142,13 +144,14 @@ fn checked_elems_into_sexp<T: StrictRInt>(
 fn try_checked_elems_into_sexp<T: StrictRInt>(
     elems: impl ExactSizeIterator<Item = Option<T>>,
 ) -> Result<SEXP, BatchedErrors> {
-    let mut coerced: Vec<Option<i32>> = Vec::with_capacity(elems.len());
+    // `to_r_int` excludes NA_INTEGER, so only a missing element can write it.
+    let mut coerced = Vec::with_capacity(elems.len());
     let mut errors = BatchedErrors::default();
     for (i, elem) in elems.enumerate() {
         match elem.map(|x| (x, x.to_r_int())) {
-            Some((_, Some(v))) => coerced.push(Some(v)),
+            Some((_, Some(v))) => coerced.push(v),
             Some((x, None)) => errors.push(i, || x.range_reason()),
-            None => coerced.push(None),
+            None => coerced.push(crate::altrep_traits::NA_INTEGER),
         }
     }
     if errors.is_empty() {
@@ -156,13 +159,6 @@ fn try_checked_elems_into_sexp<T: StrictRInt>(
     } else {
         Err(errors)
     }
-}
-
-/// Strict conversion shared by borrowed slices, boxed slices and arrays.
-/// Generated wrappers supply the written return type for the diagnostic.
-#[doc(hidden)]
-pub fn checked_slice_into_sexp<T: StrictRInt>(container: &str, values: &[T]) -> SEXP {
-    checked_elems_into_sexp(container, values.iter().copied().map(Some))
 }
 
 /// The list-of-vectors strict conversion (`Vec<Vec<T>>`, `Vec<Option<Vec<T>>>`):
@@ -178,6 +174,15 @@ pub fn checked_rows_into_sexp<T: StrictRInt, R: AsRef<[T]>>(
     container: &str,
     rows: impl ExactSizeIterator<Item = Option<R>>,
 ) -> SEXP {
+    match try_checked_rows_into_sexp(rows) {
+        Ok(value) => value,
+        Err(errors) => panic_strict_vec_batched(container, errors),
+    }
+}
+
+fn try_checked_rows_into_sexp<T: StrictRInt, R: AsRef<[T]>>(
+    rows: impl ExactSizeIterator<Item = Option<R>>,
+) -> Result<SEXP, BatchedErrors> {
     let mut coerced: Vec<Option<Vec<i32>>> = Vec::with_capacity(rows.len());
     let mut errors = BatchedErrors::default();
     for (i, row) in rows.enumerate() {
@@ -195,178 +200,11 @@ pub fn checked_rows_into_sexp<T: StrictRInt, R: AsRef<[T]>>(
             out
         }));
     }
-    if !errors.is_empty() {
-        panic_strict_vec_batched(container, errors);
+    if errors.is_empty() {
+        Ok(coerced.into_sexp())
+    } else {
+        Err(errors)
     }
-    coerced.into_sexp()
-}
-
-/// Convert `i64` to R integer, panicking if outside i32 range.
-///
-/// The valid range is `(i32::MIN, i32::MAX]` — `i32::MIN` is excluded because
-/// it is `NA_integer_` in R.
-#[inline]
-pub fn checked_into_sexp_i64(val: i64) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `u64` to R integer, panicking if > i32::MAX.
-#[inline]
-pub fn checked_into_sexp_u64(val: u64) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `isize` to R integer, panicking if outside i32 range.
-#[inline]
-pub fn checked_into_sexp_isize(val: isize) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `usize` to R integer, panicking if > i32::MAX.
-#[inline]
-pub fn checked_into_sexp_usize(val: usize) -> SEXP {
-    checked_scalar_into_sexp(val)
-}
-
-/// Convert `Vec<i64>` to R integer vector, panicking if any element is outside i32 range.
-///
-/// Walks the whole vector, batching every out-of-range element into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-pub fn checked_vec_i64_into_sexp(val: Vec<i64>) -> SEXP {
-    checked_elems_into_sexp("Vec<i64>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<u64>` to R integer vector, panicking if any element > i32::MAX.
-///
-/// Walks the whole vector, batching every out-of-range element into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-pub fn checked_vec_u64_into_sexp(val: Vec<u64>) -> SEXP {
-    checked_elems_into_sexp("Vec<u64>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<isize>` to R integer vector, panicking if any element is outside i32 range.
-pub fn checked_vec_isize_into_sexp(val: Vec<isize>) -> SEXP {
-    checked_elems_into_sexp("Vec<isize>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<usize>` to R integer vector, panicking if any element > i32::MAX.
-pub fn checked_vec_usize_into_sexp(val: Vec<usize>) -> SEXP {
-    checked_elems_into_sexp("Vec<usize>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Option<i64>>` to R integer vector in strict mode.
-///
-/// Panics if any `Some(x)` value is outside i32 range. `None` becomes
-/// `NA_INTEGER`. Walks the whole vector, batching every out-of-range `Some`
-/// into one panic instead of aborting at the first — see
-/// `panic_strict_vec_batched`.
-pub fn checked_vec_option_i64_into_sexp(val: Vec<Option<i64>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<i64>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<u64>>` to R integer vector in strict mode.
-///
-/// Walks the whole vector, batching every out-of-range `Some` into one
-/// panic instead of aborting at the first — see `panic_strict_vec_batched`.
-pub fn checked_vec_option_u64_into_sexp(val: Vec<Option<u64>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<u64>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<isize>>` to R integer vector in strict mode.
-pub fn checked_vec_option_isize_into_sexp(val: Vec<Option<isize>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<isize>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<usize>>` to R integer vector in strict mode.
-pub fn checked_vec_option_usize_into_sexp(val: Vec<Option<usize>>) -> SEXP {
-    checked_elems_into_sexp("Vec<Option<usize>>", val.into_iter())
-}
-
-/// Convert `Option<i64>` to R integer in strict mode.
-/// Panics if `Some(x)` is outside i32 range. `None` becomes `NA_integer_`.
-#[inline]
-pub fn checked_option_i64_into_sexp(val: Option<i64>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_i64(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Option<u64>` to R integer in strict mode.
-/// Panics if `Some(x)` exceeds i32::MAX. `None` becomes `NA_integer_`.
-#[inline]
-pub fn checked_option_u64_into_sexp(val: Option<u64>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_u64(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Option<isize>` to R integer in strict mode.
-#[inline]
-pub fn checked_option_isize_into_sexp(val: Option<isize>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_isize(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Option<usize>` to R integer in strict mode.
-#[inline]
-pub fn checked_option_usize_into_sexp(val: Option<usize>) -> SEXP {
-    match val {
-        Some(x) => checked_into_sexp_usize(x),
-        None => Option::<i32>::None.into_sexp(),
-    }
-}
-
-/// Convert `Vec<Vec<i64>>` to an R list of integer vectors, panicking if any
-/// element of any row is outside i32 range. Every failing element is listed in
-/// one panic.
-pub fn checked_vec_vec_i64_into_sexp(val: Vec<Vec<i64>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<i64>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Vec<u64>>` to an R list of integer vectors, panicking if any
-/// element of any row exceeds `i32::MAX`.
-pub fn checked_vec_vec_u64_into_sexp(val: Vec<Vec<u64>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<u64>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Vec<isize>>` to an R list of integer vectors, panicking if any
-/// element of any row is outside i32 range.
-pub fn checked_vec_vec_isize_into_sexp(val: Vec<Vec<isize>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<isize>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Vec<usize>>` to an R list of integer vectors, panicking if any
-/// element of any row exceeds `i32::MAX`.
-pub fn checked_vec_vec_usize_into_sexp(val: Vec<Vec<usize>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Vec<usize>>", val.into_iter().map(Some))
-}
-
-/// Convert `Vec<Option<Vec<i64>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row is outside i32 range.
-pub fn checked_vec_option_vec_i64_into_sexp(val: Vec<Option<Vec<i64>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<i64>>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<Vec<u64>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row exceeds `i32::MAX`.
-pub fn checked_vec_option_vec_u64_into_sexp(val: Vec<Option<Vec<u64>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<u64>>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<Vec<isize>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row is outside i32 range.
-pub fn checked_vec_option_vec_isize_into_sexp(val: Vec<Option<Vec<isize>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<isize>>>", val.into_iter())
-}
-
-/// Convert `Vec<Option<Vec<usize>>>` to an R list of integer vectors (`None` →
-/// `NULL`), panicking if any element of any row exceeds `i32::MAX`.
-pub fn checked_vec_option_vec_usize_into_sexp(val: Vec<Option<Vec<usize>>>) -> SEXP {
-    checked_rows_into_sexp("Vec<Option<Vec<usize>>>", val.into_iter())
 }
 
 // endregion
@@ -383,117 +221,6 @@ pub fn checked_vec_option_vec_usize_into_sexp(val: Vec<Option<Vec<usize>>>) -> S
 
 /// The element reason for an R `NA` in a strict input that cannot hold one.
 const NA_NOT_ALLOWED: &str = "NA is not allowed";
-
-/// Convert R SEXP to `i64` in strict mode.
-///
-/// Only INTSXP and REALSXP are accepted. RAWSXP and LGLSXP are rejected.
-/// For REALSXP, uses `TryCoerce` to reject fractional, NaN, and out-of-range
-/// values; `NA` is rejected too.
-#[inline]
-pub fn checked_try_from_sexp_i64(sexp: SEXP) -> Result<i64, SexpError> {
-    checked_try_from_sexp_numeric_scalar::<i64>(sexp)
-}
-
-/// Convert R SEXP to `u64` in strict mode.
-#[inline]
-pub fn checked_try_from_sexp_u64(sexp: SEXP) -> Result<u64, SexpError> {
-    checked_try_from_sexp_numeric_scalar::<u64>(sexp)
-}
-
-/// Convert R SEXP to `isize` in strict mode.
-#[inline]
-pub fn checked_try_from_sexp_isize(sexp: SEXP) -> Result<isize, SexpError> {
-    let val = checked_try_from_sexp_i64(sexp)?;
-    narrow::<i64, isize>(val).map_err(SexpError::InvalidValue)
-}
-
-/// Convert R SEXP to `usize` in strict mode.
-#[inline]
-pub fn checked_try_from_sexp_usize(sexp: SEXP) -> Result<usize, SexpError> {
-    let val = checked_try_from_sexp_u64(sexp)?;
-    narrow::<u64, usize>(val).map_err(SexpError::InvalidValue)
-}
-
-/// Convert R SEXP to `Vec<i64>` in strict mode.
-pub fn checked_vec_try_from_sexp_i64(sexp: SEXP) -> Result<Vec<i64>, SexpError> {
-    checked_vec_try_from_sexp_numeric::<i64>(sexp)
-}
-
-/// Convert R SEXP to `Vec<u64>` in strict mode.
-pub fn checked_vec_try_from_sexp_u64(sexp: SEXP) -> Result<Vec<u64>, SexpError> {
-    checked_vec_try_from_sexp_numeric::<u64>(sexp)
-}
-
-/// Convert R SEXP to `Vec<isize>` in strict mode.
-pub fn checked_vec_try_from_sexp_isize(sexp: SEXP) -> Result<Vec<isize>, SexpError> {
-    let vals = checked_vec_try_from_sexp_i64(sexp)?;
-    batch_elements(&vals, narrow::<i64, isize>)
-}
-
-/// Convert R SEXP to `Vec<usize>` in strict mode.
-pub fn checked_vec_try_from_sexp_usize(sexp: SEXP) -> Result<Vec<usize>, SexpError> {
-    let vals = checked_vec_try_from_sexp_u64(sexp)?;
-    batch_elements(&vals, narrow::<u64, usize>)
-}
-
-/// Convert R SEXP to `Vec<Option<i64>>` in strict mode.
-///
-/// Applies the same input-SEXP-type gate as [`checked_vec_try_from_sexp_i64`]
-/// — only INTSXP and REALSXP are accepted; LGLSXP and RAWSXP are rejected.
-/// NA elements become `None`; type strictness and missingness are orthogonal.
-pub fn checked_vec_option_try_from_sexp_i64(sexp: SEXP) -> Result<Vec<Option<i64>>, SexpError> {
-    checked_vec_option_try_from_sexp_numeric::<i64>(sexp)
-}
-
-/// Convert R SEXP to `Vec<Option<u64>>` in strict mode.
-pub fn checked_vec_option_try_from_sexp_u64(sexp: SEXP) -> Result<Vec<Option<u64>>, SexpError> {
-    checked_vec_option_try_from_sexp_numeric::<u64>(sexp)
-}
-
-/// Convert R SEXP to `Vec<Option<isize>>` in strict mode.
-pub fn checked_vec_option_try_from_sexp_isize(sexp: SEXP) -> Result<Vec<Option<isize>>, SexpError> {
-    let vals = checked_vec_option_try_from_sexp_i64(sexp)?;
-    batch_elements(&vals, |opt| opt.map(narrow::<i64, isize>).transpose())
-}
-
-/// Convert R SEXP to `Vec<Option<usize>>` in strict mode.
-pub fn checked_vec_option_try_from_sexp_usize(sexp: SEXP) -> Result<Vec<Option<usize>>, SexpError> {
-    let vals = checked_vec_option_try_from_sexp_u64(sexp)?;
-    batch_elements(&vals, |opt| opt.map(narrow::<u64, usize>).transpose())
-}
-
-/// Explicit strict conversion of one optional scalar. Preserve `Option`'s
-/// missing values while keeping the checked scalar's input gate and errors.
-#[doc(hidden)]
-pub fn __mx_strict_option<T>(
-    sexp: SEXP,
-    read: fn(SEXP) -> Result<T, SexpError>,
-) -> Result<Option<T>, SexpError> {
-    if sexp.is_nil() {
-        return Ok(None);
-    }
-    if sexp.type_of() == SEXPTYPE::LGLSXP {
-        let value: crate::RLogical = TryFromSexp::try_from_sexp(sexp)?;
-        if value.is_na() {
-            return Ok(None);
-        }
-    }
-    match read(sexp) {
-        Ok(value) => Ok(Some(value)),
-        Err(SexpError::Na(_)) => Ok(None),
-        Err(err) => Err(err),
-    }
-}
-
-/// Narrow a 64-bit value to the pointer-sized type, with the reason of a
-/// failure (only reachable on a 32-bit target).
-fn narrow<S, T>(val: S) -> Result<T, String>
-where
-    S: Copy + std::fmt::Display,
-    T: TryFrom<S>,
-{
-    T::try_from(val).map_err(|_| format!("{val} does not fit in {}", std::any::type_name::<T>()))
-}
 
 /// The strict input-type gate: only INTSXP and REALSXP are accepted.
 fn strict_type_error(actual: SEXPTYPE) -> SexpError {
@@ -553,148 +280,154 @@ fn refuse_non_numeric_object(sexp: SEXP) -> Result<(), SexpError> {
     if numeric {
         return Ok(());
     }
-    let class = <Vec<String>>::try_from_sexp(sexp.get_class())?
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(SexpError::InvalidValue(format!(
-        "got an object of class {class}"
-    )))
+    Err(SexpError::object_of_class(sexp))
 }
 
-/// Convert every element of `slice`, batching every failure (its reason and
-/// 1-based position) into one [`SexpError::InvalidValue`] instead of stopping
-/// at the first.
-fn batch_elements<S: Copy, U>(
-    slice: &[S],
-    convert: impl Fn(S) -> Result<U, String>,
-) -> Result<Vec<U>, SexpError> {
-    let mut out = Vec::with_capacity(slice.len());
-    let mut errors = BatchedErrors::default();
-    for (i, &v) in slice.iter().enumerate() {
-        match convert(v) {
-            Ok(x) => out.push(x),
-            Err(reason) => errors.push(i, || reason),
-        }
-    }
-    if errors.is_empty() {
-        Ok(out)
-    } else {
-        Err(errors.into_element_error())
-    }
-}
-
-/// One INTSXP element: `NA_integer_` is `None`; any other value coerces.
-fn strict_int_elt<T>(v: i32) -> Result<Option<T>, String>
-where
-    i32: TryCoerce<T>,
-    <i32 as TryCoerce<T>>::Error: std::fmt::Display,
-{
-    if v.is_na() {
-        return Ok(None);
-    }
-    TryCoerce::<T>::try_coerce(v)
-        .map(Some)
-        .map_err(|e| e.to_string())
-}
-
-/// One REALSXP element: `NA_real_` is `None`; any other value coerces, so a
-/// fractional, NaN or out-of-range double fails.
-fn strict_real_elt<T>(v: f64) -> Result<Option<T>, String>
-where
-    f64: TryCoerce<T>,
-    <f64 as TryCoerce<T>>::Error: std::fmt::Display,
-{
-    if v.is_na() {
-        return Ok(None);
-    }
-    TryCoerce::<T>::try_coerce(v)
-        .map(Some)
-        .map_err(|e| e.to_string())
-}
-
-/// Generic strict scalar conversion: only INTSXP and REALSXP allowed (a
-/// double object only when R calls it numeric), of length 1 and not `NA`.
+/// Convert the only slot of a vector. `NA` is an error of its own.
 #[inline]
-pub(crate) fn checked_try_from_sexp_numeric_scalar<T>(sexp: SEXP) -> Result<T, SexpError>
+fn strict_scalar<S: IsNA + TryCoerce<T>, T>(value: S, sexp_type: SEXPTYPE) -> Result<T, SexpError>
 where
-    i32: TryCoerce<T>,
-    f64: TryCoerce<T>,
-    <i32 as TryCoerce<T>>::Error: std::fmt::Display,
-    <f64 as TryCoerce<T>>::Error: std::fmt::Display,
+    S::Error: std::fmt::Display,
 {
-    let actual = sexp.type_of();
-    let value = match actual {
-        SEXPTYPE::INTSXP => {
-            let value: i32 = TryFromSexp::try_from_sexp(sexp)?;
-            strict_int_elt::<T>(value)
-        }
-        SEXPTYPE::REALSXP => {
-            refuse_non_numeric_object(sexp)?;
-            let value: f64 = TryFromSexp::try_from_sexp(sexp)?;
-            strict_real_elt::<T>(value)
-        }
-        _ => return Err(strict_type_error(actual)),
+    if value.is_na() {
+        return Err(crate::from_r::SexpNaError { sexp_type }.into());
+    }
+    value
+        .try_coerce()
+        .map_err(|e| SexpError::InvalidValue(e.to_string()))
+}
+
+/// Decode one physical slot. NA and ordinary NaN are distinct.
+fn strict_slot<S: IsNA + TryCoerce<T>, T>(value: S) -> Result<Option<T>, SexpError>
+where
+    S::Error: std::fmt::Display,
+{
+    if value.is_na() {
+        return Ok(None);
+    }
+    value
+        .try_coerce()
+        .map(Some)
+        .map_err(|e| SexpError::InvalidValue(e.to_string()))
+}
+
+/// The caller checks the storage type and excludes factors or nonnumeric objects.
+/// No R call runs while a slice of ordinary storage is borrowed. `store` gives
+/// `None` to refuse a missing value.
+fn strict_slots<S, T, U>(
+    x: SEXP,
+    store: impl Fn(Option<T>) -> Option<U>,
+) -> Result<Vec<U>, SexpError>
+where
+    S: Copy + IsNA + TryCoerce<T>,
+    S::Error: std::fmt::Display,
+{
+    let decode = |slot: S| {
+        store(strict_slot(slot)?).ok_or_else(|| SexpError::InvalidValue(NA_NOT_ALLOWED.to_owned()))
     };
-    match value {
-        Ok(Some(v)) => Ok(v),
-        Ok(None) => Err(crate::from_r::SexpNaError { sexp_type: actual }.into()),
-        Err(reason) => Err(SexpError::InvalidValue(reason)),
+    // A Rust producer reports each failing slot and needs no buffer. R's own
+    // compact vectors can't fail and are cheaper to read as a slice.
+    // SAFETY: data1 of a live ALTREP vector, compared by type only.
+    if x.is_altrep() && unsafe { x.altrep_data1_raw() }.is_external_ptr() {
+        // SAFETY: root the source across both length and region callbacks.
+        let _root = unsafe { OwnedProtect::new(x) };
+        let len = unsafe { crate::unwind_protect::call_r_callback(|| x.len())? };
+        return crate::rvector::decode_blocks(x, 0..len, 1, decode);
+    }
+    // SAFETY: ordinary vector of S slots, rooted by the caller.
+    let slice = unsafe { x.as_slice::<S>() };
+    let mut values = Vec::with_capacity(slice.len());
+    for &slot in slice {
+        // `decode` without its error, which is larger than the value.
+        let value = if slot.is_na() {
+            Some(None)
+        } else {
+            slot.try_coerce().ok().map(Some)
+        };
+        match value.and_then(&store) {
+            Some(value) => values.push(value),
+            None => return Err(strict_failures(slice, decode)),
+        }
+    }
+    Ok(values)
+}
+
+/// Every failure of a slice that has one. Apart from the loop above, so that a
+/// valid vector pays for no diagnostics.
+#[cold]
+#[inline(never)]
+fn strict_failures<S: Copy, U>(
+    slice: &[S],
+    decode: impl Fn(S) -> Result<U, SexpError>,
+) -> SexpError {
+    let mut errors = crate::from_r::ElementErrors::default();
+    for (i, &slot) in slice.iter().enumerate() {
+        if let Err(error) = decode(slot) {
+            errors.push(i, error);
+        }
+    }
+    errors
+        .into_result((), "element")
+        .expect_err("the caller saw a failure")
+}
+
+/// Read one number: an integer or a double R calls numeric, of length 1 and
+/// not `NA`. Shared by `Strict<T>` and the types of
+/// [`exact_numbers`](crate::exact_numbers).
+#[inline]
+pub(crate) fn read_number<T>(x: SEXP) -> Result<T, SexpError>
+where
+    i32: TryCoerce<T, Error: std::fmt::Display>,
+    f64: TryCoerce<T, Error: std::fmt::Display>,
+{
+    let actual = x.type_of();
+    match actual {
+        SEXPTYPE::INTSXP => strict_scalar(i32::try_from_sexp(x)?, actual),
+        SEXPTYPE::REALSXP => {
+            refuse_non_numeric_object(x)?;
+            strict_scalar(f64::try_from_sexp(x)?, actual)
+        }
+        _ => Err(strict_type_error(actual)),
     }
 }
 
-/// Generic strict vector conversion: only INTSXP (not a factor) and REALSXP
-/// allowed (a double object only when R calls it numeric), as in the scalar
-/// reader; an `NA` element is an error, like any other element that does not
-/// convert.
-pub(crate) fn checked_vec_try_from_sexp_numeric<T>(sexp: SEXP) -> Result<Vec<T>, SexpError>
+/// [`read_number`], with `None` for `NULL` and an `NA` of any type.
+#[inline]
+pub(crate) fn read_optional_number<T>(x: SEXP) -> Result<Option<T>, SexpError>
 where
-    i32: TryCoerce<T>,
-    f64: TryCoerce<T>,
-    <i32 as TryCoerce<T>>::Error: std::fmt::Display,
-    <f64 as TryCoerce<T>>::Error: std::fmt::Display,
+    i32: TryCoerce<T, Error: std::fmt::Display>,
+    f64: TryCoerce<T, Error: std::fmt::Display>,
 {
-    let required = |v: Option<T>| v.ok_or_else(|| NA_NOT_ALLOWED.to_string());
-    match sexp.type_of() {
-        SEXPTYPE::INTSXP => {
-            crate::from_r::native_slice_type::<i32>(sexp)?;
-            let slice: &[i32] = unsafe { sexp.as_slice() };
-            batch_elements(slice, |v| strict_int_elt::<T>(v).and_then(required))
-        }
-        SEXPTYPE::REALSXP => {
-            refuse_non_numeric_object(sexp)?;
-            let slice: &[f64] = unsafe { sexp.as_slice() };
-            batch_elements(slice, |v| strict_real_elt::<T>(v).and_then(required))
-        }
-        actual => Err(strict_type_error(actual)),
+    if x.is_nil() || (x.type_of() == SEXPTYPE::LGLSXP && crate::RLogical::try_from_sexp(x)?.is_na())
+    {
+        return Ok(None);
+    }
+    match read_number(x) {
+        Ok(value) => Ok(Some(value)),
+        Err(SexpError::Na(_)) => Ok(None),
+        Err(err) => Err(err),
     }
 }
 
-/// Generic strict `Vec<Option<T>>` conversion: only INTSXP and REALSXP allowed.
-///
-/// Mirrors [`checked_vec_try_from_sexp_numeric`] but maps R's NA sentinel
-/// (`NA_INTEGER` for INTSXP, `NA_REAL` for REALSXP) to `None` instead of
-/// erroring — missingness is orthogonal to the input-type gate.
-pub(crate) fn checked_vec_option_try_from_sexp_numeric<T>(
-    sexp: SEXP,
-) -> Result<Vec<Option<T>>, SexpError>
+/// Read every element as [`read_number`] reads one and report the failing
+/// ones together. `store` gives `None` to refuse a missing element.
+#[inline]
+pub(crate) fn read_numbers<T, U>(
+    x: SEXP,
+    store: impl Fn(Option<T>) -> Option<U>,
+) -> Result<Vec<U>, SexpError>
 where
-    i32: TryCoerce<T>,
-    f64: TryCoerce<T>,
-    <i32 as TryCoerce<T>>::Error: std::fmt::Display,
-    <f64 as TryCoerce<T>>::Error: std::fmt::Display,
+    i32: TryCoerce<T, Error: std::fmt::Display>,
+    f64: TryCoerce<T, Error: std::fmt::Display>,
 {
-    match sexp.type_of() {
+    match x.type_of() {
         SEXPTYPE::INTSXP => {
-            crate::from_r::native_slice_type::<i32>(sexp)?;
-            let slice: &[i32] = unsafe { sexp.as_slice() };
-            batch_elements(slice, strict_int_elt::<T>)
+            crate::from_r::native_slice_type::<i32>(x)?;
+            strict_slots::<i32, T, U>(x, store)
         }
         SEXPTYPE::REALSXP => {
-            refuse_non_numeric_object(sexp)?;
-            let slice: &[f64] = unsafe { sexp.as_slice() };
-            batch_elements(slice, strict_real_elt::<T>)
+            refuse_non_numeric_object(x)?;
+            strict_slots::<f64, T, U>(x, store)
         }
         actual => Err(strict_type_error(actual)),
     }
@@ -704,26 +437,24 @@ where
 
 // region: Direct checked conversion of marked values
 
-// These standard conversions are explicit. Using TryFromSexp / IntoR would
-// also enable the wrapper's ordinary fallback when a type alias hides the
-// marker and would bypass validation of conflicting parameter policies.
+// TryFromSexp / IntoR would let aliases bypass validation of conflicting policies.
 macro_rules! strict_value {
-    ($base:ty, $value:ty, |$input:ident| $read:expr, $read_vec:ident, $optional:path) => {
-        impl Strict<$value> {
-            /// Read the whole vector before wrapping its elements. Convert to
-            /// the final width in one pass so even on 32-bit every failure
-            /// is batched.
-            #[doc(hidden)]
-            pub fn __mx_read_elements(sexp: SEXP) -> Result<Vec<$value>, SexpError> {
-                $read_vec::<$base>(sexp)
+    ($base:ty, $value:ty, $store:expr, $optional:path) => {
+        impl TryFrom<SEXP> for Strict<Vec<$value>> {
+            type Error = SexpError;
+
+            #[inline]
+            fn try_from(x: SEXP) -> Result<Self, Self::Error> {
+                read_numbers::<$base, _>(x, $store).map(Strict)
             }
         }
 
-        impl TryFrom<SEXP> for Strict<$value> {
+        impl TryFrom<Strict<Vec<$value>>> for SEXP {
             type Error = SexpError;
 
-            fn try_from($input: SEXP) -> Result<Self, Self::Error> {
-                $read.map(Strict)
+            fn try_from(Strict(values): Strict<Vec<$value>>) -> Result<Self, Self::Error> {
+                try_checked_elems_into_sexp::<$base>(values.into_iter().map($optional))
+                    .map_err(BatchedErrors::into_element_error)
             }
         }
 
@@ -731,7 +462,8 @@ macro_rules! strict_value {
             type Error = SexpError;
 
             fn try_from(sexp: SEXP) -> Result<Self, Self::Error> {
-                Strict::<$value>::__mx_read_elements(sexp).map(Strict::__mx_wrap_elements)
+                Strict::<Vec<$value>>::try_from(sexp)
+                    .map(|Strict(values)| values.into_iter().map(Strict).collect())
             }
         }
 
@@ -739,7 +471,7 @@ macro_rules! strict_value {
             type Error = SexpError;
 
             fn try_from(value: Strict<$value>) -> Result<Self, Self::Error> {
-                let value = $optional(value.into_inner());
+                let value = $optional(value.0);
                 let checked = value
                     .map(|v| {
                         v.to_r_int()
@@ -754,38 +486,60 @@ macro_rules! strict_value {
             type Error = SexpError;
 
             fn try_from(values: Vec<Strict<$value>>) -> Result<Self, Self::Error> {
-                try_checked_elems_into_sexp::<$base>(
-                    values.into_iter().map(|v| $optional(v.into_inner())),
-                )
-                .map_err(BatchedErrors::into_element_error)
+                try_checked_elems_into_sexp::<$base>(values.into_iter().map(|v| $optional(v.0)))
+                    .map_err(BatchedErrors::into_element_error)
             }
         }
     };
 }
 
 macro_rules! strict_values {
-    ($t:ty, $read:ident) => {
-        strict_value!(
-            $t,
-            $t,
-            |sexp| $read(sexp),
-            checked_vec_try_from_sexp_numeric,
-            Some
-        );
-        strict_value!(
-            $t,
-            Option<$t>,
-            |sexp| __mx_strict_option(sexp, $read),
-            checked_vec_option_try_from_sexp_numeric,
-            std::convert::identity
-        );
+    ($t:ty) => {
+        impl TryFrom<Strict<Vec<Vec<$t>>>> for SEXP {
+            type Error = SexpError;
+
+            fn try_from(Strict(rows): Strict<Vec<Vec<$t>>>) -> Result<Self, Self::Error> {
+                try_checked_rows_into_sexp::<$t, _>(rows.into_iter().map(Some))
+                    .map_err(BatchedErrors::into_element_error)
+            }
+        }
+
+        impl TryFrom<Strict<Vec<Option<Vec<$t>>>>> for SEXP {
+            type Error = SexpError;
+
+            fn try_from(Strict(rows): Strict<Vec<Option<Vec<$t>>>>) -> Result<Self, Self::Error> {
+                try_checked_rows_into_sexp::<$t, _>(rows.into_iter())
+                    .map_err(BatchedErrors::into_element_error)
+            }
+        }
+
+        impl TryFrom<SEXP> for Strict<$t> {
+            type Error = SexpError;
+
+            #[inline]
+            fn try_from(x: SEXP) -> Result<Self, Self::Error> {
+                read_number(x).map(Strict)
+            }
+        }
+
+        impl TryFrom<SEXP> for Strict<Option<$t>> {
+            type Error = SexpError;
+
+            #[inline]
+            fn try_from(x: SEXP) -> Result<Self, Self::Error> {
+                read_optional_number(x).map(Strict)
+            }
+        }
+
+        strict_value!($t, $t, std::convert::identity, Some);
+        strict_value!($t, Option<$t>, Some, std::convert::identity);
     };
 }
 
-strict_values!(i64, checked_try_from_sexp_i64);
-strict_values!(u64, checked_try_from_sexp_u64);
-strict_values!(isize, checked_try_from_sexp_isize);
-strict_values!(usize, checked_try_from_sexp_usize);
+strict_values!(i64);
+strict_values!(u64);
+strict_values!(isize);
+strict_values!(usize);
 
 // endregion
 

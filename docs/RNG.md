@@ -9,9 +9,9 @@ variable. `GetRNGstate()` loads the state and `PutRNGstate()` saves it back.
 An `RngGuard` proves that the state is loaded on R's main thread. Every draw
 is a safe method on the guard, named after R's C function.
 
-There are two ways to get a guard: the `#[miniextendr(rng)]` attribute
-(recommended for functions R calls) and `with_rng` / `RngGuard::new` for
-everything else.
+There are two ways to get a guard: a `&RngGuard` parameter on a
+`#[miniextendr]` function (recommended for functions R calls) and `with_rng` /
+`RngGuard::new` for everything else.
 
 ## Table of Contents
 
@@ -31,7 +31,7 @@ everything else.
 ```rust
 use miniextendr_api::{RngGuard, miniextendr};
 
-#[miniextendr(rng)]
+#[miniextendr]
 pub fn random_sample(n: i32, rng: &RngGuard) -> Vec<f64> {
     (0..n).map(|_| rng.unif_rand()).collect()
 }
@@ -55,8 +55,18 @@ on impl methods in every class system (env, R6, S3, S4, S7, vctrs).
 The wrapper loads the state before the call and saves it after. A parameter of
 type `&RngGuard`, at any position, receives the guard the wrapper holds. It is no R
 argument: it is not in the R function's formals, its usage line or its `@param`
-list. A `&RngGuard` parameter on a function without `rng` is a compile error,
-since nothing has loaded the state for it.
+list.
+
+There are two ways to ask for that wrapper, and they generate the same code:
+
+| | Spelling | Use it when |
+|---|---|---|
+| Type | a `&RngGuard` parameter | the Rust body draws |
+| Attribute | `rng` | the draws happen elsewhere, in C code for example, so the body needs no guard |
+
+Writing both is fine. `rng = false` next to a `&RngGuard` parameter is a compile
+error. `rng(seed = ..)` is an attribute only, see
+[Seeded Simulation](#seeded-simulation-rng-seed).
 
 ### Standalone Functions
 
@@ -280,14 +290,15 @@ fn generate_random() -> f64 {
 
 `RngGuard::new()` is `unsafe` because only the caller can prove it is running on
 R's main thread. `with_rng` performs that check at runtime. Both forms still rely
-on Rust destructors, so neither is a replacement for `#[miniextendr(rng)]` at an
-R-facing boundary.
+on Rust destructors, so neither is a replacement for a `&RngGuard` parameter or
+`#[miniextendr(rng)]` at an R-facing boundary.
 
-### When to Use Manual vs Attribute
+### When to Use Which
 
 | Scenario | Use |
 |----------|-----|
-| Function exposed to R | `#[miniextendr(rng)]` with a `&RngGuard` parameter |
+| Function exposed to R | a `&RngGuard` parameter |
+| Function exposed to R that draws through C code | `#[miniextendr(rng)]` |
 | Internal helper (not `#[miniextendr]`) | `with_rng` or `RngGuard` |
 | Scoped RNG within a larger function | `RngGuard` |
 

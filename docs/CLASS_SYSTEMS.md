@@ -1159,7 +1159,8 @@ impl's static methods or consts land in its `TypeName$Trait` namespace
 (#2264, #2289). An abstract S7
 class (`s7(abstract)`) keeps S7's own refusal to construct it. A vctrs class
 without a constructor gets its vectors from `vctrs::new_vctr()`
-(`new_rcrd()`, `new_list_of()`) with `class = "TypeName"`.
+(`new_rcrd()`, `new_list_of()`) with `class = "TypeName"`, and has to name its
+`kind` and `base` in the attribute, since no Rust type says them.
 When nothing creates the type, neither a constructor nor a `#[miniextendr]`
 function or method returning it, nor code of the crate building an
 `ExternalPtr<TypeName>` itself (e.g. a wrapper's hand-written `IntoR`), the
@@ -1389,8 +1390,9 @@ install with an error naming the blocks:
   `class = "..."`, `internal` / `noexport`, and the `@noRd` /
   `@keywords internal` tags. These decide how every block's methods are
   generated, documented and exported, so each block spells them; the class
-  docs have them once. `strict` and `preconditions` are per-block method
-  defaults and may differ.
+  docs have them once. The `kind`, `base` and `ptype` of a vctrs class count as
+  spelled when the constructor's return type says them, in whichever block it
+  is. `strict` and `preconditions` are per-block method defaults and may differ.
 - **The blocks agree on the parent class** (`s7(parent = "...")`,
   `r6(inherit = "...")`): each block names it, or `impl RSubclass for Type`
   names it once for all of them.
@@ -1419,6 +1421,9 @@ function or sidecar field, with its source position):
   [Multiple Impl Blocks](#multiple-impl-blocks): two blocks that each define
   the class, blocks with different class settings, or a member bound by two
   blocks.
+- **Two methods of a class for one `as.<class>()` generic**, written with
+  `as = "..."` or an `RCoerce*` impl
+  ([The two forms](R_COERCE.md#the-two-forms)).
 - **A generic and a plain binding of the same name.** The S3, S4 and S7
   generics that methods attach to are created inside `if (...)` guards. Several
   classes may declare the same generic so their methods share dispatch, but a

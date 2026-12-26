@@ -407,7 +407,6 @@ See [FEATURES.md](FEATURES.md#connections) for the `connections` feature flag.
 - `extends = "parent"` attribute for vctrs inheritance (class-vector + coercion chain)
 - `vec_proxy`, `vec_restore`, `format` protocol methods
 - Advanced features: `proxy_equal`, `proxy_compare`, `proxy_order`, `arith`, `math`
-- C API wrappers: `init_vctrs()`, `obj_is_vector()`, `short_vec_size()`, etc.
 - Construction helpers: `new_vctr()`, `new_rcrd()`, `new_list_of()`
 
 **Cross-package vctrs type export — RESOLVED:**
@@ -568,7 +567,7 @@ unsafe fn as_slice<T: RNativeType>(&self) -> &'static [T];
 |---------|-------|-------|
 | Return SEXP immediately from `.Call` | Yes | R receives it before another allocation can collect it |
 | Store in an `ExternalPtr`'s protected slot | Yes | R traces the slot while the external pointer is reachable |
-| Store in `Preserved` / `BuiltDataFrame` / `BuiltList` | Yes | The handle pairs `R_PreserveObject` with `Drop`; for many roots use `ProtectPool` |
+| Store in `Preserved` / `BuiltList` | Yes | The handle pairs `R_PreserveObject` with `Drop`; for many roots use `ProtectPool` |
 | Store in `ProtectPool` | Yes | The preserved VECSXP traces occupied slots across calls |
 | Store raw SEXP in Rust struct | **No** | Can be GC'd without warning |
 | Store in `OwnedProtect` | Yes | Valid only while the guard and its PROTECT-stack order remain in scope |

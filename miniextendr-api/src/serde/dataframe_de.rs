@@ -77,9 +77,9 @@
 use super::de::{i32_from_real, integer_from_real};
 use super::error::RSerdeError;
 use crate::dataframe::DataFrame;
-use crate::from_r::{charsxp_to_cow_lossy, try_charsxp_to_str};
+use crate::from_r::{TryFromSexp, try_charsxp_to_str};
 use crate::gc_protect::ChildRoots;
-use crate::{IsNA, OwnedProtect, ProtectScope, SEXP, SEXPTYPE, SexpExt};
+use crate::{IsNA, ProtectScope, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
@@ -141,14 +141,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation. A real `.Call` caller gets this from
-    // R's argument frame, but a Rust caller may hand in a freshly-built,
-    // unprotected data.frame; `deserialize_rows` allocates (→ GC under
-    // `gctorture(TRUE)`), which would otherwise reclaim the input and its `names`
-    // STRSXP and recycle the slot. See reviews/2026-05-29-serde-deserialize-fixture-gctorture-input-protect.md.
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::default())
+    deserialize_rows(&view, EnumReadConfig::default())
 }
 
 /// Pass a slice of deserialized rows to a scoped callback.
@@ -163,7 +157,7 @@ where
 /// CHARSXP cache, use the `BorrowedRows<'a, T>` RAII type from #671b (ships
 /// separately on top of [`Protected`](crate::Protected)).
 ///
-/// The input SEXP is rooted with an `OwnedProtect` for the duration of the call,
+/// The `DataFrame` roots its input for the duration of the call,
 /// so a Rust caller passing a freshly-built data.frame is safe under GC (a
 /// `.Call` caller's argument frame would also protect it).
 ///
@@ -184,10 +178,8 @@ where
         let rows: Vec<T> = Vec::new();
         return Ok(f(&rows));
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    let rows: Vec<T> = deserialize_rows(view, EnumReadConfig::default())?;
+    let rows: Vec<T> = deserialize_rows(&view, EnumReadConfig::default())?;
     Ok(f(&rows))
 }
 
@@ -224,10 +216,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_top_level_tag(tag_column))
+    deserialize_rows(&view, EnumReadConfig::from_top_level_tag(tag_column))
 }
 
 /// Convert a data.frame with *flattened enum fields* into `Vec<T>`, honouring
@@ -274,10 +264,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_field_tags(tags))
+    deserialize_rows(&view, EnumReadConfig::from_field_tags(tags))
 }
 
 /// Convert a data.frame into `Vec<T>`, declaring `fields` that must always be
@@ -351,10 +339,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_struct_fields(fields))
+    deserialize_rows(&view, EnumReadConfig::from_struct_fields(fields))
 }
 
 // endregion
@@ -407,16 +393,7 @@ pub fn dataframe_to_vec_borrowed<'a, T>(sexp: SEXP) -> Result<BorrowedRows<'a, T
 where
     T: for<'b> serde::Deserialize<'b>,
 {
-    let rows: Vec<T> = if is_empty_dataframe(sexp) {
-        Vec::new()
-    } else {
-        // Root the input across deserialisation (see [`dataframe_to_vec`]); this
-        // guard drops at the end of the block, before `Protected::new` re-protects
-        // `sexp` for the returned handle (keeps the `UNPROTECT(1)` order correct).
-        let _input = unsafe { OwnedProtect::new(sexp) };
-        let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-        deserialize_rows(view, EnumReadConfig::default())?
-    };
+    let rows = dataframe_to_vec::<T>(sexp)?;
     // SAFETY:
     // - Caller is on the R main thread (entry via #[miniextendr] wrapper).
     // - `sexp` is a valid SEXP — DataFrame::from_sexp validated it for
@@ -446,7 +423,7 @@ pub struct SerdeRows<T>(pub Vec<T>);
 impl<T: serde::Serialize> crate::dataframe::IntoDataFrame for SerdeRows<T> {
     fn into_dataframe(
         self,
-    ) -> Result<crate::dataframe::BuiltDataFrame, crate::dataframe::DataFrameError> {
+    ) -> Result<crate::dataframe::DataFrame, crate::dataframe::DataFrameError> {
         crate::serde::vec_to_dataframe(&self.0).map_err(Into::into)
     }
 }
@@ -463,9 +440,9 @@ where
     T: for<'de> serde::Deserialize<'de>,
 {
     fn from_dataframe(
-        df: crate::dataframe::DataFrame,
+        df: &crate::dataframe::DataFrame,
     ) -> Result<Self, crate::dataframe::DataFrameError> {
-        Ok(SerdeRows(dataframe_to_vec(df.as_sexp())?))
+        Ok(SerdeRows(deserialize_rows(df, EnumReadConfig::default())?))
     }
 }
 
@@ -596,7 +573,12 @@ struct Frame<'scope> {
 }
 
 impl<'scope> Frame<'scope> {
-    fn new(view: DataFrame, cfg: EnumReadConfig, scope: &'scope ProtectScope) -> Self {
+    /// A name that is not text (marked as bytes) is an error.
+    fn new(
+        view: &DataFrame,
+        cfg: EnumReadConfig,
+        scope: &'scope ProtectScope,
+    ) -> Result<Self, RSerdeError> {
         let sexp = view.as_sexp();
         // SAFETY: the caller of the conversion roots the data frame, which
         // holds its names and an ordinary column. A computed column is fresh
@@ -611,33 +593,27 @@ impl<'scope> Frame<'scope> {
                 Column { data, levels }
             })
             .collect();
-        let mut names = Vec::with_capacity(columns.len());
+        let names: Vec<String> = if names_sexp.is_nil() {
+            Vec::new()
+        } else {
+            let names: Vec<Option<String>> =
+                TryFromSexp::try_from_sexp(names_sexp).map_err(RSerdeError::not_text)?;
+            names.into_iter().map(Option::unwrap_or_default).collect()
+        };
         let mut index = HashMap::with_capacity(columns.len());
-        for (i, position) in (0..names_sexp.xlength()).zip(0..) {
-            // SAFETY: as above; a name an ALTREP vector returned is copied
-            // while it is rooted.
-            let charsxp = unsafe { OwnedProtect::new(names_sexp.string_elt(i)) };
-            names.push(match crate::list::text_name(*charsxp) {
-                Some(name) => {
-                    if !name.is_empty() && position < columns.len() {
-                        index.entry(name.to_owned()).or_insert(position);
-                    }
-                    name.to_owned()
-                }
-                None if charsxp.is_na_string() => String::new(),
-                // A name that is not text (marked as bytes) reads lossily: it
-                // is only matched against field names and shown in messages.
-                None => unsafe { charsxp_to_cow_lossy(*charsxp) }.into_owned(),
-            });
+        for (i, name) in names.iter().enumerate().take(columns.len()) {
+            if !name.is_empty() {
+                index.entry(name.clone()).or_insert(i);
+            }
         }
-        Self {
+        Ok(Self {
             names,
             columns,
             index,
             nrow: view.nrow(),
             cfg,
             _scope: scope,
-        }
+        })
     }
 
     fn column(&self, name: &str) -> Option<Column> {
@@ -1509,18 +1485,27 @@ impl<'de> SeqAccess<'de> for EnumTupleSeqAccess<'de> {
 /// so visitors that want `&str` see a borrow of the SEXP's data and
 /// `DeserializeOwned` visitors copy via serde's default fallback. The caller
 /// roots the data frame.
-fn deserialize_rows<T>(view: DataFrame, cfg: EnumReadConfig) -> Result<Vec<T>, RSerdeError>
+fn deserialize_rows<T>(view: &DataFrame, cfg: EnumReadConfig) -> Result<Vec<T>, RSerdeError>
 where
     T: for<'de> serde::Deserialize<'de>,
 {
+    if view.nrow() == 0 {
+        return Ok(Vec::new());
+    }
     // SAFETY: a conversion runs on R's main thread, and the scope drops before
-    // the root the caller holds.
+    // the root that `view` holds.
     let scope = unsafe { ProtectScope::new() };
-    let frame = Frame::new(view, cfg, &scope);
-    let mut rows: Vec<T> = Vec::with_capacity(frame.nrow);
-    for i in 0..frame.nrow {
-        let row = Row::new(&frame, i);
-        rows.push(T::deserialize(RowDeserializer { row: &row })?);
+    let frame = Frame::new(view, cfg, &scope)?;
+    let mut rows = Vec::with_capacity(frame.nrow);
+    let read = |index| {
+        let row = Row::new(&frame, index);
+        T::deserialize(RowDeserializer { row: &row })
+    };
+    if frame.nrow == 1 {
+        // A scalar failure retains its structured error (e.g. Overflow).
+        rows.push(read(0)?);
+    } else {
+        split::read_rows(frame.nrow, &mut rows, read)?;
     }
     Ok(rows)
 }

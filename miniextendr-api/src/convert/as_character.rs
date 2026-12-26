@@ -33,7 +33,7 @@ use crate::{SEXP, SEXPTYPE, SexpExt};
 /// //    subject_label(101L)          → "subject 101"
 /// //    subject_label(factor("S-02")) → "subject S-02"   (the label, not the code)
 /// //    subject_label(NA)            → "subject unknown"
-/// //    subject_label(c(1, 2))       → error: 'id' must have length 1
+/// //    subject_label(c(1, 2))       → error: 'id' must be coercible to a single string: got length 2
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AsCharacter(pub Option<String>);
@@ -123,7 +123,7 @@ pub struct AsCharacter(pub Option<String>);
 /// // R: n_subjects(c(101L, 102L, 101L))         → 2
 /// //    n_subjects(factor(c("S1", "S2", NA)))    → 2   (labels, not codes)
 /// //    n_subjects(c(0.1 + 0.2, 0.3))            → 1   (both read as "0.3")
-/// //    n_subjects(list(1))                      → error: 'ids' must be atomic
+/// //    n_subjects(list(1))                      → error: 'ids' must be coercible to character: got list
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AsCharacterVec(pub Vec<Option<String>>);
@@ -173,6 +173,7 @@ impl_option_try_from_sexp!(AsCharacterVec);
 
 impl IntoR for AsCharacter {
     type Error = <Option<String> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()
@@ -193,6 +194,7 @@ impl IntoR for AsCharacter {
 
 impl IntoR for AsCharacterVec {
     type Error = <Vec<Option<String>> as IntoR>::Error;
+    const OUTLIVES_CALL: bool = true;
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.0.try_into_sexp()

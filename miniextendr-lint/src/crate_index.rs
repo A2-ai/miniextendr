@@ -569,8 +569,8 @@ fn header_allows(lines: &[&str], first_line: usize, line: usize, code: &str) -> 
 }
 
 /// The return wrappers [`collect_returned_types`] looks through. Keep in sync
-/// with the macro's return vocabulary: the visibility markers
-/// (`type_inspect::peel_return_visibility`), the boundary containers and the
+/// with the macro's return vocabulary: the return markers
+/// (`type_inspect::ReturnMarkers`), the boundary containers and the
 /// class markers (`return_wrap::resolve` / `marker_system`), and `ExternalPtr`.
 const RETURN_WRAPPERS: &[&str] = &[
     "Result",
@@ -579,6 +579,11 @@ const RETURN_WRAPPERS: &[&str] = &[
     "ExternalPtr",
     "Invisible",
     "Visible",
+    "Experimental",
+    "Superseded",
+    "SoftDeprecated",
+    "Defunct",
+    "AsResult",
     "WrapAsR6",
     "WrapAsS7",
     "WrapAsS4",

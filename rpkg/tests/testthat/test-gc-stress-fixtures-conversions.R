@@ -22,7 +22,8 @@ test_that("gc_stress_vctrs_constructors returns classed vctr, rcrd and list_of",
     class(res$int_lists),
     c("derived_int_lists", "vctrs_list_of", "vctrs_vctr", "list")
   )
-  expect_identical(attr(res$int_lists, "size"), 4L)
+  expect_null(attr(res$int_lists, "size"))
+  expect_identical(attr(res$int_lists, "ptype"), integer())
   expect_identical(
     unclass(res$int_lists)[1:4],
     list(3L, c(3L, 4L), integer(0), 5L)
@@ -131,7 +132,7 @@ test_that("gc_stress_str_borrow keeps zero-copy &str views intact under gctortur
 # These two predate the gc_stress_ naming convention (#430), so the dynamic
 # sweep below does not enumerate them — exercise them explicitly, with the
 # structure assertions the sweep can't make.
-test_that("List::from_values / from_pairs string fixtures survive gctorture", {
+test_that("collecting strings into BuiltList and NamedList survives gctorture", {
   skip_gc_stress_if_disabled()
   # Exercise the first and repeated construction of the same strings.
   for (i in seq_len(2L)) {
