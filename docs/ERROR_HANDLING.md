@@ -1181,8 +1181,8 @@ document one argument-error class for its users. An error type with its own
 skipping any the error already names:
 
 ```r
-# A plain SexpError (e.g. an `i32` argument without a precondition), or any
-# R-side check (a length check, `no_na`, `inherits`, `not_inherits`, a bad choice):
+# A wrong type or length, any other conversion error without classes of its own,
+# or an R-side check (`no_na`, `inherits`, `not_inherits`, a bad choice):
 class(tryCatch(f("a"), error = identity))
 # [1] "pkg_error_argument" "pkg_error" "rust_error" "simpleError" "error" "condition"
 

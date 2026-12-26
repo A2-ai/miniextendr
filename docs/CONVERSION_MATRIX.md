@@ -35,7 +35,7 @@ The option can apply to a function, one parameter, or every function through `co
 
 ### Strict Mode (`#[miniextendr(strict)]`)
 
-Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected, by the R wrapper's guard before later arguments are evaluated and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
+Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected before later arguments are evaluated, whether [Rust or an R guard](ARGUMENT_CHECKS.md) makes the check, and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
 
 ---
 

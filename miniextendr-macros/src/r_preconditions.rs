@@ -1209,9 +1209,9 @@ impl RTypeCheck {
     /// `AsInteger` / `AsIntegerVec` `a single whole number` / `integer`: the
     /// value they produce, rather than the inputs they read. `AsCharacter` /
     /// `AsCharacterVec` likewise say `coercible to a single string` /
-    /// `coercible to character`: their R-side check has already required an
-    /// atomic argument, so what is left to fail is the `as.character()` step
-    /// (a failing method, a non-character or wrong-length result).
+    /// `coercible to character`: they refuse an argument that is not atomic, and
+    /// a failed `as.character()` step (a failing method, a non-character or
+    /// wrong-length result).
     fn expectation(&self) -> String {
         match self {
             RTypeCheck::ScalarNumeric | RTypeCheck::ScalarNumericOrText => "a single number".into(),
