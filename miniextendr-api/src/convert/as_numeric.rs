@@ -7,6 +7,7 @@ use crate::from_r::{
     charsxp_to_cow_lossy, checked_is_factor, impl_option_try_from_sexp, map_strsxp_with,
     native_scalar_elt, try_charsxp_to_str,
 };
+use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
 use crate::{IsNA, RLogical, SEXP, SEXPTYPE, SexpExt};
 
@@ -378,8 +379,10 @@ pub(super) fn read_scalar<T: ReadNumber>(sexp: SEXP) -> Result<Option<T>, SexpEr
                             ))
                         })
                     };
-                    with_label(levels, label, false, |ch| read_text(ch, 0, &mut rejected))?
-                        .map_err(SexpError::InvalidValue)?
+                    with_label(levels.get(), label, false, |ch| {
+                        read_text(ch, 0, &mut rejected)
+                    })?
+                    .map_err(SexpError::InvalidValue)?
                 }
             } else {
                 read_integer(code)
@@ -506,7 +509,7 @@ fn read_numeric_with<T: ReadNumber, U>(
             let levels = factor_levels(sexp)?;
             let lazy = levels.is_altrep();
             let n = if lazy {
-                // SAFETY: the input factor traces its levels through the callback.
+                // SAFETY: the guard keeps this levels vector alive across callbacks.
                 unsafe { crate::unwind_protect::call_r_callback(|| levels.len())? }
             } else {
                 levels.len()
@@ -518,7 +521,9 @@ fn read_numeric_with<T: ReadNumber, U>(
                 // ordinary label per row. Compare with the whole input, not
                 // this block. Lazy levels can run R code: cache by code only.
                 if !lazy && n < rows && dense.is_none() {
-                    dense = Some(map_strsxp_with(levels, |ch, _| Ok(parse_charsxp::<T>(ch)))?);
+                    dense = Some(map_strsxp_with(levels.get(), |ch, _| {
+                        Ok(parse_charsxp::<T>(ch))
+                    })?);
                 }
                 for &code in codes {
                     let i = out.len();
@@ -547,7 +552,7 @@ fn read_numeric_with<T: ReadNumber, U>(
                                 Entry::Occupied(entry) => entry.into_mut(),
                                 Entry::Vacant(entry) => {
                                     entry.insert(with_label(
-                                        levels,
+                                        levels.get(),
                                         || Ok(k),
                                         true,
                                         |ch| {
@@ -660,14 +665,16 @@ fn read_native<T: crate::RNativeType, U>(
     Ok(out)
 }
 
-fn factor_levels(sexp: SEXP) -> Result<SEXP, SexpError> {
+fn factor_levels(sexp: SEXP) -> Result<OwnedProtect, SexpError> {
     let levels = sexp.get_levels();
     if levels.type_of() != SEXPTYPE::STRSXP {
         return Err(SexpError::InvalidValue(
             "malformed factor: levels are not a character vector".to_string(),
         ));
     }
-    Ok(levels)
+    // SAFETY: the live factor still traces these levels. A later length, code
+    // or label callback may detach them and run GC before the next lookup.
+    Ok(unsafe { OwnedProtect::new(levels) })
 }
 
 /// Convert a nonmissing R factor code to a zero-based level index.
