@@ -141,15 +141,14 @@ impl List {
         let Some(sexp) = self.get(idx) else {
             return Ok(None);
         };
-        let mut errors = crate::from_r::ElementErrors::default();
-        let value = match T::try_from_sexp(sexp) {
-            Ok(value) => Some(value),
+        match T::try_from_sexp(sexp) {
+            Ok(value) => Ok(Some(value)),
             Err(e) => {
+                let mut errors = crate::from_r::ElementErrors::default();
                 errors.push(idx.unsigned_abs(), e.into());
-                None
+                errors.into_result(None, "element")
             }
-        };
-        errors.into_result(value, "element")
+        }
     }
 
     /// The names this list can be looked up by: `(position, name)` for each
