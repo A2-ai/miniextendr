@@ -76,6 +76,18 @@ pub use crate::{
 };
 // endregion
 
+// region: R's `as.<class>()` methods
+//
+// Each name is the trait and the hidden macro that `#[miniextendr]` on an impl
+// of it calls.
+pub use crate::{
+    RCoerceArray, RCoerceCharacter, RCoerceComplex, RCoerceDataFrame, RCoerceDataTable,
+    RCoerceDate, RCoerceEnvironment, RCoerceError, RCoerceFunction, RCoerceInteger, RCoerceList,
+    RCoerceLogical, RCoerceMatrix, RCoerceNumeric, RCoercePOSIXct, RCoerceRaw, RCoerceTibble,
+    RCoerceTs, RCoerceVector,
+};
+// endregion
+
 // region: Types
 #[cfg(r_4_6)]
 pub use crate::DotState;
