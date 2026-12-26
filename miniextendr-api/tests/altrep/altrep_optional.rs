@@ -194,3 +194,116 @@ fn missing_character_and_choice_elements_are_not_literal_na() {
         );
     });
 }
+
+#[test]
+fn shared_nullable_matrix() {
+    use miniextendr_api::{RVector, RVectorElement, SexpError};
+    use std::{rc::Rc, sync::Arc};
+
+    fn check<T, S>(owner: S, expected: &[Option<T>], r: &str)
+    where
+        T: std::fmt::Debug + PartialEq,
+        S: AsRef<[Option<T>]> + IntoRAltrep,
+        Option<T>: RVectorElement,
+        RVector<Option<T>>: TryFrom<S, Error = SexpError>,
+    {
+        let address = owner.as_ref().as_ptr();
+        let x = RVector::<Option<T>>::try_from(owner).unwrap();
+        assert!(x.is_altrep());
+        assert_eq!(x.get(1).unwrap(), None);
+        assert_eq!(x.get(0).unwrap(), expected[0]);
+        x.try_with_slice(|s| assert_eq!(s.as_ptr(), address))
+            .unwrap();
+        // SAFETY: R runs on the main thread; both headers are rooted for
+        // the callback. A duplicate shares the owner, not R's edits.
+        unsafe {
+            assert!(sys::DATAPTR_OR_NULL(x.as_sexp()).is_null());
+            let y = RVector::<Option<T>>::try_from_sexp(sys::Rf_duplicate(x.as_sexp())).unwrap();
+            assert!(y.is_altrep());
+            y.try_with_slice(|s| assert_eq!(s.as_ptr(), address))
+                .unwrap();
+            assert!(sys::DATAPTR_OR_NULL(x.as_sexp()).is_null());
+            assert_in_r(
+                y,
+                &format!(
+                    "expected <- {r}; before <- x; x[2] <- x[1];
+                 stopifnot(identical(before, expected), identical(x, expected[c(1,1)]),
+                           identical(unserialize(serialize(before, NULL)), expected),
+                           identical(unserialize(serialize(x, NULL)), x))"
+                ),
+            );
+        }
+        x.try_with_slice(|s| assert_eq!(s, expected)).unwrap();
+    }
+
+    r_test_utils::with_r_thread(|| {
+        macro_rules! owners {
+            ($t:ty, $value:expr, $r:literal) => {{
+                static VALUES: &[Option<$t>] = &[Some($value), None];
+                check(Rc::from(VALUES), VALUES, $r);
+                check(Arc::from(VALUES), VALUES, $r);
+                check(VALUES, VALUES, $r);
+            }};
+        }
+        owners!(i32, 7, "c(7L, NA_integer_)");
+        owners!(i32, i32::MIN, "c(-2147483648, NA_real_)");
+        owners!(f64, 1.25, "c(1.25, NA_real_)");
+        owners!(bool, true, "c(TRUE, NA)");
+        owners!(RLogical, RLogical::FALSE, "c(FALSE, NA)");
+        owners!(Rcomplex, Rcomplex { r: 1., i: 2. }, "c(1+2i, NA_complex_)");
+        owners!(String, String::new(), "c('', NA_character_)");
+    });
+}
+
+#[test]
+fn shared_nullable_writable_cache_supersedes_the_source() {
+    use miniextendr_api::RVector;
+    use std::sync::Arc;
+
+    r_test_utils::with_r_thread(|| unsafe {
+        let original: Arc<[_]> = Arc::from([Some(f64::NAN), None, Some(2.)]);
+        let weak = Arc::downgrade(&original);
+        let x = RVector::<Option<f64>>::try_from(original).unwrap();
+        let value = x.get(0).unwrap().unwrap();
+        assert!(value.is_nan() && !value.is_na());
+        assert_eq!(x.get(1).unwrap(), None);
+        *f64::dataptr_mut(x.as_sexp()).add(1) = 8.;
+        let y = RVector::<Option<f64>>::try_from_sexp(sys::Rf_duplicate(x.as_sexp())).unwrap();
+        *f64::dataptr_mut(y.as_sexp()).add(1) = 9.;
+        x.try_with_slice(|s| assert_eq!(s[1], Some(8.))).unwrap();
+        y.try_with_slice(|s| assert_eq!(s[1], Some(9.))).unwrap();
+        drop(x);
+        sys::R_gc();
+        assert_eq!(weak.upgrade().unwrap()[1], None);
+        drop(y);
+        sys::R_gc();
+        assert!(weak.upgrade().is_none());
+    });
+}
+
+#[test]
+fn shared_nullable_strings_survive_gc_and_rds() {
+    use std::rc::Rc;
+
+    r_test_utils::with_r_thread(|| {
+        let source: Rc<[_]> =
+            Rc::from([Some(String::from("café")), None, Some(String::from("last"))]);
+        let weak = Rc::downgrade(&source);
+        assert_in_r(
+            Altrep(source),
+            "con <- rawConnection(raw(), 'w')
+             gctorture(TRUE)
+             tryCatch({
+               stopifnot(identical(x[[1]], 'café'))
+               alias <- x; x[2] <- 'edited'
+               saveRDS(list(alias, x), con)
+             }, finally = gctorture(FALSE))
+             input <- rawConnection(rawConnectionValue(con)); close(con)
+             restored <- readRDS(input); close(input)
+             stopifnot(identical(restored, list(c('café', NA_character_, 'last'),
+                                               c('café', 'edited', 'last'))))",
+        );
+        unsafe { sys::R_gc() };
+        assert!(weak.upgrade().is_none());
+    });
+}

@@ -197,6 +197,7 @@ macro_rules! vector_owner {
 
 vector_owner!({T} Vec<T> => T);
 vector_owner!({T} Box<[T]> => T);
+vector_owner!({T: 'static} &'static [T] => T);
 vector_owner!({T} Rc<[T]> => T);
 vector_owner!({T} std::sync::Arc<[T]> => T);
 vector_owner!({T: Clone + 'static} std::borrow::Cow<'static, [T]> => T);
@@ -678,7 +679,9 @@ impl<T: RVectorElement> RVector<T> {
         split: bool,
         read: impl FnOnce(&[T], &[T]) -> U,
     ) -> Result<U, SexpError> {
-        use crate::altrep_data::{OptionalIntegers, altrep_values_written, with_data_borrow};
+        use crate::altrep_data::{
+            OptionalIntegers, SharedSlice, altrep_values_written, with_data_borrow,
+        };
         use crate::externalptr::ErasedExternalPtr;
         use std::collections::VecDeque;
         use std::sync::Arc;
@@ -708,7 +711,7 @@ impl<T: RVectorElement> RVector<T> {
                                 SexpError::InvalidValue("ALTREP owner is borrowed mutably".into())
                             })?
                         {
-                            let parts: fn(&$ty) -> (&[T], &[T]) = $slices;
+                            let parts: for<'a> fn(&'a $ty) -> (&'a [T], &'a [T]) = $slices;
                             let (front, back) = parts(&guard);
                             if (split || back.is_empty())
                                 && front.len() + back.len() == self.len
@@ -728,11 +731,18 @@ impl<T: RVectorElement> RVector<T> {
             owner!(Box<[T]>);
             owner!(Rc<[T]>);
             owner!(Arc<[T]>);
+            owner!(&'static [T]);
+            owner!(SharedSlice<T>);
             owner!(VecDeque<T>, VecDeque::as_slices);
-            owner!(OptionalIntegers<false, Vec<T>>, |v| (v.as_ref().as_slice(), &[]));
-            owner!(OptionalIntegers<true, Vec<T>>, |v| (v.as_ref().as_slice(), &[]));
-            owner!(OptionalIntegers<false, VecDeque<T>>, |v| v.as_ref().as_slices());
-            owner!(OptionalIntegers<true, VecDeque<T>>, |v| v.as_ref().as_slices());
+            macro_rules! optional {
+                ($owner:ty, $parts:expr) => {
+                    owner!(OptionalIntegers<false, $owner>, $parts);
+                    owner!(OptionalIntegers<true, $owner>, $parts);
+                };
+            }
+            optional!(Vec<T>, |v| (v.as_ref().as_slice(), &[]));
+            optional!(VecDeque<T>, |v| v.as_ref().as_slices());
+            optional!(SharedSlice<T>, |v| (v.as_ref().as_ref(), &[]));
         }
         Ok(read(&self.try_copy(..)?, &[]))
     }

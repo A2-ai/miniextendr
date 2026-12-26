@@ -53,7 +53,7 @@ macro_rules! snapshot {
     };
 }
 
-pub(super) use snapshot;
+pub(crate) use snapshot;
 
 // Keep each class name and its callbacks together.
 macro_rules! builtin {

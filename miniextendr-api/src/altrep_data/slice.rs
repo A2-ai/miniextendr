@@ -244,7 +244,7 @@ impl Converted for Option<bool> {}
 macro_rules! converted_owner {
     ({$($gen:tt)*} $owner:ty, $element:ty) => {
         converted_owner!({$($gen)*} $owner, $element,
-            fn source_slice(&self) -> Option<&[Self::Element]> { Some(self) }
+            fn source_slice(&self) -> Option<&[Self::Element]> { Some(self.as_ref()) }
         );
     };
     ({$($gen:tt)*} $owner:ty, $element:ty, $($reads:item)+) => {
@@ -273,6 +273,62 @@ converted_owner!({T: Converted, const N: usize} [T; N], T);
 // Vec<Option<String>> already has a serializable built-in class.
 converted_owner!({} Box<[Option<String>]>, Option<String>);
 converted_owner!({const N: usize} [Option<String>; N], Option<String>);
+
+// A single registered owner for immutable sources whose converted slots live
+// in R. Keep the actual owner (including its weak references) in data1.
+pub(crate) enum SharedSlice<T: 'static> {
+    Rc(std::rc::Rc<[T]>),
+    Arc(std::sync::Arc<[T]>),
+    Static(&'static [T]),
+}
+
+impl<T> AsRef<[T]> for SharedSlice<T> {
+    fn as_ref(&self) -> &[T] {
+        match self {
+            Self::Rc(v) => v,
+            Self::Arc(v) => v,
+            Self::Static(v) => v,
+        }
+    }
+}
+
+impl<T> std::ops::Index<usize> for SharedSlice<T> {
+    type Output = T;
+    fn index(&self, i: usize) -> &T {
+        &self.as_ref()[i]
+    }
+}
+
+impl<T> TypedExternal for SharedSlice<T> {
+    const TYPE_NAME: &'static str = "SharedSlice";
+    const TYPE_NAME_CSTR: &'static [u8] = b"SharedSlice\0";
+    const TYPE_ID_CSTR: &'static [u8] = b"miniextendr_api::SharedSlice\0";
+}
+
+converted_owner!({T: Converted} SharedSlice<T>, T);
+converted_owner!({} SharedSlice<Option<String>>, Option<String>);
+
+impl crate::IntoRAltrep for SharedSlice<Option<i32>> {
+    fn into_sexp_altrep(self) -> SEXP {
+        super::optional::into_optional_altrep(self.as_ref().len(), self)
+    }
+}
+
+macro_rules! shared_nullable {
+    ($owner:ty, $variant:ident) => {
+        impl<T: 'static> crate::IntoRAltrep for $owner
+        where
+            SharedSlice<Option<T>>: crate::IntoRAltrep,
+        {
+            fn into_sexp_altrep(self) -> SEXP {
+                SharedSlice::$variant(self).into_sexp_altrep()
+            }
+        }
+    };
+}
+shared_nullable!(std::rc::Rc<[Option<T>]>, Rc);
+shared_nullable!(std::sync::Arc<[Option<T>]>, Arc);
+shared_nullable!(&'static [Option<T>], Static);
 
 // A deque keeps its ring: element `i` is in one of its two segments.
 macro_rules! converted_ring {
