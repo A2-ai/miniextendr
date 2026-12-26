@@ -52,7 +52,8 @@ fn list_length(len: usize) -> isize {
 ///
 /// let list: List = vec![1i32, 2, 3].into_list();
 /// assert_eq!(list.len(), 3);
-/// let first: Option<i32> = list.get_index(0);
+/// let first: Option<i32> = list.get_index(0)?;
+/// # Ok::<(), miniextendr_api::from_r::SexpError>(())
 /// ```
 ///
 /// A `#[miniextendr(list)]` argument reads owned fields. A generic field
@@ -135,19 +136,30 @@ impl List {
 
     /// Get element at 0-based index and convert to type `T`.
     ///
-    /// Returns `None` if index is out of bounds or conversion fails.
+    /// `Ok(None)` means that the index is out of bounds.
     ///
-    /// The conversion error is discarded, so `T`'s `TryFromSexp::Error` is
-    /// unconstrained — any element type works, not only those whose error is
-    /// `SexpError`. Callers that need the error (e.g. to distinguish "missing"
-    /// from "wrong type") should use [`get`](Self::get) and convert directly.
+    /// # Errors
+    ///
+    /// [`SexpError::Elements`], with the element's position counted from 1, if
+    /// `T` refuses the element. For an error type that does not convert to
+    /// [`SexpError`], use [`get`](Self::get) and convert the element directly.
     #[inline]
-    pub fn get_index<T>(self, idx: isize) -> Option<T>
+    pub fn get_index<T>(self, idx: isize) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
-        let sexp = self.get(idx)?;
-        T::try_from_sexp(sexp).ok()
+        let Some(sexp) = self.get(idx) else {
+            return Ok(None);
+        };
+        match T::try_from_sexp(sexp) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => {
+                let mut errors = crate::from_r::ElementErrors::default();
+                errors.push(idx.unsigned_abs(), e.into());
+                errors.into_result(None, "element")
+            }
+        }
     }
 
     /// The names this list can be looked up by: `(position, name)` for each
@@ -246,17 +258,43 @@ impl List {
 
     /// Get element by name and convert to type `T`.
     ///
-    /// Returns `None` if name not found or conversion fails.
+    /// `Ok(None)` means that no element has the name. An optional entry is one
+    /// call, and an entry of the wrong type is still an error:
     ///
-    /// The conversion error is discarded, so `T`'s `TryFromSexp::Error` is
-    /// unconstrained. Use [`get_named_sexp`](Self::get_named_sexp) and convert
-    /// directly when you need to inspect the conversion failure.
-    pub fn get_named<T>(self, name: &str) -> Option<T>
+    /// ```no_run
+    /// use miniextendr_api::{List, from_r::SexpError, miniextendr};
+    /// # miniextendr_api::miniextendr_init!(entry_example);
+    /// # fn main() {}
+    ///
+    /// #[miniextendr]
+    /// pub fn dose(rule: List) -> Result<f64, SexpError> {
+    ///     Ok(rule.get_named("dose")?.unwrap_or(100.0))
+    /// }
+    /// // dose(list())             100
+    /// // dose(list(dose = "x"))   Error: entry 'dose': expected numeric, got character
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`SexpError::Entry`], with the name and the conversion's own error, if
+    /// `T` refuses the element. For an error type that does not convert to
+    /// [`SexpError`], use [`get_named_sexp`](Self::get_named_sexp) and convert
+    /// the element directly.
+    pub fn get_named<T>(self, name: &str) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
-        let sexp = self.get_named_sexp(name)?;
-        T::try_from_sexp(sexp).ok()
+        let Some(sexp) = self.get_named_sexp(name) else {
+            return Ok(None);
+        };
+        match T::try_from_sexp(sexp) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => Err(SexpError::Entry {
+                name: name.to_owned(),
+                error: Box::new(e.into()),
+            }),
+        }
     }
 
     // region: Attribute getters (equivalent to R's GET_* macros)

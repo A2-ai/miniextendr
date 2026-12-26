@@ -513,7 +513,7 @@ fn generated_list_inserts_each_child_directly() {
             assert_eq!(list.len(), isize::try_from(N).unwrap());
             assert_eq!(list.as_sexp().get_names().len(), N);
             assert_eq!(
-                list.get_index::<i32>(list.len() - 1),
+                list.get_index::<i32>(list.len() - 1).unwrap(),
                 Some(i32::try_from(N - 1).unwrap())
             );
         });
