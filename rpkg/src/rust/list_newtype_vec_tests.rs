@@ -117,7 +117,11 @@ pub fn gc_stress_list_newtype_vec() -> SEXP {
 
     for (i, model) in read.iter().enumerate() {
         let expected = i32::try_from(i).expect("a small value");
-        assert_eq!(model.0.get_index::<i32>(0), Some(expected), "model {i}");
+        assert_eq!(
+            model.0.get_index::<i32>(0).unwrap(),
+            Some(expected),
+            "model {i}"
+        );
         assert!(model.0.as_sexp().inherits_class(c"mx_model"), "model {i}");
     }
     for (i, model) in maybe.iter().enumerate() {

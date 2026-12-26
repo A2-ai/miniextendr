@@ -1,0 +1,22 @@
+error[E0283]: type annotations needed
+  --> tests/ui/impl_vctrs_two_constructors_no_base.rs:25:6
+   |
+25 | impl Money {
+   |      ^^^^^ cannot infer type
+   |
+note: multiple `impl`s satisfying `Money: miniextendr_api::vctrs_payload::ConstructorPayload<_>` found
+  --> tests/ui/impl_vctrs_two_constructors_no_base.rs:9:1
+   |
+ 9 | #[miniextendr(vctrs)]
+   | ^^^^^^^^^^^^^^^^^^^^^
+...
+16 | #[miniextendr(vctrs)]
+   | ^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `miniextendr_api::vctrs_payload::one_constructor_or_write_base`
+  --> $WORKSPACE/miniextendr-api/src/vctrs_payload.rs
+   |
+   | pub const fn one_constructor_or_write_base<T, Block>() -> VctrsBase
+   | where
+   |     T: ?Sized + ConstructorPayload<Block>,
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `one_constructor_or_write_base`
+   = note: this error originates in the attribute macro `miniextendr` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -591,6 +591,14 @@ pub enum SexpError {
         /// Every failing position in input order.
         index: Vec<usize>,
     },
+    /// An entry of a named list failed to convert. The message names the
+    /// entry: `entry 'rate': expected numeric, got character`.
+    Entry {
+        /// The entry's name in the list.
+        name: String,
+        /// Why its value was refused.
+        error: Box<SexpError>,
+    },
     /// A required field was missing from a named list.
     MissingField(String),
     /// A named list has duplicate non-empty names.
@@ -904,6 +912,7 @@ impl SexpError {
     /// | length | no | `expected length 1, got length 2` |
     /// | NA | either | `NA is not allowed` |
     /// | invalid value | either | the value's own text, without `invalid value: ` |
+    /// | list entry | either | `entry 'x': expected numeric, got character` |
     /// | missing field / duplicate name | either | `missing field 'x'` / `duplicate name 'x'` |
     /// | `match_arg` | yes | `got "zzz"`, `got numeric`, `got length 2`, `NA is not allowed` |
     /// | `match_arg` | no | `expected one of "a", "b", got "zzz"` |
@@ -932,6 +941,9 @@ impl SexpError {
             SexpError::Na(_) => "NA is not allowed".to_string(),
             SexpError::InvalidValue(msg) => msg.clone(),
             SexpError::Elements { error, .. } => error.r_reason(expected_known),
+            SexpError::Entry { name, error } => {
+                format!("entry '{name}': {}", error.r_reason(false))
+            }
             SexpError::MissingField(name) => format!("missing field '{name}'"),
             SexpError::DuplicateName(name) => format!("duplicate name '{name}'"),
             SexpError::MatchArg(e) => e.r_reason(expected_known),
@@ -1013,7 +1025,9 @@ impl SexpError {
     pub(crate) fn reported_conditions(&self) -> Vec<&crate::condition::RError> {
         match self {
             SexpError::Condition(e) => vec![e],
-            SexpError::Elements { error, .. } => error.reported_conditions(),
+            SexpError::Elements { error, .. } | SexpError::Entry { error, .. } => {
+                error.reported_conditions()
+            }
             #[cfg(feature = "either")]
             SexpError::EitherConversion {
                 left_error,
@@ -1056,6 +1070,9 @@ impl std::fmt::Display for SexpError {
             SexpError::Na(e) => write!(f, "{}", e),
             SexpError::Elements { error, .. } => write!(f, "{error}"),
             SexpError::InvalidValue(msg) => write!(f, "invalid value: {}", msg),
+            // R words for the reason: this is the error a function returns to
+            // R for a list it reads itself.
+            SexpError::Entry { .. } => f.write_str(&self.r_reason(false)),
             SexpError::MissingField(name) => write!(f, "missing field: {}", name),
             SexpError::DuplicateName(name) => write!(f, "duplicate name in list: {:?}", name),
             SexpError::MatchArg(e) => write!(f, "{}", e),
@@ -1075,20 +1092,13 @@ impl std::fmt::Display for SexpError {
 
 impl std::error::Error for SexpError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // `Display` already prints the whole error a variant holds. As a source
+        // it would print again, as a `caused by:` line, in an `RError` made
+        // from this error with `?`. What that error was caused by is new.
         match self {
-            SexpError::Type(e) => Some(e),
-            SexpError::Class(e) => Some(e),
-            SexpError::Length(e) => Some(e),
-            SexpError::Na(e) => Some(e),
-            SexpError::InvalidValue(_) => None,
-            SexpError::Elements { error, .. } => Some(error.as_ref()),
-            SexpError::MissingField(_) => None,
-            SexpError::DuplicateName(_) => None,
-            SexpError::MatchArg(e) => Some(e),
-            // `RError` does not implement `Error` (see its docs).
-            SexpError::Condition(_) => None,
-            #[cfg(feature = "either")]
-            SexpError::EitherConversion { .. } => None,
+            SexpError::Elements { error, .. } => error.source(),
+            SexpError::MatchArg(e) => e.source(),
+            _ => None,
         }
     }
 }

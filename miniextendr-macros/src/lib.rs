@@ -159,6 +159,7 @@ mod c_wrapper_builder;
 mod call_method_def;
 mod cfg_gates;
 mod choice_aliases;
+mod coercion;
 mod conversion_policy;
 mod dots_policy;
 mod externalptr_args;
@@ -225,6 +226,7 @@ mod reexport;
 #[cfg(any(feature = "vctrs", test))]
 mod vctrs_derive;
 mod vctrs_generics;
+mod vctrs_payload;
 
 mod crate_config;
 mod naming;
@@ -671,7 +673,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `s3(r_data_accessors, lookup = "list")` | Return `NULL` for an unknown field name. The default S3 lookup is `"strict"`. |
 /// | `s3(r_data_accessors, lookup = "list", list_methods)` | Also generate `length`, `[`, `c`, `unlist` and `with` methods that work on `as.list(x)`. |
 /// | `env(r_data_accessors, fallback = "Self::field", fallback_names = "Self::field_names")` | Consult a Rust getter for unknown names and supply names for completion. S3 and S4 also accept these options. |
-/// | `vctrs(kind = "vctr", base = "double", abbr = "pct")` | Build a vctrs class. A static method marked `vctrs(format)` supplies its `format` method. |
+/// | `vctrs(abbr = "pct")` | Build a vctrs class. What the constructor returns decides the kind and the base: `Vec<f64>` is a vctr of doubles, `Vec<Vec<f64>>` a list_of, a struct of several fields with `#[derive(IntoList)]` a record. A static method marked `vctrs(format)` supplies its `format` method. |
+/// | `vctrs(kind = "vctr", base = "double")`, `vctrs(kind = "list_of", ptype = "double()")`, `vctrs(kind = "rcrd")` | The same in the attribute, for a return type that doesn't fix the R type or a class without a constructor. |
 ///
 /// `impl RSubclass for Circle { type Parent = Base; }`, with
 /// `miniextendr_api::RSubclass`, names the parent by its Rust type in place of
@@ -2082,6 +2085,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     } else {
         ""
     };
+    // roxygen2 reports an S3 method that isn't registered as forgotten,
+    // unless `NULL` says that it is meant.
+    let export_comment = if noexport && is_s3_method && !has_export_tag {
+        "#' @exportS3Method NULL\n".to_string()
+    } else {
+        export_comment
+    };
     // Generate match.arg prelude for parameters with #[miniextendr(match_arg)]
     // Collect (r_param_name, rust_name, rust_type) for each match_arg param
     let match_arg_param_info: Vec<(String, String, &syn::Type)> = inputs
@@ -3038,8 +3048,8 @@ pub fn derive_external_ptr(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///
 /// The type also needs `#[derive(ExternalPtr)]` and an impl block with a
 /// class system (`env`, `r6`, `s3`, `s4` or `s7`): the method is
-/// `all.equal.<Class>`, registered with `S3method()`, and for S7 also with
-/// `S7::method(all.equal, Class)`. Installing a package with the derive on a
+/// `all.equal.<Class>`, registered with `S3method()`, for S7 under the class
+/// attribute `pkg::<Class>` too. Installing a package with the derive on a
 /// type without a class, or with a vctrs class (whose objects are R vectors
 /// that `all.equal()` already compares), fails with a message naming it.
 ///
@@ -3340,6 +3350,9 @@ pub fn derive_altrep(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - `#[into_list(class = "a")]` / `#[into_list(class = ["a", "b"])]` on the
 ///   struct sets the list's `class` attribute to exactly those classes
 ///
+/// A struct of two or more named fields is also a `VctrsPayload`, the record
+/// a `#[miniextendr(vctrs)]` constructor can return.
+///
 /// Each result owns its names and class attributes. A returned `List` is an
 /// unrooted view. Root it before allocating in R again.
 #[proc_macro_derive(IntoList, attributes(into_list, list))]
@@ -3360,7 +3373,9 @@ pub fn derive_into_list(input: proc_macro::TokenStream) -> proc_macro::TokenStre
 /// - Named structs: extract by field name. A field whose name appears more
 ///   than once in the list is an error (`SexpError::DuplicateName`), since the
 ///   struct could keep only one of the values; other names, repeated or not,
-///   are ignored.
+///   are ignored. An absent field is an error too, unless its type is written
+///   `Option<T>` or `Nullable<T>`, which give `None`. The error of a value that
+///   the field's type refuses names the field.
 /// - Tuple structs: extract by position (0, 1, 2, ...), counting only the
 ///   fields that are read
 /// - Fields annotated `#[list(skip)]` or `#[list(skip_read)]` are not read and
@@ -3855,22 +3870,39 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 ///
 /// ```ignore
 /// #[derive(Vctrs)]
-/// #[vctrs(class = "percent", base = "double")]
+/// #[vctrs(class = "percent")]
 /// pub struct Percent {
 ///     #[vctrs(data)]
 ///     data: Vec<f64>,
 /// }
 /// ```
 ///
+/// # The base vector
+///
+/// The struct says what the class holds, through
+/// `miniextendr_api::VctrsPayload`:
+///
+/// - One field: the vector its type becomes. `Vec<i32>` is `integer`, and
+///   `Vec<Vec<i32>>` is a list_of with the prototype `integer()`. Aliases, newtypes
+///   with `#[derive(IntoR)]` and types with their own `VctrsPayload` impl work too.
+/// - Several fields: a `record` of them. Mark a field that is not part of the vector
+///   `#[vctrs(skip)]`.
+///
+/// `#[vctrs(base = "integer")]` says the same in the attribute, and generates the same R
+/// code. It is needed when the Rust type doesn't fix the R type (`Vec<i64>`, `SEXP`, a
+/// list of any values, dates) and for a record of one field. A `base` or `ptype` that
+/// contradicts the type is a compile error.
+///
 /// # Attributes
 ///
 /// - `#[vctrs(class = "name")]` - R class name (required)
-/// - `#[vctrs(base = "type")]` selects `double` (default, also `numeric`), `integer`,
-///   `logical`, `character`, `raw`, `list` or `record`.
+/// - `#[vctrs(base = "type")]` selects `double` (also `numeric`), `integer`, `logical`,
+///   `complex`, `character`, `raw`, `list` or `record`.
 /// - `#[vctrs(abbr = "abbr")]` - Abbreviation for `vec_ptype_abbr`
 /// - `#[vctrs(inherit_base = true)]` includes the base type in the class vector.
 ///   It defaults to `true` for `list` and `record`, `false` otherwise.
-/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype expression.
+/// - `#[vctrs(ptype = "integer()")]` gives a list-of class its R element prototype. The
+///   expression is evaluated in the package's namespace, once.
 /// - `#[vctrs(coerce = "double")]` generates cast and common-type methods with `double`
 ///   for a non-record class.
 /// - `#[vctrs(extends = "parent")]` adds a parent class with the same base type. For atomic
@@ -3880,12 +3912,13 @@ pub fn derive_into_r(input: proc_macro::TokenStream) -> proc_macro::TokenStream 
 /// - `#[vctrs(arith, math)]` opts into `vec_arith` and `vec_math` independently.
 ///
 /// On a field, `#[vctrs(data)]` selects the vector payload and enables `IntoVctrs`.
-/// A record includes each named field except those marked `#[vctrs(skip)]`.
+/// A record includes every field except those marked `#[vctrs(skip)]`, whichever one
+/// has `#[vctrs(data)]`.
 ///
 /// # Generated Implementations
 ///
 /// - `VctrsClass` - Metadata trait for vctrs class information
-/// - `VctrsRecord` (for `base = "record"`) - Field names for record types
+/// - `VctrsRecord` (for a record) - Field names for record types
 #[cfg(feature = "vctrs")]
 #[proc_macro_derive(Vctrs, attributes(vctrs))]
 pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
@@ -4284,6 +4317,19 @@ pub fn reexport(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 #[doc(hidden)]
 pub fn __mx_trait_impl_expand(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     miniextendr_impl_trait::expand_tpie(input)
+}
+
+/// Expands `#[miniextendr] impl RCoerceCharacter for Person { ... }`.
+///
+/// Called by the macro each `RCoerce*` trait exports under its own name.
+/// Do not call directly.
+#[proc_macro]
+#[doc(hidden)]
+pub fn __mx_coercion_impl_expand(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    let input = syn::parse_macro_input!(input as coercion::CoercionImpl);
+    coercion::expand(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Generate `TypedExternal` and `IntoExternalPtr` impls for a concrete monomorphization
