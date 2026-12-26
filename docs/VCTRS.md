@@ -12,27 +12,102 @@ miniextendr provides the `#[derive(Vctrs)]` macro to create vctrs-compatible S3 
 use miniextendr_api::Vctrs;
 
 #[derive(Vctrs)]
-#[vctrs(class = "percent", base = "double", abbr = "%")]
+#[vctrs(class = "percent", abbr = "%")]
 pub struct Percent {
     #[vctrs(data)]
     values: Vec<f64>,
 }
 ```
 
-This generates a vctrs vector type that:
+The field is a `Vec<f64>`, so `percent` is a class of doubles. This generates a vctrs vector type that:
 - Prints with `%` abbreviation in tibbles
 - Preserves class through subsetting, combining, and operations
 - Supports coercion with `vec_ptype2`/`vec_cast`
 
+## The Base Vector: Type or Attribute
+
+Every vctrs class has a base: the R vector its objects are. Say it with the Rust type or with an attribute. Both generate the same R code.
+
+| What the class holds | Rust type (derive: the field, impl block: the constructor's return) | `#[vctrs(...)]` on the derive | `#[miniextendr(vctrs(...))]` on an impl block |
+|---|---|---|---|
+| doubles | `Vec<f64>` | `base = "double"` | `kind = "vctr", base = "double"` |
+| integers | `Vec<i32>` | `base = "integer"` | `kind = "vctr", base = "integer"` |
+| logicals | `Vec<bool>` | `base = "logical"` | `kind = "vctr", base = "logical"` |
+| complex numbers | `Vec<Rcomplex>` | `base = "complex"` | `kind = "vctr", base = "complex"` |
+| strings | `Vec<String>` | `base = "character"` | `kind = "vctr", base = "character"` |
+| bytes | `Vec<u8>` | `base = "raw"` | `kind = "vctr", base = "raw"` |
+| integer vectors | `Vec<Vec<i32>>` | `base = "list", ptype = "integer()"` | `kind = "list_of", ptype = "integer()"` |
+| a record | derive: several fields. Impl block: a struct of several fields with `#[derive(IntoList)]` | `base = "record"` | `kind = "rcrd"` |
+
+The type says it:
+
+```rust
+#[derive(Vctrs)]
+#[vctrs(class = "count")]
+pub struct Count {
+    #[vctrs(data)]
+    n: Vec<i32>,
+}
+
+#[miniextendr(vctrs)]
+impl Tally {
+    pub fn new(n: Vec<i32>) -> Vec<i32> {
+        n
+    }
+}
+```
+
+The attribute says it, for the same two classes:
+
+```rust
+#[derive(Vctrs)]
+#[vctrs(class = "count", base = "integer")]
+pub struct Count {
+    #[vctrs(data)]
+    n: Vec<i32>,
+}
+
+#[miniextendr(vctrs(kind = "vctr", base = "integer"))]
+impl Tally {
+    pub fn new(n: Vec<i32>) -> Vec<i32> {
+        n
+    }
+}
+```
+
+The type speaks through the trait `VctrsPayload`, so aliases, a `Result` or `Option` of the vector, `Vec<Option<T>>`, slices and arrays work, and so does a newtype with `#[derive(IntoR)]`, around the vector or around its element. Implement `VctrsPayload` for a type of your own:
+
+```rust
+use miniextendr_api::{VctrsBase, VctrsPayload};
+
+/// Seconds, written to R as doubles.
+struct Seconds(Vec<u32>);
+
+impl VctrsPayload for Seconds {
+    const BASE: VctrsBase = VctrsBase::Double;
+}
+```
+
+`VctrsElement` is the same for the element of a vector: with `impl VctrsElement for Metre`, a `Vec<Metre>` has a base.
+
+**When both say it**, they have to agree. `base = "double"` on a `Vec<i32>` is a compile error at the attribute. All three kinds are lists in R when the payload is a list, so there the attribute may choose: `kind = "vctr"` on a `Vec<Vec<i32>>` makes a plain list class instead of a list_of.
+
+**When only the attribute can say it**, leaving it out is a compile error that asks for it:
+
+- The R type depends on the values: `Vec<i64>`, `Vec<u64>`, `Vec<usize>` and `Vec<u32>` give integers when every value fits, and doubles otherwise.
+- The type can hold any R value, or has an R class of its own: `SEXP`, `List`, dates, factors, `-> impl IntoR`.
+- A record of one field, and a list_of whose prototype is no empty base vector: `ptype = "vctrs::new_date()"`.
+- A vctrs class without a constructor in any impl block. Several impl blocks of one type share the constructor's type: only the block with the constructor needs one.
+
 ## Vector Types
 
-### Simple Vectors (`base = "double"`, `"integer"`, etc.)
+### Simple Vectors
 
 Backed by a single atomic vector.
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "temperature", base = "double", abbr = "°C")]
+#[vctrs(class = "temperature", abbr = "°C")]
 pub struct Temperature {
     #[vctrs(data)]
     celsius: Vec<f64>,
@@ -46,13 +121,15 @@ t[1:2]              # Still temperature class
 vctrs::vec_c(t, t)  # Combines correctly
 ```
 
-### Record Types (`base = "record"`)
+### Record Types
 
 Multiple parallel fields, like a data frame row. Each "element" of a record vector is a row across all fields. The fields must have equal length.
 
+A struct with several fields is a record of all of them. Which one has `#[vctrs(data)]` makes no difference. A field that is not part of the vector takes `#[vctrs(skip)]`. `base = "record"` says it in the attribute, and is needed for a record of one field.
+
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "rational", base = "record")]
+#[vctrs(class = "rational")]
 pub struct Rational {
     #[vctrs(data)]
     n: Vec<i32>,  // numerator
@@ -74,13 +151,13 @@ format(r)             # "1/2", "2/3"
 - The proxy is a data frame of the fields, enabling vctrs operations
 - `format()` is automatically generated, joining field values with `/`
 
-### List-of Types (`base = "list"`)
+### List-of Types
 
-Lists where each element has the same prototype. This is vctrs' way of representing typed lists.
+Lists where each element has the same prototype. This is vctrs' way of representing typed lists. A field that is a vector of vectors makes one, and its element type gives the prototype: `integer()` here. In the attribute that is `base = "list", ptype = "integer()"`.
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "int_lists", base = "list", ptype = "integer()")]
+#[vctrs(class = "int_lists")]
 pub struct IntLists {
     #[vctrs(data)]
     lists: Vec<Vec<i32>>,
@@ -97,7 +174,7 @@ vctrs::vec_size(x)  # 2
 
 **Key behaviors:**
 - List-of vectors have `vctrs_list_of` in their class hierarchy
-- `ptype` attribute records the element prototype (e.g., `integer()`)
+- The object's `ptype` attribute is the element prototype (e.g., `integer()`), which vctrs casts every new element to. Elements may differ in size.
 - `x[[i]]` extracts the raw element; `x[i]` preserves the list-of class
 - `inherit_base` defaults to `true` for list types (required by vctrs)
 
@@ -113,7 +190,7 @@ This section walks through creating a complete record type from scratch.
 use miniextendr_api::Vctrs;
 
 #[derive(Vctrs)]
-#[vctrs(class = "derived_rational", base = "record")]
+#[vctrs(class = "derived_rational")]
 pub struct DerivedRational {
     #[vctrs(data)]
     n: Vec<i32>,   // numerator
@@ -130,7 +207,7 @@ impl DerivedRational {
 }
 ```
 
-Fields marked `#[vctrs(data)]` become the record fields. All `#[vctrs(data)]` fields must have the same length. You can use `#[vctrs(skip)]` to exclude a field from the record.
+Every field that isn't marked `#[vctrs(skip)]` becomes a field of the record, `n` and `d` here, and they must have the same length. `#[vctrs(data)]` on one of them asks for the conversion to R (`IntoVctrs`); it doesn't choose the fields.
 
 ### Step 2: Write a Constructor
 
@@ -184,14 +261,14 @@ vctrs::vec_ptype(r)   #> derived_rational[0]
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "derived_int_lists", base = "list", ptype = "integer()")]
+#[vctrs(class = "derived_int_lists")]
 pub struct DerivedIntLists {
     #[vctrs(data)]
     lists: Vec<Vec<i32>>,
 }
 ```
 
-The `ptype = "integer()"` attribute specifies that each list element must be an integer vector. This is evaluated as an R expression when the class is registered.
+The elements are `Vec<i32>`, so the prototype is `integer()`: each list element must be an integer vector. A prototype the Rust type can't give goes in the attribute, `ptype = "vctrs::new_date()"`. It is an R expression, evaluated in your package's namespace the first time an object is built, and may call a function of your package.
 
 ### Step 2: Constructor (Accepts R List)
 
@@ -233,9 +310,9 @@ x[1:2]            #> derived_int_lists with 2 elements
 | Attribute | Required | Description |
 |-----------|----------|-------------|
 | `class = "name"` | Yes | R class name |
-| `base = "type"` | No | Defaults to `"double"` (also `"numeric"`). Other choices are `"integer"`, `"logical"`, `"character"`, `"raw"`, `"list"` and `"record"`. |
+| `base = "type"` | No | `"double"` (also `"numeric"`), `"integer"`, `"logical"`, `"complex"`, `"character"`, `"raw"`, `"list"` or `"record"`. Without it the struct decides: see [The Base Vector](#the-base-vector-type-or-attribute). |
 | `abbr = "str"` | No | Abbreviation for `vec_ptype_abbr` (shown in tibble headers) |
-| `ptype = "expr"` | No | R expression for list-of prototype, e.g., `"integer()"` |
+| `ptype = "expr"` | No | R expression for list-of prototype, e.g., `"vctrs::new_date()"`. Without it the element type gives it. |
 | `coerce = "type"` | No | Generate coercion methods with this type (can repeat) |
 | `inherit_base = true` / `inherit_base = false` | No | Include the base type in the class vector. Defaults to `true` for list and record, `false` otherwise. |
 | `extends = "parent"` | No | Add a parent class after the child in the R class vector. Repeat for multiple parents with the same base type. For atomic vectors the generated `vec_ptype2` methods select the parent as the common type and `vec_cast` converts in either direction. |
@@ -244,8 +321,8 @@ x[1:2]            #> derived_int_lists with 2 elements
 
 | Attribute | Description |
 |-----------|-------------|
-| `#[vctrs(data)]` | Mark as the underlying data field (required for `IntoVctrs`) |
-| `#[vctrs(skip)]` | Exclude from record fields |
+| `#[vctrs(data)]` | Mark as the underlying data field (required for `IntoVctrs`). For a record, mark any one of its fields. |
+| `#[vctrs(skip)]` | The field is not part of the vector. Every other field is. |
 
 ### Advanced Feature Attributes
 
@@ -263,7 +340,7 @@ Control how vctrs compares, sorts, and orders your type.
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "point", base = "record", proxy_equal, proxy_compare, proxy_order)]
+#[vctrs(class = "point", proxy_equal, proxy_compare, proxy_order)]
 pub struct Point {
     #[vctrs(data)]
     x: Vec<f64>,
@@ -293,7 +370,7 @@ Enable arithmetic with the `arith` attribute.
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "meter", base = "double", abbr = "m", arith)]
+#[vctrs(class = "meter", abbr = "m", arith)]
 pub struct Meter {
     #[vctrs(data)]
     values: Vec<f64>,
@@ -324,7 +401,7 @@ Enable math functions with the `math` attribute.
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "positive", base = "double", math)]
+#[vctrs(class = "positive", math)]
 pub struct Positive {
     #[vctrs(data)]
     values: Vec<f64>,
@@ -348,7 +425,7 @@ Allow your type to coerce with other types using `coerce = "type"`.
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "percent", base = "double", coerce = "double")]
+#[vctrs(class = "percent", coerce = "double")]
 pub struct Percent {
     #[vctrs(data)]
     values: Vec<f64>,
@@ -383,7 +460,7 @@ You can specify multiple `coerce` types:
 
 ```rust
 #[derive(Vctrs)]
-#[vctrs(class = "celsius", base = "double", coerce = "double", coerce = "integer")]
+#[vctrs(class = "celsius", coerce = "double", coerce = "integer")]
 pub struct Celsius {
     #[vctrs(data)]
     values: Vec<f64>,
@@ -405,7 +482,8 @@ A `#[miniextendr(vctrs(...))]` impl may only contain:
 - **A constructor** — `pub fn new(...) -> <vector-payload>` (no receiver). The return type must be
   the vector payload (`Vec<f64>`, `Vec<i32>`, etc.), **not** `Self` or the named type.
   `new_vctr()` / `new_rcrd()` / `new_list_of()` wrap this value into the S3 class — they
-  require a plain vector, not an `ExternalPtr`.
+  require a plain vector, not an `ExternalPtr`. The payload type also chooses which of the
+  three: see [The Base Vector](#the-base-vector-type-or-attribute).
 - **Static helper methods** — `pub fn helper(args...) -> ...` (no receiver).
 - **vctrs protocol overrides** — static methods annotated with `#[miniextendr(vctrs(format))]`
   (or other protocol names). These are emitted as `format.<Class>` S3 methods.
@@ -420,7 +498,7 @@ parameters are the correct pattern.
 // Zero-sized marker struct (no fields needed — the data is in the R vector)
 pub struct DerivedCurrency;
 
-#[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "$"))]
+#[miniextendr(vctrs(abbr = "$"))]
 impl DerivedCurrency {
     /// Returns the amounts payload; wrapped by the R constructor as a vctrs vector.
     pub fn new(_symbol: String, amounts: Vec<f64>) -> Vec<f64> {
@@ -439,6 +517,36 @@ impl DerivedCurrency {
 ```
 
 The `format_currency` method above is emitted as `format.DerivedCurrency <- function(symbol, amounts)`.
+
+`new` returns a `Vec<f64>`, so the class is a `vctr` of doubles. `vctrs(kind = "vctr", base = "double", abbr = "$")` says the same.
+
+A record's constructor returns a struct of its fields, and a list_of's a vector of vectors:
+
+```rust
+#[derive(IntoList, PreferList)]
+pub struct FractionFields {
+    n: Vec<i32>,
+    d: Vec<i32>,
+}
+
+pub struct Fraction;
+
+#[miniextendr(vctrs)] // kind = "rcrd"
+impl Fraction {
+    pub fn new(n: Vec<i32>, d: Vec<i32>) -> FractionFields {
+        FractionFields { n, d }
+    }
+}
+
+pub struct Rows;
+
+#[miniextendr(vctrs)] // kind = "list_of", ptype = "integer()"
+impl Rows {
+    pub fn new(rows: Vec<Vec<i32>>) -> Vec<Vec<i32>> {
+        rows
+    }
+}
+```
 
 ### Non-`Self` constructors in vctrs impl blocks
 
@@ -473,9 +581,10 @@ miniextendr supports two ways to create vctrs classes:
 A type can also describe itself to Rust code without the derive. Implement
 `VctrsClass`, whose `KIND` is a `VctrsKind`: `Vctr` for an atomic vector, `Rcrd`
 for a record or `ListOf` for a list of one element type. A record adds
-`VctrsRecord` for its field names and a list-of adds `VctrsListOf` for its
-prototype. `IntoVctrs` then builds the object, and `AsVctrs(value)` returns it
-from a `#[miniextendr]` function. The derive writes all of these.
+`VctrsRecord` for its field names. A list-of names the prototype of its elements
+in `VctrsClass::PTYPE`, an R expression, and their size in `VctrsClass::SIZE` if
+they all have one. `IntoVctrs` then builds the object, and `AsVctrs(value)`
+returns it from a `#[miniextendr]` function. The derive writes all of these.
 
 The manual approach is demonstrated in `rpkg/src/rust/vctrs_class_example.rs` where a `percent` class implements all vctrs methods explicitly using `#[miniextendr(s3(generic = "vec_proxy", class = "percent"))]` and similar attributes.
 
@@ -489,7 +598,6 @@ A fully-featured vctrs type with all advanced features:
 #[derive(Vctrs)]
 #[vctrs(
     class = "measurement",
-    base = "double",
     abbr = "msr",
     coerce = "double",
     arith,
@@ -553,32 +661,9 @@ For a type with all features enabled, the macro generates:
 
 ---
 
-## vctrs C API Access
+## Construction Helpers and Class Metadata
 
-miniextendr also exposes the vctrs C API for lower-level operations. This is useful when you need to work with arbitrary R objects and check whether they are vctrs-compatible.
-
-### Initialization
-
-Call `init_vctrs()` during package initialization (`R_init_<pkg>`):
-
-```rust
-use miniextendr_api::vctrs::init_vctrs;
-
-// In R_init_<pkg>:
-if let Err(e) = init_vctrs() {
-    // vctrs not available - OK if we don't need it
-}
-```
-
-### Available Functions
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `obj_is_vector(sexp)` | `SEXP -> Result<bool>` | Check if an object is a vctrs vector |
-| `short_vec_size(sexp)` | `SEXP -> Result<i32>` | Get the size of a vector |
-| `short_vec_recycle(sexp, size)` | `SEXP, i32 -> Result<SEXP>` | Recycle a vector to a given size |
-
-### Construction Helpers
+The functions the generated code builds objects with are public. They use only R's own API, so there is nothing to initialize, and vctrs itself is needed only by the R methods.
 
 | Function | Description |
 |----------|-------------|
@@ -598,6 +683,8 @@ fn attrs<'scope>(&self, scope: &'scope ProtectScope) -> Vec<(&'static str, Root<
 }
 ```
 
+`VctrsClass` also has the class's metadata as constants: `CLASS_NAME`, `KIND`, `BASE_TYPE`, `INHERIT_BASE_TYPE`, `ABBR`, and for a list_of `PTYPE` (the R expression of the prototype) and `SIZE` (the size of every element, when they all have one). The derive fills them in; a hand-written `IntoVctrs` passes `SIZE` to `new_list_of()` itself.
+
 With a direct call, root the attribute values in a local scope in the same way.
 For `new_list_of` with a prototype, root the first of the payload and prototype
 before allocating the other. The constructor keeps both alive for the call.
@@ -609,8 +696,7 @@ before allocating the other. The constructor keeps both alive for the call.
 ### "Object is not a vector" Error
 
 This occurs when constructing a vctrs object from invalid data. Check that:
-- The base data matches the declared `base` type (e.g., `Vec<f64>` for `base = "double"`)
-- vctrs has been initialized (via `init_vctrs()` in `R_init_<pkg>`)
+- The value converts to an R vector, not to an `ExternalPtr` or a function
 
 ### "list data requires inherit_base_type" Error
 
@@ -637,7 +723,7 @@ If subsetting (`x[1:3]`) returns a plain vector instead of preserving your class
 If `vec_c(your_type, double())` errors with "Can't combine", add `coerce = "double"` to your derive attributes:
 
 ```rust
-#[vctrs(class = "my_type", base = "double", coerce = "double")]
+#[vctrs(class = "my_type", coerce = "double")]
 ```
 
 ### Arithmetic Returns Wrong Type
@@ -678,7 +764,7 @@ If `x + y` returns a plain `double` instead of your type, ensure:
 - [vctrs package documentation](https://vctrs.r-lib.org/)
 - [vctrs S3 vector guide](https://vctrs.r-lib.org/articles/s3-vector.html)
 - `rpkg/tests/testthat/test-vctrs-derive.R` - Derive macro test examples
-- `rpkg/tests/testthat/test-vctrs-api.R` - C API test examples
+- `rpkg/tests/testthat/test-vctrs-api.R` - Construction helper tests
 - `rpkg/src/rust/vctrs_derive_example.rs` - Rust derive examples
 - `rpkg/src/rust/vctrs_class_example.rs` - Manual approach examples
-- `miniextendr-api/src/vctrs.rs` - C API wrappers
+- `miniextendr-api/src/vctrs.rs` - Construction helpers and the class traits

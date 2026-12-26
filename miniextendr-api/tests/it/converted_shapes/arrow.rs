@@ -9,7 +9,7 @@ use miniextendr_api::arrow_impl::arrow_array::{
     LargeBinaryArray, LargeListArray, LargeStringArray, ListArray, NullArray, PrimitiveArray,
     RecordBatchIterator, StringViewArray, StructArray, Time32MillisecondArray, Time32SecondArray,
     Time64MicrosecondArray, Time64NanosecondArray, UInt16Array, UInt32Array, UInt64Array,
-    new_null_array, types,
+    ffi_stream::FFI_ArrowArrayStream, new_null_array, types,
 };
 use miniextendr_api::arrow_impl::arrow_buffer::{self, NullBuffer, OffsetBuffer, i256};
 use miniextendr_api::arrow_impl::arrow_schema::{ArrowError, IntervalUnit, TimeUnit};
@@ -1128,6 +1128,61 @@ fn batches_over_r_vectors() {
             }
         }
     });
+}
+
+/// A C stream gives back the batches it was made from, for every type.
+#[test]
+fn batches_through_a_c_stream() {
+    check(|c| {
+        for (array, src) in four_rows_of_each_type() {
+            let batch = one_column(array);
+            for batches in [vec![batch.clone(), batch.slice(1, 2)], vec![]] {
+                let batches = RecordBatches::try_new(batch.schema(), batches).unwrap();
+                let stream = FFI_ArrowArrayStream::from(batches.clone());
+                let read = RecordBatches::try_from(stream);
+                if read.as_ref().ok() != Some(&batches) {
+                    c.failures.push(format!("{src} came back as {read:?}"));
+                }
+            }
+        }
+
+        // A stream over R vectors, read and released on another thread.
+        let src = "data.frame(a = c(1.5, NA, 3), b = c('x', NA, 'z'), c = factor(c('p', 'q', NA)))";
+        let input = super::eval(src);
+        let batch = RecordBatch::try_from_sexp(input.get()).unwrap();
+        let stream = FFI_ArrowArrayStream::from(RecordBatches::from(batch));
+        let rows = std::thread::spawn(move || {
+            let read = RecordBatches::try_from(stream).unwrap();
+            read.batches()
+                .iter()
+                .map(RecordBatch::num_rows)
+                .sum::<usize>()
+        });
+        if rows.join().unwrap() != 3 {
+            c.failures.push("the other thread read other rows".into());
+        }
+
+        // Back in R, it is the data frame it was.
+        let batch = RecordBatch::try_from_sexp(input.get()).unwrap();
+        let stream = FFI_ArrowArrayStream::from(RecordBatches::from(batch));
+        c.returns(RecordBatches::try_from(stream).unwrap(), src);
+    });
+}
+
+/// The error of the stream's source, and that of a stream without one.
+#[test]
+fn c_stream_errors() {
+    let batch = one_column(Arc::new(Int32Array::from(vec![1, 2])));
+    let schema = batch.schema();
+    let batches = [
+        Ok(batch),
+        Err(ArrowError::ComputeError("row 3 is bad".into())),
+    ];
+    let stream = FFI_ArrowArrayStream::new(Box::new(RecordBatchIterator::new(batches, schema)));
+    let message = RecordBatches::try_from(stream).unwrap_err().to_string();
+    assert!(message.contains("row 3 is bad"), "{message}");
+
+    assert!(RecordBatches::try_from(FFI_ArrowArrayStream::empty()).is_err());
 }
 
 /// The errors are those of a single batch, with or without rows.

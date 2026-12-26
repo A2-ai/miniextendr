@@ -1599,7 +1599,10 @@ the R side.
 
 R lets a name appear more than once (`list(a = 1, a = 2)`), and so does
 `List`; `get_named` returns the first element with the name, as `x[["a"]]`
-does. A function that needs unique names checks for them itself, with its own
+does. It gives `Ok(None)` when no element has the name, and an error that names
+the entry when its value has the wrong type (`entry 'a': expected numeric, got
+character`), so `x.get_named::<f64>("a")?.unwrap_or(1.0)` reads an optional
+entry with a default. A function that needs unique names checks for them itself, with its own
 message:
 
 ```rust
@@ -1890,20 +1893,20 @@ miniextendr-api = { version = "0.1", features = ["uuid", "time"] }
 R lists with names can be accessed via `NamedList`, which builds a `HashMap` index for O(1) lookup:
 
 ```rust
-use miniextendr_api::NamedList;
+use miniextendr_api::{NamedList, from_r::SexpError, miniextendr};
 
 #[miniextendr]
-pub fn get_option(config: NamedList) -> Option<String> {
+pub fn get_option(config: NamedList) -> Result<Option<String>, SexpError> {
     config.get::<String>("name")
 }
 ```
 
 | Method | Description |
 |--------|-------------|
-| `get::<T>(name)` | O(1) lookup by name, converting to type `T` |
+| `get::<T>(name)` | O(1) lookup by name, converting to type `T`: `Ok(None)` when absent, an error that names the entry when `T` refuses it |
 | `get_raw(name)` | O(1) lookup returning raw SEXP |
 | `contains(name)` | Check if a name exists |
-| `get_index::<T>(i)` | Positional access (no name lookup) |
+| `get_index::<T>(i)` | Positional access (no name lookup), with the same rules |
 | `len()` / `is_empty()` | Size queries |
 
 **When to use**: `List::get_named()` is fine for a single lookup. Use `NamedList` when you need multiple lookups on the same list (O(n) build + O(1) per lookup vs O(n) per lookup).

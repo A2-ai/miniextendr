@@ -1590,10 +1590,10 @@ use miniextendr_api::NamedList;
 /// Test `NamedList` O(1) lookup: retrieves "width" and "height" and returns their product.
 /// @param config Input named list with "width" and "height" entries.
 #[miniextendr]
-pub fn conv_named_list_get(config: NamedList) -> i32 {
-    let width: i32 = config.get("width").unwrap_or(0);
-    let height: i32 = config.get("height").unwrap_or(0);
-    width * height
+pub fn conv_named_list_get(config: NamedList) -> Result<i32, miniextendr_api::from_r::SexpError> {
+    let width: i32 = config.get("width")?.unwrap_or(0);
+    let height: i32 = config.get("height")?.unwrap_or(0);
+    Ok(width * height)
 }
 
 /// Test `NamedList::contains`: checks existence of "a", "b", and "missing".
@@ -1723,10 +1723,13 @@ pub fn conv_list_names_report(lst: miniextendr_api::list::List) -> ListNamesRepo
 }
 
 /// Test `List::get_named`: the element named `a` as a double (`NA` when
-/// absent). With a repeated `a`, R's `x[["a"]]` gives the first; so does this.
+/// absent, an error when it is not a number). With a repeated `a`, R's
+/// `x[["a"]]` gives the first; so does this.
 /// @param lst A list; its names may repeat.
 #[miniextendr]
-pub fn conv_list_get_named_a(lst: miniextendr_api::list::List) -> Option<f64> {
+pub fn conv_list_get_named_a(
+    lst: miniextendr_api::list::List,
+) -> Result<Option<f64>, miniextendr_api::from_r::SexpError> {
     lst.get_named::<f64>("a")
 }
 

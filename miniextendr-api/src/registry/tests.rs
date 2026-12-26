@@ -331,8 +331,7 @@ fn read_only_fields_leave_their_setters_unregistered() {
 }
 
 /// The `all.equal()` method of `#[derive(AllEqual)]` takes the R class
-/// of the type's impl block: an S3 method for every class system, and an
-/// S7 class's own registration too (#2149).
+/// of the type's impl block: an S3 method for every class system (#2149).
 #[test]
 fn all_equal_methods_follow_the_class() {
     let entry = |rust_type| AllEqualEntry {
@@ -368,10 +367,11 @@ fn all_equal_methods_follow_the_class() {
              #' @export\n\
              all.equal.fit_rec <- function(target, current, ...) TRUE"
     );
-    assert!(fragments[1].content.ends_with(
-        "all.equal.Shape <- function(target, current, ...) TRUE\n\
-             S7::`method<-`(base::all.equal, Shape, value = all.equal.Shape)"
-    ));
+    assert!(
+        fragments[1]
+            .content
+            .ends_with("all.equal.Shape <- function(target, current, ...) TRUE")
+    );
 
     // A class name R can't read as a name is quoted.
     let quoted = all_equal_fragments(&[entry("Fit")], &[class("Fit", "fit-rec", "s3")]);
@@ -381,6 +381,120 @@ fn all_equal_methods_follow_the_class() {
             .contains("`all.equal.fit-rec` <- function")
     );
 }
+
+// region: S3 methods of S7 classes (#3031)
+
+/// `register_s3_methods_of_s7_classes` for the S7 class `Shape` and the R6
+/// class `Fit`.
+fn with_s7_methods(content: &str, hand_written: &[&str]) -> String {
+    let classes = [("Shape", "Shape", "s7"), ("Fit", "Fit", "r6")].map(
+        |(rust_type, r_class_name, class_system)| ClassNameEntry {
+            rust_type,
+            r_class_name,
+            class_system,
+            field_syntax: false,
+            read_only_fields: false,
+        },
+    );
+    register_s3_methods_of_s7_classes(
+        content,
+        &build_class_name_index(classes.iter()),
+        hand_written,
+    )
+}
+
+/// The S3 methods of an S7 class are registered for `pkg::Class` too, however
+/// they came to be registered, and nothing else is.
+#[test]
+fn s3_methods_of_s7_classes_get_the_qualified_name() {
+    let method = "f <- function(x, ...) 1\n";
+    for (tags, generic, function) in [
+        (
+            "#' @method format Shape\n#' @export\n",
+            "format",
+            "format.Shape",
+        ),
+        // In any order.
+        (
+            "#' @export\n#' @method area Shape\n#' @param x An object.\n",
+            "area",
+            "area.Shape",
+        ),
+        // Another package's generic stays lazy.
+        (
+            "#' @method tidy Shape\n#' @exportS3Method generics::tidy Shape\n",
+            "generics::tidy",
+            "tidy.Shape",
+        ),
+        (
+            "#' @noRd\n#' @method [[ Shape\n#' @export\n",
+            "\"[[\"",
+            "\"[[.Shape\"",
+        ),
+    ] {
+        assert_eq!(
+            with_s7_methods(&format!("#' Prose.\n{tags}{method}"), &[]),
+            format!(
+                "#' Prose.\n{tags}#' @evalNamespace if (base::exists(\"Shape\", inherits = \
+                 FALSE)) base::paste0('S3method({generic}, \"', Shape@package, '::', \
+                 Shape@name, '\", {function})') else base::character()\n{method}"
+            )
+        );
+        let text = format!("{}{method}", tags.replace("Shape", "Fit"));
+        assert_eq!(with_s7_methods(&text, &[]), text);
+    }
+
+    for text in [
+        // Unregistered.
+        format!("#' @method format Shape\n{method}"),
+        format!("#' @exportS3Method NULL\n{method}"),
+        // The registration of a later block.
+        format!("#' @method format Shape\n{method}#' @export\n{method}"),
+    ] {
+        assert_eq!(with_s7_methods(&text, &[]), text);
+    }
+}
+
+/// An author who registers the method under the full name keeps that entry
+/// alone, wherever it is.
+#[test]
+fn a_registration_by_hand_is_not_repeated() {
+    let block = |tags: &str| {
+        format!("#' @method format Shape\n#' @export\n{tags}f <- function(x, ...) 1\n")
+    };
+    for by_hand in [
+        "#' @rawNamespace S3method(format, \"pkg::Shape\", format.Shape)\n",
+        "#' @rawNamespace\n#'   S3method(\"format\",\"pkg::Shape\",format.Shape)\n",
+        "#' @evalNamespace \"S3method(base::format, 'pkg::Shape', format.Shape)\"\n",
+    ] {
+        let text = block(by_hand);
+        assert_eq!(with_s7_methods(&text, &[]), text);
+        let file = format!("{by_hand}NULL\n");
+        assert_eq!(with_s7_methods(&block(""), &[&file]), block(""));
+    }
+    // Another class, another generic, and prose are no such entry.
+    for other in [
+        "#' @rawNamespace S3method(format, \"pkg::Fit\", format.Fit)\nNULL\n",
+        "#' @rawNamespace S3method(print, \"pkg::Shape\", print.Shape)\nNULL\n",
+        "#' Registered as S3method(format, \"pkg::Shape\", format.Shape).\nNULL\n",
+    ] {
+        assert_ne!(with_s7_methods(&block(""), &[other]), block(""));
+    }
+}
+
+/// An S7 generic takes the class object, since no S7 object is of the S3
+/// class `Shape`.
+#[test]
+fn an_s7_generic_gets_the_class_object() {
+    let line = |class: &str| format!("  S7::`method<-`(area, {class}, value = area.X)\n");
+    assert_eq!(
+        with_s7_methods(&line("S7::new_S3_class(\"Shape\")"), &[]),
+        line("Shape")
+    );
+    let other = line("S7::new_S3_class(\"Fit\")");
+    assert_eq!(with_s7_methods(&other, &[]), other);
+}
+// endregion
 
 /// A type without a class, and a vctrs class, are refused together.
 #[test]
@@ -2979,6 +3093,8 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         constructor: "",
         constructor_inferred: false,
         constructor_candidates: &[],
+        coercions: &[],
+        coercion_docs: CoercionDocs::Documented,
         demoted: None,
         defines: &[],
         head,
@@ -3748,6 +3864,7 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
         source_line: 20,
         content: "",
     },
+    coercion: None,
 };
 
 #[test]
@@ -3821,6 +3938,153 @@ fn trait_without_local_class_keeps_its_generated_topic() {
         "#' @rdname Widget\nWidget$Probe$value <- function() 1"
     );
 }
+
+// region: the trait form of `as = "..."` (#3016)
+
+/// `#[miniextendr] impl RCoerceNumeric for Widget`, as the macro registers it.
+const WIDGET_AS_DOUBLE: TraitImplEntry = TraitImplEntry {
+    trait_name: "RCoerceNumeric",
+    binds_namespace: false,
+    wrapper: &RWrapperEntry {
+        priority: RWrapperPriority::TraitImpl,
+        source_file: "text.rs",
+        source_line: 4,
+        content: "# header\n\
+                  #' @description Doubles.\n\
+                  #' @name as.double..__MX_COERCION_CLASS__\n\
+                  .__MX_CLASS_MEMBER_DEFAULT__#' @rdname .__MX_COERCION_CLASS__\n\
+                  .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
+                  #' @method as.double .__MX_COERCION_CLASS__\n\
+                  #' @export\n\
+                  as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
+    },
+    coercion: Some(CoercionImplEntry {
+        generic: "as.double",
+        undocumented: "undocumented.__MX_COERCION_CLASS__",
+        local: "local.__MX_COERCION_CLASS__",
+    }),
+    ..WIDGET_NAMESPACE
+};
+
+/// `Widget`'s only class block is `block`: the text of its trait impl.
+fn coercion_text(block: ClassBlockEntry, entry: TraitImplEntry) -> String {
+    merge_class_blocks(&[block], &[entry])
+        .unwrap_or_else(|msg| panic!("{msg}"))
+        .remove(1)
+        .content
+        .into_owned()
+}
+
+/// The class's R name and help page reach a trait impl written elsewhere.
+#[test]
+fn coercion_impl_takes_the_name_and_page_of_the_class() {
+    let mut block = widget_block(10, "", "");
+    block.r_class_name = "gadget";
+    assert_eq!(
+        coercion_text(block, WIDGET_AS_DOUBLE),
+        "# header\n\
+         #' @description Doubles.\n\
+         #' @name as.double.gadget\n\
+         #' @rdname gadget\n\
+         #' @param x An object.\n\
+         #' @method as.double gadget\n\
+         #' @export\n\
+         as.double.gadget <- function(x, ...) 1"
+    );
+
+    let mut block = widget_block(10, "", "");
+    block.class_docs = "\n#' @rdname tools\n";
+    let text = coercion_text(block, WIDGET_AS_DOUBLE);
+    assert!(text.contains("#' @rdname tools\n"), "{text}");
+    assert!(!text.contains("@param x"), "{text}");
+    assert!(text.contains("#' @order NaN"), "{text}");
+}
+
+/// The class decides whether its conversions are documented and registered.
+#[test]
+fn coercion_impl_follows_the_class_settings() {
+    for (docs, expected) in [
+        (CoercionDocs::Undocumented, "undocumentedWidget"),
+        (CoercionDocs::Local, "localWidget"),
+    ] {
+        let mut block = widget_block(10, "", "");
+        block.coercion_docs = docs;
+        assert_eq!(coercion_text(block, WIDGET_AS_DOUBLE), expected);
+    }
+}
+
+/// Only the writer knows whether the page that the method names is the
+/// class's: there it documents its arguments, on another page the topic does.
+#[test]
+fn coercion_impl_on_a_page_of_its_own() {
+    const NAMED: TraitImplEntry = TraitImplEntry {
+        wrapper: &RWrapperEntry {
+            priority: RWrapperPriority::TraitImpl,
+            source_file: "text.rs",
+            source_line: 4,
+            content: "#' @rdname gadget\n\
+                      .__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n\
+                      .__MX_CLASS_MEMBER_DEFAULT__#' @order NaN\n\
+                      as.double..__MX_COERCION_CLASS__ <- function(x, ...) 1",
+        },
+        ..WIDGET_AS_DOUBLE
+    };
+    let mut block = widget_block(10, "", "");
+    block.r_class_name = "gadget";
+    assert_eq!(
+        coercion_text(block, NAMED),
+        "#' @rdname gadget\n#' @param x An object.\nas.double.gadget <- function(x, ...) 1"
+    );
+    assert_eq!(
+        coercion_text(widget_block(10, "", ""), NAMED),
+        "#' @rdname gadget\n#' @order NaN\nas.double.Widget <- function(x, ...) 1"
+    );
+}
+
+/// A class has one method per generic. Every other one is named with its
+/// place: a method of either form, on any block, for either name of
+/// `as.double()`.
+#[test]
+fn coercion_methods_for_one_generic_are_refused() {
+    let mut first = widget_block(10, "", "");
+    first.coercions = &[("as.double", "size"), ("as.list", "parts")];
+    let mut second = widget_block(30, "", "");
+    second.coercions = &[("as.double", "weight")];
+    let msg = merge_class_blocks(&[first, second], &[WIDGET_AS_DOUBLE])
+        .err()
+        .unwrap();
+    assert_eq!(
+        msg,
+        "miniextendr: the R class of `pkg::widgets::Widget` has 3 `as.double()` methods: \
+         `size` in `impl Widget` (lib.rs:10), `weight` in `impl Widget` (lib.rs:30), \
+         `impl RCoerceNumeric for Widget` (text.rs:4). R keeps one method per generic and class, \
+         so remove the others. `as = \"numeric\"`, `as = \"double\"` and `RCoerceNumeric` all \
+         write this method."
+    );
+}
+
+/// An S3 method needs a class. A type whose class block is behind a `cfg` has
+/// none in some builds, and a vctrs class has no Rust value for `&self`.
+#[test]
+fn coercion_impl_needs_a_class_with_rust_values() {
+    let msg = merge_class_blocks(&[], &[WIDGET_AS_DOUBLE]).err().unwrap();
+    assert!(
+        msg.contains("`impl RCoerceNumeric for Widget` (text.rs:4) writes an `as.double()` method")
+            && msg.contains("`#[miniextendr(s3)] impl Widget {}`")
+            && msg.contains("the same `#[cfg]`"),
+        "{msg}"
+    );
+    let mut vctrs = vctrs_widget_block(false);
+    vctrs.class_system = "vctrs";
+    let msg = merge_class_blocks(&[vctrs], &[WIDGET_AS_DOUBLE])
+        .err()
+        .unwrap();
+    assert!(
+        msg.contains("makes `Widget` a vctrs class") && msg.contains("vctrs::vec_cast()"),
+        "{msg}"
+    );
+}
+// endregion
 
 /// The classes `blocks` merge into, with `trait_namespaces` registered.
 fn merged_with(blocks: &[ClassBlockEntry], trait_namespaces: &[TraitImplEntry]) -> String {

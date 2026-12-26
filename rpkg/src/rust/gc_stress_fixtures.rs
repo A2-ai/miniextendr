@@ -1008,8 +1008,16 @@ fn expect_point_cells(col: SEXP, cells: &[Option<f64>], what: &str) {
         };
         // SAFETY: `cell` is a VECSXP element of a rooted list-column.
         let cell = unsafe { miniextendr_api::list::List::from_raw(cell) };
-        assert_eq!(cell.get_named::<f64>("x"), Some(v), "{what}[{i}]$x");
-        assert_eq!(cell.get_named::<f64>("y"), Some(v + 0.5), "{what}[{i}]$y");
+        assert_eq!(
+            cell.get_named::<f64>("x").unwrap(),
+            Some(v),
+            "{what}[{i}]$x"
+        );
+        assert_eq!(
+            cell.get_named::<f64>("y").unwrap(),
+            Some(v + 0.5),
+            "{what}[{i}]$y"
+        );
     }
 }
 
@@ -1418,9 +1426,9 @@ pub fn gc_stress_vctrs_constructors() -> SEXP {
             &format!("{what} class"),
         );
         expect_ints(
-            int_lists.get_attr(SEXP::symbol("size")),
-            &[4],
-            &format!("{what} size"),
+            int_lists.get_attr(SEXP::symbol("ptype")),
+            &[],
+            &format!("{what} ptype"),
         );
         assert_eq!(int_lists.xlength(), 4, "{what} has the wrong length");
         for (i, expected) in lists.iter().enumerate() {

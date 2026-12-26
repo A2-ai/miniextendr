@@ -865,6 +865,17 @@ test_that("List::get_named returns the first of a repeated name, as x[[name]] do
   expect_identical(conv_list_get_named_a(list(b = 2)), NA_real_)
 })
 
+test_that("a list entry of the wrong type is an error that names it", {
+  expect_error(
+    conv_list_get_named_a(list(a = "1")),
+    "^entry 'a': expected numeric, got character$"
+  )
+  expect_error(
+    conv_try_from_list_field_x(list(x = "1")),
+    "entry 'x': expected numeric, got character"
+  )
+})
+
 test_that("derive(TryFromList) refuses a repeated field name", {
   expect_error(
     conv_try_from_list_field_x(list(x = 1, x = 2)),

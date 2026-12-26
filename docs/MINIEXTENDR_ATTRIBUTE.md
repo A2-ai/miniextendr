@@ -1793,16 +1793,35 @@ is described in [Field syntax on S3, S4 and env classes](CLASS_SYSTEMS.md#field-
 
 ### vctrs-Specific Options
 
+What the constructor returns says what the class holds. The attribute can say the
+same, and generates the same R code:
+
 ```rust
-#[miniextendr(vctrs(
-    kind = "vctr",          // vctr | rcrd | list_of
-    base = "double",        // underlying R type
-    inherit_base_type = true,
-    ptype = "double(0)",    // prototype R expression
-    abbr = "pct",           // vec_ptype_abbr
-))]
-impl Percent { /* ... */ }
+#[miniextendr(vctrs(abbr = "pct"))]                                 // from the type
+impl Percent {
+    pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+}
+
+#[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "pct"))] // from the attribute
+impl Percent {
+    pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+}
 ```
+
+| Option | Type form: the constructor returns | Effect |
+|---|---|---|
+| `kind = "vctr"`, `base = "double"` | `Vec<f64>`, and likewise for the other vectors | A vector of that R type (`new_vctr()`) |
+| `kind = "list_of"`, `ptype = "integer()"` | `Vec<Vec<i32>>` | A list whose elements have that prototype (`new_list_of()`). `ptype` is an R expression. |
+| `kind = "rcrd"` | a struct of two or more named fields with `#[derive(IntoList)]` | A record (`new_rcrd()`) |
+| `inherit_base_type = true` | | Put the base type in the class vector |
+| `abbr = "pct"` | | `vec_ptype_abbr()` |
+
+Written options are checked against the type: a contradiction is a compile error at
+the option. Options left out come from the type, so a return type that doesn't fix the
+R type (`Vec<i64>`, `SEXP`, `List`, `-> impl IntoR`) needs them, and so does a class
+without a constructor. `base` alone means `kind = "vctr"`. `#[derive(Vctrs)]` reads its
+fields in the same way. See
+[The Base Vector](VCTRS.md#the-base-vector-type-or-attribute).
 
 On a static method, `#[miniextendr(vctrs(format))]` supplies the class's
 `format` implementation. Other protocol names include `vec_proxy`,
@@ -1850,7 +1869,7 @@ impl Person {
 | `receiver = "..."` | S3/S4 with `generic`: the receiver formal, for another package's generic whose first argument is not `x`. R's own generics (`summary(object, ...)`) are known; see [Methods on an existing generic](CLASS_SYSTEMS.md#methods-on-an-existing-generic-s3-and-s4) |
 | `no_dots` | S3/S4 with `generic`: no `...` after the parameters (`show(object)`, `length(x)`); S7: see below |
 | `class = "..."` | Override S3 class suffix |
-| `as = "..."` | Generate `as.<target>()` coercion method |
+| `as = "..."` | Generate `as.<target>()` coercion method; the trait form is `#[miniextendr] impl RCoerceCharacter for Person` (below) |
 | `defaults(p = "val")` | R-side parameter defaults (on `Missing<T>`, as `default = "..."` above) |
 | `check_interrupt` | Insert interrupt check |
 | `strict` / `no_strict` | Override checked integer conversion for this method |
@@ -1895,6 +1914,18 @@ are a compile error, since the second `setMethod()` would replace the first.
 Valid `as = "..."` targets: `data.frame`, `list`, `character`, `numeric`, `double`,
 `integer`, `logical`, `matrix`, `vector`, `Date`, `POSIXct`, `complex`,
 `raw`, `environment`, `function`, `tibble`, `data.table`, `array`, `ts`.
+Each has a trait that writes the same R method from an impl of its own:
+
+```rust
+#[miniextendr]
+impl RCoerceDataFrame for Person {
+    /// One row.
+    fn as_data_frame(&self) -> Result<DataFrame, RCoerceError> { /* ... */ }
+}
+```
+
+The impl takes no class system, because the impl block of the class decides it.
+[R_COERCE.md](R_COERCE.md) compares the two forms and lists the traits.
 
 #### R6-Specific Method Attributes
 
@@ -2263,11 +2294,33 @@ If the type has a different default input representation, derive just
 `TryFromList` for explicit `Config::try_from(list)` or `list.try_into()`.
 Both paths use the same field reader.
 
-The conversion reports a `MissingField` error when a named element is absent, a
-`DuplicateName` error when a field's name appears more than once in the list
-(the struct could keep only one of the values; other repeated names are
-ignored, as unknown names are), and the field's own conversion error (e.g. a
-type mismatch) when an element is present but the wrong type.
+A field whose type is written `Option<T>` or `Nullable<T>` is optional: it is
+`None` when the list has no element of its name, as it is for `NULL`. An absent
+field of any other type is a `MissingField` error. A value of the wrong type is
+an error that names the field, for optional fields too:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::miniextendr;
+
+#[miniextendr(list)]
+pub struct Rule {
+    start: f64,
+    every: Option<f64>,
+}
+
+#[miniextendr]
+pub fn next_dose(rule: Rule) -> f64 {
+    rule.start + rule.every.unwrap_or(24.0)
+}
+// next_dose(list(start = 1))                 25
+// next_dose(list(every = 12))                Error: ... missing field 'start'
+// next_dose(list(start = 1, every = "x"))    Error: ... entry 'every': expected numeric, got character
+```
+
+A `DuplicateName` error says that a field's name appears more than once in the
+list, since the struct could keep only one of the values. Other repeated names
+are ignored, as unknown names are.
 
 #### DataFrame Mode
 
