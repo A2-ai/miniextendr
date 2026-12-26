@@ -1902,6 +1902,26 @@ fn collection_uses_hints_only_for_storage_and_stops_at_first_none() {
             let v: RVector<_> = Hinted(strings.clone().into_iter(), hint).collect();
             assert_eq!(Vec::try_from(&v).unwrap(), strings);
         }
+        for values in [
+            vec![],
+            vec![None, Some(0)],
+            vec![None, Some(i32::MAX), None],
+            vec![Some(i32::MIN), None, Some(i32::MIN), Some(1)],
+        ] {
+            let expected = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
+            for hint in [0, 1, values.len(), 7] {
+                let mut reads = 0;
+                let v: RVector<_> = Hinted(values.iter().copied(), hint)
+                    .inspect(|_| {
+                        reads += 1;
+                        unsafe { sys::R_gc() };
+                    })
+                    .collect();
+                assert_eq!(reads, values.len());
+                assert!(v.as_sexp().is_identical(expected.get()));
+                assert_eq!(Vec::try_from(&v).unwrap(), values);
+            }
+        }
         let empty: RVector<i32> = std::iter::empty().collect();
         assert!(empty.is_empty());
         assert!((0..10).filter(|_| false).collect::<RVector<_>>().is_empty());
@@ -1911,6 +1931,31 @@ fn collection_uses_hints_only_for_storage_and_stops_at_first_none() {
             for (i, slot) in bits.iter().enumerate() {
                 assert_eq!(v.get(i).unwrap().to_bits(), slot.to_bits());
             }
+        }
+    });
+}
+
+#[test]
+fn collecting_nullable_integers_matches_eager_values_without_replaying() {
+    r_test_utils::with_r_thread(|| {
+        for period in [1, 2, 3, 17, 513, 8_192] {
+            let values: Vec<_> = (0..4096)
+                .map(|i| match i {
+                    4095 => Some(i32::MIN),
+                    _ if i % period == 0 || i % period == 1 => Some(i32::MIN),
+                    _ if i % 4 == 0 => None,
+                    _ => Some(i),
+                })
+                .collect();
+            let expected = unsafe { OwnedProtect::new(values.clone().into_sexp()) };
+            let mut reads = 0;
+            let result: RVector<_> = values
+                .into_iter()
+                .filter(|_| true)
+                .inspect(|_| reads += 1)
+                .collect();
+            assert_eq!(reads, 4096);
+            assert!(result.as_sexp().is_identical(expected.get()));
         }
     });
 }
@@ -1931,6 +1976,13 @@ fn collecting_results_reports_every_output_position_without_replaying() {
         };
         assert_eq!(calls, 600);
         assert_eq!(index, [1, 256, 257, 600]);
+        let result = RVector::from_results([
+            Err(SexpError::from("invalid slot")),
+            Ok(Some(i32::MIN)),
+            Ok(None),
+            Err(SexpError::from("invalid slot")),
+        ]);
+        assert!(matches!(result, Err(SexpError::Elements { index, .. }) if index == [1, 4]));
         let x: RVector<i32> = (0..32).collect();
         let mapped = x.map(|i| i * 2);
         let y = RVector::from_results(mapped.iter().rev()).unwrap();
@@ -4338,6 +4390,41 @@ fn update_detaches_lazy_values_and_keeps_column_major_order_when_widening() {
         let mut empty = RMatrix::<String>::from_fn([2, 0], |_| unreachable!()).unwrap();
         empty.update(|_| unreachable!()).unwrap();
         assert_eq!(empty.as_sexp().get_dim().integer_elt(1), 0);
+    });
+}
+
+#[test]
+fn nullable_integer_updates_keep_double_storage_and_every_attribute() {
+    r_test_utils::with_r_thread(|| {
+        // The edit's values must not decide whether a `Date` stays one.
+        for (value, expected) in [
+            (Some(3), "3"),
+            (Some(i32::MIN), "-2147483648"),
+            (None, "NA"),
+        ] {
+            let x = r("structure(c(a = 1, b = NA, c = 20000), class = 'Date', note = 'kept')");
+            let expected = r(&format!(
+                "structure(c(a = {expected}, b = NA, c = 20000), class = 'Date', note = 'kept')"
+            ));
+            let mut days = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+            days.update(|day| if day == Some(1) { value } else { day })
+                .unwrap();
+            assert!(days.as_sexp().is_identical(expected.get()), "{value:?}");
+        }
+        // The same through lazy storage, which is always double here.
+        let mut lazy = RVector::<i32>::try_from_sexp(r("1:3").get())
+            .unwrap()
+            .map(Some);
+        lazy.update(|v| v).unwrap();
+        assert!(lazy.as_sexp().is_identical(r("c(1, 2, 3)").get()));
+        // Integers widen only for a present minimum.
+        let x = r("structure(c(1L, NA), class = 'Date')");
+        let mut days = RVector::<Option<i32>>::try_from_sexp(x.get()).unwrap();
+        days.update(|day| day.map(|day| day + 1)).unwrap();
+        let expected = r("structure(c(2L, NA), class = 'Date')");
+        assert!(days.as_sexp().is_identical(expected.get()));
+        days.update(|day| day.map(|_| i32::MIN)).unwrap();
+        assert!(days.as_sexp().is_identical(r("c(-2147483648, NA)").get()));
     });
 }
 

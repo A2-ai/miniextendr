@@ -17,6 +17,17 @@ use crate::dataframe_enum_payload_matrix::{
     Point, Status, StructFlattenEvent, StructListEvent,
 };
 
+/// Allocate in R during iteration, then widen to distinguish the minimum from NA.
+#[miniextendr(noexport)]
+pub fn gc_stress_collect_nullable() -> miniextendr_api::RVector<Option<i32>> {
+    [None, Some(i32::MIN), Some(42), None, Some(i32::MIN)]
+        .into_iter()
+        .inspect(|_| {
+            let _ = 1_i32.into_sexp();
+        })
+        .collect()
+}
+
 /// Keep a rooted R value alive while Tokio yields and R collects.
 #[cfg(feature = "tokio")]
 #[miniextendr(noexport)]

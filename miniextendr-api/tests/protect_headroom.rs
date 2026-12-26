@@ -313,6 +313,19 @@ fn collecting_strings_uses_constant_protect_headroom() {
 }
 
 #[test]
+fn collecting_nullable_integers_widens_under_constant_headroom() {
+    with_r(|| {
+        let values = under_headroom(|| {
+            (0..N)
+                .map(|i| (i % 2 == 0).then_some(i32::MIN))
+                .collect::<miniextendr_api::RVector<_>>()
+        });
+        assert_eq!(values.get(N - 2).unwrap(), Some(i32::MIN));
+        assert_eq!(values.get(N - 1).unwrap(), None);
+    });
+}
+
+#[test]
 fn direct_native_generation_uses_constant_protect_headroom() {
     with_r(|| {
         let last = under_headroom(|| {

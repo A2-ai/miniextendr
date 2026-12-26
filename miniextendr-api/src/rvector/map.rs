@@ -305,7 +305,7 @@ impl<T: RNativeType> Codec for T {
 
 // Sealed. Only native physical slots select a class. Shape attachment
 // requires fresh, unpublished ALTREP storage, never an alias of the input.
-pub trait Physical: RNativeType {
+pub trait Physical: RNativeType + RVectorElement {
     /// # Safety
     /// Same rooting and access requirements as `Codec::mapped`.
     unsafe fn produce(source: SEXP, len: usize, fill: impl Fill<Self>) -> SEXP;
