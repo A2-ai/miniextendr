@@ -2009,6 +2009,29 @@ impl RError {
         self
     }
 
+    /// This error with `class` (most specific first) in place of the classes
+    /// it has. Its message, fields, call and cause stay, so a step can raise
+    /// the error of the code it calls under a class of its own:
+    ///
+    /// ```
+    /// use miniextendr_api::condition::RError;
+    ///
+    /// fn read_model(path: &str) -> Result<String, RError> {
+    ///     Err(RError::new("no such model").class(["pkg_io_error", "pkg_error"]).data("path", path))
+    /// }
+    ///
+    /// let refused = read_model("a.toml")
+    ///     .map_err(|e| e.replace_class(["pkg_preflight_error", "pkg_error"]))
+    ///     .unwrap_err();
+    /// assert_eq!(refused.classes(), ["pkg_preflight_error", "pkg_error"]);
+    /// assert_eq!(refused.message_str(), "no such model");
+    /// assert_eq!(refused.fields().len(), 1);
+    /// ```
+    pub fn replace_class(mut self, class: impl ConditionClass) -> Self {
+        self.class = class.into_condition_class();
+        self
+    }
+
     /// Attach a structured field readable as `e$<name>`. Any value with an
     /// [`RValue`](crate::RValue) `From` impl works. The name must not be
     /// `message`, `call` or `kind`; see [`RESERVED_CONDITION_FIELDS`].
@@ -2266,7 +2289,7 @@ impl std::error::Error for ArgError {}
 /// to [`crate::error_value::result_err_condition_value`] or
 /// [`crate::error_value::conversion_condition_value`].
 #[doc(hidden)]
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ErrParts {
     /// R's own condition object, raised as it is instead of a condition
     /// built from the other parts: the error R raised that an
@@ -2290,7 +2313,7 @@ pub struct ErrParts {
 ///
 /// The generated code calls `(&e).__mx_classed_parts()` with both first-stage
 /// traits in scope. Method resolution tries the receiver type `&E` by value
-/// first, which only this impl (on `E`, taking `&self`) satisfies; the
+/// first, which only the impls on `E`, taking `&self`, satisfy; the
 /// [`ErrPartsUnclassed`] arm on `&E` needs one more auto-ref and is only
 /// reached when `E` does not implement [`RConditionData`]. Only that arm
 /// passes `&E` to the second stage ([`ErrPartsSerde`] / [`ErrPartsDebug`]).
@@ -2313,6 +2336,30 @@ impl<E: RConditionData> ErrPartsClassed for E {
         Ok(into_r_err_parts(self))
     }
 }
+
+/// The errors of `TryFromSexp` conversions, which have no [`RConditionData`]
+/// impl, are worded for R when a function returns them, as they are when an
+/// argument fails to convert: `entry 'dose': expected numeric, got character`.
+/// A check's refusal keeps its classes and fields.
+macro_rules! conversion_error_parts {
+    ($($error:ty),+ $(,)?) => {$(
+        impl ErrPartsClassed for $error {
+            #[track_caller]
+            fn __mx_classed_parts(&self) -> Result<ErrParts, &std::convert::Infallible> {
+                Ok(ConversionErrBuiltin::__mx_conversion_parts(self, false))
+            }
+        }
+    )+};
+}
+
+conversion_error_parts!(
+    crate::from_r::SexpError,
+    crate::from_r::SexpTypeError,
+    crate::from_r::SexpClassError,
+    crate::from_r::SexpLengthError,
+    crate::from_r::SexpNaError,
+    crate::match_arg::MatchArgError,
+);
 
 /// First stage, fallback arm: no [`RConditionData`] impl.
 #[doc(hidden)]
@@ -2407,12 +2454,12 @@ macro_rules! __mx_result_err_parts {
         };
         match &$e {
             __mx_e => match $crate::__mx_declared_err_parts!(__mx_e, $prefix, $marker) {
-                ::core::option::Option::Some(parts) => parts,
+                ::core::option::Option::Some(__mx_parts) => __mx_parts,
                 ::core::option::Option::None => match __mx_e.__mx_classed_parts() {
-                    ::core::result::Result::Ok(parts) => parts,
-                    ::core::result::Result::Err(error) => {
+                    ::core::result::Result::Ok(__mx_parts) => __mx_parts,
+                    ::core::result::Result::Err(__mx_other) => {
                         $crate::condition::ResultError::__mx_result_parts(
-                            error.__mx_fallback_parts($prefix),
+                            __mx_other.__mx_fallback_parts($prefix),
                         )
                     }
                 },
@@ -2515,7 +2562,7 @@ pub trait ConversionErrBuiltin {
 
 /// A plain message without classes or data, including the R-facing reason
 /// for a built-in [`ConversionErrBuiltin`] error.
-fn plain_err_parts(message: String) -> ErrParts {
+pub(crate) fn plain_err_parts(message: String) -> ErrParts {
     ErrParts {
         r_condition: None,
         parent: None,

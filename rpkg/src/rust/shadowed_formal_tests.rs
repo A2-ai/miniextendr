@@ -109,21 +109,21 @@ impl ShadowedHolder {
         self.size
     }
     /// Copy the holder while its class name is also an optional R argument.
-    #[miniextendr(formal(unused = "ShadowedHolder"))]
+    #[miniextendr(r_name(unused = "ShadowedHolder"))]
     pub fn copy_holder(&self, unused: Missing<SEXP>) -> Self {
         let _ = unused;
         Self { size: self.size }
     }
 
     /// Return a list of the R6 class whose name is also the argument.
-    #[miniextendr(formal(unused = "ShadowedHolder"))]
+    #[miniextendr(r_name(unused = "ShadowedHolder"))]
     pub fn copies(&self, unused: Missing<SEXP>) -> Vec<Self> {
         let _ = unused;
         vec![Self { size: self.size }]
     }
 
     /// Return an explicit S7 class whose constructor has the formal's name.
-    #[miniextendr(formal(unused = "S7Counter"))]
+    #[miniextendr(r_name(unused = "S7Counter"))]
     pub fn make_counter(
         &self,
         unused: Missing<SEXP>,
@@ -145,7 +145,7 @@ impl ShadowedClass {
         Self { value }
     }
 
-    #[miniextendr(formal(unused = "ShadowedS7"))]
+    #[miniextendr(r_name(unused = "ShadowedS7"))]
     pub fn copy_shadowed(&self, unused: Missing<SEXP>) -> Self {
         let _ = unused;
         Self { value: self.value }

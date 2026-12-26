@@ -28,8 +28,9 @@ implements it. With `fn scale(&self, factor: f64)` declared and
 argument errors say `'factor'` from the impl's wrapper and through the vtable.
 A pattern such as `_` gets the zero-based name `arg<i>` in every implementation.
 If a declared parameter already uses that R name, the generated name gains
-trailing underscores until it is distinct. For `fn total(&self, _: i32, arg0: &[i32])`,
-the formals are `arg0_` and `arg0`. The declaration's `convert(arg0)` applies
+trailing underscores until it is distinct. For `fn total(&self, _: i32, arg0: &Values)` with
+`type Values = [i32]`,
+the formals are `arg0_` and `arg0`. The declaration's `coerce(arg0)` applies
 to the slice even if an impl writes `arg0: i32, _: &[i32]`.
 The impl's body keeps its own names; the wrappers call it
 positionally. Method options and docs may name a parameter either way:
@@ -322,14 +323,15 @@ method reads it with `borrow()` / `borrow_mut()` (`EXTERNALPTR.md`,
 "Arguments").
 
 A borrowed external value, `&T` / `&mut T` for a `TypedExternal` `T` other
-than `Self`, the views `ExternalPtrRef<'_, T>` / `ExternalPtrMut<'_, T>`, or
-an `Option` of one, is borrowed by the shim for the call, as an inherent
+than `Self`, the views `ExternalPtrRef<'_, T>` / `ExternalPtrMut<'_, T>`, a
+`Vec` of one of these (every element of an R list), or an `Option` of one, is
+borrowed by the shim for the call, as an inherent
 method's wrapper borrows it (`EXTERNALPTR.md`, "Arguments"; #2134): after the
 alias checks, exclusively for `&mut T` / `ExternalPtrMut`, and a conflict
 with a running call, the receiver's own borrow included, is a
 `miniextendr_borrow_conflict` error. A Rust reference carries no R object, so
-the View takes the parameter as the object itself, a `SEXP` (`NULL` for an
-`Option`'s `None`), and the shim converts it: an object of another type is
+the View takes the parameter as the object itself, a `SEXP` (the list for a
+`Vec`, `NULL` for an `Option`'s `None`), and the shim converts it: an object of another type is
 the argument's conversion error, with `e$param`. The type check is the
 producer's `Any` downcast, so the object must be one the implementing package
 made (`EXTERNALPTR.md`, "Concrete Type Safety and Cross-Package Dispatch").
@@ -358,8 +360,8 @@ the R wrapper's checks. See [Refusing unused arguments](DOTS_TYPED_LIST.md#refus
 
 The macro tells an external `&T` from a reference that converts through its
 own `TryFromSexp` by the type as written, and can't see through an alias
-(`type Values = [i32]`). Use `#[miniextendr(convert)] values: &Values` on
-the parameter or `#[miniextendr(convert(values))]` on the declaration's
+(`type Values = [i32]`). Use `#[miniextendr(coerce)] values: &Values` on
+the parameter or `#[miniextendr(coerce(values))]` on the declaration's
 method (#2110). The View converts it with `IntoR` like any value, and
 every impl, inherited defaults included, reads it
 back with `TryFromSexp`. The option is part of the ABI tag, and the impls take

@@ -12,7 +12,7 @@
 //! | `POSIXct` (UTC) | `jiff::Timestamp` | Seconds since epoch, ns precision |
 //! | `POSIXct` (+ `tzone`) | `jiff::Zoned` | IANA timezone round-tripped |
 //! | `Date` | `jiff::civil::Date` | Days since 1970-01-01 |
-//! | `difftime` | `jiff::SignedDuration` | Seconds (f64) |
+//! | `difftime` | `jiff::SignedDuration` | Scaled by its `units`; returned in seconds |
 //! | — | `jiff::Span` | ExternalPtr + `RSpan` adapter trait |
 //! | — | `jiff::civil::DateTime` | ExternalPtr + `RDateTime` adapter trait |
 //! | — | `jiff::civil::Time` | ExternalPtr + `RTime` adapter trait |
@@ -44,7 +44,9 @@ pub use jiff::civil::{Date, DateTime, Time};
 pub use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
 use super::datetime_realsxp::impl_realsxp_datetime;
+use crate::altrep_traits::NA_REAL;
 use crate::cached_class::{date_class_sexp, set_posixct_tz, set_posixct_utc};
+use crate::difftime::{Difftime, impl_difftime};
 use crate::from_r::{SexpError, SexpNaError, SexpTypeError, TryFromSexp, charsxp_to_string_lossy};
 use crate::into_r::IntoR;
 use crate::sys::Rf_allocVector;
@@ -179,6 +181,7 @@ impl TryFromSexp for Zoned {
 
 impl IntoR for Zoned {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -239,6 +242,7 @@ impl TryFromSexp for Option<Zoned> {
 
 impl IntoR for Option<Zoned> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -251,7 +255,7 @@ impl IntoR for Option<Zoned> {
             None => unsafe {
                 let vec = Rf_allocVector(SEXPTYPE::REALSXP, 1);
                 let _guard = crate::OwnedProtect::new(vec);
-                vec.set_real_elt(0, f64::NAN);
+                vec.set_real_elt(0, NA_REAL);
                 set_posixct_utc(vec);
                 vec
             },
@@ -324,6 +328,7 @@ fn timestamp_out_of_range(e: impl std::fmt::Display) -> String {
 
 impl IntoR for Vec<Zoned> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -433,6 +438,7 @@ impl TryFromSexp for Vec<Option<Zoned>> {
 
 impl IntoR for Vec<Option<Zoned>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -457,7 +463,7 @@ impl IntoR for Vec<Option<Zoned>> {
                         ts.as_second() as f64
                             + (f64::from(ts.subsec_nanosecond()) / 1_000_000_000.0)
                     }
-                    None => f64::NAN,
+                    None => NA_REAL,
                 });
             }
             set_posixct_tz(vec, &first_iana);
@@ -469,51 +475,21 @@ impl IntoR for Vec<Option<Zoned>> {
 // endregion
 
 // region: SignedDuration <-> difftime
-//
-// Accept difftime as seconds regardless of "units" attr (v1 policy).
 
-fn set_difftime_secs_class(sexp: SEXP) {
-    unsafe {
-        use crate::SexpExt as _;
-        // Build class = "difftime"
-        {
-            let class_sexp = Rf_allocVector(SEXPTYPE::STRSXP, 1);
-            let _guard = crate::OwnedProtect::new(class_sexp);
-            class_sexp.set_string_elt(0, SEXP::charsxp("difftime"));
-            sexp.set_class(class_sexp);
-        }
+impl Difftime for SignedDuration {
+    const NAME: &'static str = "jiff::SignedDuration";
+    const SIGNED: bool = true;
 
-        // Set units = "secs"
-        {
-            let units_sym = SEXP::symbol("units");
-            let units_sexp = Rf_allocVector(SEXPTYPE::STRSXP, 1);
-            let _guard = crate::OwnedProtect::new(units_sexp);
-            units_sexp.set_string_elt(0, SEXP::charsxp("secs"));
-            sexp.set_attr(units_sym, units_sexp);
-        }
+    fn from_parts(whole: i128, nanos: i32) -> Option<Self> {
+        Some(Self::new(i64::try_from(whole).ok()?, nanos))
+    }
+
+    fn to_seconds(&self) -> f64 {
+        self.as_secs_f64()
     }
 }
 
-impl_realsxp_datetime!(
-    SignedDuration,
-    "difftime",
-    |secs: f64| {
-        // i64::MAX rounds up to 2^63 as an f64. Only the lower bound is inclusive.
-        const LIMIT: f64 = 9_223_372_036_854_775_808.0;
-        if !(-LIMIT..LIMIT).contains(&secs) {
-            return Err(SexpError::InvalidValue(format!(
-                "difftime is outside the range of jiff::SignedDuration: {secs} seconds"
-            )));
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let whole = secs.trunc() as i64;
-        #[allow(clippy::cast_possible_truncation)]
-        let frac_nanos = ((secs - secs.trunc()) * 1_000_000_000.0) as i32;
-        Ok::<SignedDuration, SexpError>(SignedDuration::new(whole, frac_nanos))
-    },
-    |d: SignedDuration| d.as_secs_f64(),
-    |sexp: SEXP| set_difftime_secs_class(sexp)
-);
+impl_difftime!(SignedDuration);
 
 // endregion
 

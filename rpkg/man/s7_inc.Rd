@@ -3,6 +3,9 @@
 \name{s7_inc}
 \alias{s7_inc}
 \title{The \code{s7_inc()} generic}
+\usage{
+s7_inc(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

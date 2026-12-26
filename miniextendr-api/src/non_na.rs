@@ -18,7 +18,7 @@
 //! /// body as `""`, as it would for a plain `String`.
 //! #[miniextendr]
 //! pub fn greet(name: NonNa<String>) -> String {
-//!     format!("hello {}", name.unwrap())
+//!     format!("hello {}", *name)
 //! }
 //! ```
 //!
@@ -87,21 +87,6 @@ impl<T> NonNa<T> {
     /// The value.
     #[inline]
     pub fn into_inner(self) -> T {
-        self.0
-    }
-
-    /// The value; the same as [`into_inner`](Self::into_inner). It never
-    /// panics: a `NonNa` always holds one.
-    #[inline]
-    pub fn unwrap(self) -> T {
-        self.0
-    }
-}
-
-impl<T: Copy> NonNa<T> {
-    /// A copy of the value, as `NonZero::get` gives one.
-    #[inline]
-    pub fn get(self) -> T {
         self.0
     }
 }
@@ -190,7 +175,7 @@ macro_rules! never_na {
 }
 
 never_na!(
-    bool, u8, i8, u16, i16, u32, i64, u64, isize, usize, String, str
+    bool, u8, i8, u16, i16, u32, i64, u64, i128, u128, isize, usize, String, str
 );
 
 impl<T: MaybeNa> MaybeNa for Option<T> {

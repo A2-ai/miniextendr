@@ -1,4 +1,4 @@
-error: no length field found; specify with #[altrep(len = "field_name")], or give the struct a slice field (`[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Rc<[T]>`, `Arc<[T]>`, `Rc<Vec<T>>` or `Arc<Vec<T>>`) to read the length and elements from
+error: no length field found; specify with #[altrep(len = "field_name")], or give the struct a field to read the length and elements from: `[T; N]`, `Vec<T>`, `Box<[T]>`, `&'static [T]`, `Cow<'static, [T]>`, an `Rc` or `Arc` of `[T]` or `Vec<T>`, `VecDeque<T>`, `BinaryHeap<T>`, `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>`, or a `BTreeMap`, `HashMap` or `IndexMap` with `String` keys
  --> tests/ui/derive_altrep_no_len_field.rs:8:12
   |
 8 | pub struct NoLen {

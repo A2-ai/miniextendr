@@ -27,7 +27,7 @@
 //! | `i8/i16/i32`, `u8/u16` | `integer(1)` except `i32::MIN`, which is `numeric(1)` |
 //! | `u32/i64/u64` | `integer(1)` when an R integer holds the value, else `numeric(1)` |
 //! | `f32/f64` | `numeric(1)` |
-//! | `i128/u128` | none: an error |
+//! | `i128/u128` | none: an error ([`Exact`] keeps them) |
 //! | `String/&str` | `character(1)` |
 //! | `Option<T>::None` | `NULL` (the type's `NA` in a field under an `as_*` helper, below) |
 //! | `Vec<primitive>` | atomic vector (smart dispatch) |
@@ -43,14 +43,23 @@
 //! | R Type | Rust Type |
 //! |--------|-----------|
 //! | `logical(1)` | `bool` |
-//! | `integer(1)` or an in-range integral double | `i32` |
+//! | `integer(1)`, or a double without a fraction | any integer type up to 64 bits that holds the value |
 //! | `numeric(1)` | `f64` |
 //! | `character(1)` | `String` |
 //! | NA values | `Option<T>::None` |
-//! | atomic vectors | `Vec<primitive>` or `Box<[primitive]>` |
+//! | atomic vectors | `Vec<primitive>` or `Box<[primitive]>`, each element read as a scalar is |
 //! | lists | `Vec<T>` or struct |
 //! | named lists | struct or `HashMap<String, T>` |
 //! | NULL | `()` or `Option<T>::None` |
+//!
+//! A number typed in R without `L` is a double, so an integer the Rust type asks
+//! for is read from either storage: `c(1, 2)` fills a `Vec<u64>`. Where serde
+//! doesn't say which type it wants (`serde_json::Value`, a
+//! `#[serde(flatten)]` struct, an internally tagged or untagged enum), a double
+//! is a float, and an integer field in there needs `5L` from R.
+//!
+//! A list read as a map must not repeat a name, since the map could keep only
+//! one of the elements. The error lists every repeated name.
 //!
 //! # Smart Vec Dispatch
 //!
@@ -74,6 +83,7 @@
 //!
 // Crate paths: `pub mod serde;` in lib.rs has outer docs as well, and rustdoc
 // then resolves this file's links from the crate root, not from this module.
+//! [`Exact`]: crate::serde::Exact
 //! [`as_character`]: crate::serde::as_character
 //! [`as_integer`]: crate::serde::as_integer
 //! [`as_double`]: crate::serde::as_double
@@ -95,6 +105,12 @@
 //! let v: Option<i32> = from_r(na_integer_sexp)?;
 //! assert!(v.is_none());
 //! ```
+//!
+//! # Exact Roundtrip
+//!
+//! The mapping above is made for reading in R. [`Exact`]
+//! marks an argument or return value that must come back unchanged, 128-bit
+//! integers and maps with keys that are not strings included.
 //!
 //! # Example
 //!
@@ -314,9 +330,6 @@ pub use dataframe_de::{
 };
 pub use de::RDeserializer;
 pub use error::{RSerdeError, SERDE_ERROR_CLASS};
-// The snapshot encoding, for tests that need R (`tests/codegen/serde_exact.rs`).
-#[doc(hidden)]
-pub use exact::{from_r_exact as __from_r_exact, to_r_exact as __to_r_exact};
 #[cfg(feature = "serde_json")]
 pub use json_string::{AsJson, AsJsonPretty, AsJsonVec, FromJson};
 pub use robject::RObject;
@@ -324,4 +337,6 @@ pub use rvalue_ser::{
     RValueSerializer, as_character, as_double, as_integer, as_logical, to_rvalue,
 };
 pub use ser::RSerializer;
-pub use traits::{AsDeserialize, AsSerialize, RDeserializeNative, RSerializeNative, from_r, to_r};
+pub use traits::{
+    AsDeserialize, AsSerialize, Exact, RDeserializeNative, RSerializeNative, from_r, to_r,
+};

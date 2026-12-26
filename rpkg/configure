@@ -593,6 +593,7 @@ ac_unique_file="src/rust/lib.rs"
 ac_subst_vars='LTLIBOBJS
 LIBOBJS
 CARGO_NET_GIT_FETCH_WITH_CLI
+DEV_LINK_FLAGS
 VENDOR_OUT_CARGO
 VENDOR_OUT_USER_SET
 VENDOR_OUT
@@ -2108,7 +2109,7 @@ printf '%s\n' "$as_me: Auto-detected features: $CARGO_FEATURES" >&6;}
     fi
   fi
   if test -z "$CARGO_FEATURES"; then
-                                CARGO_FEATURES="rayon,rand,rand_distr,either,ndarray,nalgebra,serde,serde_json,num-bigint,rust_decimal,ordered-float,uuid,regex,indexmap,time,jiff,num-traits,bytes,num-complex,url,sha2,bitflags,bitvec,aho-corasick,toml,tabled,tinyvec,raw_conversions,vctrs,borsh,arrow,datafusion,log,connections,blake3,md5,globset,zstd,blas-lapack"
+                                CARGO_FEATURES="rayon,rand,rand_distr,either,ndarray,nalgebra,serde,serde_json,num-bigint,num-rational,rust_decimal,ordered-float,uuid,regex,indexmap,time,jiff,num-traits,bytes,num-complex,url,sha2,bitflags,bitvec,aho-corasick,toml,tabled,tinyvec,raw_conversions,vctrs,borsh,arrow,datafusion,log,connections,blake3,md5,globset,zstd,blas-lapack"
   fi
 fi
 
@@ -2756,6 +2757,12 @@ CARGO_ENV_RUST_TARGET="$CARGO_BUILD_TARGET"
 if test -z "$CARGO_ENV_RUST_TARGET"; then
   CARGO_ENV_RUST_TARGET=`"$RUSTC" -vV 2>/dev/null | $SED -n 's/^host: //p'`
 fi
+
+DEV_LINK_FLAGS=
+case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
+  *-apple-darwin:dev) DEV_LINK_FLAGS="-Wl,-dead_strip,-unexported_symbol,'__R*'" ;;
+esac
+
 
 CARGO_ENV_RUST_TARGET_UPPER=`echo "$CARGO_ENV_RUST_TARGET" | tr 'a-z-' 'A-Z_'`
 

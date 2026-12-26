@@ -1,22 +1,21 @@
-//! `NamedList` — O(1) name-indexed access to R lists.
-//!
-//! Wraps a [`List`] and builds a `HashMap<String, usize>` index
-//! on construction. Use when accessing multiple elements by name from the
-//! same list — each lookup is O(1) instead of O(n).
+//! Rooted named lists. The first name lookup builds the index; collecting
+//! pairs to return them to R never needs a Rust copy of the names.
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::from_r::{SexpError, TryFromSexp};
 use crate::into_r::IntoR;
+use crate::named_vector::NamedPair;
 use crate::{SEXP, SexpExt};
 
-use super::List;
+use super::{BuiltList, List, ListAccumulator};
 
-/// A named list with O(1) name-based element lookup.
+/// A rooted named list with O(1) lookup after the first name query.
 ///
-/// Wraps a [`List`] and builds a `HashMap<String, usize>` index of element names
-/// on construction. Use this when you need to access multiple elements by name
-/// from the same list — each lookup is O(1) instead of O(n).
+/// Collect `(name, value)` pairs or convert a named [`List`] or [`BuiltList`] with `try_from`.
+/// Reading by position and returning the list to R do not build the index.
+/// Do not change the names through an alias after the first name query.
 ///
 /// # When to Use
 ///
@@ -36,51 +35,120 @@ use super::List;
 ///   [`List::first_duplicate_name`] to refuse such a list instead
 /// - Positional access via [`get_index`](Self::get_index) is always available
 pub struct NamedList {
-    list: List,
-    index: HashMap<String, usize>,
+    list: BuiltList,
+    index: OnceCell<HashMap<String, usize>>,
+}
+
+/// Collect `(K, V)` or `&(K, V)` pairs in order, preserving repeated and empty
+/// names. Keys implement `AsRef<str>`, values implement [`IntoR`]. Borrowed
+/// pairs clone only the values, one at a time, and need `V: Clone`. Even
+/// an empty iterator produces `names = character(0)`. As for [`BuiltList`],
+/// keep any raw input SEXPs rooted until they are stored in the list.
+///
+/// ```no_run
+/// use miniextendr_api::NamedList;
+/// let list: NamedList = [("a", 1), ("a", 2)].into_iter().collect();
+/// assert_eq!(list.len(), 2);
+/// assert_eq!(list.get::<i32>("a").unwrap(), Some(1));
+/// ```
+impl<P: NamedPair<Value: IntoR>> FromIterator<P> for NamedList {
+    fn from_iter<I: IntoIterator<Item = P>>(pairs: I) -> Self {
+        let pairs = pairs.into_iter();
+        let mut list = ListAccumulator::named(pairs.size_hint().0);
+        for (name, value) in pairs.map(NamedPair::split) {
+            list.push_named(name.as_ref(), value);
+        }
+        Self {
+            list: list.into_list(),
+            index: OnceCell::new(),
+        }
+    }
+}
+
+impl Default for NamedList {
+    fn default() -> Self {
+        std::iter::empty::<(&str, ())>().collect()
+    }
+}
+
+impl TryFrom<List> for NamedList {
+    type Error = SexpError;
+
+    fn try_from(list: List) -> Result<Self, Self::Error> {
+        // SAFETY: List is a VECSXP. Root it before inspecting its attributes.
+        unsafe { BuiltList::from_root(crate::Preserved::new(list)) }.try_into()
+    }
+}
+
+/// Move the existing root without copying the list or re-preserving it.
+impl TryFrom<BuiltList> for NamedList {
+    type Error = SexpError;
+
+    fn try_from(list: BuiltList) -> Result<Self, Self::Error> {
+        if list.names().is_none() {
+            return Err(SexpError::InvalidValue(
+                "list has no names attribute".into(),
+            ));
+        }
+        Ok(Self {
+            list,
+            index: OnceCell::new(),
+        })
+    }
+}
+
+impl From<NamedList> for BuiltList {
+    fn from(named: NamedList) -> Self {
+        named.list
+    }
 }
 
 impl NamedList {
-    /// Build a `NamedList` from a `List`, indexing all non-empty, non-NA names.
-    /// A repeated name indexes its first element.
-    ///
-    /// Returns `None` if the list has no `names` attribute.
-    pub fn new(list: List) -> Option<Self> {
-        // No `names` attribute, no `NamedList`.
-        list.names()?;
-        let mut index = HashMap::with_capacity(list.as_sexp().len());
-
-        for (i, s) in list.text_names() {
-            if !s.is_empty() && !index.contains_key(s) {
-                // text_names yields only positions in 0..list.len().
-                let i: usize = i.try_into().expect("list position is non-negative");
-                index.insert(s.to_owned(), i);
+    fn index(&self) -> &HashMap<String, usize> {
+        self.index.get_or_init(|| {
+            let mut index = HashMap::with_capacity(self.list.as_sexp().len());
+            for (i, s) in self.list.text_names() {
+                if !s.is_empty() && !index.contains_key(s) {
+                    index.insert(
+                        s.to_owned(),
+                        usize::try_from(i).expect("non-negative position"),
+                    );
+                }
             }
-        }
-
-        Some(NamedList { list, index })
+            index
+        })
     }
 
     /// Get an element by name with O(1) lookup, converting to type `T`.
     ///
-    /// Returns `None` if the name is not found or conversion fails. The
-    /// conversion error is discarded, so `T`'s `TryFromSexp::Error` is
-    /// unconstrained; use [`get_raw`](Self::get_raw) when you need the error.
+    /// `Ok(None)` means that no element has the name.
+    ///
+    /// # Errors
+    ///
+    /// As [`List::get_named`]: [`SexpError::Entry`] if `T` refuses the
+    /// element.
     #[inline]
-    pub fn get<T>(&self, name: &str) -> Option<T>
+    pub fn get<T>(&self, name: &str) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
-        let &idx = self.index.get(name)?;
-        let idx_isize: isize = idx.try_into().ok()?;
-        let elem = self.list.as_sexp().vector_elt(idx_isize);
-        T::try_from_sexp(elem).ok()
+        let Some(elem) = self.get_raw(name) else {
+            return Ok(None);
+        };
+        match T::try_from_sexp(elem) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => Err(SexpError::Entry {
+                name: name.to_owned(),
+                error: Box::new(e.into()),
+            }),
+        }
     }
 
     /// Get a raw SEXP element by name with O(1) lookup.
     #[inline]
     pub fn get_raw(&self, name: &str) -> Option<SEXP> {
-        let &idx = self.index.get(name)?;
+        let &idx = self.index().get(name)?;
         let idx_isize: isize = idx.try_into().ok()?;
         Some(self.list.as_sexp().vector_elt(idx_isize))
     }
@@ -88,10 +156,15 @@ impl NamedList {
     /// Get element at 0-based index and convert to type `T`.
     ///
     /// Falls through to [`List::get_index`] — no name lookup involved.
+    ///
+    /// # Errors
+    ///
+    /// As [`List::get_index`].
     #[inline]
-    pub fn get_index<T>(&self, idx: isize) -> Option<T>
+    pub fn get_index<T>(&self, idx: isize) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
         self.list.get_index(idx)
     }
@@ -99,7 +172,7 @@ impl NamedList {
     /// Check if a name exists in the index.
     #[inline]
     pub fn contains(&self, name: &str) -> bool {
-        self.index.contains_key(name)
+        self.index().contains_key(name)
     }
 
     /// Number of elements in the list (including unnamed ones).
@@ -117,29 +190,23 @@ impl NamedList {
     /// Number of indexed (named) elements.
     #[inline]
     pub fn named_len(&self) -> usize {
-        self.index.len()
+        self.index().len()
     }
 
-    /// Get the underlying `List`.
+    /// Borrow the underlying view. Keep this owner alive while using it.
     #[inline]
     pub fn as_list(&self) -> List {
-        self.list
-    }
-
-    /// Consume and return the underlying `List`.
-    #[inline]
-    pub fn into_list(self) -> List {
-        self.list
+        *self.list
     }
 
     /// Iterate over indexed names (unordered).
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.index.keys().map(|s| s.as_str())
+        self.index().keys().map(|s| s.as_str())
     }
 
     /// Iterate over `(name, position)` pairs (unordered).
     pub fn entries(&self) -> impl Iterator<Item = (&str, usize)> {
-        self.index.iter().map(|(k, &v)| (k.as_str(), v))
+        self.index().iter().map(|(k, &v)| (k.as_str(), v))
     }
 }
 
@@ -162,9 +229,7 @@ impl TryFromSexp for NamedList {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let list = List::try_from_sexp(sexp)?;
-        NamedList::new(list)
-            .ok_or_else(|| SexpError::InvalidValue("list has no names attribute".into()))
+        List::try_from_sexp(sexp)?.try_into()
     }
 }
 
@@ -180,5 +245,3 @@ impl TryFromSexp for Option<NamedList> {
         Ok(Some(named))
     }
 }
-
-// IntoList and TryFromList traits are defined in the parent list.rs module.

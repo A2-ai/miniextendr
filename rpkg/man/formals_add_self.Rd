@@ -3,6 +3,9 @@
 \name{formals_add_self}
 \alias{formals_add_self}
 \title{The \code{formals_add_self()} generic}
+\usage{
+formals_add_self(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

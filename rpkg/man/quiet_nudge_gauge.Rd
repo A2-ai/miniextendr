@@ -3,6 +3,9 @@
 \name{quiet_nudge_gauge}
 \alias{quiet_nudge_gauge}
 \title{The \code{quiet_nudge_gauge()} generic}
+\usage{
+quiet_nudge_gauge(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

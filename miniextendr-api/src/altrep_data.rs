@@ -34,6 +34,8 @@
 //! they auto-implement `AltrepLen` and the matching `Alt*Data` trait, and can
 //! optionally call the low-level `impl_alt*_from_data!` helpers.
 
+#[macro_use]
+mod summary;
 mod buffer;
 mod builtins;
 mod core;
@@ -42,19 +44,29 @@ mod iter;
 /// Helper macros for implementing ALTREP data traits.
 pub mod macros;
 mod optional;
+pub(crate) use optional::OptionalIntegers;
+mod rows;
+#[doc(hidden)]
+pub use rows::RowField;
 mod slice;
+pub(crate) use slice::SharedSlice;
 mod stream;
 mod traits;
 
 pub use slice::{AltrepElement, AltrepFamily, AltrepSlice, family};
 #[doc(hidden)]
-pub use slice::{SliceValues, native_view, native_view_mut, set_slice_altrep_attributes};
+pub use slice::{
+    Elements, Indexed, Names, SliceValues, ValueOf, Walk, native_view, native_view_mut,
+    set_map_altrep_names, set_slice_altrep_attributes,
+};
 
 pub use buffer::AltrepBuffer;
+pub(crate) use core::cached_altrep_data2;
 pub use core::{
-    AltrepDataptr, AltrepExtract, AltrepExtractSubset, AltrepLen, AltrepSerialize, InferBase,
-    Logical, Sortedness, altrep_values_written, cached_numeric_dataptr, materialize_altrep_data2,
-    materialized_altrep_data2, materialized_altrep_region, with_altrep_data1,
+    AltrepDataptr, AltrepExtract, AltrepExtractSubset, AltrepLen, AltrepRead, AltrepSerialize,
+    InferBase, Logical, Sortedness, altrep_values_written, cached_numeric_dataptr,
+    materialize_altrep_data2, materialized_altrep_data2, materialized_altrep_region,
+    with_altrep_data1,
 };
 pub(crate) use core::{fill_region, with_data_borrow};
 pub use iter::*;

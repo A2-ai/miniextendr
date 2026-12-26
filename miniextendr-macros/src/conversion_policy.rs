@@ -9,9 +9,7 @@
 //! impl flags and their feature defaults.
 
 use crate::miniextendr_fn::{ParamAttrs, get_missing_inner_type, method_check_param};
-use crate::return_type_analysis::{
-    LOSSY_SCALARS, first_type_arg_from_type, last_segment_ident, strict_input_conversion_for_type,
-};
+use crate::return_type_analysis::{LOSSY_SCALARS, first_type_arg_from_type, last_segment_ident};
 use crate::type_inspect::ParamMarker;
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -25,6 +23,12 @@ pub(crate) struct Conversion {
 }
 
 impl Conversion {
+    pub const COERCE: Self = Self {
+        strict: None,
+        coerce: Some(true),
+        strict_elements: false,
+    };
+
     pub fn from_path(path: &syn::Path) -> Option<Self> {
         let mut policy = Self::default();
         match path.get_ident()?.to_string().as_str() {
@@ -127,22 +131,15 @@ impl Conversion {
         if self.explicit_coerce() || !self.strict.unwrap_or(default) {
             return None;
         }
-        if !self.explicit_strict() {
-            return strict_input_conversion_for_type(ty, sexp);
-        }
-        if self.strict_elements {
-            let element = layer(ty, "Vec")?;
-            return Some(quote!(::miniextendr_api::Strict::<#element>::__mx_read_elements(#sexp)));
-        }
         let present = get_missing_inner_type(ty);
         let ty = present.unwrap_or(ty);
-        let read = if let Some(inner) = layer(ty, "Option") {
-            let helper =
-                quote::format_ident!("checked_try_from_sexp_{}", last_segment_ident(inner)?);
-            quote!(::miniextendr_api::strict::__mx_strict_option(#sexp, ::miniextendr_api::strict::#helper))
-        } else {
-            strict_input_conversion_for_type(ty, sexp)?
-        };
+        if !self.explicit_strict() && (present.is_some() || layer(ty, "Option").is_some()) {
+            return None;
+        }
+        if !strict_type(ty) {
+            return None;
+        }
+        let read = quote!(<::miniextendr_api::Strict<#ty> as ::core::convert::TryFrom<_>>::try_from(#sexp).map(|value| value.0));
         Some(if present.is_some() {
             quote!(::miniextendr_api::missing::__mx_missing_or(#sexp, |#sexp| #read))
         } else {
@@ -173,10 +170,14 @@ fn layer<'a>(ty: &'a syn::Type, name: &str) -> Option<&'a syn::Type> {
         .flatten()
 }
 
-fn strict_domain(ty: &syn::Type) -> syn::Result<()> {
+fn strict_type(ty: &syn::Type) -> bool {
     let elem = layer(ty, "Vec").unwrap_or(ty);
     let scalar = layer(elem, "Option").unwrap_or(elem);
-    if last_segment_ident(scalar).is_some_and(|id| LOSSY_SCALARS.iter().any(|name| id == name)) {
+    last_segment_ident(scalar).is_some_and(|id| LOSSY_SCALARS.iter().any(|name| id == name))
+}
+
+fn strict_domain(ty: &syn::Type) -> syn::Result<()> {
+    if strict_type(ty) {
         return Ok(());
     }
     Err(syn::Error::new_spanned(
@@ -253,11 +254,17 @@ pub(crate) fn return_conversion(
     // the same checked conversion, including the diagnostic's type name.
     if let Some(vector) = strict_elements(ty).ok()? {
         let checked = crate::return_type_analysis::strict_conversion_for_type(&vector, result)?;
-        return Some(
-            quote!({ let #result = ::miniextendr_api::Strict::__mx_unwrap_elements(#result); #checked }),
-        );
+        return Some(quote!({
+            // The checked writers take any slice, so they don't name the vector.
+            let #result = ::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+                ::core::iter::Iterator::map(
+                    ::core::iter::IntoIterator::into_iter(#result), |value| value.0,
+                ),
+            );
+            #checked
+        }));
     }
     let inner = layer(ty, "Strict")?;
     let checked = crate::return_type_analysis::strict_conversion_for_type(inner, result)?;
-    Some(quote!({ let #result = ::miniextendr_api::Strict::into_inner(#result); #checked }))
+    Some(quote!({ let #result = #result.0; #checked }))
 }

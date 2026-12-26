@@ -3,11 +3,11 @@
 //! A `jiff` or `time` type spelled by its crate path (`jiff::Timestamp`,
 //! `time::Date`, or behind `miniextendr_api::`) is one column, `Option<T>` an
 //! NA-able one: POSIXct for instants, Date for civil dates, difftime for
-//! `jiff::SignedDuration`. The writer and the generated reader agree, so the
-//! frames round-trip.
+//! `jiff::SignedDuration` and `time::Duration`. The writer and the generated
+//! reader agree, so the frames round-trip.
 
 use jiff::Timestamp;
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, miniextendr};
 use miniextendr_api::{jiff, time};
 use std::collections::BTreeMap;
@@ -23,6 +23,7 @@ pub struct Reading {
     pub lag: Option<jiff::SignedDuration>,
     pub stamp: Option<time::OffsetDateTime>,
     pub due: Option<::miniextendr_api::time::Date>,
+    pub wait: Option<time::Duration>,
 }
 
 fn readings() -> Vec<Reading> {
@@ -39,6 +40,7 @@ fn readings() -> Vec<Reading> {
             due: Some(
                 time::Date::from_calendar_date(2024, time::Month::March, 1).expect("valid date"),
             ),
+            wait: Some(time::Duration::milliseconds(-1_500)),
         },
         Reading {
             id: 2,
@@ -49,13 +51,14 @@ fn readings() -> Vec<Reading> {
             lag: None,
             stamp: None,
             due: None,
+            wait: None,
         },
     ]
 }
 
 /// Two readings; the second is `None` in every optional column.
 #[miniextendr(noexport)]
-pub fn df_datetime_rows() -> BuiltDataFrame {
+pub fn df_datetime_rows() -> DataFrame {
     readings().into_dataframe().unwrap()
 }
 
@@ -63,8 +66,8 @@ pub fn df_datetime_rows() -> BuiltDataFrame {
 ///
 /// @param df A data.frame shaped like `df_datetime_rows()`.
 #[miniextendr(noexport)]
-pub fn df_datetime_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Reading>::from_dataframe(df)
+pub fn df_datetime_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Reading>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -98,7 +101,7 @@ fn shifts() -> Vec<Shift> {
 
 /// A start and a stop; only the stop has a `day`.
 #[miniextendr(noexport)]
-pub fn df_datetime_enum_rows() -> BuiltDataFrame {
+pub fn df_datetime_enum_rows() -> DataFrame {
     shifts().into_dataframe().unwrap()
 }
 
@@ -106,8 +109,8 @@ pub fn df_datetime_enum_rows() -> BuiltDataFrame {
 ///
 /// @param df A data.frame shaped like `df_datetime_enum_rows()`.
 #[miniextendr(noexport)]
-pub fn df_datetime_enum_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Shift>::from_dataframe(df)
+pub fn df_datetime_enum_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Shift>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -157,7 +160,7 @@ fn schedule() -> Vec<Schedule> {
 
 /// Exercise both writers. The input rows do not implement Clone.
 #[miniextendr(noexport)]
-pub fn df_datetime_collections(borrow: bool) -> BuiltDataFrame {
+pub fn df_datetime_collections(borrow: bool) -> DataFrame {
     let rows = schedule();
     if borrow {
         rows.as_slice().into_dataframe().unwrap()
@@ -168,8 +171,8 @@ pub fn df_datetime_collections(borrow: bool) -> BuiltDataFrame {
 
 /// Read a schedule and return the reconstructed columns.
 #[miniextendr(noexport)]
-pub fn df_datetime_collections_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<Schedule>::from_dataframe(df)
+pub fn df_datetime_collections_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<Schedule>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()
@@ -184,7 +187,7 @@ pub enum Batch {
 }
 
 #[miniextendr(noexport)]
-pub fn df_datetime_batches() -> BuiltDataFrame {
+pub fn df_datetime_batches() -> DataFrame {
     let rows = vec![
         Batch::Empty,
         Batch::Dates { days: vec![] },
@@ -193,7 +196,7 @@ pub fn df_datetime_batches() -> BuiltDataFrame {
         },
     ];
     let df = rows.into_dataframe().unwrap();
-    Vec::<Batch>::from_dataframe(*df)
+    Vec::<Batch>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()

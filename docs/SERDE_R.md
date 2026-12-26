@@ -58,10 +58,57 @@ In R, `describe(list(label = "items", limit = NA_integer_))` returns
 
 Use `from_r::<T>(sexp)` when the function needs to handle an `RSerdeError`
 itself, or `T::from_r(sexp)` from `RDeserializeNative` for a string error.
-All three paths decode values. For a live resource, pass a typed
+All three paths decode values. An argument that must come back exactly as
+Rust returned it takes [`Exact<T>`](#exact-round-trips) instead. For a live resource, pass a typed
 `ExternalPtr<T>` or borrow `&T` instead. Keep its R owner rooted across
 allocations, including when exposing handles through a lazy ALTREP list.
 Deserializing a value cannot recover the original handle's identity.
+
+### Whole numbers
+
+A number typed in R without `L` is a double. Where the Rust type asks for an
+integer, the reader takes a whole double as well as an R integer: `c(1, 2)` fills
+a `Vec<u64>`, and `list(seed = 42, tries = 3)` fills
+`struct { seed: u64, tries: u8 }`. This holds for every integer type up to 64
+bits, as a scalar, in an `Option`, and as an element of a vector or tuple.
+
+A number the type can't hold is an error that names it, with its position in a
+vector:
+
+```r
+# sizes: Vec<u8>
+list(sizes = c(1, 300))   # 300 is out of range for u8 (element 2)
+list(sizes = c(1, 2.5))   # 2.5 is not a whole number (element 2)
+```
+
+Sometimes serde doesn't say which type it wants: for a `serde_json::Value`, and
+inside a `#[serde(flatten)]` struct or an internally tagged or untagged enum,
+whose values serde stores before it knows the fields. A double is a float
+there, and an integer field refuses it. There are two ways out:
+
+- Pass an integer from R: `5L`.
+- With the `serde_json` feature, read the argument with
+  `json_from_sexp_with()` and the
+  [`whole_number` option](FEATURES.md#json-options) set to `WholeNumberHandling::Integer`,
+  then fill the type with `serde_json::from_value()`.
+
+The [data-frame readers](#columnar-data-frame-assembly) take a whole double for
+`i32`, `i64`, `u32` and `u64` columns, not for narrower ones.
+
+### Repeated names
+
+A map holds one value per key, so reading a list with repeated names as a
+`HashMap`, a `BTreeMap` or a `serde_json::Value` is an error that lists each of
+them once: `duplicate names 'b', 'a'`. An empty name is the key `""`, and an
+`NA` name the key `V` plus its position (`V2`), as for the
+`serde_json` feature's `JsonValue`.
+
+A struct refuses a repeated field (``duplicate field `x` ``) and ignores other
+names, repeated or not. With `#[serde(flatten)]` it reads the list as a map, so
+no name may repeat.
+
+The data-frame readers and `Exact<T>` don't check. Of two columns with the same
+name, a data-frame reader uses the first.
 
 ## Returning serde values
 
@@ -134,7 +181,7 @@ use `serialize`.
 | `i8/i16/i32`, `u8/u16` | `integer(1)` or `numeric(1)` | `i32::MIN` becomes the exact double `-2147483648` |
 | `u32/i64/u64` | `integer(1)` or `numeric(1)` | `integer(1)` when an R integer holds the value, otherwise an exact double or an overflow error |
 | `f32/f64` | `numeric(1)` | `f32` converted to f64 |
-| `i128/u128` | none | An error naming the type, on reading too. The [snapshot encoding](EXTERNALPTR.md#the-snapshot-encoding) keeps them |
+| `i128/u128` | none | An error naming the type, on reading too. [`Exact<T>`](#exact-round-trips) keeps them |
 | `String/&str` | `character(1)` | UTF-8 preserved |
 | `Option<T>::Some(v)` | T | Transparent |
 | `Option<T>::None` | `NULL` | The type's `NA` in a [typed field](#typed-fields-as-character-co) |
@@ -159,15 +206,15 @@ use `serialize`.
 | R Type | Rust Type | Notes |
 |--------|-----------|-------|
 | `logical(1)` | `bool` | Bare (non-`Option`) target: NA is an error |
-| `integer(1)` or an integral double | `i32` | Accepts the full Rust `i32` range. NA requires `Option` |
+| `integer(1)` or an integral double | `i8` to `i64`, `u8` to `u64` | The type must hold the value ([whole numbers](#whole-numbers)). `i32` takes its full Rust range. NA requires `Option` |
 | `numeric(1)` | `f64` | Bare (non-`Option`) target: NA is an error |
 | `character(1)` | `String` | Bare (non-`Option`) target: NA is an error |
-| `integer` or integral `numeric` vector | `Vec<i32>` | Each value must be in range |
+| `integer` or integral `numeric` vector | `Vec` of any of these | Each value must be in range |
 | `numeric` vector | `Vec<f64>` | |
 | `logical` vector | `Vec<bool>` | |
 | `character` vector | `Vec<String>` | |
 | `raw` vector | `Vec<u8>` / `&[u8]` | |
-| named `list` | struct / `HashMap` | Field matching |
+| named `list` | struct / `HashMap` | Field matching; a map refuses [repeated names](#repeated-names) |
 | unnamed `list` | `Vec<T>` / tuple | Positional |
 | `NULL` | `()` / `Option::None` | |
 | `NA` (any of the four above) or `NULL` | `Option<T>::None` | See [NA and NULL handling](#na-and-null-handling) below |
@@ -441,6 +488,12 @@ pub fn convert_from_r(sexp: SEXP) -> Vec<i32> {
 }
 ```
 
+Behind them are three serde implementations, which code generic over
+`Serializer` or `Deserializer` meets as `S` and `D`: `RSerializer` writes an R
+object, `RDeserializer` reads one, and `RValueSerializer` writes the owned tree
+of the next section, through one accumulator per compound shape (`RValueSeq`,
+`RValueMap`, `RValueStruct`, `RValueTupleVariant` and `RValueStructVariant`).
+
 ### Owned serde values
 
 `to_r` allocates a `SEXP`, so it needs the R main thread. When a value has to
@@ -505,7 +558,7 @@ would in every function returning the type, and
 `#[miniextendr(serde_error(as_character("nearest")))]` does it for one
 function. See [CONDITIONS.md](CONDITIONS.md#field-types-and-shared-shapes).
 
-### Round trips: the general mapping and the snapshot encoding
+### Round trips with the general mapping
 
 The mapping above is made for reading in R, and `from_r` does not always
 give back what `to_r` wrote. A one-element `Vec<String>` is `character(1)`,
@@ -520,13 +573,78 @@ For example, `vec![1, i32::MIN]` gives `list(1L, -2147483648)` under the
 usual mixed-type sequence rule. A data-frame column widens as a whole,
 so `Some(i32::MIN)` and `None` become `-2147483648` and `NA_real_`.
 The `as_integer` helper refuses the out-of-range value. The separate
-snapshot encoding below preserves the raw integer bits.
+exact encoding below preserves the raw integer bits.
 
 An [`ExternalPtr`](EXTERNALPTR.md) to a serde type is saved by `saveRDS()`
 with an exact mode of this path instead, which reads every value back
 unchanged (#2256). It marks the ambiguous cases with an attribute, so it is
 not what `to_r` returns; the encoding and its rules are in
 [EXTERNALPTR.md](EXTERNALPTR.md#the-snapshot-encoding).
+
+### Exact round trips
+
+`Exact<T>` uses that encoding for an ordinary argument or return value
+(#2848). It keeps what the general mapping refuses, such as 128-bit integers
+and maps whose keys are not strings, and gives back every value it reads as
+it was written. The same marker converts both ways: a return needs
+`T: Serialize`, an argument `T: DeserializeOwned`.
+
+```rust
+use std::collections::BTreeMap;
+use miniextendr_api::{miniextendr, serde::Exact};
+
+type Counts = BTreeMap<(u8, u8), u128>;
+
+fn sample() -> Counts {
+    BTreeMap::from([((3, 5), u128::MAX)])
+}
+
+#[miniextendr]
+pub fn counts() -> Exact<Counts> { Exact(sample()) }
+
+#[miniextendr]
+pub fn check_counts(x: Exact<Counts>) -> bool { x.0 == sample() }
+```
+
+```r
+x <- counts()
+check_counts(x)
+#> [1] TRUE
+str(x)
+#> List of 2
+#>  $ keys  :List of 1
+#>   ..$ :List of 2
+#>   .. ..$ : int 3
+#>   .. ..$ : int 5
+#>  $ values: chr "340282366920938463463374607431768211455"
+#>   ..- attr(*, "serde")= chr "ints"
+#>  - attr(*, "serde")= chr "map"
+```
+
+`Exact<T>` is not [`Strict<T>`](STRICT_MODE.md). `Strict<T>` keeps ordinary R
+numbers and checks them: an argument must be a whole number that fits `T`, and
+a returned value must fit an R integer. `Exact<T>` carries any serde value in
+its own encoding, for a value R only stores and hands back. Returning
+3000000000 as a `Strict<i64>` is an error. As an `Exact<i64>` it is the string
+`"3000000000"` with `serde = "int"`, which reads back as the same number.
+
+- **R code must keep the `serde` attributes.** They tell the reader what each
+  value is. Assignment, `saveRDS()` and storing the value in a list keep them.
+  `[`, `c()` and `as.vector()` drop them, and the value then no longer reads
+  back as it was.
+- **An argument takes only this encoding.** A plain `c(1, 2)` is refused for a
+  `Vec<f64>`, because the encoding writes `structure(c(1, 2), serde = "seq")`.
+  Take values that R code writes by hand as `AsDeserialize<T>`.
+- **A value that is not the encoding of a `T` is refused** with the class
+  `miniextendr_serde_error`: a string with `serde = "int"` that is not an
+  integer, a map whose `keys` and `values` differ in length, an integer out of
+  the target type's range.
+- **128-bit integers don't read back from a buffered value.** serde buffers
+  the content of an untagged or internally tagged enum and of a
+  `#[serde(flatten)]` struct, and its buffer reads no `i128` or `u128`. Writing
+  one there works; reading it back is an error (#2257, serde-rs/serde#1682).
+- `AsSerialize<T>`, `AsDeserialize<T>`, `to_r` and `from_r` keep the general
+  mapping and its refusals.
 
 ### R objects inside a serde value
 
@@ -569,12 +687,14 @@ impl Fit {
   ([EXTERNALPTR.md](EXTERNALPTR.md#the-snapshot-encoding)). R's own sharing
   rules apply: an environment or external pointer held in two places comes
   back as one object, anything else as a copy per place.
+- **`Exact<T>`** carries the object in the same contexts as a snapshot, and
+  gives back the same object, as `from_r` does.
 - **The columnar `data.frame` builders** (`vec_to_dataframe` & co.) put it
   in a list column, the object itself in each cell. The parallel builders
   refuse list columns, this one too.
 - **Other serializers refuse it.** `serde_json`, `RValue::from_serde` and any
   other format fail with ``serde::RObject` holds an R object, which only
-  `serde::to_r` and an `ExternalPtr` snapshot can write``. No pointer or
+  `serde::to_r`, `serde::Exact` and an `ExternalPtr` snapshot can write``. No pointer or
   address is ever written as a number.
 - **Not as an internally tagged newtype variant's payload**
   (`#[serde(tag = "kind")] enum E { Data(RObject) }`): serde allows only a
@@ -611,7 +731,7 @@ column types in both cases, use the [`DataFrameRow` derive](DATAFRAME.md#serde-r
 which also accepts borrowed rows.
 
 ```rust
-use miniextendr_api::dataframe::BuiltDataFrame;
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::serde::vec_to_dataframe;
 
 #[derive(Serialize)]
@@ -623,7 +743,7 @@ struct Row {
 }
 
 #[miniextendr]
-pub fn rows_as_df(rows: Vec<Row>) -> BuiltDataFrame {
+pub fn rows_as_df(rows: Vec<Row>) -> DataFrame {
     vec_to_dataframe(&rows).unwrap()
         .rename("point_x", "x")
         .rename("point_y", "y")
@@ -631,7 +751,7 @@ pub fn rows_as_df(rows: Vec<Row>) -> BuiltDataFrame {
 }
 ```
 
-`BuiltDataFrame` implements `IntoR`, so return it directly from a
+`DataFrame` implements `IntoR`, so return it directly from a
 `#[miniextendr]` function. No explicit `.build()` or `into_sexp()` call is
 needed. The handle keeps every constructor/editing chain GC-rooted until the
 SEXP is handed to R.
@@ -654,15 +774,53 @@ let mut builder = SerdeRowBuilder::<Row>::with_schema(
 ).grow_schema();
 
 builder.push(row)?;
-let df: BuiltDataFrame = builder.finish();
+let df: DataFrame = builder.finish();
 ```
 
-`finish()` returns a rooted `BuiltDataFrame`, including for the empty
+`finish()` returns a rooted `DataFrame`, including for the empty
 0-row/0-column case.
 
 Without `grow_schema()`, the first row fixes the schema and a later row with a
 field it lacks, nested or not, is an error. With it, a new top-level field is
 appended as the last column and a new nested field joins its parent's columns.
+
+### Rows and the frame they come from
+
+Rows own their data: a `String` field copies its cell. `dataframe_to_vec(df)`
+returns the rows, `with_dataframe_rows(df, |rows| ...)` lends them to a closure,
+and `dataframe_to_vec_borrowed(df)` returns them as `BorrowedRows<'_, Row>`, a
+`Vec<Row>` that also keeps the frame rooted.
+
+A `Deserialize` impl that needs a string only while it reads the row can take a
+character cell or a factor label as `&str`, without a copy:
+
+```rust
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
+
+/// The dose of a code such as "A-10".
+struct Dose(f64);
+
+impl<'de> Deserialize<'de> for Dose {
+    fn deserialize<D: Deserializer<'de>>(row: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Cells<'a> {
+            code: &'a str,
+            scale: f64,
+        }
+        let Cells { code, scale } = Cells::deserialize(row)?;
+        let (_, dose) = code
+            .split_once('-')
+            .ok_or_else(|| D::Error::custom("no dose"))?;
+        let dose: f64 = dose.parse().map_err(D::Error::custom)?;
+        Ok(Dose(dose * scale))
+    }
+}
+```
+
+The string is valid until the row has been read, also when a later cell of the
+row runs an ALTREP callback that changes the frame. All rows are read from the
+columns and factor levels the frame had when the conversion began.
 
 ### Results and enum output shapes
 
@@ -694,9 +852,11 @@ fn results_df(rows: Vec<Result<Row, ErrorRow>>) -> Result<DataFrameShape, String
 }
 ```
 
-Every frame inside `DataFrameShape` is a rooted `BuiltDataFrame`. When an
-all-error split uses a caller-supplied sentinel, the shape keeps it alive in a
-`Preserved` handle until `IntoR` consumes the result. The shape is therefore safe
+Every frame inside `DataFrameShape` is a rooted `DataFrame`. The `results`
+slot of a split is a `SplitResults`: `Some(frame)`, or `None(sentinel)` when
+every row is an error and the caller supplied a value for that case. The shape
+keeps the sentinel alive in a `Preserved` handle until `IntoR` consumes the
+result. The shape is therefore safe
 to hold across intervening R allocations; it is not a convert-immediately view.
 `DataFrameShape` is shared with the `#[derive(DataFrameRow)]` enum split
 (`rows.into_dataframe_split()`), so it lives in `miniextendr_api::dataframe`
@@ -726,8 +886,10 @@ Error types include:
 - `TypeMismatch` - Wrong R type for target Rust type
 - `MissingField` - Required struct field not in list
 - `InvalidVariant` - Unknown enum variant name
+- `DuplicateNames` - A list read as a map repeats these names
 - `LengthMismatch` - Wrong length for tuple/array
 - `UnexpectedNa` - NA where not allowed
+- `NotInteger` - A number with a fraction, or outside the range of the integer type
 - `Overflow` - Numeric overflow in conversion
 
 ## Integration with R Object Systems
@@ -818,7 +980,7 @@ that already links miniextendr.
   │ #[derive(Serialize, │  path  │ + satellite (path dep)            │
   │   Deserialize)]     │◄───────│                                   │
   │ struct Reading {…}  │  dep   │ #[miniextendr]                    │
-  │                     │        │ fn readings_df() -> BuiltDataFrame {
+  │                     │        │ fn readings_df() -> DataFrame {
   │ NO miniextendr,     │        │   vec_to_dataframe(&readings())   │
   │ NO FFI, NO R        │        │ }   // the ONLY bridge code        │
   └────────────────────┘        └──────────────────────────────────┘
@@ -897,12 +1059,12 @@ shim:
 
 ```rust
 use miniextendr_api::{miniextendr, SEXP};
-use miniextendr_api::dataframe::BuiltDataFrame;
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::serde::{AsSerialize, from_r, vec_to_dataframe};
 
 // Vec<struct> → columnar data.frame (nested structs flatten, Option → NA).
 #[miniextendr]
-fn readings_df() -> Result<BuiltDataFrame, String> {
+fn readings_df() -> Result<DataFrame, String> {
     vec_to_dataframe(&satellite::sample_readings()).map_err(|e| e.to_string())
 }
 
@@ -1126,10 +1288,9 @@ comment before each conversion for its R help page. The second invocation
 uses `satellite::Station` with `list(noexport)` and `from_r(noexport)` to
 keep those two functions internal.
 
-The frame conversion returns a rooted `BuiltDataFrame`. The `DataFrame`
-type is a borrowed view. For [#1067](https://github.com/A2-ai/miniextendr/issues/1067)
+The frame conversion returns a rooted `DataFrame`. For [#1067](https://github.com/A2-ai/miniextendr/issues/1067)
 we tested `rows.try_into()` with the satellite readings. A pair of
-`TryFrom<&[T]>` and `TryFrom<Vec<T>>` implementations for `BuiltDataFrame`
+`TryFrom<&[T]>` and `TryFrom<Vec<T>>` implementations for `DataFrame`
 compiled in the API crate with `T: Serialize`. In the package crate both
 hit Rust’s orphan rule (E0117). A blanket `TryFrom<T>` in the API crate
 conflicted with the standard library’s conversion from `Into` (E0119).

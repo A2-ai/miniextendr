@@ -17,8 +17,7 @@ new_rational <- function(n, d) {
   if (!isTRUE(length(d) == 1L)) .miniextendr_arg_error("d", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Rational__new, .call = sys.call(), n, d)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  data <- .val
-  vctrs::new_rcrd(data, class = "Rational")
+  vctrs::new_rcrd(.val, class = "Rational")
 }
 
 #' @rdname Rational

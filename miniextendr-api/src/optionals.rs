@@ -17,6 +17,7 @@
 //! | `ndarray` | `ndarray_impl` | N-dimensional array conversions |
 //! | `nalgebra` | `nalgebra_impl` | Linear algebra type conversions |
 //! | `num-bigint` | `num_bigint_impl` | Big integer support |
+//! | `num-rational` | `num_rational_impl` | Exact fraction support |
 //! | `rust_decimal` | `rust_decimal_impl` | Decimal number support |
 //! | `ordered-float` | `ordered_float_impl` | Order or reject NaN values |
 //! | `uuid` | `uuid_impl` | UUID conversions |
@@ -30,7 +31,7 @@
 //! | `num-complex` | `num_complex_impl` | Complex number support |
 //! | `url` | `url_impl` | URL parsing and validation |
 //! | `sha2` | `sha2_impl` | Cryptographic hashing |
-//! | `blake3` | `blake3_impl` | BLAKE3 hashing |
+//! | `blake3` | `blake3_impl` | BLAKE3 hashing, keyed hashing and key derivation |
 //! | `md5` | `md5_impl` | MD5 hashing (interop only — broken crypto) |
 //! | `globset` | `globset_impl` | Shell-style glob matching |
 //! | `zstd` | `zstd_impl` | zstd compression |
@@ -258,6 +259,19 @@ pub use num_bigint_impl::{
     BigInt, BigUint, RBigIntBitOps, RBigIntOps, RBigUintBitOps, RBigUintOps,
 };
 
+/// Integration with the `num-rational` crate.
+///
+/// Provides conversions for `Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`,
+/// `BigRational` via R character vectors (`"p/q"`).
+///
+/// Enable with `features = ["num-rational"]`.
+#[cfg(feature = "num-rational")]
+pub mod num_rational_impl;
+#[cfg(all(feature = "num-rational", feature = "num-bigint"))]
+pub use num_rational_impl::BigRational;
+#[cfg(feature = "num-rational")]
+pub use num_rational_impl::Ratio;
+
 /// Integration with the `rust_decimal` crate.
 ///
 /// Provides conversions for `Decimal` via R character vectors.
@@ -379,9 +393,9 @@ pub use indexmap_impl::{IndexMap, RIndexMapOps};
 // region: Date/Time
 
 // Shared macro for the REALSXP-backed datetime conversion matrix (8 impls per type).
-// Used by time_impl and jiff_impl; not a public export.
-#[cfg(any(feature = "time", feature = "jiff"))]
-mod datetime_realsxp;
+// Used by time_impl, jiff_impl and, without a feature, `crate::difftime`; not a
+// public export.
+pub(crate) mod datetime_realsxp;
 
 /// Time and date support via the `time` crate.
 ///
@@ -418,8 +432,9 @@ pub mod serde_impl;
 #[cfg(feature = "serde_json")]
 pub use serde_impl::{
     FactorHandling, JsonOptions, JsonValue, NaHandling, RDeserialize, RJsonBridge, RJsonValueOps,
-    RSerialize, SpecialFloatHandling, json_from_sexp, json_from_sexp_permissive,
-    json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    RSerialize, SpecialFloatHandling, WholeNumberHandling, json_from_sexp,
+    json_from_sexp_permissive, json_from_sexp_strict, json_from_sexp_with, json_into_sexp,
+    json_object_from_sexp_with,
 };
 
 /// Integration with the `borsh` crate for binary serialization.
@@ -467,13 +482,17 @@ pub use sha2_impl::{sha256_bytes, sha256_str, sha512_bytes, sha512_str};
 
 /// Integration with the `blake3` crate for fast cryptographic hashing.
 ///
-/// Provides BLAKE3 hashing helpers (hex + raw 32-byte digest).
+/// Provides BLAKE3 hashing helpers (hex + raw 32-byte digest), keyed hashing
+/// and key derivation.
 ///
 /// Enable with `features = ["blake3"]`.
 #[cfg(feature = "blake3")]
 pub mod blake3_impl;
 #[cfg(feature = "blake3")]
-pub use blake3_impl::{blake3_bytes, blake3_hex, blake3_str};
+pub use blake3_impl::{
+    blake3_bytes, blake3_derive_key, blake3_hex, blake3_keyed_bytes, blake3_keyed_hex,
+    blake3_keyed_str, blake3_str,
+};
 
 /// Integration with the `md5` crate for legacy hashing.
 ///
@@ -555,7 +574,7 @@ pub use tinyvec_impl::{Array, ArrayVec, TinyVec};
 /// Integration with the Apache Arrow columnar format.
 ///
 /// Provides zero-copy (where possible) conversions between R vectors/data.frames
-/// and Arrow arrays/RecordBatch.
+/// and Arrow arrays/RecordBatch, and any `RecordBatchReader` as one data.frame.
 ///
 /// Enable with `features = ["arrow"]`.
 #[cfg(feature = "arrow")]
@@ -563,8 +582,9 @@ pub mod arrow_impl;
 #[cfg(feature = "arrow")]
 pub use arrow_impl::{
     Array as ArrowArray, ArrayRef, BooleanArray, DataType, Date32Array, DictionaryArray, Field,
-    Float64Array, Int32Array, RecordBatch, Schema, StringArray, StringDictionaryArray,
-    TimestampSecondArray, UInt8Array,
+    Float64Array, Int32Array, RecordBatch, RecordBatches, Schema, StringArray,
+    StringDictionaryArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    TimestampNanosecondArray, TimestampSecondArray, UInt8Array,
 };
 // endregion
 

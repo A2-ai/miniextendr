@@ -66,8 +66,8 @@ pub use nalgebra::{DMatrix, DVector, SMatrix, SVector};
 use crate::from_r::{SexpError, SexpLengthError, TryFromSexp};
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
-use crate::into_r_error::{IntoRError, r_dimension};
-use crate::{IsNA, Preserved, R_xlen_t, RNativeType, SEXP, SEXPTYPE, SexpExt};
+use crate::into_r_error::{IntoRError, r_dimension, r_length};
+use crate::{IsNA, Preserved, RNativeType, SEXP, SEXPTYPE, SexpExt};
 use nalgebra::Scalar;
 
 // region: Blanket implementations for DVector and DMatrix
@@ -142,6 +142,7 @@ where
 /// Convert `DVector<T>` to R vector.
 impl<T: RNativeType + Scalar> IntoR for DVector<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let data: Vec<T> = self.data.into();
@@ -162,6 +163,7 @@ impl<T: RNativeType + Scalar> IntoR for DVector<T> {
 /// nalgebra stores data in column-major order (same as R), so this is efficient.
 impl<T: RNativeType + Scalar> IntoR for DMatrix<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let nrow = self.nrows();
@@ -211,19 +213,13 @@ fn get_matrix_dims(sexp: SEXP) -> Result<(usize, usize), SexpError> {
             .into());
         }
 
-        // Validate: reject negative or NA dimensions (NA_INTEGER is i32::MIN)
-        let nrow = dim_slice[0];
-        let ncol = dim_slice[1];
-        if nrow < 0 || ncol < 0 {
-            return Err(SexpError::InvalidValue(
+        // An NA dimension is i32::MIN, which is refused as negative.
+        match (usize::try_from(dim_slice[0]), usize::try_from(dim_slice[1])) {
+            (Ok(nrow), Ok(ncol)) => Ok((nrow, ncol)),
+            _ => Err(SexpError::InvalidValue(
                 "matrix dimensions must be non-negative".into(),
-            ));
+            )),
         }
-
-        Ok((
-            usize::try_from(nrow).expect("nrow overflow"),
-            usize::try_from(ncol).expect("ncol overflow"),
-        ))
     }
 }
 // endregion
@@ -295,6 +291,7 @@ where
 /// nalgebra stores data in column-major order (same as R), so this is efficient.
 impl<T: RNativeType + Scalar, const R: usize, const C: usize> IntoR for SMatrix<T, R, C> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(unsafe {
@@ -346,6 +343,7 @@ where
 
 impl<T: RNativeType + Scalar, const R: usize, const C: usize> IntoR for Option<SMatrix<T, R, C>> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -439,7 +437,7 @@ impl_te_nalgebra!(SMatrix<i32, 4, 4>, "nalgebra::SMatrix<i32,4,4>");
 /// ```
 pub trait RVectorOps {
     /// Get the number of elements in the vector.
-    fn len(&self) -> i32;
+    fn len(&self) -> usize;
 
     /// Check if the vector is empty.
     fn is_empty(&self) -> bool;
@@ -468,11 +466,13 @@ pub trait RVectorOps {
     /// Get the maximum element.
     fn max(&self) -> f64;
 
-    /// Get the index of the minimum element (0-based).
-    fn argmin(&self) -> i32;
+    /// Get the index of the minimum element (0-based), skipping `NaN`; `-1`
+    /// when no element is left.
+    fn argmin(&self) -> i64;
 
-    /// Get the index of the maximum element (0-based).
-    fn argmax(&self) -> i32;
+    /// Get the index of the maximum element (0-based), skipping `NaN`; `-1`
+    /// when no element is left.
+    fn argmax(&self) -> i64;
 
     /// Compute the dot product with another vector.
     fn dot(&self, other: &Self) -> f64;
@@ -494,8 +494,8 @@ pub trait RVectorOps {
 }
 
 impl RVectorOps for DVector<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(DVector::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        DVector::len(self)
     }
 
     fn is_empty(&self) -> bool {
@@ -538,23 +538,21 @@ impl RVectorOps for DVector<f64> {
         self.iter().copied().fold(f64::NEG_INFINITY, f64::max)
     }
 
-    fn argmin(&self) -> i32 {
+    fn argmin(&self) -> i64 {
         // Skip NaN values — NaN is not comparable; returning NaN index is misleading
-        self.iter()
-            .enumerate()
+        (0..)
+            .zip(self.iter())
             .filter(|(_, x)| !x.is_nan())
-            .min_by(|(_, a), (_, b)| a.partial_cmp(b).expect("NaN filtered"))
-            .map(|(i, _)| i32::try_from(i).expect("index exceeds i32"))
-            .unwrap_or(-1)
+            .min_by(|(_, a), (_, b)| a.partial_cmp(b).expect("NaN was filtered out"))
+            .map_or(-1, |(i, _)| i)
     }
 
-    fn argmax(&self) -> i32 {
-        self.iter()
-            .enumerate()
+    fn argmax(&self) -> i64 {
+        (0..)
+            .zip(self.iter())
             .filter(|(_, x)| !x.is_nan())
-            .max_by(|(_, a), (_, b)| a.partial_cmp(b).expect("NaN filtered"))
-            .map(|(i, _)| i32::try_from(i).expect("index exceeds i32"))
-            .unwrap_or(-1)
+            .max_by(|(_, a), (_, b)| a.partial_cmp(b).expect("NaN was filtered out"))
+            .map_or(-1, |(i, _)| i)
     }
 
     fn dot(&self, other: &Self) -> f64 {
@@ -600,13 +598,13 @@ impl RVectorOps for DVector<f64> {
 /// ```
 pub trait RMatrixOps {
     /// Get the number of rows.
-    fn nrows(&self) -> i32;
+    fn nrows(&self) -> usize;
 
     /// Get the number of columns.
-    fn ncols(&self) -> i32;
+    fn ncols(&self) -> usize;
 
     /// Get the shape as (rows, cols).
-    fn shape(&self) -> (i32, i32);
+    fn shape(&self) -> (usize, usize);
 
     /// Check if the matrix is square.
     fn is_square(&self) -> bool;
@@ -673,19 +671,16 @@ pub trait RMatrixOps {
 }
 
 impl RMatrixOps for DMatrix<f64> {
-    fn nrows(&self) -> i32 {
-        i32::try_from(DMatrix::nrows(self)).expect("nrows exceeds i32")
+    fn nrows(&self) -> usize {
+        DMatrix::nrows(self)
     }
 
-    fn ncols(&self) -> i32 {
-        i32::try_from(DMatrix::ncols(self)).expect("ncols exceeds i32")
+    fn ncols(&self) -> usize {
+        DMatrix::ncols(self)
     }
 
-    fn shape(&self) -> (i32, i32) {
-        (
-            i32::try_from(DMatrix::nrows(self)).expect("nrows exceeds i32"),
-            i32::try_from(DMatrix::ncols(self)).expect("ncols exceeds i32"),
-        )
+    fn shape(&self) -> (usize, usize) {
+        DMatrix::shape(self)
     }
 
     fn is_square(&self) -> bool {
@@ -919,6 +914,7 @@ where
     Coerced<T, R>: Scalar,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -941,6 +937,7 @@ where
     Coerced<T, R>: Scalar,
 {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -1067,7 +1064,7 @@ impl<T: RNativeType> RVecStorage<T, Dyn, U1> {
     ///
     /// Must be called on R's main thread.
     pub unsafe fn new_vector(len: usize, init: impl FnOnce(&mut [T])) -> Self {
-        let r_len = R_xlen_t::try_from(len).expect("vector length exceeds R_xlen_t");
+        let r_len = r_length(len).unwrap_or_else(|e| e.raise());
         let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
         let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
@@ -1134,10 +1131,8 @@ impl<T: RNativeType> RVecStorage<T, Dyn, Dyn> {
     ///
     /// Must be called on R's main thread.
     pub unsafe fn new_matrix(nrows: usize, ncols: usize, init: impl FnOnce(&mut [T])) -> Self {
-        let total = nrows
-            .checked_mul(ncols)
-            .expect("matrix size overflows usize");
-        let r_total = R_xlen_t::try_from(total).expect("matrix length exceeds R_xlen_t");
+        let total = nrows.saturating_mul(ncols);
+        let r_total = r_length(total).unwrap_or_else(|e| e.raise());
         let sexp = unsafe { sys::Rf_allocVector(T::SEXP_TYPE, r_total) };
         let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
@@ -1380,7 +1375,7 @@ impl<T: RNativeType + Scalar + Copy> IntoR for RDMatrix<T> {
 mod tests;
 // endregion
 
-// region: ALTREP support for nalgebra DVector (Lazy<DVector<T>>)
+// region: ALTREP support for nalgebra DVector (Altrep<DVector<T>>)
 
 use crate::altrep_data::{AltIntegerData, AltRealData, AltrepDataptr, AltrepLen};
 

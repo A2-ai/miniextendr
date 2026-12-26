@@ -3,6 +3,9 @@
 \name{color}
 \alias{color}
 \title{The \code{color()} generic}
+\usage{
+color(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -1,4 +1,4 @@
-# Declared R formals (#1842): `formal = "row.names"` gives a parameter an R
+# Declared R formals (#1842): `r_name = "row.names"` gives a parameter an R
 # name that is no Rust identifier (src/rust/formal_name_tests.rs).
 
 caught <- function(expr) tryCatch(expr, error = identity)

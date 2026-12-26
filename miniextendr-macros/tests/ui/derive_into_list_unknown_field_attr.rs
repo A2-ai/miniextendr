@@ -1,4 +1,4 @@
-//! Test: unknown #[into_list] field option.
+//! Test: `#[into_list(...)]` takes no field option.
 
 use miniextendr_macros::IntoList;
 

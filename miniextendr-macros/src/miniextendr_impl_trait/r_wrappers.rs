@@ -104,7 +104,8 @@ pub(super) fn generate_trait_r_wrapper(
             // class stays undocumented but dispatchable. A `noexport`-driven
             // suppression (no explicit `@noRd`) additionally drops `@export`:
             // `noexport` means zero observable trace, not "documented nowhere
-            // but still dispatchable".
+            // but still dispatchable". `@exportS3Method NULL` says so to
+            // roxygen2, which reports an unregistered S3 method as forgotten.
             let keep_export = class_has_no_rd;
             let mut filtered = Vec::new();
             let mut roxygen_block: Vec<&str> = Vec::new();
@@ -119,6 +120,9 @@ pub(super) fn generate_trait_r_wrapper(
                         {
                             out.push(line.to_string());
                         }
+                    }
+                    if !keep_export {
+                        out.push("#' @exportS3Method NULL".to_string());
                     }
                 }
                 block.clear();
@@ -153,11 +157,11 @@ pub(super) fn generate_trait_r_wrapper(
         }
     } else if internal {
         // internal → documented, but @export/@exportMethod becomes @keywords
-        // internal. The bare `@export` of an S3 method block (one with
-        // `@method`) stays: it is the `S3method()` registration, which an
-        // inherent `internal` S3 impl keeps too, and without it a method on
-        // another package's generic (`summary`) dispatches only from inside
-        // the namespace.
+        // internal. The bare `@export` or `@exportS3Method pkg::generic` of an
+        // S3 method block (one with `@method`) stays: it is the `S3method()`
+        // registration, which an inherent `internal` S3 impl keeps too, and
+        // without it a method on another package's generic (`summary`,
+        // `generics::tidy`) dispatches only from inside the namespace.
         let has_export = result.lines().any(|line| line.contains("@export"));
         let lines: Vec<&str> = result.lines().collect();
         let mut processed: Vec<String> = Vec::with_capacity(lines.len());
@@ -171,7 +175,9 @@ pub(super) fn generate_trait_r_wrapper(
             let block = &lines[start..end];
             let registers_s3 = roxygen && block.iter().any(|line| line.contains("@method "));
             for &line in block {
-                if line.contains("@export") && !(registers_s3 && line.trim_end() == "#' @export") {
+                let registration =
+                    line.trim_end() == "#' @export" || line.starts_with("#' @exportS3Method ");
+                if line.contains("@export") && !(registers_s3 && registration) {
                     processed.push("#' @keywords internal".to_string());
                 } else {
                     processed.push(line.to_string());
@@ -395,9 +401,8 @@ fn push_param_tags(lines: &mut Vec<String>, method: &TraitMethod) {
 }
 
 /// Check the R formals of every trait method
-/// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)). Every
-/// dispatching class system defaults an instance method's receiver to `x`.
-/// S3/S4 existing-generic overrides can select another receiver. S7
+/// ([`check_r_formals`](crate::r_wrapper_builder::check_r_formals)). An S3 or
+/// S4 instance method's receiver is [`TraitMethod::receiver`], an S7 one's `x`. S7
 /// shortcuts and Env/R6 trait methods use the injected receiver
 /// `.mx_self`, which cannot be spelled by a Rust parameter.
 fn check_trait_method_formals(
@@ -449,7 +454,7 @@ fn check_trait_method_formals(
         let mut reserved = Vec::new();
         if dispatches {
             reserved.push((
-                method.receiver.as_deref().unwrap_or("x").to_string(),
+                method.receiver(class_system).into_owned(),
                 format!("is the receiver of the generated {system} trait method"),
             ));
         }
@@ -703,7 +708,7 @@ fn generate_trait_s3_r_wrapper(
             .clone()
             .unwrap_or_else(|| method.r_method_name());
         let (generic_package, generic_name) = crate::naming::split_generic(&qualified_generic);
-        let receiver = method.receiver.as_deref().unwrap_or("x");
+        let receiver = method.receiver(ClassSystem::S3);
         let s3_method_name = format!("{generic_name}.{class_str}");
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions)
@@ -712,7 +717,7 @@ fn generate_trait_s3_r_wrapper(
         if method.generic.is_none() {
             if !opts.internal && !opts.noexport && !opts.class_has_no_rd {
                 lines.push(format!(
-                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_str}", export=true)"#
+                    r#".__MX_GENERIC_DOC__(kind="S3", generic="{generic_name}", class="{class_str}", export=true, dispatch="{receiver}")"#
                 ));
             }
             // S3 generic roxygen (only create if doesn't exist). The type-qualified
@@ -738,13 +743,14 @@ fn generate_trait_s3_r_wrapper(
                 .name(&s3_method_name)
                 .rdname(method_page(method, &type_str));
             // On an author topic its own block describes the method and documents
-            // `x` and `...` (#1590); the structural lines would only compete.
+            // the receiver and `...` (#1590); the structural lines would only
+            // compete.
             let generic_roxygen = if joins_author_topic(method, &type_str) {
                 generic_roxygen
             } else {
                 generic_roxygen
                     .description(format!("S3 generic for `{}`", generic_name))
-                    .custom("@param x An object")
+                    .custom(format!("@param {receiver} An object"))
                     .custom("@param ... Additional arguments passed to methods")
             };
             let generic_roxygen = if crate::roxygen::orders_after_topic_blocks(tags, &type_str) {
@@ -770,14 +776,15 @@ fn generate_trait_s3_r_wrapper(
             }
 
             // S3 generic definition
-            lines.push(emit_s3_generic_guard(generic_name));
+            lines.push(emit_s3_generic_guard(generic_name, &receiver));
             lines.push(String::new());
         }
 
         // S3 method: generic.class
+        let receiver_code = crate::naming::r_def_name(&receiver);
         let full_params = crate::r_class_formatter::instance_formals(
             &ctx.params,
-            receiver,
+            &receiver_code,
             !method.no_dispatch_dots,
         );
 
@@ -815,7 +822,7 @@ fn generate_trait_s3_r_wrapper(
         push_method_param_docs(&mut lines, &ctx, &type_str);
 
         // Build .Call() invocation
-        let call = ctx.instance_call(receiver);
+        let call = ctx.instance_call(&receiver_code);
 
         // Always define the S3 method (roxygen expects it for NAMESPACE export)
         lines.push(format!(
@@ -825,7 +832,7 @@ fn generate_trait_s3_r_wrapper(
         ));
         ctx.emit_method_prelude(&mut lines, "  ", generic_name, &full_params);
         lines.extend(ctx.method_body_lines(&call, ClassSystem::S3));
-        finish_instance_body(&mut lines, method, receiver);
+        finish_instance_body(&mut lines, method, &receiver_code);
         lines.push("}".to_string());
 
         // Additionally register as S7 method if the generic is S7
@@ -969,7 +976,7 @@ fn generate_trait_s4_r_wrapper(
             .generic
             .clone()
             .unwrap_or_else(|| format!("s4_trait_{}_{}", trait_name, method.r_method_name()));
-        let receiver = method.receiver.as_deref().unwrap_or("x");
+        let receiver = &*method.receiver(ClassSystem::S4);
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
 

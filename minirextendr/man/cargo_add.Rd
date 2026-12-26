@@ -5,7 +5,6 @@
 \title{Add a dependency to Cargo.toml}
 \usage{
 cargo_add(
-  path = ".",
   dep,
   features = NULL,
   no_default_features = FALSE,
@@ -22,12 +21,11 @@ cargo_add(
   target = NULL,
   dry_run = FALSE,
   offline = FALSE,
-  quiet = FALSE
+  quiet = FALSE,
+  path = "."
 )
 }
 \arguments{
-\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
-
 \item{dep}{Dependency specification. Can be:
 \itemize{
 \item A crate name: \code{"serde"}
@@ -66,6 +64,8 @@ cargo_add(
 \item{offline}{Logical. If TRUE, run without network access.}
 
 \item{quiet}{Logical. If TRUE, suppress cargo output.}
+
+\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
 }
 \value{
 Invisibly returns TRUE on success

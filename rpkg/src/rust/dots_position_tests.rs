@@ -217,7 +217,7 @@ impl DotsPosS7 {
     }
 }
 
-/// vctrs class: vctrs impls take no instance methods (MXL120), so the formal
+/// vctrs class: vctrs impls take no instance methods, so the formal
 /// after the dots sits on a static helper.
 pub struct DotsPosVctrs;
 

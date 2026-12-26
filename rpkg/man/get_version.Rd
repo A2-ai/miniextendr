@@ -3,6 +3,9 @@
 \name{get_version}
 \alias{get_version}
 \title{The \code{get_version()} generic}
+\usage{
+get_version(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

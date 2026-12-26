@@ -21,7 +21,7 @@
 //! `r_on_exit`, `r_post_checks`, parameter defaults) is qualified the same way.
 //!
 //! A formal is a Rust parameter name without its leading underscores and
-//! without `r#`, unless the parameter declares its R name with `formal`
+//! without `r#`, unless the parameter declares its R name with `r_name`
 //! (#1842). A Rust identifier cannot contain `.`, so only a declared formal can
 //! be named `is.character`, `match.call` or `.Call`: dotted base callees are
 //! listed and qualified like the others. A declared formal can't take a name
@@ -72,10 +72,12 @@ pub(crate) const BASE_CALLEES: &[&str] = &[
     // `restored(refuse = "every_read")` (#1901).
     "character",
     "class",
+    "do.call",
     "double",
     "emptyenv",
     "environment",
     "environmentName",
+    "eval",
     "exists",
     "get",
     "get0",
@@ -136,6 +138,7 @@ pub(crate) const BASE_CALLEES: &[&str] = &[
     "typeof",
     "unclass",
     "unique",
+    "unlist",
     "vector",
     "warning",
 ];

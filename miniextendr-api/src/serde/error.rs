@@ -6,6 +6,7 @@
 use std::fmt;
 
 use crate::condition::RConditionData;
+use crate::from_r::BATCHED_ERROR_CAP;
 
 /// The class of the R error an [`RSerdeError`] raises, before the
 /// `rust_error` classes: a failed [`AsSerialize`](super::AsSerialize) return,
@@ -44,6 +45,11 @@ pub enum RSerdeError {
         expected: Vec<&'static str>,
     },
 
+    /// Names that occur more than once in a list read as a map, which could
+    /// keep only one of their elements. Each name is here once; the message
+    /// shows the first ten.
+    DuplicateNames(Vec<String>),
+
     /// Length mismatch (e.g., tuple deserialization).
     LengthMismatch {
         /// Expected length.
@@ -61,6 +67,18 @@ pub enum RSerdeError {
         from: &'static str,
         /// The target type name.
         to: &'static str,
+    },
+
+    /// An R number that is not a value of the integer type asked for: it has a
+    /// fraction, is `NaN` or infinite, or is outside the type's range.
+    NotInteger {
+        /// The R number.
+        value: f64,
+        /// The integer type.
+        to: &'static str,
+        /// The number's position, counted from one, in a vector of more than
+        /// one element.
+        element: Option<usize>,
     },
 
     /// Invalid UTF-8 in R string.
@@ -118,6 +136,15 @@ impl fmt::Display for RSerdeError {
                     expected.join(", ")
                 )
             }
+            RSerdeError::DuplicateNames(names) => {
+                let listed = &names[..names.len().min(BATCHED_ERROR_CAP)];
+                let s = if names.len() == 1 { "" } else { "s" };
+                write!(f, "duplicate name{s} '{}'", listed.join("', '"))?;
+                if names.len() > listed.len() {
+                    write!(f, "; and {} more", names.len() - listed.len())?;
+                }
+                Ok(())
+            }
             RSerdeError::LengthMismatch { expected, actual } => {
                 write!(f, "length mismatch: expected {}, got {}", expected, actual)
             }
@@ -126,6 +153,23 @@ impl fmt::Display for RSerdeError {
             }
             RSerdeError::Overflow { from, to } => {
                 write!(f, "overflow converting {} to {}", from, to)
+            }
+            RSerdeError::NotInteger { value, to, element } => {
+                if value.fract() == 0.0 && value.abs() < 1e15 {
+                    write!(f, "{value} is out of range for {to}")?;
+                } else if value.fract() == 0.0 {
+                    // Shortest exponent form: `1e300`, not 301 digits.
+                    write!(f, "{value:e} is out of range for {to}")?;
+                } else if value.is_infinite() {
+                    let sign = if *value < 0.0 { "-" } else { "" };
+                    write!(f, "{sign}Inf is not a whole number")?;
+                } else {
+                    write!(f, "{value} is not a whole number")?;
+                }
+                match element {
+                    Some(position) => write!(f, " (element {position})"),
+                    None => Ok(()),
+                }
             }
             RSerdeError::InvalidUtf8 => {
                 write!(f, "invalid UTF-8 in R string")

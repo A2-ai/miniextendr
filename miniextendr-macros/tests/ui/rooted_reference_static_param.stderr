@@ -21,3 +21,9 @@ error: this parameter borrows the call's argument and cannot be `'static`; write
    |
 28 | pub fn keep_words(words: Vec<Option<Cow<'static, str>>>) {
    |                                         ^^^^^^^
+
+error: this parameter borrows the call's argument and cannot be `'static`; write `'_` or elide the lifetime, or take an owned type (`ProtectedStrVec`, `Vec`, `String`) to keep the data after the call
+  --> tests/ui/rooted_reference_static_param.rs:33:43
+   |
+33 | pub fn keep_optional_cow(text: Option<Cow<'static, str>>) {
+   |                                           ^^^^^^^

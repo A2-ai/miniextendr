@@ -643,7 +643,9 @@ invalid choice. In both cases the field lists every failure. A nested list
 reports the failing outer positions. The field is an integer vector, or a
 double vector if a position exceeds R's integer range. A check that supplies
 its own `index` field keeps it. Checks on the whole argument, such as a
-wrong input type, do not add a position.
+wrong input type, do not add a position. Neither do the elements of a list
+entry read by name, whose positions count within the entry: the message has
+them, after the name (`entry 'doses': NA is not allowed (element 2)`).
 
 It classes failed return conversions too: every `IntoR::Error` implements
 `RConditionData`, so a failed conversion raises its message, classes and
@@ -687,6 +689,14 @@ both `std::error::Error` and `RConditionData`, plain `?` uses the standard
 error conversion and keeps its display text and cause chain. Write
 `check(value).map_err(RError::from_condition)?` to carry the callee's R
 classes, fields, call choice and parent through to R handlers.
+
+`.class()` adds classes after those the error has. `.replace_class()` drops
+those first and keeps the message, fields, call and cause, so a step can raise
+the error of a function it calls under a class of its own:
+
+```rust
+let model = read_model(path).map_err(|e| e.replace_class(["pkg_preflight_error", "pkg_error"]))?;
+```
 
 The `.without_call()` builder raises the error with no call
 ([Conditions without a call](#conditions-without-a-call)). `RError` implements

@@ -18,6 +18,7 @@ just minirextendr-check
 2. Run `just templates-sync` to apply the approved differences to both layouts. It discovers new R helpers under `rpkg/tools/` automatically.
 3. For intentional template-specific edits, `just templates-approve` locks the delta into `patches/templates.patch`.
 4. `just templates-check` verifies no unexpected drift in CI.
+5. Commit, then run `just showcase-upgrade`: `examples/pigworld/` is a scaffolded package, and CI fails when an upgrade would change it.
 
 Templates may have extra standalone-project logic (e.g., checking for miniextendr-api before applying path overrides, running `cargo vendor` for transitive deps). That delta is what `patches/templates.patch` records.
 

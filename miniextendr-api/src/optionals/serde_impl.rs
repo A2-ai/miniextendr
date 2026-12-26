@@ -79,6 +79,43 @@ pub enum FactorHandling {
     Label,
     /// Use the factor level index as an integer (1-based, matching R).
     Index,
+    /// Return an error when a factor is encountered.
+    Error,
+}
+
+/// How to write a data frame to JSON.
+#[derive(Debug, Clone, Default)]
+pub enum DataFrameHandling {
+    /// An object with one array per column (default):
+    /// `{"id":["a","b"],"dose":[1.0,2.0]}`. A column is an array for any number
+    /// of rows, also for one.
+    #[default]
+    Columns,
+    /// An array with one object per row:
+    /// `[{"id":"a","dose":1.0},{"id":"b","dose":2.0}]`. A column that is itself
+    /// a data frame gives each row an object, and a list column the element of
+    /// the row. The row names are not written.
+    Rows,
+}
+
+/// How to write a whole R double (`5`, `c(1, 2)`) to JSON.
+///
+/// A number typed in R without the `L` suffix is a double, so `5` becomes the
+/// JSON float `5.0`. Code that wants an integer fails on that:
+/// [`JsonValue::as_u64`] gives `None`, and [`serde_json::from_value`] refuses
+/// it for an integer field. [`JsonOptions`] shows a struct read with
+/// [`Integer`](Self::Integer).
+#[derive(Debug, Clone, Default)]
+pub enum WholeNumberHandling {
+    /// Write every double as a float, `5` as `5.0` (default).
+    #[default]
+    Float,
+    /// Write a double as an integer when that is exact: it has no fractional
+    /// part and its magnitude is below 2^53, from where on a double can stand
+    /// for more than one integer. `5` is `5` and `-5` is `-5`. Every other
+    /// double stays a float: `2.5`, `1e300`, and `-0.0`, whose sign an
+    /// integer would lose.
+    Integer,
 }
 
 /// Options for converting R objects to JSON.
@@ -95,6 +132,42 @@ pub enum FactorHandling {
 ///
 /// let json = json_from_sexp_with(sexp, &opts)?;
 /// ```
+///
+/// # Whole numbers
+///
+/// `whole_number` applies to each double on its own, in scalars, vectors,
+/// nested lists and data frame columns: `c(1, 2.5)` becomes `[1, 2.5]`. A JSON
+/// array has no element type, so an element is written as it would be alone,
+/// and a fraction or an `NA` elsewhere in the vector doesn't change it.
+///
+/// A class on a double vector is not read, with either choice. A `Date` is
+/// its number of days since 1970-01-01, a `POSIXct` its number of seconds, so
+/// [`WholeNumberHandling::Integer`] writes days and whole seconds as integers
+/// and a time with a fraction of a second as a float.
+///
+/// [`json_into_sexp`] reads an integer back as an R integer when one holds it,
+/// so `5` comes back as `5L`; a float stays a double.
+///
+/// To fill a Rust type, try [`from_r`](crate::serde::from_r) or
+/// [`AsDeserialize`](crate::serde::AsDeserialize) first. They need no JSON
+/// value and read whole doubles into `i32`, `i64`, `u32` and `u64` fields.
+/// Inside a `#[serde(flatten)]` struct or an internally tagged enum they
+/// can't, because serde stores the value there before it knows the field's
+/// type. This option is for those, and for code that needs a [`JsonValue`]:
+///
+/// ```rust,ignore
+/// #[derive(serde::Deserialize)]
+/// struct Run { seed: u64, sizes: Vec<u32> }
+///
+/// // run(list(seed = 42, sizes = c(10, 20)))
+/// #[miniextendr]
+/// fn run(settings: SEXP) -> Result<String, String> {
+///     let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+///     let json = json_from_sexp_with(settings, &opts).map_err(|e| e.to_string())?;
+///     let run: Run = serde_json::from_value(json).map_err(|e| e.to_string())?;
+///     Ok(format!("{} {:?}", run.seed, run.sizes))
+/// }
+/// ```
 #[derive(Debug, Clone, Default)]
 pub struct JsonOptions {
     /// How to handle NA values.
@@ -105,10 +178,15 @@ pub struct JsonOptions {
     pub inf: SpecialFloatHandling,
     /// How to serialize factors.
     pub factor: FactorHandling,
+    /// How to write whole doubles.
+    pub whole_number: WholeNumberHandling,
+    /// How to write data frames.
+    pub data_frame: DataFrameHandling,
 }
 
 impl JsonOptions {
-    /// Create new options with defaults (NA→null, NaN/Inf→error, factors→labels).
+    /// Create new options with defaults (NA→null, NaN/Inf→error, factors→labels,
+    /// doubles→floats).
     pub fn new() -> Self {
         Self::default()
     }
@@ -120,6 +198,8 @@ impl JsonOptions {
             nan: SpecialFloatHandling::Error,
             inf: SpecialFloatHandling::Error,
             factor: FactorHandling::Label,
+            whole_number: WholeNumberHandling::Float,
+            data_frame: DataFrameHandling::Columns,
         }
     }
 
@@ -130,6 +210,8 @@ impl JsonOptions {
             nan: SpecialFloatHandling::Null,
             inf: SpecialFloatHandling::Null,
             factor: FactorHandling::Label,
+            whole_number: WholeNumberHandling::Float,
+            data_frame: DataFrameHandling::Columns,
         }
     }
 
@@ -151,15 +233,28 @@ impl JsonOptions {
         self
     }
 
+    /// Set data frame handling.
+    pub fn data_frame(mut self, handling: DataFrameHandling) -> Self {
+        self.data_frame = handling;
+        self
+    }
+
     /// Set factor handling.
     pub fn factor(mut self, handling: FactorHandling) -> Self {
         self.factor = handling;
         self
     }
+
+    /// Set whole-number handling.
+    pub fn whole_number(mut self, handling: WholeNumberHandling) -> Self {
+        self.whole_number = handling;
+        self
+    }
 }
+use crate::coerce::TryCoerce;
 use crate::from_r::{
-    SexpError, TryFromSexp, impl_option_try_from_sexp, impl_vec_option_try_from_sexp_list,
-    impl_vec_try_from_sexp_list, try_charsxp_to_str,
+    BatchedErrors, SexpClassError, SexpError, TryFromSexp, impl_option_try_from_sexp,
+    impl_vec_option_try_from_sexp_list, impl_vec_try_from_sexp_list, try_charsxp_to_str,
 };
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
@@ -254,7 +349,32 @@ impl<T: for<'de> Deserialize<'de>> RDeserialize for T {
 /// let json = json_from_sexp_with(sexp, &opts)?;
 /// ```
 pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
-    sexp_to_json_value(sexp, opts)
+    sexp_to_json_value(sexp, opts, false).map_err(from_the_top)
+}
+
+/// The path of an error, without the `$` in front of its first name.
+fn from_the_top(error: SexpError) -> SexpError {
+    match error {
+        SexpError::Entry { name, error } => SexpError::Entry {
+            name: name.strip_prefix('$').unwrap_or(&name).to_owned(),
+            error,
+        },
+        other => other,
+    }
+}
+
+/// `error` one `step` further in, such as `$dose` or `[[2]]`.
+fn within(mut step: String, error: SexpError) -> SexpError {
+    match error {
+        SexpError::Entry { name, error } => {
+            step.push_str(&name);
+            SexpError::Entry { name: step, error }
+        }
+        error => SexpError::Entry {
+            name: step,
+            error: Box::new(error),
+        },
+    }
 }
 
 /// Convert an R object to a JSON value with default options.
@@ -263,12 +383,16 @@ pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, 
 /// - `NULL` -> `Null`
 /// - Scalar `LGLSXP` -> `Bool` (NA -> `Null`)
 /// - Scalar `INTSXP` -> `Number` (NA -> `Null`)
-/// - Scalar `REALSXP` -> `Number` (NA/NaN/Inf -> error)
+/// - Scalar `REALSXP` -> `Number`, a float also for a whole number (NA -> `Null`,
+///   NaN/Inf -> error; see [`JsonOptions::whole_number`])
 /// - Scalar `STRSXP` -> `String` (NA -> `Null`)
-/// - Vector of length > 1 -> `Array`
+/// - Vector of any other length -> `Array`. `I(5)` is an array of one: `I()`
+///   says that a vector of length one is no single value
 /// - Named `VECSXP` -> `Object` (an NA name becomes `V` plus its 1-based position)
 /// - Unnamed `VECSXP` -> `Array`
 /// - Factor -> `String` (via levels)
+/// - Data frame -> `Object` with an `Array` per column, of any length (see
+///   [`JsonOptions::data_frame`])
 ///
 /// # Errors
 ///
@@ -276,6 +400,9 @@ pub fn json_from_sexp_with(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, 
 /// - `NaN` or `Inf` values (JSON has no representation)
 /// - List names resolving to the same JSON key, including generated names
 /// - Unsupported R types (e.g., CLOSXP, ENVSXP)
+///
+/// An error inside a list says where, as R code reaches the value: `entry
+/// 'visits[[2]]$dose': NA is not allowed`.
 pub fn json_from_sexp(sexp: SEXP) -> Result<JsonValue, SexpError> {
     json_from_sexp_with(sexp, &JsonOptions::default())
 }
@@ -290,6 +417,109 @@ pub fn json_from_sexp_permissive(sexp: SEXP) -> Result<JsonValue, SexpError> {
     json_from_sexp_with(sexp, &JsonOptions::permissive())
 }
 
+/// Convert a named R list to a JSON object with custom options.
+///
+/// `serde_json::Map<String, JsonValue>` is also an argument type of its own,
+/// read this way with the default options. The names are the keys, and the
+/// elements convert as in [`json_from_sexp_with`].
+///
+/// - An empty list is an empty object, with or without a `names` attribute.
+/// - Every element needs a name: an unnamed list and an `NA` or empty name are
+///   errors. [`JsonValue`] is more lenient. It reads an unnamed list as an
+///   array, `""` as a key, and an `NA` name as `V` plus its position.
+/// - A repeated name is an error, as for [`JsonValue`].
+/// - `NULL`, an atomic vector (a named one too) and any other object are
+///   errors. `Option<serde_json::Map<..>>` reads `NULL` as `None`.
+/// - A data frame gives its columns, whatever [`JsonOptions::data_frame`] says,
+///   since rows are no object. The option applies to the frames inside it.
+///
+/// # Key order
+///
+/// serde_json keeps an object's keys sorted, so a list that goes through Rust
+/// comes back with its elements in the sorted order of their names (by UTF-8
+/// bytes, so `"B"` comes before `"a"`). With serde_json's `preserve_order`
+/// feature, enabled by any crate of the build, the order of the list stays.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// // describe(list(name = "a", n = 3)) gives list(n = 3, name = "a", seen = TRUE)
+/// #[miniextendr]
+/// fn describe(mut x: serde_json::Map<String, JsonValue>) -> serde_json::Map<String, JsonValue> {
+///     x.insert("seen".into(), true.into());
+///     x
+/// }
+/// ```
+pub fn json_object_from_sexp_with(
+    sexp: SEXP,
+    opts: &JsonOptions,
+) -> Result<serde_json::Map<String, JsonValue>, SexpError> {
+    let actual = sexp.type_of();
+    if actual != SEXPTYPE::VECSXP {
+        return Err(SexpClassError {
+            expected: "a named list",
+            actual,
+        }
+        .into());
+    }
+    if sexp.xlength() == 0 {
+        return Ok(serde_json::Map::new());
+    }
+    // SAFETY: a conversion runs on R's main thread. The names that are checked
+    // here are the keys, also when reading them detaches them from the list.
+    let names = unsafe { OwnedProtect::new(sexp.get_names()) };
+    if names.type_of() != SEXPTYPE::STRSXP {
+        return Err(SexpError::InvalidValue("got a list without names".into()));
+    }
+    let mut unnamed = BatchedErrors::default();
+    for (position, i) in (0..names.xlength()).enumerate() {
+        let name = names.string_elt(i);
+        if name == SEXP::na_string() || name == SEXP::blank_string() {
+            unnamed.push(position, || "the name is missing".into());
+        }
+    }
+    if !unnamed.is_empty() {
+        return Err(unnamed.into_element_error());
+    }
+    list_to_json_object(sexp, *names, opts).map_err(from_the_top)
+}
+
+/// The elements of the list `sexp` under the keys `names`, which the caller
+/// roots: converting an element can run ALTREP code that replaces them.
+fn list_to_json_object(
+    sexp: SEXP,
+    names: SEXP,
+    opts: &JsonOptions,
+) -> Result<serde_json::Map<String, JsonValue>, SexpError> {
+    let is_frame = sexp.is_data_frame();
+    let mut map = serde_json::Map::new();
+    for (position, i) in (0..sexp.xlength()).enumerate() {
+        let charsxp = names.string_elt(i);
+        let key = if charsxp == SEXP::na_string() {
+            format!("V{}", i + 1) // Auto-name for NA keys
+        } else {
+            unsafe { try_charsxp_to_str(charsxp) }
+                .map_err(|e| crate::from_r::name_refusal(position, &e))?
+                .to_string()
+        };
+        match map.entry(key) {
+            serde_json::map::Entry::Vacant(slot) => {
+                // SAFETY: a conversion runs on R's main thread. An ALTREP list
+                // need not keep an element it has returned, and the element's
+                // own callbacks can take it off the list.
+                let element = unsafe { OwnedProtect::new(sexp.vector_elt(i)) };
+                let value = sexp_to_json_value(*element, opts, is_frame)
+                    .map_err(|e| within(format!("${}", slot.key()), e))?;
+                slot.insert(value);
+            }
+            serde_json::map::Entry::Occupied(slot) => {
+                return Err(SexpError::DuplicateName(slot.key().clone()));
+            }
+        }
+    }
+    Ok(map)
+}
+
 /// Helper to handle NA values according to options.
 fn handle_na(opts: &JsonOptions) -> Result<JsonValue, SexpError> {
     match &opts.na {
@@ -301,12 +531,20 @@ fn handle_na(opts: &JsonOptions) -> Result<JsonValue, SexpError> {
 
 /// Collect the elements of an atomic vector into a JSON array, batching every
 /// element that cannot be represented (its reason and 1-based position) into
-/// one error instead of stopping at the first.
+/// one error instead of stopping at the first. With `unbox`, one element stands
+/// for itself.
 fn json_array(
-    elements: impl Iterator<Item = Result<JsonValue, SexpError>>,
+    mut elements: impl ExactSizeIterator<Item = Result<JsonValue, SexpError>>,
+    unbox: bool,
 ) -> Result<JsonValue, SexpError> {
-    let mut out = Vec::new();
-    let mut errors = crate::from_r::BatchedErrors::default();
+    if unbox
+        && elements.len() == 1
+        && let Some(single) = elements.next()
+    {
+        return single;
+    }
+    let mut out = Vec::with_capacity(elements.len());
+    let mut errors = BatchedErrors::default();
     for (i, element) in elements.enumerate() {
         match element {
             Ok(v) => out.push(v),
@@ -320,7 +558,14 @@ fn json_array(
     }
 }
 
-fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
+/// `column` says that `sexp` is a column of a data frame: an array of one value
+/// per row, whatever its length and names. An error inside a list is a
+/// [`SexpError::Entry`] named by the steps to it, such as `$visits[[2]]$dose`.
+fn sexp_to_json_value(
+    sexp: SEXP,
+    opts: &JsonOptions,
+    column: bool,
+) -> Result<JsonValue, SexpError> {
     let sexp_type = sexp.type_of();
 
     // Handle NULL
@@ -328,20 +573,29 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
         return Ok(JsonValue::Null);
     }
 
+    let unbox = !column && !sexp.inherits_class(c"AsIs");
+
     if sexp.is_factor() {
-        let codes: &[i32] = unsafe { sexp.as_slice() };
         let labels = match opts.factor {
+            FactorHandling::Error => {
+                return Err(SexpError::InvalidValue("a factor is not allowed".into()));
+            }
             FactorHandling::Index => None,
             FactorHandling::Label => {
-                let levels = sexp.get_levels();
+                // SAFETY: a conversion runs on R's main thread. Reading the
+                // codes or the levels can run ALTREP code that replaces the
+                // levels, so take the ones the factor has now.
+                let levels = unsafe { OwnedProtect::new(sexp.get_levels()) };
                 if levels.type_of() != SEXPTYPE::STRSXP {
                     return Err(SexpError::InvalidValue(
                         "malformed factor: levels are not a character vector".into(),
                     ));
                 }
-                Some((levels, 1..=levels.xlength()))
+                let valid = 1..=levels.xlength();
+                Some((levels, valid))
             }
         };
+        let codes: &[i32] = unsafe { sexp.as_slice() };
         let to_json = |&code: &i32| {
             if code.is_na() {
                 return handle_na(opts);
@@ -362,123 +616,91 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
                 unsafe { try_charsxp_to_str(label) }.map(|s| JsonValue::String(s.to_owned()))
             }
         };
-        return match codes {
-            [code] => to_json(code),
-            _ => json_array(codes.iter().map(to_json)),
-        };
+        return json_array(codes.iter().map(to_json), unbox);
     }
 
     let len = sexp.xlength();
 
     match sexp_type {
         SEXPTYPE::LGLSXP => {
-            if len == 1 {
-                let val = sexp.logical_elt(0);
+            let elements = (0..len).map(|i| {
+                let val = sexp.logical_elt(i);
                 if val.is_na() {
-                    return handle_na(opts);
+                    handle_na(opts)
+                } else {
+                    Ok(JsonValue::Bool(val != 0))
                 }
-                Ok(JsonValue::Bool(val != 0))
-            } else {
-                let arr = (0..len).map(|i| {
-                    let val = sexp.logical_elt(i);
-                    if val.is_na() {
-                        handle_na(opts)
-                    } else {
-                        Ok(JsonValue::Bool(val != 0))
-                    }
-                });
-                json_array(arr)
-            }
+            });
+            json_array(elements, unbox)
         }
         SEXPTYPE::INTSXP => {
             let slice: &[i32] = unsafe { SexpExt::as_slice(&sexp) };
-            if len == 1 {
-                let val = slice[0];
+            let elements = slice.iter().map(|&val| {
                 if val.is_na() {
-                    return handle_na(opts);
+                    handle_na(opts)
+                } else {
+                    Ok(JsonValue::Number(serde_json::Number::from(val)))
                 }
-                Ok(JsonValue::Number(serde_json::Number::from(val)))
-            } else {
-                let arr = slice.iter().map(|&val| {
-                    if val.is_na() {
-                        handle_na(opts)
-                    } else {
-                        Ok(JsonValue::Number(serde_json::Number::from(val)))
-                    }
-                });
-                json_array(arr)
-            }
+            });
+            json_array(elements, unbox)
         }
         SEXPTYPE::REALSXP => {
             let slice: &[f64] = unsafe { SexpExt::as_slice(&sexp) };
-            if len == 1 {
-                let val = slice[0];
-                real_to_json(val, opts)
-            } else {
-                let arr = slice.iter().map(|&val| real_to_json(val, opts));
-                json_array(arr)
-            }
+            json_array(slice.iter().map(|&val| real_to_json(val, opts)), unbox)
         }
         SEXPTYPE::STRSXP => {
-            if len == 1 {
-                let charsxp = sexp.string_elt(0);
+            let elements = (0..len).map(|i| {
+                let charsxp = sexp.string_elt(i);
                 if charsxp == SEXP::na_string() {
-                    return handle_na(opts);
+                    handle_na(opts)
+                } else {
+                    unsafe { try_charsxp_to_str(charsxp) }.map(|s| JsonValue::String(s.to_string()))
                 }
-                let s = unsafe { try_charsxp_to_str(charsxp) }?;
-                Ok(JsonValue::String(s.to_string()))
-            } else {
-                let arr = (0..len).map(|i| {
-                    let charsxp = sexp.string_elt(i);
-                    if charsxp == SEXP::na_string() {
-                        handle_na(opts)
-                    } else {
-                        unsafe { try_charsxp_to_str(charsxp) }
-                            .map(|s| JsonValue::String(s.to_string()))
-                    }
-                });
-                json_array(arr)
-            }
+            });
+            json_array(elements, unbox)
         }
         SEXPTYPE::VECSXP => {
-            // Check for names
-            let names = sexp.get_names();
-            let has_names = !names.is_nil() && names.type_of() == SEXPTYPE::STRSXP;
+            let is_frame = sexp.is_data_frame();
+            // SAFETY: a conversion runs on R's main thread.
+            let names = unsafe { OwnedProtect::new(sexp.get_names()) };
+            let has_names = names.type_of() == SEXPTYPE::STRSXP;
 
-            if has_names {
-                // Convert to object
-                let mut map = serde_json::Map::new();
-                for (position, i) in (0..len).enumerate() {
-                    let charsxp = names.string_elt(i);
-                    let key = if charsxp == SEXP::na_string() {
-                        format!("V{}", i + 1) // Auto-name for NA keys
-                    } else {
-                        unsafe { try_charsxp_to_str(charsxp) }
-                            .map_err(|e| crate::from_r::name_refusal(position, &e))?
-                            .to_string()
-                    };
-                    match map.entry(key) {
-                        serde_json::map::Entry::Vacant(slot) => {
-                            slot.insert(sexp_to_json_value(sexp.vector_elt(i), opts)?);
-                        }
-                        serde_json::map::Entry::Occupied(slot) => {
-                            return Err(SexpError::DuplicateName(slot.key().clone()));
-                        }
-                    }
+            // The names of a list column name rows, not keys.
+            if !has_names || (column && !is_frame) {
+                let mut array = Vec::with_capacity(sexp.len());
+                for i in 0..len {
+                    // SAFETY: as in `list_to_json_object`.
+                    let element = unsafe { OwnedProtect::new(sexp.vector_elt(i)) };
+                    let value = sexp_to_json_value(*element, opts, false)
+                        .map_err(|e| within(format!("[[{}]]", i + 1), e))?;
+                    array.push(value);
                 }
-                Ok(JsonValue::Object(map))
-            } else {
-                // Convert to array
-                // A nested element's error carries its own positions, so the
-                // first one is reported as is.
-                let arr: Result<Vec<JsonValue>, SexpError> = (0..len)
-                    .map(|i| {
-                        let elem = sexp.vector_elt(i);
-                        sexp_to_json_value(elem, opts)
-                    })
-                    .collect();
-                Ok(JsonValue::Array(arr?))
+                return Ok(JsonValue::Array(array));
             }
+
+            let map = list_to_json_object(sexp, *names, opts)?;
+            if !is_frame || matches!(opts.data_frame, DataFrameHandling::Columns) {
+                return Ok(JsonValue::Object(map));
+            }
+
+            let nrow = crate::dataframe::extract_nrow(sexp)?;
+            let mut rows = vec![serde_json::Map::new(); nrow];
+            for (key, column) in map {
+                let cells = match column {
+                    JsonValue::Array(cells) if cells.len() == nrow => cells,
+                    _ => {
+                        return Err(SexpError::InvalidValue(format!(
+                            "column '{key}' does not have one value for each of the {nrow} rows"
+                        )));
+                    }
+                };
+                for (row, cell) in rows.iter_mut().zip(cells) {
+                    row.insert(key.clone(), cell);
+                }
+            }
+            Ok(JsonValue::Array(
+                rows.into_iter().map(JsonValue::Object).collect(),
+            ))
         }
         _ => Err(SexpError::InvalidValue(format!(
             "unsupported R type for JSON conversion: {:?}",
@@ -521,6 +743,14 @@ fn real_to_json(val: f64, opts: &JsonOptions) -> Result<JsonValue, SexpError> {
         };
     }
 
+    if matches!(opts.whole_number, WholeNumberHandling::Integer)
+        && let Ok(whole) = TryCoerce::<i64>::try_coerce(val)
+        && whole.unsigned_abs() < 1 << f64::MANTISSA_DIGITS
+        && (whole != 0 || val.is_sign_positive())
+    {
+        return Ok(JsonValue::from(whole));
+    }
+
     serde_json::Number::from_f64(val)
         .map(JsonValue::Number)
         .ok_or_else(|| SexpError::InvalidValue("cannot convert f64 to JSON number".into()))
@@ -541,18 +771,37 @@ impl TryFromSexp for JsonValue {
 }
 // endregion
 
+// region: TryFromSexp for a JSON object
+
+/// Reads a named list as [`json_object_from_sexp_with`] does with the default
+/// options.
+impl TryFromSexp for serde_json::Map<String, JsonValue> {
+    const R_EXPECTATION: Option<&'static str> = Some("a named list");
+    type Error = SexpError;
+
+    crate::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
+        json_object_from_sexp_with(sexp, &JsonOptions::default())
+    }
+}
+// endregion
+
 // region: Option / Vec conversions
 
 // Use macros to implement Option/Vec conversions
 impl_option_try_from_sexp!(JsonValue);
 impl_vec_try_from_sexp_list!(JsonValue);
 impl_vec_option_try_from_sexp_list!(JsonValue);
+impl_option_try_from_sexp!(serde_json::Map<String, JsonValue>);
+impl_vec_try_from_sexp_list!(serde_json::Map<String, JsonValue>);
+impl_vec_option_try_from_sexp_list!(serde_json::Map<String, JsonValue>);
 // endregion
 
 // region: IntoR for JsonValue
 
 impl IntoR for JsonValue {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -566,6 +815,7 @@ impl IntoR for JsonValue {
 
 impl IntoR for Option<JsonValue> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -582,6 +832,7 @@ impl IntoR for Option<JsonValue> {
 
 impl IntoR for Vec<JsonValue> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -609,6 +860,7 @@ impl IntoR for Vec<JsonValue> {
 
 impl IntoR for Vec<Option<JsonValue>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -636,6 +888,43 @@ impl IntoR for Vec<Option<JsonValue>> {
     }
 }
 
+/// A named list, the same one as for a [`JsonValue::Object`].
+impl IntoR for serde_json::Map<String, JsonValue> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        JsonValue::Object(self).try_into_sexp()
+    }
+}
+
+/// A named list, or `NULL` for `None`.
+impl IntoR for Option<serde_json::Map<String, JsonValue>> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        self.map(JsonValue::Object).try_into_sexp()
+    }
+}
+
+/// A list of named lists.
+impl IntoR for Vec<serde_json::Map<String, JsonValue>> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let objects: Vec<JsonValue> = self.into_iter().map(JsonValue::Object).collect();
+        objects.try_into_sexp()
+    }
+}
+
+/// A list of named lists, with `NULL` for `None`.
+impl IntoR for Vec<Option<serde_json::Map<String, JsonValue>>> {
+    type Error = std::convert::Infallible;
+    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
+        let objects: Vec<Option<JsonValue>> = self
+            .into_iter()
+            .map(|object| object.map(JsonValue::Object))
+            .collect();
+        objects.try_into_sexp()
+    }
+}
+
 /// Convert a JSON value to an R object.
 pub fn json_into_sexp(value: &JsonValue) -> SEXP {
     json_value_to_sexp(value)
@@ -648,18 +937,6 @@ fn json_number_fits_i32(n: &serde_json::Number) -> bool {
         i > i64::from(i32::MIN) && i <= i64::from(i32::MAX)
     } else {
         false
-    }
-}
-
-/// Discriminant for JSON value type, used for homogeneous array detection.
-fn json_discriminant(v: &JsonValue) -> u8 {
-    match v {
-        JsonValue::Null => 0,
-        JsonValue::Bool(_) => 1,
-        JsonValue::Number(_) => 2,
-        JsonValue::String(_) => 3,
-        JsonValue::Array(_) => 4,
-        JsonValue::Object(_) => 5,
     }
 }
 
@@ -688,13 +965,7 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
             sexp.set_real_elt(0, f);
             sexp
         }
-        JsonValue::String(s) => {
-            // Protect the vector before Rf_mkCharLenCE, which can trigger GC (#1760).
-            let sexp = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, 1)) };
-            let charsxp = unsafe { crate::altrep_impl::checked_mkchar(s) };
-            sexp.get().set_string_elt(0, charsxp);
-            sexp.get()
-        }
+        JsonValue::String(s) => s.as_str().into_sexp(),
         JsonValue::Array(arr) => json_array_to_sexp(arr),
         JsonValue::Object(map) => {
             let len = map.len();
@@ -713,7 +984,7 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
             };
 
             for (i, (key, val)) in map.iter().enumerate() {
-                let charsxp = unsafe { crate::altrep_impl::checked_mkchar(key) };
+                let charsxp = SEXP::charsxp(key);
                 names
                     .get()
                     .set_string_elt(isize::try_from(i).expect("index overflow"), charsxp);
@@ -745,10 +1016,8 @@ fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
         return unsafe { Rf_allocVector(SEXPTYPE::VECSXP, 0) };
     }
 
-    let first_disc = json_discriminant(&arr[0]);
-    let all_same = arr.iter().all(|v| json_discriminant(v) == first_disc);
-
-    if all_same {
+    let kind = std::mem::discriminant(&arr[0]);
+    if arr[1..].iter().all(|v| std::mem::discriminant(v) == kind) {
         match &arr[0] {
             JsonValue::Bool(_) => {
                 let sexp = unsafe {
@@ -800,26 +1069,10 @@ fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
                 return sexp;
             }
             JsonValue::String(_) => {
-                // Protect sexp before Rf_mkCharLenCE calls which can trigger GC
-                let sexp = unsafe {
-                    OwnedProtect::new(Rf_allocVector(
-                        SEXPTYPE::STRSXP,
-                        isize::try_from(arr.len()).expect("length exceeds R_xlen_t"),
-                    ))
-                };
-                for (i, v) in arr.iter().enumerate() {
-                    if let JsonValue::String(s) = v {
-                        unsafe {
-                            let charsxp = crate::altrep_impl::checked_mkchar(s);
-
-                            sexp.get().set_string_elt(
-                                isize::try_from(i).expect("index overflow"),
-                                charsxp,
-                            );
-                        }
-                    }
-                }
-                return sexp.get();
+                return crate::into_r::str_iter_to_strsxp(
+                    arr.iter()
+                        .map(|value| value.as_str().expect("homogeneous string array")),
+                );
             }
             _ => {
                 // Null, Array, Object - fall through to generic list
@@ -987,8 +1240,10 @@ pub trait RJsonBridge: Serialize + for<'de> Deserialize<'de> {
 
     /// Create a value of this type from an R object via `serde_json::Value`.
     ///
-    /// The R object is first converted to a `serde_json::Value`, then
-    /// deserialized into the target type.
+    /// The R object is first converted to a `serde_json::Value` with the
+    /// default [`JsonOptions`], then deserialized into the target type. An R
+    /// double is a JSON float there, so `5` does not fill an integer field
+    /// and `5L` does. [`JsonOptions`] shows how to read whole doubles.
     fn from_r_list(sexp: SEXP) -> Result<Self, String>;
 }
 

@@ -3,6 +3,9 @@
 \name{key_count}
 \alias{key_count}
 \title{The \code{key_count()} generic}
+\usage{
+key_count(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

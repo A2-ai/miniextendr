@@ -3,6 +3,9 @@
 \name{add_key}
 \alias{add_key}
 \title{The \code{add_key()} generic}
+\usage{
+add_key(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

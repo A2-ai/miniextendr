@@ -222,18 +222,23 @@ impl From<i32> for Sortedness {
 /// trigger the copy so writes go to owned memory. When `writable = false`,
 /// the borrowed pointer can be returned directly.
 ///
-/// For immutable data (`&'static [T]`), `writable = true` should panic or
-/// return `None` since the data cannot be modified.
+/// For immutable data (`&'static [T]`), return `None` for writable access
+/// so the generated callback materializes a private R buffer.
 ///
 /// The `__impl_altvec_dataptr` macro first tries `dataptr_or_null` for
 /// read-only access. If no contiguous buffer exists yet, it calls
 /// `dataptr(&mut self, false)`; writable requests call
 /// `dataptr(&mut self, true)` directly.
 pub trait AltrepDataptr<T> {
+    /// Direct owners that lend Rust slices must remember when R gets a
+    /// writable pointer. Custom providers retain control of both slots.
+    #[doc(hidden)]
+    const TRACK_WRITABLE: bool = false;
+
     /// Get a pointer to the underlying data, possibly triggering materialization.
     ///
     /// When `writable` is true, R will write through the returned pointer.
-    /// Implementations for immutable data should panic or return `None`.
+    /// Immutable storage must return `None` in that case.
     ///
     /// Return `None` if data cannot be accessed as a contiguous buffer.
     fn dataptr(&mut self, writable: bool) -> Option<*mut T>;
@@ -253,7 +258,8 @@ pub trait AltrepDataptr<T> {
 
 /// Return the bridge's R vector cache, if materialization has started.
 ///
-/// Bridge-generated classes reserve data2 for a vector of the ALTREP's type.
+/// Only returns dense storage of the ALTREP's type. A sparse character
+/// cache is private to the bridge and does not provide contiguous storage.
 /// Once present, its values are the vector's: read them, not the Rust data.
 /// A string cache can be partial: slots not computed yet are C `NULL`, so
 /// read it through the string Elt callback, never directly.
@@ -267,6 +273,19 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 
     let data2 = unsafe { AltrepSexpExt::altrep_data2_raw(&x) };
     (!data2.is_null_ptr() && data2.type_of() == x.type_of()).then_some(data2)
+}
+
+/// Include the sparse character cache when tracking writes or duplicating.
+/// Same safety contract as `materialized_altrep_data2`.
+pub(crate) unsafe fn cached_altrep_data2(x: SEXP) -> Option<SEXP> {
+    use crate::SexpExt;
+    unsafe {
+        if x.is_character() {
+            return crate::altrep_impl::StringCache::current(x)
+                .map(crate::altrep_impl::StringCache::data2);
+        }
+        materialized_altrep_data2(x)
+    }
 }
 
 /// Whether R may have changed the vector's values since it was built.
@@ -284,9 +303,9 @@ pub unsafe fn materialized_altrep_data2(x: SEXP) -> Option<SEXP> {
 pub unsafe fn altrep_values_written(x: SEXP) -> bool {
     use crate::SexpExt;
 
-    match unsafe { materialized_altrep_data2(x) } {
+    match unsafe { cached_altrep_data2(x) } {
         None => false,
-        Some(cache) if cache.type_of() == crate::SEXPTYPE::STRSXP => unsafe {
+        Some(cache) if x.is_character() => unsafe {
             crate::altrep_impl::altstring_cache_written(cache)
         },
         Some(cache) if cache.type_of() == crate::SEXPTYPE::VECSXP => true,
@@ -349,9 +368,9 @@ pub unsafe fn materialized_altrep_region<T: Copy>(
 /// Materialize an ALTREP SEXP into a plain R vector in data2.
 ///
 /// Called by `__impl_altvec_dataptr` when the custom `dataptr()` returns `None`.
-/// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it from
-/// `T::elt()` (which goes through R's ALTREP Elt dispatch), stores in data2,
-/// and returns its pointer. A read-only request records that the new cache
+/// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it
+/// through R's `Get_region` dispatch (and `Elt` where a region reads nothing),
+/// stores in data2, and returns its pointer. A read-only request records that the new cache
 /// still mirrors the Rust values. Use [`cached_numeric_dataptr`] to service
 /// subsequent requests for the same cache.
 ///
@@ -369,11 +388,20 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
     let n = x.len();
     let (vec, dst) = unsafe { crate::into_r::alloc_r_vector_unchecked::<T>(n) };
     let cache = unsafe { crate::OwnedProtect::new(vec) };
-    for (i, slot) in dst.iter_mut().enumerate() {
-        slot.write(T::elt(
-            x,
-            isize::try_from(i).expect("ALTREP length fits isize"),
-        ));
+    // One dispatch for a run of elements: each is guarded against unwinding.
+    let mut filled = 0;
+    while filled < n {
+        let start = isize::try_from(filled).expect("ALTREP length fits isize");
+        let rest = isize::try_from(n - filled).expect("ALTREP length fits isize");
+        // SAFETY: `rest` slots follow `filled` in the buffer. It is not cached
+        // on `x` yet, so the read goes to the class's own methods.
+        let read = unsafe { T::get_region(x, start, rest, dst[filled..].as_mut_ptr().cast()) };
+        if let Ok(read @ 1..) = usize::try_from(read) {
+            filled += read;
+        } else {
+            dst[filled].write(T::elt(x, start));
+            filled += 1;
+        }
     }
 
     unsafe {
@@ -437,6 +465,27 @@ pub trait AltrepExtract {
     unsafe fn with_altrep_data_mut<R>(x: crate::SEXP, edit: impl FnOnce(&mut Self) -> R) -> R;
 }
 
+/// The callback receiver, distinct from the stored owner for `#[altrep(reader = ...)]`.
+/// The result cannot borrow the call-local reader. Custom extraction and plain
+/// providers still dispatch directly on the original value.
+#[doc(hidden)]
+pub trait AltrepRead {
+    type Reader<'a>: AltrepLen + ?Sized;
+
+    /// # Safety
+    /// `x` must be a live ALTREP of this class on the R thread.
+    unsafe fn with_reader<R>(x: SEXP, read: impl for<'a> FnOnce(&Self::Reader<'a>) -> R) -> R;
+}
+
+impl<T: AltrepExtract + AltrepLen + ?Sized> AltrepRead for T {
+    type Reader<'a> = T;
+
+    #[inline]
+    unsafe fn with_reader<R>(x: SEXP, read: impl for<'a> FnOnce(&Self::Reader<'a>) -> R) -> R {
+        unsafe { T::with_altrep_data(x, read) }
+    }
+}
+
 /// Release the cell borrow even if a provider exits through R. R runs the
 /// cleanup before returning or continuing a jump. A Rust panic is resumed
 /// after R has removed its cleanup context.
@@ -490,7 +539,7 @@ where
 #[inline]
 pub unsafe fn with_altrep_data1<T: crate::externalptr::TypedExternal, R, const REATTACH: bool>(
     x: SEXP,
-    read: impl FnOnce(&T) -> R,
+    read: impl FnOnce(&crate::ExternalPtrRef<'_, T>) -> R,
 ) -> Option<R> {
     let slot = unsafe { x.altrep_data1_raw_unchecked() };
     if !slot.is_external_ptr() {
@@ -510,7 +559,7 @@ pub unsafe fn with_altrep_data1<T: crate::externalptr::TypedExternal, R, const R
 impl<T: crate::externalptr::TypedExternal> AltrepExtract for T {
     #[inline]
     unsafe fn with_altrep_data<R>(x: crate::SEXP, read: impl FnOnce(&Self) -> R) -> R {
-        unsafe { with_altrep_data1::<T, _, false>(x, read) }
+        unsafe { with_altrep_data1::<T, _, false>(x, |owner| read(owner)) }
             .expect("ALTREP data1 ExternalPtr extraction failed")
     }
 

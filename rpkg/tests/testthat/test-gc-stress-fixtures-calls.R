@@ -62,6 +62,16 @@ test_that("gc_stress_expression_call survives gctorture and returns the right va
   expect_equal(ok, 20L, info = paste("failures:", paste(fail, collapse = "; ")))
 })
 
+test_that("gc_stress_bound_args keeps bound RCall values rooted under gctorture (#2048)", {
+  expected <- c("show(a = x, b = y, sep = s)", "alpha-beta", "alpha-beta", "fail(x, y)", "held")
+  expect_identical(miniextendr:::gc_stress_bound_args(), expected)
+
+  skip_gc_stress_if_disabled()
+  for (i in seq_len(10L)) {
+    expect_identical(with_gc_torture(miniextendr:::gc_stress_bound_args()), expected)
+  }
+})
+
 test_that("gc_stress_eval_error keeps the caught condition rooted under gctorture (#1861)", {
   expected <- c("held", "gc_held_error", "error", "condition", "thrower", "held")
   expect_identical(miniextendr:::gc_stress_eval_error(), expected)

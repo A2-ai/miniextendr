@@ -1,6 +1,6 @@
 //! The parameter forms that borrow an external value for the call (#2106):
-//! `&T` / `&mut T`, the views, `Option` of either, `&Self` in a method, view
-//! receivers, and the unborrowed `ExternalPtr<T>` handle.
+//! `&T` / `&mut T`, the views, `Option` of either, `Vec` of these (#2104),
+//! `&Self` in a method, view receivers, and the unborrowed `ExternalPtr<T>` handle.
 #![allow(dead_code)]
 use miniextendr_api::{ExternalPtr, ExternalPtrMut, ExternalPtrRef, miniextendr};
 
@@ -55,6 +55,31 @@ pub fn handles(x: Vec<ExternalPtr<Counter>>) -> i32 {
     x.iter().map(|x| x.borrow().value).sum()
 }
 
+#[miniextendr]
+pub fn shared_list(x: Vec<&Counter>) -> i32 {
+    x.iter().map(|x| x.value).sum()
+}
+
+#[miniextendr]
+pub fn exclusive_list(x: Vec<&mut Counter>, y: Option<Vec<&Counter>>) {
+    let add = y.map_or(0, |y| y.iter().map(|y| y.value).sum());
+    for x in x {
+        x.value += add;
+    }
+}
+
+#[miniextendr]
+pub fn view_lists(
+    x: Vec<ExternalPtrRef<'_, Counter>>,
+    y: miniextendr_api::Nullable<Vec<ExternalPtrMut<'_, Counter>>>,
+) {
+    let add: i32 = x.iter().map(|x| x.value).sum();
+    for mut y in y.0.into_iter().flatten() {
+        helper(&mut y);
+        y.value += add;
+    }
+}
+
 #[miniextendr(env)]
 impl Counter {
     pub fn new(value: i32) -> Self {
@@ -63,6 +88,10 @@ impl Counter {
 
     pub fn absorb(&mut self, other: &Self) {
         self.value += other.value;
+    }
+
+    pub fn absorb_list(&mut self, others: Vec<&Self>) {
+        self.value += others.iter().map(|other| other.value).sum::<i32>();
     }
 
     pub fn shared_view(self: ExternalPtrRef<'_, Self>, other: &Counter) -> i32 {

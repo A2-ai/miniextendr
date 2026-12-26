@@ -441,9 +441,10 @@ let n = fit.data.len();
 ```
 
 A struct holding a `Preserved` can live in an `ExternalPtr`; R's finalizer
-then drops it and releases the root. `BuiltDataFrame`, `BuiltList`,
+then drops it and releases the root. `BuiltList`,
 `NamedListBuilder`, `REvalError`, `LazyDots` and the `DataFrameShape`
-sentinel each hold one.
+sentinel each hold one. `DataFrame` shares a pool slot through `RObject`
+instead, so cloning and grouping add no precious-list entries.
 
 Cost is the precious-list figure in the [Performance](#performance)
 comparison above: each preserve allocates one CONSXP, and `R_ReleaseObject`
@@ -483,8 +484,16 @@ One long-lived object, such as a field of a value R owns?
 | Many SEXPs that must outlive a `.Call`, any-order release | `ProtectPool::insert` / `release` |
 | One SEXP a Rust value keeps beyond the `.Call` | `Preserved` |
 | Building typed vectors from iterators | `scope.collect()` |
-| Building lists with unknown length | `List::from_values` over an iterator, or `ListAccumulator` |
+| Building lists with unknown length | `collect::<BuiltList>()` or `collect::<NamedList>()`, or `ListAccumulator` |
 | Building string vectors | `StrVecBuilder` |
+
+### Bundles and block-scoped roots
+
+`Protected<'a, T>` keeps a Rust value next to the root of the vector it borrows
+from, so the borrow can't outlive the root. `TlsRoot` is a root held by the
+innermost `tls::with_protect_scope(|| ...)` block, for a function several calls
+deep that is not handed a scope. No lifetime ties it to that block, so don't let
+one leave it. Prefer passing a `&ProtectScope`.
 
 ### The `Protector` trait
 
@@ -533,7 +542,7 @@ Or use `scope.collect()` for even simpler code.
 ### Lists (VECSXP)
 
 **Complex**: Each element might allocate. Use `ListBuilder`,
-`List::from_values` or `ListAccumulator`.
+`collect::<BuiltList>()` or `ListAccumulator`.
 
 ```rust
 // Known size
@@ -543,7 +552,7 @@ for i in 0..n {
 }
 
 // Any iterator: each value goes into the list as it is made
-let list = List::from_values(items.iter().map(item_value));
+let list: BuiltList = items.iter().map(item_value).collect();
 
 // Unknown size, pushed one at a time
 let mut acc = ListAccumulator::new(4);
@@ -553,14 +562,19 @@ for item in items {
 let list = acc.into_list(); // a rooted `BuiltList`
 ```
 
-Use typed values or a lazy iterator with `List::from_values` and
-`List::from_pairs`. If you already have raw SEXPs, keep each one rooted from
+Collect typed values into `BuiltList` and `(name, value)` pairs into `NamedList`.
+The destination chooses the interpretation: collecting pairs into `BuiltList`
+creates a list of tuples, not a named list. Both handles keep the result rooted
+until they are dropped or returned to R. `NamedList` preserves duplicate names
+and indexes the first occurrence on the first name lookup.
+
+If you already have raw SEXPs, keep each one rooted from
 its creation through the call. Even the allocation of the destination list
 can trigger collection before the first value is read.
 
-MXL302 flags patterns like `AsNamedList(vec![("a", a.into_sexp()), ("b", b.into_sexp())])`.
+MXL302 flags patterns like `vec![("a", a.into_sexp()), ("b", b.into_sexp())]`.
 Converting `b` can collect the result for `a` before the builder sees the vector.
-When you return `AsNamedList`, the wrapper runs the conversion after local
+With `prefer = "named_list"`, the wrapper collects pairs after local
 protect scopes have ended. For mixed values, use `RValue`. For fresh raw
 values, create a `NamedListBuilder` first and call `push_sexp` as each value
 is created. You can return that builder directly.
@@ -572,15 +586,15 @@ safe to push: it is rooted before the list grows (#1907).
 with `push`, and `character(0)` when nothing was pushed, so an empty named
 list can still become a zero-column data frame.
 
-`List::from_values`, `List::from_pairs` and the accumulator root the list
-with a `Preserved` handle (one precious-list cell), not a protect-stack entry,
+Both collectors and the accumulator root the list
+with a `Preserved` handle (plus one for the names while building a named
+list), not a protect-stack entry,
 because the caller's code (an iterator's closure, a value's `IntoR`) runs
 while the list is being built and may protect values of its own. The cost: a
 raw R error (such as "cannot allocate vector") that jumps out of the build
 leaves that root, with the values stored so far, in place until the session
-ends. For a collection you already hold, `vec.into_list()` (values) and
-`AsNamedList(pairs)` root the list on the protect stack instead, which R
-resets on an error.
+ends. For a vector you already hold, `vec.into_list()` roots the list on the
+protect stack instead, which R resets on an error.
 
 ### String Vectors (STRSXP)
 
@@ -636,7 +650,7 @@ made needs no root per cell at all:
 
 ```rust
 // The list is rooted; each cell goes straight into it.
-let list = List::from_values(rows.iter().map(row_value));
+let list: BuiltList = rows.iter().map(row_value).collect();
 ```
 
 `list!` and `#[derive(IntoList)]` build a fixed-size list in a preserved
@@ -648,14 +662,14 @@ before allocating again. Keep any existing R values used by later entries
 rooted throughout the call.
 
 The framework's own builders keep the stack bounded whatever the length.
-`List::from_pairs`, `List::from_values` and `IntoList` for vectors, sets and
+Both list collectors and `IntoList` for vectors, sets and
 maps store each value in the list as it is made. `DataFrame::builder()`
 stores each column in the frame's list as it is allocated.
 `#[derive(DataFrameRow)]` fills a fixed-size list for known columns and
 uses a named `ListAccumulator` for runtime widths. While flattening a nested
 frame, one scope roots the source until the parent owns its columns.
 Serde data-frame list columns root their cells in a `ProtectPool`.
-`AsNamedList`, `RValue::List` and the serde serializers protect through
+`RValue::List` and the serde serializers protect through
 a scope, which holds at most 64 stack entries.
 
 ## Refcount Arenas
@@ -673,7 +687,7 @@ unsafe {
     // Protect (O(1) amortized)
     let sexp = ThreadLocalArena::protect(my_sexp);
 
-    // RAII guard alternative
+    // RAII alternative: an `ArenaGuard`, which unprotects when dropped
     // let guard = arena.guard(my_sexp);
 
     // Unprotect (O(1))
@@ -713,7 +727,7 @@ and trait shims create one scope per borrowed parameter and keep it through the
 return conversion. A native list conversion reports every invalid element
 together.
 
-A scalar `&str`, `Option<&str>` or `Cow<str>` and the `StrVec` accessors still
+A scalar `&str`, `Option<&str>`, `Cow<str>` or `Option<Cow<str>>` and the `StrVec` accessors still
 read a CHARSXP that only the ALTREP class keeps (#2086). R's deferred strings
 and miniextendr's string ALTREP classes cache their elements, so they are safe.
 

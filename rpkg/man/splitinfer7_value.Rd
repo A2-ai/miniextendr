@@ -3,6 +3,9 @@
 \name{splitinfer7_value}
 \alias{splitinfer7_value}
 \title{The \code{splitinfer7_value()} generic}
+\usage{
+splitinfer7_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

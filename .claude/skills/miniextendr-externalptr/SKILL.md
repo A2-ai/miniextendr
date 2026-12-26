@@ -56,7 +56,9 @@ of the value is checked (#2106): the handle has no `Deref`, and `borrow()` /
 `miniextendr_borrow_conflict` on a conflict. The generated wrappers borrow at
 the entry point, through `borrow_value` / `borrow_value_mut`, for receivers and
 for `&T` / `&mut T` / view arguments (exclusive for `&mut T` / `ExternalPtrMut`,
-shared otherwise), and hand the body plain references. An `ExternalPtr<T>`
+shared otherwise), and hand the body plain references. A `Vec` of one of those
+forms borrows every element of an R list for the call (#2104): one object twice
+in a mutable list is a `miniextendr_borrow_conflict` naming the element. An `ExternalPtr<T>`
 argument takes no borrow: it's a handle the body keeps, consumes or reads with
 `borrow()`. ALTREP reads and writes take the same checked borrows for the duration of
 the callback (#2103).
@@ -169,8 +171,9 @@ Three field tiers are supported in sidecar slots:
   `mut self: ExternalPtrMut<'_, Self>`) and calls `Self::f(&self)`, in an
   inherent impl or a trait (which also works over a trait-ABI object).
   The struct holds nothing that points back at its pointer, so a plain
-  `&self` method (a standard trait's included) and an ALTREP data-trait
-  callback can't reach the values (#1880). A value passed to
+  `&self` method cannot reach the values. On an ALTREP family derive, use
+  `#[altrep(reader = MyReader)]`, implement the data traits on `MyReader<'_>`,
+  and read `MyType::f(&self.owner)`. A value passed to
   `Sidecar::new` is pending until the struct is wrapped or the field is next
   accessed; `into_inner` reads the slots back as pending values, and
   `ExternalPtr::clone` shares the slot values as R objects. Main thread only.

@@ -32,14 +32,20 @@ fn remote_frames_outlive_the_input_and_keep_the_local_schema() {
             [borrowed, owned, local]
         };
         let single = Count::from_remote(vec![std::num::Wrapping(12)]).unwrap();
-        assert_eq!(single.column::<Vec<i32>>("value").unwrap(), [12]);
+        assert_eq!(single.column::<Vec<i32>>("value").unwrap().unwrap(), [12]);
         let empty = Count::from_remote_ref(&[]).unwrap();
         assert_eq!(empty.nrow(), 0);
         assert_eq!(empty.names().unwrap(), ["value"]);
         for frame in frames {
             assert_eq!(frame.names().unwrap(), ["first.label", "end"]);
-            assert_eq!(frame.column::<Vec<String>>("first.label").unwrap(), ["Δ"]);
-            assert_eq!(frame.column::<Vec<String>>("end").unwrap(), ["last"]);
+            assert_eq!(
+                frame.column::<Vec<String>>("first.label").unwrap().unwrap(),
+                ["Δ"]
+            );
+            assert_eq!(
+                frame.column::<Vec<String>>("end").unwrap().unwrap(),
+                ["last"]
+            );
         }
     });
 }
@@ -62,9 +68,12 @@ fn dependency_struct_fields_are_selected_by_name() {
             Coefficient::from_remote(values).unwrap(),
         ] {
             assert_eq!(frame.names().unwrap(), ["im", "real.part"]);
-            assert_eq!(frame.column::<Vec<f64>>("im").unwrap(), [1.5]);
+            assert_eq!(frame.column::<Vec<f64>>("im").unwrap().unwrap(), [1.5]);
             assert_eq!(
-                frame.column::<Vec<Option<f64>>>("real.part").unwrap(),
+                frame
+                    .column::<Vec<Option<f64>>>("real.part")
+                    .unwrap()
+                    .unwrap(),
                 [None]
             );
         }
@@ -91,15 +100,18 @@ fn dependency_enum_uses_aligned_columns_and_borrowed_strings() {
             Choice::from_remote(values).unwrap(),
         ] {
             assert_eq!(
-                frame.column::<Vec<String>>("kind").unwrap(),
+                frame.column::<Vec<String>>("kind").unwrap().unwrap(),
                 ["Left", "Right"]
             );
             assert_eq!(
-                frame.column::<Vec<Option<i32>>>("count").unwrap(),
+                frame.column::<Vec<Option<i32>>>("count").unwrap().unwrap(),
                 [Some(7), None]
             );
             assert_eq!(
-                frame.column::<Vec<Option<String>>>("label").unwrap(),
+                frame
+                    .column::<Vec<Option<String>>>("label")
+                    .unwrap()
+                    .unwrap(),
                 [None, Some("λ".to_owned())]
             );
         }

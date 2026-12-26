@@ -56,13 +56,14 @@ fn struct_as_factor_is_one_readable_column() {
     assert!(matches!(&resolved, ResolvedField::Single(_)));
     assert!(field_reader_capable(&resolved));
     let code = expand(input);
-    assert!(code.contains("FactorVec"));
-    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+    assert!(code.contains("write_factor_column"));
+    assert!(code.contains("read_factor_column"));
+    assert!(code.contains("push_factor_field"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(!code.contains("fn rows_from_dataframe_par ("));
 }
 
-/// An `Option<T>` struct field is an NA-able factor column (#2133): it writes
-/// through `FactorOptionVec<T>` and reads through
-/// `unit_factor_option_vec_from_sexp::<T>`, and stays readable.
+/// `Option<T>` uses the nullable `UnitEnumFactor` methods in both directions (#2133).
 #[test]
 fn struct_as_factor_option_is_an_na_able_readable_column() {
     let input: DeriveInput = syn::parse_quote! {
@@ -85,14 +86,17 @@ fn struct_as_factor_option_is_an_na_able_readable_column() {
     assert!(field_reader_capable(&resolved));
     let code = expand(input);
     assert!(
-        code.contains("FactorOptionVec :: < Direction > :: from"),
+        code.contains("UnitEnumFactor > :: write_optional_factor_column"),
         "{code}"
     );
     assert!(
-        code.contains("unit_factor_option_vec_from_sexp :: < Direction > (__col_sexp)"),
+        code.contains("UnitEnumFactor > :: read_optional_factor_column (__col_sexp)"),
         "{code}"
     );
-    assert!(!code.contains("FactorVec :: < Option"), "{code}");
+    assert!(
+        !code.contains("< Option < Direction > as :: miniextendr_api :: factor :: UnitEnumFactor"),
+        "{code}"
+    );
 }
 
 /// An enum variant field keeps refusing `Option<T>` under `as_factor`, with
@@ -564,7 +568,8 @@ fn optional_struct_uses_the_inner_schema_and_nullable_companion() {
     );
     assert!(code.contains("scatter_column"));
     assert!(code.contains("read_optional_rows"));
-    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(!code.contains("fn rows_from_dataframe_par ("));
 }
 
 /// #484: map and collection wrappers still need an explicit list-column.
@@ -648,6 +653,9 @@ fn datetime_crate_paths_are_readable_columns() {
             day: Option<jiff::civil::Date>,
             stamp: time::OffsetDateTime,
             due: Option<::miniextendr_api::time::Date>,
+            wait: time::Duration,
+            took: std::time::Duration,
+            left: Option<::core::time::Duration>,
         }
     };
     let syn::Data::Struct(data) = &input.data else {
@@ -661,7 +669,7 @@ fn datetime_crate_paths_are_readable_columns() {
         assert!(field_reader_capable(&resolved), "field {i}");
     }
     let code = expand(input);
-    assert_eq!(code.matches("DataFrameDateTime").count(), 7, "{code}");
+    assert_eq!(code.matches("DataFrameDateTime").count(), 10, "{code}");
     assert!(code.contains("_assert_datetime_column :: < jiff :: Timestamp >"));
     assert!(code.contains("_assert_datetime_column :: < :: jiff :: Timestamp >"));
     assert!(code.contains("fn try_from_dataframe"));
@@ -741,7 +749,9 @@ fn datetime_bare_names_keep_their_meaning() {
         quote!(self::jiff::Timestamp),
         quote!(jiff::Span),
         quote!(jiff::civil::DateTime),
-        quote!(time::Duration),
+        quote!(Duration),
+        quote!(time::Time),
+        quote!(std::time::Instant),
     ] {
         let ty: syn::Type = syn::parse2(ty).unwrap();
         assert!(
@@ -958,8 +968,9 @@ fn struct_flatten_par_delegates_to_sequential() {
     });
     assert!(code.contains("fn try_from_dataframe"));
     assert!(code.contains("fn try_from_dataframe_par"));
-    // The `_par` body delegates rather than running its own `into_par_iter`.
-    assert!(code.contains("Self :: try_from_dataframe (sexp)"));
+    // Inherit the sequential fallback, without a second SEXP conversion.
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(!code.contains("fn rows_from_dataframe_par ("));
 }
 
 /// Tagged enum companion (#807/#816): enums now get full readers too, including

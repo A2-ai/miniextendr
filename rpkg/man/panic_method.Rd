@@ -3,6 +3,9 @@
 \name{panic_method}
 \alias{panic_method}
 \title{The \code{panic_method()} generic}
+\usage{
+panic_method(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -54,7 +54,7 @@ tokio-full = [
 ## Enable custom R connection framework. WARNING: R's connection API is explicitly
 ## marked as unstable and may change between R versions without notice.
 connections = []
-## Declare R's own BLAS/LAPACK routines (`dgemm_`, `dgesv_`, `dsyev_`) and the
+## Declare routines of R's own BLAS/LAPACK (`dgemm_`, `dgesv_`, ...) and the
 ## safe `linalg` adapters. The routines live in libraries a crate must link
 ## itself: an R package adds `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` to
 ## PKG_LIBS (the scaffolded configure does this when the package's own
@@ -96,11 +96,15 @@ serde_json = ["serde", "dep:serde_json"]
 serde_json-std = ["serde_json", "serde_json/std"]
 serde_json-default = ["serde_json", "serde_json/default"]
 ## Enable BigInt/BigUint conversions, exact integer arithmetic and bit operations.
-num-bigint = ["dep:num-bigint", "dep:num-integer"]
+num-bigint = ["dep:num-bigint", "dep:num-integer", "num-rational?/num-bigint"]
 num-integer-std = ["num-bigint", "num-integer/std"]
 num-integer-default = ["num-bigint", "num-integer/default"]
 num-bigint-std = ["num-bigint", "num-bigint/std"]
 num-bigint-default = ["num-bigint", "num-bigint/default"]
+## Enable num-rational integration. Provides Ratio conversions, and BigRational ones together with num-bigint.
+num-rational = ["dep:num-rational"]
+num-rational-std = ["num-rational", "num-rational/std"]
+num-rational-default = ["num-rational", "num-rational/default"]
 ## Enable rust_decimal integration. Provides Decimal conversions.
 rust_decimal = ["dep:rust_decimal"]
 rust_decimal-serde = ["rust_decimal", "rust_decimal/serde"]
@@ -122,7 +126,8 @@ regex-unicode = ["regex", "regex/unicode"]
 regex-default = ["regex", "regex/default"]
 ## Enable indexmap integration. Provides IndexMap<String, T> ⇄ named list conversions.
 indexmap = ["dep:indexmap"]
-## Enable time crate integration. Provides OffsetDateTime ⇄ POSIXct, Date conversions.
+## Enable time crate integration. Provides OffsetDateTime ⇄ POSIXct, Date and
+## Duration ⇄ difftime conversions.
 time = ["dep:time"]
 ## Enable jiff integration for datetime types with first-class IANA timezone support.
 ## Provides conversions for Timestamp/Zoned/civil::Date/SignedDuration, ExternalPtr
@@ -163,7 +168,7 @@ url-default = ["url", "url/default"]
 sha2 = ["dep:sha2"]
 sha2-std = ["sha2", "sha2/std"]
 sha2-default = ["sha2", "sha2/default"]
-## Enable blake3 integration. Provides BLAKE3 hashing helpers (hex + raw digest).
+## Enable blake3 integration. Provides BLAKE3 hashing helpers (hex + raw digest), keyed hashing and key derivation.
 blake3 = ["dep:blake3"]
 blake3-std = ["blake3", "blake3/std"]
 blake3-default = ["blake3", "blake3/default"]
@@ -217,7 +222,8 @@ tinyvec = ["dep:tinyvec"]
 borsh = ["dep:borsh"]
 ## Enable Apache Arrow integration. Provides zero-copy conversions between R vectors/data.frames
 ## and Arrow arrays/RecordBatch. Foundation for DataFusion and other Arrow-based tools.
-arrow = ["dep:arrow-array", "dep:arrow-buffer", "dep:arrow-schema"]
+## Its Arrow crates are re-exported by `arrow_impl`, the C data interface included.
+arrow = ["dep:arrow-array", "arrow-array/ffi", "dep:arrow-buffer", "dep:arrow-schema"]
 ## Enable DataFusion sessions and data frames. Add `datafusion-sql` for SQL queries.
 ## The DataFusion adapter always selects the current-thread scheduler. See datafusion_impl.rs.
 datafusion = ["arrow", "dep:arrow-select", "dep:datafusion", "dep:tokio"]
@@ -237,9 +243,9 @@ datafusion-default = ["datafusion-sql", "datafusion/default"]
 ## Enable log crate integration. Routes Rust log macros (info!, warn!, error!)
 ## to R's console output (Rprintf/REprintf). Automatically installed during package_init().
 log = ["dep:log"]
-## Enable vctrs integration. Provides access to vctrs' maturing C API (obj_is_vector,
-## short_vec_size, short_vec_recycle) via R_GetCCallable. Requires vctrs R package.
-## Also enables the #[derive(Vctrs)] proc-macro.
+## Enable vctrs integration: the functions that build vctrs objects (new_vctr, new_rcrd,
+## new_list_of), the class traits, and the #[derive(Vctrs)] proc-macro. The generated R
+## methods need the vctrs R package.
 vctrs = ["miniextendr-macros/vctrs"]
 ## Enable macro expansion coverage module. Used for `cargo expand` auditing.
 macro-coverage = []
@@ -248,7 +254,7 @@ strict-default = ["miniextendr-macros/strict-default"]
 coerce-default = ["miniextendr-macros/coerce-default"]
 r6-default = ["miniextendr-macros/r6-default"]
 s7-default = ["miniextendr-macros/s7-default"]
-## Drop the R-side type checks by default crate-wide. Forwards to
+## Drop the type guards that wrappers run in R by default crate-wide. Forwards to
 ## miniextendr-macros/no-preconditions-default.
 ## Orthogonal to strict-default and coerce-default (not a mutex pair).
 no-preconditions-default = ["miniextendr-macros/no-preconditions-default"]
@@ -279,7 +285,7 @@ full-integrations = [
     "serde", "serde_json", "num-complex", "uuid", "url", "aho-corasick",
     "bitflags", "bitvec", "arrow", "datafusion-sql", "toml", "time", "jiff",
     "ndarray", "nalgebra", "indexmap", "tinyvec", "bytes", "raw_conversions",
-    "vctrs", "borsh", "ordered-float", "num-bigint", "rust_decimal", "regex",
+    "vctrs", "borsh", "ordered-float", "num-bigint", "num-rational", "rust_decimal", "regex",
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr", "either",
     "log", "blake3", "md5", "globset", "zstd", "tokio-io", "tokio-sync", "tokio-macros",
     "tempfile", "rootcause", "exn",
@@ -331,6 +337,7 @@ serde_json = { version = "1.0.148", optional = true, default-features = false, f
 indicatif = { version = "0.18.3", optional = true, default-features = false }
 num-bigint = { version = "0.4.6", optional = true, default-features = false }
 num-integer = { version = "0.1.46", optional = true, default-features = false }
+num-rational = { version = "0.4.2", optional = true, default-features = false }
 rust_decimal = { version = "1.39.0", optional = true, default-features = false }
 ordered-float = { version = "5.1.0", optional = true, default-features = false }
 uuid = { version = "1.19.0", optional = true, default-features = false, features = ["v4"] }

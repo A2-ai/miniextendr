@@ -1025,8 +1025,8 @@ fn contains_unrooted_r_view(ty: &syn::Type) -> bool {
                 return false;
             };
             match segment.ident.to_string().as_str() {
-                "SEXP" | "List" | "ListMut" | "NamedList" | "DataFrame" | "StrVec" | "RCow"
-                | "RArray" | "RVector" | "RMatrix" | "RArray3D" | "Factor" | "FactorMut" => true,
+                "SEXP" | "List" | "ListMut" | "NamedList" | "StrVec" | "RCow" | "Factor"
+                | "FactorMut" => true,
                 "Option" | "Nullable" | "Result" | "Vec" | "VecDeque" | "LinkedList"
                 | "BinaryHeap" | "HashSet" | "BTreeSet" | "HashMap" | "BTreeMap" | "Box" | "Rc"
                 | "Arc" | "Cow" | "Cell" | "RefCell" | "Mutex" | "RwLock" | "OnceCell"
@@ -1322,7 +1322,7 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                         ::miniextendr_api::externalptr::ComputedRead::Null => {
                             ::miniextendr_api::SEXP::nil()
                         }
-                        ::miniextendr_api::externalptr::ComputedRead::Err(e) => {
+                        ::miniextendr_api::externalptr::ComputedRead::Err(__mx_err) => {
                             ::miniextendr_api::error_value::result_err_condition_value(
                                 #err_parts, #none,
                             )
@@ -1450,7 +1450,7 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                         ::miniextendr_api::externalptr::sidecar_require_live(require_live);
                     let owner = ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x);
                     owner.check_write(require_live);
-                    if let ::core::result::Result::Err(e) = <#value_ty as TryFromSexp>::try_from_sexp(value) {
+                    if let ::core::result::Result::Err(__mx_err) = <#value_ty as TryFromSexp>::try_from_sexp(value) {
                         return #err_value;
                     }
                     owner.set(#index, value, require_live);
@@ -1467,7 +1467,7 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                     #extract_mut
                     data.#field_name = match <#ty as TryFromSexp>::try_from_sexp(value) {
                         ::core::result::Result::Ok(val) => val,
-                        ::core::result::Result::Err(e) => return #err_value,
+                        ::core::result::Result::Err(__mx_err) => return #err_value,
                     };
                     x
                 }
@@ -2465,6 +2465,7 @@ fn sidecar_slots(info: &SidecarInfo) -> impl Iterator<Item = (usize, &SidecarSlo
 ///   with the `__mx_visit_sidecars` hook that hands each of them, with its
 ///   slot index and name, to the handle (which flushes their pending values
 ///   into the slots and loads the slots back into them).
+/// - `__mx_type_symbols`: the `static` keeping the two interned symbols.
 ///
 /// Supports generic structs (generics are forwarded to the impl).
 fn generate_typed_external(
@@ -2522,6 +2523,7 @@ fn generate_typed_external(
                 ::core::option::Option::Some(#message);
         }
     });
+    let symbols = crate::typed_external_macro::type_symbols_method();
     let snapshot = snapshot.then(crate::typed_external_macro::snapshot_method);
     let sidecars: Vec<_> = sidecar_slots(info).collect();
     // A save names its slots by the fields' R names (#2215), so renaming a
@@ -2564,6 +2566,7 @@ fn generate_typed_external(
                     ::core::env!("CARGO_PKG_NAME"), "@", ::core::env!("CARGO_PKG_VERSION"),
                     "::", ::core::module_path!(), "::", #name_lit, "\0"
                 ).as_bytes();
+            #symbols
             #r_slot_count
             #restored_class
             #restored_message
@@ -2721,6 +2724,8 @@ fn generate_into_r_vec_element(input: &DeriveInput) -> TokenStream {
 
     quote::quote! {
         impl #impl_generics ::miniextendr_api::IntoRVecElement for #name #ty_generics #where_clause {
+            const OUTLIVES_CALL: bool = true;
+
             #[inline]
             fn elements_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
                 ::miniextendr_api::externalptr::ExternalPtr::<Self>::collect_into_r_list(values)

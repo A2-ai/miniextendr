@@ -33,7 +33,7 @@ RngSampler
 
 \code{RngSampler$sample_uniform()}: Sample n uniform values using the rng attribute on a method.
 
-\code{RngSampler$sample_normal()}: Sample n normal values.
+\code{RngSampler$sample_normal()}: Sample n normal values: the guard parameter needs no option.
 
 \code{RngSampler$static_sample()}: Static method with rng.
 }

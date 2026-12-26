@@ -1,0 +1,59 @@
+error[E0277]: `Plain` is not a type an `ExternalPtr` stores
+  --> tests/ui/subclass_parent_not_external.rs:19:19
+   |
+19 |     type Parent = Plain;
+   |                   ^^^^^ `Plain` does not implement `TypedExternal`
+   |
+help: the trait `TypedExternal` is not implemented for `Plain`
+  --> tests/ui/subclass_parent_not_external.rs:6:1
+   |
+ 6 | pub struct Plain;
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `Plain` through an external pointer, as the object of a `#[miniextendr]` impl or a `&Plain` / `&mut Plain` parameter
+   = note: a parameter whose `&Plain` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(coerce)]` (`#[miniextendr(coerce(param))]` on an impl or trait method)
+   = help: the following other types implement trait `TypedExternal`:
+             &'static [T]
+             &'static mut [T]
+             ()
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+           and $N others
+note: required by a bound in `miniextendr_api::RSubclass::Parent`
+  --> $WORKSPACE/miniextendr-api/src/subclass.rs
+   |
+   | pub trait RSubclass: TypedExternal {
+   |     /// The Rust type whose R class this type's class extends.
+   |     type Parent: TypedExternal;
+   |                  ^^^^^^^^^^^^^ required by this bound in `RSubclass::Parent`
+
+error[E0277]: `Plain` is not a type an `ExternalPtr` stores
+  --> tests/ui/subclass_parent_not_external.rs:22:20
+   |
+22 | impl RSubclass for Plain {
+   |                    ^^^^^ `Plain` does not implement `TypedExternal`
+   |
+help: the trait `TypedExternal` is not implemented for `Plain`
+  --> tests/ui/subclass_parent_not_external.rs:6:1
+   |
+ 6 | pub struct Plain;
+   | ^^^^^^^^^^^^^^^^
+   = note: `#[derive(ExternalPtr)]` (or `impl_typed_external!`) implements it; R reaches a `Plain` through an external pointer, as the object of a `#[miniextendr]` impl or a `&Plain` / `&mut Plain` parameter
+   = note: a parameter whose `&Plain` converts through its own `TryFromSexp` impl, or whose type is an alias (`type Text = str`), takes `#[miniextendr(coerce)]` (`#[miniextendr(coerce(param))]` on an impl or trait method)
+   = help: the following other types implement trait `TypedExternal`:
+             &'static [T]
+             &'static mut [T]
+             ()
+             (A, B)
+             (A, B, C)
+             (A, B, C, D)
+             (A, B, C, D, E)
+             (A, B, C, D, E, F)
+           and $N others
+note: required by a bound in `RSubclass`
+  --> $WORKSPACE/miniextendr-api/src/subclass.rs
+   |
+   | pub trait RSubclass: TypedExternal {
+   |                      ^^^^^^^^^^^^^ required by this bound in `RSubclass`

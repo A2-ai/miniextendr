@@ -3,6 +3,9 @@
 \name{s4_plan}
 \alias{s4_plan}
 \title{The \code{s4_plan()} generic}
+\usage{
+s4_plan(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

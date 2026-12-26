@@ -3,6 +3,9 @@
 \name{s4_split4_value}
 \alias{s4_split4_value}
 \title{The \code{s4_split4_value()} generic}
+\usage{
+s4_split4_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

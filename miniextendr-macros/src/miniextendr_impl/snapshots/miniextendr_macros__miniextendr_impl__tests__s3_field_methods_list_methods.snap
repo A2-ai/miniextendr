@@ -1,0 +1,224 @@
+---
+source: miniextendr-macros/src/miniextendr_impl/tests.rs
+expression: wrapper
+---
+#' @title Engine S3 Class
+#' @name Engine
+#' @rdname Engine
+NULL
+
+# Field syntax for the `#[r_data]` fields of Engine (`s3(r_data_accessors)`).
+if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), inherits = FALSE))) stop("`s3(r_data_accessors)` on `Engine` needs the field helpers `#[derive(ExternalPtr)]` emits for a type with an `#[r_data]` `RSidecar` selector and a `pub` `#[r_data]` field", call. = FALSE)
+
+#' @rdname Engine
+#' @param x An object.
+#' @param name A field name, exactly; on the pointer itself any other name reads `NULL`.
+#' @method $ Engine
+#' @export
+`$.Engine` <- function(x, name) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
+      !(typeof(x) == "externalptr" && is.character(substitute(name)) && !is.object(name) && length(name) == 1L && !is.na(match(name, .rdata_fields_Engine)))) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (is.na(match(name, .rdata_fields_Engine))) {
+    if (typeof(x) == "externalptr") return(NULL)
+    if (is.list(x)) return(.subset2(x, name))
+    return(NextMethod())
+  }
+  .val <- .rdata_get_Engine(x, name)
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param i A field name, exactly; `[[` on the pointer itself also takes a position in the field order, as for a list. On a list or an environment carrying the pointer, any other index goes to the object's own `[[` / `[[<-`, which matches names exactly. `[` takes any index a list does and returns a plain list.
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @param exact Ignored on the pointer itself, whose field names match exactly. A list or an environment carrying the pointer reads its own elements with `exact = TRUE` whatever is passed.
+#' @method [[ Engine
+#' @export
+`[[.Engine` <- function(x, i, ..., exact = TRUE) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
+      !(typeof(x) == "externalptr" && !...length() && is.character(substitute(i)) && !is.object(i) && length(i) == 1L && !is.na(match(i, .rdata_fields_Engine)))) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (typeof(x) == "externalptr") {
+    if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i", "exact"), class = .rdata_error_class_Engine, call = environment())
+    if (is.character(i) && length(i) == 1L) {
+      if (is.na(match(i, .rdata_fields_Engine))) return(NULL)
+    } else if (length(i) == 1L && (is.numeric(i) || is.logical(i))) {
+      if (is.na(i)) return(NULL)
+      i <- .miniextendr_field_at(.rdata_fields_Engine, i, environment(), .rdata_error_class_Engine)
+    } else .miniextendr_field_index_error("Engine", environment(), .rdata_error_class_Engine)
+  } else if (!is.character(i) || length(i) != 1L || is.na(match(i, .rdata_fields_Engine))) {
+    return(NextMethod(exact = TRUE))
+  }
+  .val <- .rdata_get_Engine(x, i)
+  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, environment()) else .val
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @method names Engine
+#' @export
+names.Engine <- function(x) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (typeof(x) != "externalptr") return(NextMethod())
+  .rdata_fields_Engine
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @method as.list Engine
+#' @export
+as.list.Engine <- function(x, ...) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
+      !(typeof(x) == "externalptr" && !...length())) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (is.environment(x)) return(as.list.environment(x, ...))
+  if (typeof(x) != "externalptr") return(NextMethod())
+  if (...length()) .miniextendr_check_dots(...names(), ...length(), "x", class = .rdata_error_class_Engine, call = environment())
+  .bulk <- .rdata_list_Engine
+  if (!is.null(.bulk)) {
+    .val <- .bulk(x)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    names(.val) <- .rdata_fields_Engine
+    return(.val)
+  }
+  .out <- vector("list", length(.rdata_fields_Engine))
+  names(.out) <- .rdata_fields_Engine
+  for (.k in seq_along(.rdata_fields_Engine)) {
+    .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    .out[.k] <- list(.val)
+  }
+  .out
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param pattern A regular expression; the names matching it are the completions.
+#' @exportS3Method utils::.DollarNames
+.DollarNames.Engine <- function(x, pattern = "") {
+  if (.rdata_every_read_Engine && !.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))
+  grep(pattern, c(.rdata_fields_Engine, if (typeof(x) != "externalptr") names(x)), value = TRUE)
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @method length Engine
+#' @export
+length.Engine <- function(x) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (typeof(x) != "externalptr") return(NextMethod())
+  length(.rdata_fields_Engine)
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param i A field name, exactly; `[[` on the pointer itself also takes a position in the field order, as for a list. On a list or an environment carrying the pointer, any other index goes to the object's own `[[` / `[[<-`, which matches names exactly. `[` takes any index a list does and returns a plain list.
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @method [ Engine
+#' @export
+`[.Engine` <- function(x, i, ...) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (typeof(x) != "externalptr") return(NextMethod())
+  if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i"), class = .rdata_error_class_Engine, call = environment())
+  if (missing(i)) as.list(x) else as.list(x)[i]
+}
+
+#' @rdname Engine
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @param recursive Whether to flatten nested lists too, as for a list. A pointer among the values stays one element.
+#' @param use.names Whether to keep the names, as for a list.
+#' @method c Engine
+#' @export
+c.Engine <- function(..., recursive = FALSE, use.names = TRUE) {
+  if (.rdata_every_read_Engine && typeof(..1) %in% c("externalptr", "list", "environment")) {
+    .val <- .rdata_live_Engine(..1, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (typeof(..1) != "externalptr") return(NextMethod())
+  .args <- list(...)
+  .args[[1L]] <- as.list(..1)
+  .args[-1L] <- lapply(.args[-1L], function(.arg) if (typeof(.arg) == "externalptr") c(.arg) else .arg)
+  do.call("c", c(.args, list(recursive = recursive, use.names = use.names)), quote = TRUE)
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param recursive Whether to flatten nested lists too, as for a list. A pointer among the values stays one element.
+#' @param use.names Whether to keep the names, as for a list.
+#' @method unlist Engine
+#' @export
+unlist.Engine <- function(x, recursive = TRUE, use.names = TRUE) {
+  if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
+    .val <- .rdata_live_Engine(x, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  if (typeof(x) != "externalptr") return(NextMethod())
+  unlist(as.list(x), recursive = recursive, use.names = use.names)
+}
+
+#' @rdname Engine
+#' @param data An object.
+#' @param expr An expression, evaluated with the fields as variables and then in the caller's environment.
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @method with Engine
+#' @export
+with.Engine <- function(data, expr, ...) {
+  if (.rdata_every_read_Engine && typeof(data) %in% c("externalptr", "list", "environment")) {
+    .val <- .rdata_live_Engine(data, TRUE)
+    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  }
+  eval(substitute(expr), if (typeof(data) == "externalptr") as.list(data) else data, enclos = parent.frame())
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param name A field name, exactly; on the pointer itself any other name reads `NULL`.
+#' @param value The new value of the field.
+#' @method $<- Engine
+#' @export
+`$<-.Engine` <- function(x, name, value) {
+  if (is.na(match(name, .rdata_fields_Engine))) {
+    if (typeof(x) == "externalptr") .rdata_no_field_Engine(name, environment(), "Engine")
+    return(NextMethod())
+  }
+  .val <- .rdata_set_Engine(x, name, value)
+  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  x
+}
+
+#' @rdname Engine
+#' @param x An object.
+#' @param i A field name, exactly; `[[` on the pointer itself also takes a position in the field order, as for a list. On a list or an environment carrying the pointer, any other index goes to the object's own `[[` / `[[<-`, which matches names exactly. `[` takes any index a list does and returns a plain list.
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @param value The new value of the field.
+#' @method [[<- Engine
+#' @export
+`[[<-.Engine` <- function(x, i, ..., value) {
+  if (typeof(x) == "externalptr") {
+    if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i", "value"), class = .rdata_error_class_Engine, call = environment())
+  }
+  if (!is.character(i) || length(i) != 1L || is.na(match(i, .rdata_fields_Engine))) {
+    if (typeof(x) == "externalptr" && is.character(i) && length(i) == 1L) .rdata_no_field_Engine(i, environment(), "Engine")
+    return(NextMethod())
+  }
+  .val <- .rdata_set_Engine(x, i, value)
+  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  x
+}

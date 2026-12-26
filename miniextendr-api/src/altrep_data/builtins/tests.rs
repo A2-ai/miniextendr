@@ -57,60 +57,35 @@ fn vec_f64_no_na_all_finite_is_true() {
 
 // endregion
 
-// region: Vec<f64> sum — NA vs NaN
+// region: Numeric summaries
 
-/// sum with na_rm=false and NA_real_ present should return Some(NA_REAL).
 #[test]
-fn vec_f64_sum_na_propagates() {
-    let v: Vec<f64> = vec![1.0, NA_REAL, 3.0];
-    let result = AltRealData::sum(&v, false);
-    assert!(result.is_some());
-    let bits = result.unwrap().to_bits();
-    assert_eq!(
-        bits,
-        NA_REAL.to_bits(),
-        "sum with NA should return NA_real_"
-    );
-}
-
-/// sum with na_rm=true and NA_real_ present should skip the NA and sum the rest.
-#[test]
-fn vec_f64_sum_na_rm_skips_na() {
-    let v: Vec<f64> = vec![1.0, NA_REAL, 3.0];
-    let result = AltRealData::sum(&v, true);
-    assert_eq!(result, Some(4.0));
-}
-
-/// sum with na_rm=false and regular NaN present should return Some(NaN) — NOT NA.
-#[test]
-fn vec_f64_sum_nan_propagates_as_nan_not_na() {
-    let v: Vec<f64> = vec![1.0, f64::NAN, 3.0];
-    let result = AltRealData::sum(&v, false);
-    assert!(result.is_some());
-    let val = result.unwrap();
-    assert!(val.is_nan(), "sum with NaN (not NA) should return NaN");
-    assert_ne!(
-        val.to_bits(),
-        NA_REAL.to_bits(),
-        "sum with regular NaN should NOT return NA_real_"
-    );
-}
-
-/// sum with na_rm=true and regular NaN present should skip the NaN.
-#[test]
-fn vec_f64_sum_nan_rm_skips_nan() {
-    let v: Vec<f64> = vec![1.0, f64::NAN, 3.0];
-    let result = AltRealData::sum(&v, true);
-    assert_eq!(result, Some(4.0));
-}
-
-/// A computed NA propagates as NA (not NaN) and is skipped by na_rm.
-#[test]
-fn vec_f64_sum_computed_na() {
-    let v: Vec<f64> = vec![1.0, COMPUTED_NA, 3.0];
-    let na = AltRealData::sum(&v, false).expect("sum is always computed");
-    assert!(na.is_na(), "{:#x}", na.to_bits());
-    assert_eq!(AltRealData::sum(&v, true), Some(4.0));
+fn order_requires_a_consistent_direction_and_no_missing_values() {
+    for (values, expected) in [
+        (vec![], Some(Sortedness::Increasing)),
+        (vec![0, 0], Some(Sortedness::Increasing)),
+        (vec![1, 1, 3, 3], Some(Sortedness::Increasing)),
+        (vec![3, 3, 1, 1], Some(Sortedness::Decreasing)),
+        (vec![1, 2, 1], Some(Sortedness::KnownUnsorted)),
+        (vec![1, i32::MIN, 3], None),
+    ] {
+        assert_eq!(AltIntegerData::is_sorted(&values), expected);
+    }
+    for missing in [f64::NAN, COMPUTED_NA, NA_REAL] {
+        assert_eq!(AltRealData::is_sorted(&[missing]), None);
+        assert_eq!(AltRealData::is_sorted(&[1.0, missing]), None);
+    }
+    for first in [0.0_f64, -0.0] {
+        let pair = [first, -first];
+        assert_eq!(
+            AltRealData::min(&pair, false).unwrap().to_bits(),
+            first.to_bits()
+        );
+        assert_eq!(
+            AltRealData::max(&pair, false).unwrap().to_bits(),
+            first.to_bits()
+        );
+    }
 }
 
 /// NA wins over NaN whatever the order, as in R's `rmin` / `rmax`.
@@ -121,11 +96,7 @@ fn vec_f64_min_max_na_trumps_nan() {
         vec![COMPUTED_NA, f64::NAN, 1.0],
         vec![1.0, f64::NAN, NA_REAL],
     ] {
-        for extreme in [
-            AltRealData::min(&v, false),
-            AltRealData::max(&v, false),
-            AltRealData::sum(&v, false),
-        ] {
+        for extreme in [AltRealData::min(&v, false), AltRealData::max(&v, false)] {
             let value = extreme.expect("missing values give a result");
             assert!(value.is_na(), "{v:?} gave {:#x}", value.to_bits());
         }
@@ -250,4 +221,65 @@ fn lazy_range_lengths_respect_r_vector_limits() {
     for end in [(max + 1) as f64, f64::INFINITY] {
         assert!(std::panic::catch_unwind(|| (0.0..end).altrep_len()).is_err());
     }
+}
+
+#[test]
+fn range_summaries_match_r_slots_at_both_ends() {
+    let lo = i64::from(i32::MIN);
+    let hi = i64::from(i32::MAX);
+    for center in [i64::MIN + 4, lo, 0, hi, i64::MAX - 4] {
+        for start in center - 4..=center + 4 {
+            for end in center - 4..=center + 4 {
+                let range = start..end;
+                let slots: Vec<_> = range
+                    .clone()
+                    .map(|n| i32::try_from(n).unwrap_or(i32::MIN))
+                    .collect();
+                let valid = slots.iter().copied().filter(|&v| v != i32::MIN);
+                for remove in [false, true] {
+                    let skip = remove || !slots.contains(&i32::MIN);
+                    let sum = skip.then(|| valid.clone().map(i64::from).sum());
+                    let min = valid.clone().next().filter(|_| skip);
+                    let max = valid.clone().next_back().filter(|_| skip);
+                    assert_eq!(AltIntegerData::sum(&range, remove), sum);
+                    assert_eq!(AltIntegerData::min(&range, remove), min);
+                    assert_eq!(AltIntegerData::max(&range, remove), max);
+                    if let (Ok(a), Ok(b)) = (i32::try_from(start), i32::try_from(end)) {
+                        assert_eq!(AltIntegerData::sum(&(a..b), remove), sum);
+                        assert_eq!(AltIntegerData::min(&(a..b), remove), min);
+                        assert_eq!(AltIntegerData::max(&(a..b), remove), max);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn range_summaries_do_not_visit_the_full_r_integer_domain() {
+    let lo = i64::from(i32::MIN);
+    let hi = i64::from(i32::MAX);
+    let both = lo - 1..hi + 2;
+    assert_eq!(AltIntegerData::sum(&both, true), Some(0));
+    assert_eq!(AltIntegerData::min(&both, true), Some(i32::MIN + 1));
+    assert_eq!(AltIntegerData::max(&both, true), Some(i32::MAX));
+    assert_eq!(
+        AltIntegerData::sum(&(0..hi + 2), true),
+        Some(hi * (hi + 1) / 2)
+    );
+    assert_eq!(
+        AltIntegerData::sum(&(lo..0), true),
+        Some(-hi * (hi + 1) / 2)
+    );
+}
+
+#[test]
+fn real_range_sum_only_shortcuts_exact_accumulation() {
+    assert_eq!(
+        AltRealData::sum(&(0.0..1_000_000.0), false),
+        Some(499_999_500_000.0)
+    );
+    assert_eq!(AltRealData::sum(&(0.1..7.1), false), None);
+    assert_eq!(AltRealData::sum(&(0.0..1_000_000_000.0), true), None);
 }

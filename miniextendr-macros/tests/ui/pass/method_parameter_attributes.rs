@@ -15,8 +15,8 @@ type Values = [i32];
 
 #[miniextendr]
 pub trait Read {
-    fn read(&self, #[miniextendr(convert)] values: &Values) -> i32;
-    fn first(&self, #[miniextendr(convert)] values: &Values) -> i32 {
+    fn read(&self, #[miniextendr(coerce)] values: &Values) -> i32;
+    fn first(&self, #[miniextendr(coerce)] values: &Values) -> i32 {
         values.first().copied().unwrap_or_default()
     }
 }
@@ -40,9 +40,9 @@ impl Blanket {
         #[miniextendr(no_strict)] x: Lax<i32>,
         #[cfg_attr(all(), miniextendr(strict))] y: Checked<i64>,
         #[cfg(any())] #[miniextendr(unknown)] removed: Absent,
-        #[allow(unused_variables)] #[miniextendr(convert)] view: Unchecked<&str>,
+        #[allow(unused_variables)] #[miniextendr(coerce)] view: NonNa<&Values>,
     ) -> Strict<i64> {
-        Strict(i64::from(*x) + y.into_inner())
+        Strict(i64::from(*x) + *y)
     }
 }
 
@@ -52,5 +52,16 @@ impl Read for Blanket {
 
 #[miniextendr(env)]
 impl Read for Blanket {}
+
+/// A marked element type, returned: the wrapper unwraps the elements first.
+#[miniextendr]
+pub fn strict_elements(x: Vec<Strict<i64>>) -> Vec<Strict<i64>> {
+    x
+}
+
+#[miniextendr]
+pub fn strict_optional_elements(x: Vec<Strict<Option<u64>>>) -> Vec<Strict<Option<u64>>> {
+    x
+}
 
 fn main() {}

@@ -13,6 +13,9 @@
 \alias{attr_prefer_externalptr}
 \alias{attr_prefer_native}
 \alias{struct_prefer_native}
+\alias{pref_optional_list}
+\alias{pref_checked_native}
+\alias{pref_optional_ptr}
 \alias{pref_rows_as_data_frame}
 \title{Prefer list conversion when multiple IntoR paths exist}
 \usage{
@@ -37,6 +40,12 @@ attr_prefer_externalptr(x)
 attr_prefer_native(x)
 
 struct_prefer_native(x)
+
+pref_optional_list(x)
+
+pref_checked_native(x)
+
+pref_optional_ptr(x)
 
 pref_rows_as_data_frame()
 }
@@ -68,7 +77,7 @@ Regression fixture for #1283: a struct carrying
 \verb{#[miniextendr(prefer = "native")]} returned bare from a fn converts
 via \code{AsRNative} to a length-1 integer vector.
 
-Wraps a \verb{Vec<Row>} in \code{AsDataFrame} to force a \code{data.frame} return without making
+Returns rows as a \code{data.frame} without making
 that the row type's default representation. A build failure surfaces in R as an error.
 }
 \examples{

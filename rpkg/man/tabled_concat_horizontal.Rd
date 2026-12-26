@@ -12,5 +12,5 @@ tabled_concat_horizontal(left_keys, right_vals)
 \item{right_vals}{Character vector for the right table values.}
 }
 \description{
-Concatenate two tables side-by-side by merging columns.
+Put two one-column tables side by side. Empty cells fill the shorter one.
 }

@@ -1,0 +1,47 @@
+error: unknown #[list(...)] option; supported: skip, skip_read, skip_write
+ --> tests/ui/derive_list_skip_errors.rs:7:12
+  |
+7 |     #[list(typo)]
+  |            ^^^^
+
+error: unknown #[list(...)] option; supported: skip, skip_read, skip_write
+  --> tests/ui/derive_list_skip_errors.rs:12:27
+   |
+12 | struct UnknownRead(#[list(skip_none)] f64);
+   |                           ^^^^^^^^^
+
+error: unknown #[into_list(...)] option on a field; a field takes #[list(skip)], #[list(skip_read)] or #[list(skip_write)]
+  --> tests/ui/derive_list_skip_errors.rs:16:17
+   |
+16 |     #[into_list(ignore)]
+   |                 ^^^^^^
+
+error: duplicate #[list(...)] option: this field is already skipped when reading a list
+  --> tests/ui/derive_list_skip_errors.rs:22:18
+   |
+22 |     #[list(skip, skip)]
+   |                  ^^^^
+
+error: duplicate #[list(...)] option: this field is already skipped when reading a list
+  --> tests/ui/derive_list_skip_errors.rs:29:12
+   |
+29 |     #[list(skip_read)]
+   |            ^^^^^^^^^
+
+error: duplicate #[list(...)] option: this field is already skipped when writing a list
+  --> tests/ui/derive_list_skip_errors.rs:35:18
+   |
+35 |     #[list(skip, skip_write)]
+   |                  ^^^^^^^^^^
+
+error: expected `,`
+  --> tests/ui/derive_list_skip_errors.rs:41:17
+   |
+41 |     #[list(skip = true)]
+   |                 ^
+
+error: #[list(...)] goes on a field; a struct takes #[into_list(class = ...)]
+  --> tests/ui/derive_list_skip_errors.rs:46:1
+   |
+46 | #[list(skip)]
+   | ^^^^^^^^^^^^^

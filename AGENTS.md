@@ -26,7 +26,7 @@ Rust-R interoperability framework for building R packages with Rust backends.
 
 ### Rust/FFI gotchas
 
-- **`DataFrame` (view) vs `BuiltDataFrame` (owned) split (#1128)**: `DataFrame` is a cheap `Copy` **view** over a bare SEXP with no GC root (sound only while an R `.Call` frame or a `ProtectScope` keeps it reachable). Every **Rust-side constructor** returns `BuiltDataFrame`, an owned RAII handle that roots the frame through a `Preserved` (`R_PreserveObject`/`R_ReleaseObject`, `!Send`): `IntoDataFrame::into_dataframe`, `SerdeRowBuilder::finish`, `DataFrame::builder().build()`, serde `*_to_dataframe`, `NamedList::as_data_frame`. It `Deref`s to `DataFrame` and returns to R via `IntoR`. `!Send` means it can't leave R's main thread — build+read+drop it there. The **editing** methods also return rooted handles (#1247): the new-frame producers (`drop`/`select`/`select_rows`/`prepend_column`/`with_column`) return `BuiltDataFrame`, with inherent forwards on `BuiltDataFrame` for the whole editing set, so constructor→edit chains are rooted at every link. `rename` and `strip_prefix` also return rooted frames and preserve the input. Remaining footgun: hand-smuggling the view out of a handle (`*built`) then letting the handle drop. `column: SEXP` args to `with_column`/`prepend_column` must be caller-rooted across the call.
+- **`DataFrame` is rooted (#1128, #1247)**: inputs, builders, serde, split partitions and edits all use one `!Send` handle over `RObject`. Clones and groups share the same pool root; `Vec::<Row>::from_dataframe(&df)` borrows it. Returning a frame via `IntoR` preserves identity. Raw `as_sexp()`, `as_list()` and `column_raw()` results have no independent root; use `column::<RVector<T>>()` to keep a column. `with_column`/`prepend_column` accept `impl IntoR` and protect the converted value before calling R.
 - **Pointer provenance**: cache `*mut T` via a mutable path (`&mut T`, `Box::into_raw`, `downcast_mut`, `ptr::from_mut`). Never write through a `cached_ptr` derived from `&T` / `downcast_ref` — UB under Stacked Borrows.
 - **`cargo package` for workspace resolution**: when vendoring, let `cargo package` expand workspace inheritance — never hard-code workspace dependency replacements.
 - **m4 in `AC_CONFIG_COMMANDS`**: `$1` is empty (use `$0` or avoid `sh -c`). Escape `[` / `]` in sed/grep as `@<:@` / `@:>@`.
@@ -36,7 +36,13 @@ Rust-R interoperability framework for building R packages with Rust backends.
 
 ### `just` vs raw `cargo`
 
-Always use `just check/clippy/test/fmt/vendor/lint` — the recipes iterate every manifest in the multi-crate workspace (root, `rpkg/src/rust`, `tests/cross-package/*`) with the correct `[patch.crates-io]` overrides. Raw `cargo --workspace` only sees the top-level manifest. If a recipe doesn't exist, say so and fall back — don't invent shortcuts.
+Always use `just check/clippy/test/fmt/vendor/lint` — the recipes iterate every manifest in the multi-crate workspace (root, `rpkg/src/rust`, `tests/cross-package/*`, `examples/pigworld/src/rust`) with the correct `[patch.crates-io]` overrides. Raw `cargo --workspace` only sees the top-level manifest.
+If a maintainer task needs a missing recipe, add it to the justfile and use
+it rather than falling back to a one-off command.
+
+For focused iteration, use `just test-api` for the runtime or `just test-macros`
+for proc-macro unit tests. Both forward Cargo arguments and test filters.
+Use `just test-ui` for compiler snapshots and `just test` for the full suite.
 
 Development recipes that can rewrite `rpkg/src/rust/Cargo.lock` use
 `[script("bash", "scripts/with-rpkg-lock.sh", "bash")]` to restore their exact
@@ -60,6 +66,7 @@ miniextendr-engine/   # Standalone R embedding (REngine) for Rust binaries/tests
 cargo-revendor/       # Standalone cargo subcommand (not in workspace)
 rpkg/                 # Example R package (installed as `miniextendr`)
 minirextendr/         # Pure R scaffolding helper
+examples/pigworld/    # Showcase R package, the subject of the site's full-project tutorial
 tests/cross-package/  # producer.pkg / consumer.pkg — trait ABI tests
 site/                 # Zola docs → GitHub Pages
 docs/                 # Public manual sources for GitHub Pages
@@ -103,6 +110,11 @@ just vendor              # regen Cargo.lock in tarball-shape, vendor deps, compr
 
 # Cross-package
 just cross-install / cross-test   # install and exercise the in-place trait-ABI fixtures
+
+# Showcase package (examples/pigworld): its generated files are tracked, and its code is quoted in the tutorial
+just showcase-build / showcase-test / showcase-check   # regenerate + install / test / R CMD check the tarball
+just showcase-upgrade    # after a template change, once that is committed
+just tutorial-check      # compare the tutorial's snippets with the package
 
 # minirextendr
 just minirextendr-install / minirextendr-test / minirextendr-check
@@ -169,7 +181,7 @@ they must be present on disk when building the tarball, not committed.
 The pre-commit hook (`.githooks/pre-commit`) guards the tarball-shape Cargo.lock,
 runs `scripts/committed-artifacts-check.sh --staged` on the staged files, and
 runs `just fmt-check` when a `.rs` file is staged. Format with `just fmt`, not
-plain `cargo fmt --all`, which skips rpkg and the cross-package crates.
+plain `cargo fmt --all`, which skips rpkg, pigworld and the cross-package crates.
 Enable once per clone: `git config core.hooksPath .githooks`.
 
 ### Adding a `#[miniextendr]` function
@@ -190,7 +202,8 @@ The gctorture-heavy testthat blocks are **opt-in**. They run only when
 `MINIEXTENDR_STRESS` is true (`true`/`TRUE`/`T` as parsed by `as.logical()`,
 so `1` leaves them off, see `rpkg/tests/testthat/helper-gc-stress.R`).
 `just devtools-test` skips them. `just devtools-test-stress [FILTER]` turns
-them on. In CI only the sharded `r-stress-tests` job and the manual full
+them on. After `just build-rpkg`, `just test-installed-stress [FILTER]` runs
+against this worktree's installed package without rebuilding it. In CI only the sharded `r-stress-tests` job and the manual full
 sweep set the variable. **Label any PR that adds SEXP storage `gc-stress`.**
 All six shards run on the weekly schedule, `v*` tags, manual dispatch and
 matching R changes on PRs labeled `gc-stress`. Ordinary pushes to `main`
@@ -220,7 +233,8 @@ run that skipped everything never replaces real results in the check list.
 
 ### Reproducing CI clippy before PR
 
-`just clippy` ≠ CI. Three CI clippy steps must all pass `-D warnings`:
+Run `just clippy-ci` before pushing. Unlike `just clippy`, it runs all three
+root workspace CI configurations with `-D warnings`:
 
 - `clippy_default`: `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - `clippy_all`: same + `full-codegen` and a curated integration feature list — read the list from `INTEGRATION_FEATURES` in the top-level `env:` of `.github/workflows/ci.yml`; hard-coding it here drifts (it already has). The Rust tests job runs `miniextendr-api`'s tests with the same list plus `nonapi,connections,indicatif,arrow,log` (#2394)
@@ -229,6 +243,8 @@ run that skipped everything never replaces real results in the check list.
 `--all-features` fails (`r6-default` and `s7-default` are mutually exclusive). CI runs a newer toolchain, so lints like `collapsible_match`, `manual_checked_ops` can fire on CI with green local. Reproduce all three before pushing.
 
 The root `clippy.toml` sets `avoid-breaking-exported-api = false`, so the lints clippy normally skips on `pub` items (`wrong_self_convention`, `upper_case_acronyms`, …) fire there too. The root `Cargo.toml`'s `[workspace.lints.clippy]` also turns on the off-by-default lints of that set (`trivially_copy_pass_by_ref`, `needless_pass_by_ref_mut`, `unnecessary_wraps`, `unused_self`, `ref_option`, …) for every workspace crate (`[lints] workspace = true`; rpkg and the cross-package crates are separate workspaces). Fix the item; a deliberate exception carries `#[expect(clippy::<lint>, reason = "...")]` at the item, e.g. an R C-header name keeps its spelling under `upper_case_acronyms` (#2432).
+
+The macros, engine, lint and CLI crates also warn on `clippy::unwrap_used` outside tests, through an attribute in their `lib.rs` / `main.rs`; `miniextendr-api` will follow (#2455). For input a caller controls, return the error or raise a condition with a message the caller can act on; for an invariant, write `.expect("<why it holds>")`. The engine, lint and CLI crates warn on `expect_used` too. `just clippy-unwraps` lists both kinds in the others.
 
 ### sccache + `[profile.dev] incremental`
 
@@ -338,10 +354,6 @@ checks. Keep the call even then, because it forwards R-version cfgs
 from `miniextendr-api` to the package. See `miniextendr-lint/CLAUDE.md`
 for the rule catalogue.
 
-- **MXL106**: non-`pub` function with a hand-written `/// @export` (the tag still exports it) → make it `pub` or drop the tag
-- **MXL110**: parameter name is an R reserved word → codegen will break
-- **MXL111**: `s4_*` method name on `#[miniextendr(s4)]` impl — codegen auto-prepends, you'll get `s4_s4_*`
-- **MXL203**: redundant `internal` + `noexport`
 - **MXL301**: `_unchecked` FFI outside known-safe contexts
 
 ## Common Issues
@@ -392,9 +404,10 @@ Some agent sandboxes block compilation. For any compiling command (`just devtool
   - `patches/templates.patch` (rpkg→templates delta, a generated diff) → `just templates-approve`, then verify with `just templates-check`.
   - `rpkg/NAMESPACE`, `rpkg/man/*.Rd`, `rpkg/configure` (marked `-merge` in `rpkg/.gitattributes` since #1497: on a both-sides change git keeps the current side with no conflict markers and leaves the file unmerged in the index) → `just gen-wrappers devtools-document` (or `autoconf` in `rpkg/` for `configure`), then `git add`.
   - `tests/cross-package/{producer,consumer}.pkg/` `NAMESPACE`, `R/*-wrappers.R`, `man/*.Rd`, `configure` (tracked there, marked `-merge` in each package's `.gitattributes` the same way) → `just cross-install && just cross-document` (or `autoconf` in that package's directory for `configure`), then `git add`.
+  - `examples/pigworld/` `NAMESPACE`, `R/pigworld-wrappers.R`, `man/*.Rd`, `configure` (the same) → `just showcase-build`, then `git add`.
   - `rpkg/src/rust/Cargo.lock` pin-only (`#<sha>`) churn → `cargo revendor --manifest-path rpkg/src/rust/Cargo.toml --stamp-lock` after `just configure`.
   - A branch from before `rust-llm-docs/generated/` was untracked hits a modify/delete conflict on those files: `git rm -r --cached rust-llm-docs/generated`, then continue (regenerate locally with `just llm-docs` if you want them).
-- **Merge driver for regenerated files (opt-in, once per clone)**: `just merge-drivers-install` defines the `mx-regen` driver (`scripts/merge-driver-regen.sh`) in the repository config and routes the `-merge` paths above (`patches/templates.patch`, rpkg's `NAMESPACE` / `man/*.Rd` / `configure`, and the cross-package packages' `NAMESPACE` / `R/*-wrappers.R` / `man/*.Rd` / `configure`; rpkg's `R/*-wrappers.R` is gitignored, so it is not routed) to it through `$(git rev-parse --git-path info/attributes)`; both are shared by every worktree. The root `.gitattributes` already routes `rpkg/src/rust/Cargo.lock` to it. With the driver, a both-sides change to one of these files no longer stops the rebase: the driver keeps the **current side** (`%A`, which during a rebase is the branch you rebase onto, i.e. main) and appends the path to `$(git rev-parse --git-dir)/mx-regenerate` (per worktree). Your branch's change to such a file is dropped until the regenerate step runs, so the driver says so on stderr, one line per path (`mx-regen: kept rpkg/NAMESPACE from HEAD, dropping the change from <commit>; run ...`, #1896). Cargo.lock is text-merged first; only a conflict that is pure pin churn resolves to the current side's pins (its own `mx-regen: kept the conflicting pins of ...` line), and any other lock conflict stops as usual with markers. `rerere` would record your hand resolution of such a lock conflict and replay it when the same conflict comes back; git has no per-path switch, so the install recipe warns when `rerere.enabled` is true and leaves the setting to you (`git config --local rerere.enabled false` covers this clone and its worktrees). A replayed commit that only touched such files becomes empty and is dropped. After the rebase, run `just regenerate-merged` (it runs the steps above for each listed path, re-stamps the lock last, and clears the list only when every step succeeds), then commit the result. Without the driver installed, git ignores the unknown driver name: Cargo.lock gets the default text merge and the `-merge` paths keep their tracked behaviour. `just test-merge-drivers` (Sync Checks) exercises both cases in scratch repositories.
+- **Merge driver for regenerated files (opt-in, once per clone)**: `just merge-drivers-install` defines the `mx-regen` driver (`scripts/merge-driver-regen.sh`) in the repository config and routes the `-merge` paths above (`patches/templates.patch`, rpkg's `NAMESPACE` / `man/*.Rd` / `configure`, and the `NAMESPACE` / `R/*-wrappers.R` / `man/*.Rd` / `configure` of the cross-package packages and of `examples/pigworld`; rpkg's `R/*-wrappers.R` is gitignored, so it is not routed) to it through `$(git rev-parse --git-path info/attributes)`; both are shared by every worktree. The root `.gitattributes` already routes `rpkg/src/rust/Cargo.lock` to it. With the driver, a both-sides change to one of these files no longer stops the rebase: the driver keeps the **current side** (`%A`, which during a rebase is the branch you rebase onto, i.e. main) and appends the path to `$(git rev-parse --git-dir)/mx-regenerate` (per worktree). Your branch's change to such a file is dropped until the regenerate step runs, so the driver says so on stderr, one line per path (`mx-regen: kept rpkg/NAMESPACE from HEAD, dropping the change from <commit>; run ...`, #1896). Cargo.lock is text-merged first; only a conflict that is pure pin churn resolves to the current side's pins (its own `mx-regen: kept the conflicting pins of ...` line), and any other lock conflict stops as usual with markers. `rerere` would record your hand resolution of such a lock conflict and replay it when the same conflict comes back; git has no per-path switch, so the install recipe warns when `rerere.enabled` is true and leaves the setting to you (`git config --local rerere.enabled false` covers this clone and its worktrees). A replayed commit that only touched such files becomes empty and is dropped. After the rebase, run `just regenerate-merged` (it runs the steps above for each listed path, re-stamps the lock last, and clears the list only when every step succeeds), then commit the result. Without the driver installed, git ignores the unknown driver name: Cargo.lock gets the default text merge and the `-merge` paths keep their tracked behaviour. `just test-merge-drivers` (Sync Checks) exercises both cases in scratch repositories.
 
 ## Sync Checks
 

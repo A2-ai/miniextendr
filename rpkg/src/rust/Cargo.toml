@@ -7,6 +7,7 @@ publish = false
 # Leading prose links target Rust items. Put R links in explicit roxygen tags.
 [package.metadata.miniextendr]
 roxygen_prose_links = "strip"
+altrep_min_bytes = 131_072
 
 # Make this a standalone workspace (prevents inheriting from parent).
 # `satellite/` is a path dependency with its own sealed workspace — exclude it
@@ -53,6 +54,7 @@ serde_json = ["serde", "miniextendr-api/serde_json"]
 # Satellite-architecture experiment: a serde-only crate bridged to R. See satellite_bridge.rs.
 satellite = ["serde", "dep:satellite"]
 num-bigint = ["miniextendr-api/num-bigint"]
+num-rational = ["miniextendr-api/num-rational"]
 rust_decimal = ["miniextendr-api/rust_decimal"]
 ordered-float = ["miniextendr-api/ordered-float"]
 uuid = ["miniextendr-api/uuid"]
@@ -77,7 +79,7 @@ tabled = ["miniextendr-api/tabled"]
 raw_conversions = ["miniextendr-api/raw_conversions"]
 vctrs = ["miniextendr-api/vctrs"]
 tinyvec = ["miniextendr-api/tinyvec"]
-borsh = ["miniextendr-api/borsh"]
+borsh = ["miniextendr-api/borsh", "dep:borsh"]
 arrow = ["miniextendr-api/arrow"]
 datafusion = ["miniextendr-api/datafusion-sql"]
 log = ["miniextendr-api/log", "dep:log"]
@@ -96,7 +98,7 @@ full = [
     "serde", "serde_json", "num-complex", "uuid", "url", "aho-corasick",
     "bitflags", "bitvec", "arrow", "datafusion", "toml", "time", "ndarray",
     "nalgebra", "indexmap", "tinyvec", "bytes", "raw_conversions", "vctrs",
-    "borsh", "ordered-float", "num-bigint", "rust_decimal", "regex",
+    "borsh", "ordered-float", "num-bigint", "num-rational", "rust_decimal", "regex",
     "num-traits", "tabled", "rayon", "sha2", "rand", "rand_distr",
     "either", "log", "macro-coverage",
     "growth-debug", "blake3", "md5", "globset", "zstd", "blas-lapack",
@@ -104,8 +106,10 @@ full = [
 ]
 
 [dependencies]
+rustversion = "1.0"
 miniextendr-api = { git = "https://github.com/A2-ai/miniextendr" }
 log = { version = "0.4", optional = true }
+borsh = { version = "1", default-features = false, features = ["derive", "std"], optional = true }
 # miniextendr-free satellite crate (serde-only). Bridged to R via src/rust/satellite_bridge.rs.
 satellite = { path = "satellite", optional = true }
 

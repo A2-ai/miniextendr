@@ -80,28 +80,15 @@ c$get()
 ### Builders and S3 methods for an R6 class
 
 For a builder called `counter()`, give the builder an explicit
-`#' @rdname counter-builder`. Otherwise `counter.Rd` and `Counter.Rd`
-can overwrite each other on a case-insensitive filesystem. Check that
-both `?counter` and `?Counter` work in the installed package.
+`#' @rdname counter-builder`: `counter.Rd` and `Counter.Rd` overwrite each
+other on a case-insensitive filesystem.
 
-Use a standalone S3 method when an R generic needs to reach the Rust
-implementation. The method can borrow the same instance as `$get()`.
+A standalone function is an S3 method of the class with
+`#[miniextendr(s3(generic = "format", class = "Counter"))]`. It borrows the
+same instance as `$get()`: `pub fn format_counter(x: &Counter, _dots: ...) -> String`.
 
-<!-- docs-examples-check: counter -->
-```rust
-/// Format a counter.
-/// @param x A counter.
-/// @param ... Unused.
-#[miniextendr(s3(generic = "format", class = "Counter"))]
-pub fn format_counter(x: &Counter, _dots: ...) -> String {
-    format!("Counter({})", x.get())
-}
-```
-
-For choices on an impl method, use a method attribute such as
-`#[miniextendr(choices(mode = "fast, slow"))]`. For an ordinary default
-use `#[miniextendr(defaults(size = "10L"))]`. Check the generated constructor
-or method formals before adding a second layer of defaults in R.
+On an impl method, `#[miniextendr(choices(mode = "fast, slow"))]` gives choices
+and `#[miniextendr(defaults(size = "10L"))]` an ordinary default.
 
 ## How receivers map
 
@@ -112,35 +99,38 @@ or method formals before adding a second layer of defaults in R.
 | no receiver, returns `Self` or `ExternalPtr<Self>` | constructor (`new`) or static factory |
 | no receiver, other return | static method: `Type$method()` / `Type_method()` |
 
-The constructor is the method marked `#[miniextendr(constructor)]`
-(in any class system), else a receiver-less `new` returning `Self` or
-`ExternalPtr<Self>`, else the type's one receiver-less method returning bare
-`Self` whatever its name. The others are static factories. Several
-such methods and no `new` or marker is an error: mark one. A constructor not
-named `new` keeps its own name as a static method too (`Type$from_value()`
-next to `Type$new()`). A type with no such method (its factories return
-`Result<Self, E>` or `Option<Self>`) has no constructor: R6's `Type$new()` and
-S7's `Type()` raise an error without a `.ptr`, and env, S3, S4 and vctrs
-define none (no `Type$new`, `new_type()` or `Type()`), so a package can write
-its own. The build warns (MXL121) when nothing returns the type at all.
+Objects as other arguments: `&T` / `&mut T` borrow one for the call, and
+`Vec<&T>` / `Vec<&mut T>` borrow every element of an R `list()` of them. The
+same object twice where one borrow is mutable raises an error of class
+`miniextendr_borrow_conflict`; take `Vec<ExternalPtr<T>>` and `borrow_mut()`
+one element at a time for a list that may repeat an object.
 
-A type's methods can be split over several `impl` blocks: they are merged into
-one class. Keep the constructor in one block, and repeat the class options
-(`#[miniextendr(r6)]`, `class = "..."`, `internal`, `@noRd`, ...) on every
-block. Each block's doc comment adds to the class docs, the constructor's block
-first; give the class one `@title`, and put `@name` / `@rdname` on the
-constructor's block. The install stops with an error naming the blocks
-otherwise.
+The constructor is the method marked `#[miniextendr(constructor)]` (in any class
+system), else a receiver-less `new`, else the type's one
+receiver-less method returning bare `Self`. The others are static factories.
+Several such methods and no `new` or marker is an error. A constructor not named
+`new` is a static method under its own name too. A type without one (its
+factories return `Result<Self, E>` or `Option<Self>`) has no constructor: R6's
+`Type$new()` and S7's `Type()` raise an error, and the other systems define
+none, so a package can write its own.
+
+Several `impl` blocks of a type are merged into one class. Keep the constructor
+in one block, with the class's one `@title` and any `@name` / `@rdname`, and
+repeat the class options (`#[miniextendr(r6)]`, `class = "..."`, `internal`,
+`@noRd`, ...) on every block. Otherwise the install stops with an error naming
+the blocks.
 
 ## What the generated code already handles (don't re-do it)
 
-- **Constructor error propagation**: a `panic!` in `new()` becomes a proper R
-  error. The generated constructors validate the low-level result before
-  wrapping it — if you hand-write an R constructor around a `.Call`, you lose
-  that guard and a panicking constructor silently yields a corrupt object.
-  Prefer the generated constructors.
+- **Constructor error propagation**: a `panic!` in `new()` becomes an R error.
+  Prefer the generated constructor: one written by hand around a `.Call` loses
+  that check, and a panic then silently yields a corrupt object.
 - **S7 parent ordering**: parent classes are emitted before children in the
-  wrappers file automatically. A parent written by hand in R
+  wrappers file automatically, and so are the classes of a class's properties;
+  `S7::convert()` methods follow every class. Name the parent of an S7 or R6
+  class once, `impl RSubclass for Circle { type Parent = Shape; }`, or in a string
+  on every impl block, `s7(parent = "Shape")` / `r6(inherit = "Shape")`. Only the
+  string names a class of another package or one written in R. That one
   (`s7(parent = "Shape")`, `Shape <- S7::new_class("Shape", abstract = TRUE)`)
   must be in a file R sources before the wrappers file: without a `Collate`
   field, R sources the files in name order. A parent constructor that takes
@@ -151,8 +141,8 @@ otherwise.
   Supply the full R argument list, using `.ptr` to refer to the new pointer.
   The same expressions run when wrapping a returned `Self`, so the child's
   constructor formals are unavailable.
-- **vctrs load order**: the generated `@importFrom vctrs ...` lines in
-  NAMESPACE force the vctrs DLL to load first. If vctrs dispatch fails,
+- **vctrs dispatch**: the generated methods register on generics that the
+  `@importFrom vctrs ...` lines bring into NAMESPACE. If vctrs dispatch fails,
   check those lines survived your last `document()` run.
 - **Method documentation**: `///` doc comments with `@param`/`@return` flow
   into `man/` per method.
@@ -172,18 +162,22 @@ otherwise.
   by another package.
 - **S4**: the struct is held in a single `ptr` slot; generics/methods are
   registered via `methods::setGeneric`/`setMethod`. Don't name Rust methods
-  `s4_*` — the generator prefixes `s4_` itself (the MXL111 lint catches the
-  resulting `s4_s4_*`).
-- **Existing S3/S4 generics**: `s3(generic = "summary", receiver = "object")`
-  or `s4(generic = "show", receiver = "object", no_dots)` adds a method to a
-  generic another package owns, with that generic's receiver formal, instead
-  of defining a new generic.
+  `s4_*` — the generator prefixes `s4_` itself, and the macro refuses a name
+  that would become `s4_s4_*`.
+- **Existing S3/S4 generics**: `s3(generic = "summary")` or
+  `s4(generic = "show", no_dots)` adds a method to a generic another package
+  owns instead of defining a new one. The wrapper takes the generic's first
+  argument as the receiver (`object` here) for R's own generics; for another
+  package's, name it with `receiver = "..."` unless it is `x`.
 - **S7**: properties come from `#[miniextendr(s7(getter))]` /
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.
-- **vctrs**: constructor wraps `vctrs::new_vctr()` / `new_rcrd()` /
-  `new_list_of()`. Constructors must return the vector payload (such as
-  `Vec<f64>`). The impl block supports only static methods.
+- **vctrs**: the constructor returns the vector, which the wrapper passes to
+  `vctrs::new_vctr()` / `new_rcrd()` / `new_list_of()`. Its type decides which:
+  `Vec<i32>` is integers, `Vec<Vec<i32>>` a list_of, a struct of fields with
+  `#[derive(IntoList, PreferList)]` a record. A type without one R type
+  (`Vec<i64>`, `SEXP`) needs `vctrs(kind = "vctr", base = "double")`. Static
+  methods only. `#[derive(Vctrs)]` reads its struct's fields the same way.
 
 ## Traits callable from R
 
@@ -212,6 +206,25 @@ dual calling forms: `Counter$Describe$describe(obj)` and
 `obj$Describe$describe()`. This is how you share one method surface across
 several Rust types.
 
+## Conversions with `as.<class>()`
+
+```rust
+#[miniextendr]
+impl RCoerceCharacter for Counter {
+    /// The count as text.
+    fn as_character(&self) -> Result<String, RCoerceError> {
+        Ok(self.value.to_string())
+    }
+}
+```
+
+This writes `as.character()` for the class, in every class system but vctrs
+(write `vctrs::vec_cast()` methods there). `#[miniextendr(as = "character")]` on
+a method of the class does the same; the method stays an ordinary one too and
+can take further R arguments. Use one form per target. There is a target and an
+`RCoerce*` trait for each `as.*()` generic of base R that finds methods, and for
+`ts`, `tibble` and `data.table`.
+
 ## Export control
 
 - Default: class and methods are exported.
@@ -227,12 +240,10 @@ several Rust types.
 - **Forgetting the rebuild**: class shape changes (new method, renamed
   property) need `minirextendr::miniextendr_build()`, which regenerates the
   wrappers, refreshes NAMESPACE and `man/`, then installs.
-- **Holding references across mutations**: the R object is a pointer to the
-  Rust value. `obj2 <- obj` aliases the same Rust state in every class system
-  (external-pointer semantics), even in "value-semantics" systems like S4/S7.
-  Provide an explicit `clone`/copy method if callers need independent copies.
-- **Panics in methods** become R errors — fine and intended. But a panic
-  mid-mutation leaves the Rust struct in whatever state it reached; design
-  mutating methods to validate before mutating.
+- **Holding references across mutations**: `obj2 <- obj` aliases the same Rust
+  value in every class system, S4 and S7 included. Provide an explicit
+  `clone`/copy method if callers need independent copies.
+- **Panics in methods** become R errors, but a panic halfway leaves the struct
+  in whatever state it reached. Validate before mutating.
 
 Full manual (class systems chapter): https://a2-ai.github.io/miniextendr

@@ -18,33 +18,38 @@
 //! - [`RngGuard::exp_rand`] - Standard exponential random
 //! - [`RngGuard::unif_index`] - Uniform integer on `[0, n)` (`R_unif_index`)
 //!
+//! The draws from a distribution, such as [`RngGuard::rnorm`],
+//! [`RngGuard::rgamma`] and [`RngGuard::rbinom`], take the parameters of the R
+//! function of that name.
+//!
 //! With the `rand` feature, `guard.rng()` gives an `RRng` that drives `rand`'s
 //! traits from R's generator for as long as it borrows the guard.
 //!
-//! # Usage: The `#[miniextendr(rng)]` Attribute (Recommended)
+//! # Usage: A `&RngGuard` Parameter (Recommended)
 //!
-//! The `rng` option loads and saves the state around the call. A parameter of
-//! type `&RngGuard` receives the guard the wrapper holds; it is no R argument
-//! (not in the R function's formals, usage line or `@param` list):
+//! A `#[miniextendr]` function with a parameter of type `&RngGuard` loads and
+//! saves the state around the call, and the parameter receives the guard the
+//! wrapper holds. It is no R argument (not in the R function's formals, usage
+//! line or `@param` list):
 //!
 //! ```ignore
 //! use miniextendr_api::RngGuard;
 //!
-//! #[miniextendr(rng)]
+//! #[miniextendr]
 //! fn random_sample(n: i32, rng: &RngGuard) -> Vec<f64> {
 //!     (0..n).map(|_| rng.unif_rand()).collect()
 //! }
 //! ```
 //!
-//! From R the function is `random_sample(n)`. A `&RngGuard` parameter on a
-//! function without `rng` is a compile error: nothing has loaded the state.
+//! From R the function is `random_sample(n)`. The attribute
+//! `#[miniextendr(rng)]` gives a function the same wrapper without the
+//! parameter, for a body that draws through C code.
 //!
 //! This also works on impl methods, in every class system:
 //!
 //! ```ignore
 //! #[miniextendr]
 //! impl MyStruct {
-//!     #[miniextendr(rng)]
 //!     fn sample(&self, n: i32, rng: &RngGuard) -> Vec<f64> {
 //!         (0..n).map(|_| rng.norm_rand()).collect()
 //!     }
@@ -58,7 +63,7 @@
 //!
 //! ## Generated Code Pattern
 //!
-//! The `#[miniextendr(rng)]` attribute generates code that:
+//! The wrapper of such a function:
 //!
 //! 1. Enters an outer `with_r_unwind_protect` guard and calls `GetRNGstate()`
 //! 2. Runs the body under an inner guard, returning tagged conditions on Rust panics
@@ -124,8 +129,9 @@ type NoSendSync = PhantomData<Rc<()>>;
 /// is created and `PutRNGstate()` when it drops, so the state is saved even if
 /// the function panics or returns early. The draws ([`unif_rand`](Self::unif_rand),
 /// [`norm_rand`](Self::norm_rand), [`exp_rand`](Self::exp_rand),
-/// [`unif_index`](Self::unif_index)) borrow the guard, so none can run outside
-/// its scope. The guard is `!Send` and `!Sync`, so a draw can't run on another
+/// [`unif_index`](Self::unif_index), and those from a distribution such as
+/// [`rgamma`](Self::rgamma)) borrow the guard, so none can run outside its
+/// scope. The guard is `!Send` and `!Sync`, so a draw can't run on another
 /// thread either.
 ///
 /// # Example

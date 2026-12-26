@@ -3,10 +3,10 @@
 Inventory every trait `impl` in a rustdoc JSON, grouped by trait, with the
 fully-resolved `for` type and source span (file:line).
 
-Purpose: spot duplicate / near-duplicate conversion implementations
-(e.g. `IntoR for Vec<T>`, `IntoR for Vec<Option<T>>`, `IntoR for &[T]`,
-`IntoR for Box<[T]>`) that share a body and could be collapsed behind a
-macro or a blanket impl.
+Purpose: spot duplicate / near-duplicate implementations of a trait
+(e.g. a conversion trait implemented for `Vec<T>`, `Vec<Option<T>>`, `&[T]`,
+and `Box<[T]>`) that share a body and could be collapsed behind a macro or a
+blanket impl.
 
 Usage:
     python rustdoc_impl_inventory.py <doc.json> [--traits T1,T2,...]

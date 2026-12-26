@@ -184,7 +184,13 @@ fn member_attrs_mut(
             _ => unreachable!(),
         },
         Item::Enum(item) => &mut item.variants[member].attrs,
-        Item::Struct(item) => &mut item.fields.iter_mut().nth(member).unwrap().attrs,
+        Item::Struct(item) => {
+            let mut fields = item.fields.iter_mut();
+            let field = fields
+                .nth(member)
+                .expect("`member` is a field of this struct");
+            &mut field.attrs
+        }
         _ => unreachable!(),
     }
 }
