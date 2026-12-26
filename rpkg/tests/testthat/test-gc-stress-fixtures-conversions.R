@@ -22,7 +22,8 @@ test_that("gc_stress_vctrs_constructors returns classed vctr, rcrd and list_of",
     class(res$int_lists),
     c("derived_int_lists", "vctrs_list_of", "vctrs_vctr", "list")
   )
-  expect_identical(attr(res$int_lists, "size"), 4L)
+  expect_null(attr(res$int_lists, "size"))
+  expect_identical(attr(res$int_lists, "ptype"), integer())
   expect_identical(
     unclass(res$int_lists)[1:4],
     list(3L, c(3L, 4L), integer(0), 5L)
