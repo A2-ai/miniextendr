@@ -953,6 +953,9 @@ pub struct ParsedImpl {
     pub cfg_attrs: Vec<syn::Attribute>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     /// R6 parent class name for inheritance (e.g., `"ParentClass"`).
     /// Propagated from [`ImplAttrs::r6_inherit`].
     pub r6_inherit: Option<String>,
@@ -1033,6 +1036,9 @@ pub struct ImplAttrs {
     pub class_name: Option<String>,
     /// vctrs-specific attributes (only used when class_system is Vctrs)
     pub vctrs_attrs: VctrsAttrs,
+    /// The `kind`, `base` and `ptype` the vctrs attribute spells; the payload
+    /// type decides the others.
+    pub vctrs_written: crate::vctrs_payload::Written,
     // endregion
     // region: R6-specific configuration
     /// R6 parent class for inheritance.
@@ -1136,6 +1142,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut class_system_span: Option<(&str, proc_macro2::Span)> = None;
         let mut class_name = None;
         let mut vctrs_attrs = VctrsAttrs::default();
+        let mut vctrs_written = crate::vctrs_payload::Written::default();
         let mut r6_inherit = None;
         let mut r6_portable = None;
         let mut r6_cloneable = None;
@@ -1247,10 +1254,12 @@ impl syn::parse::Parse for ImplAttrs {
                                     .value()
                                     .parse()
                                     .map_err(|e| syn::Error::new(value.span(), e))?;
+                                vctrs_written.kind = Some((vctrs_attrs.kind, "kind", value));
                             }
                             "base" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.base = Some(value.value());
+                                vctrs_written.base = Some(value);
                             }
                             "inherit_base_type" => {
                                 let value: syn::LitBool = content.parse()?;
@@ -1259,6 +1268,7 @@ impl syn::parse::Parse for ImplAttrs {
                             "ptype" => {
                                 let value: syn::LitStr = content.parse()?;
                                 vctrs_attrs.ptype = Some(value.value());
+                                vctrs_written.ptype = Some(value);
                             }
                             "abbr" => {
                                 let value: syn::LitStr = content.parse()?;
@@ -1640,6 +1650,7 @@ impl syn::parse::Parse for ImplAttrs {
             class_system,
             class_name,
             vctrs_attrs,
+            vctrs_written,
             r6_inherit,
             r6_portable,
             r6_cloneable,
@@ -3354,6 +3365,7 @@ impl ParsedImpl {
             )),
             cfg_attrs,
             vctrs_attrs: attrs.vctrs_attrs,
+            vctrs_written: attrs.vctrs_written,
             r6_inherit: attrs.r6_inherit,
             r6_portable: attrs.r6_portable,
             r6_cloneable: attrs.r6_cloneable,
@@ -5478,6 +5490,13 @@ pub fn expand_impl(
         None
     };
 
+    // A vctrs block that leaves out `kind`, `base` or `ptype` has one
+    // rendering per payload type.
+    let (payload_items, renderings) = match vctrs_class::payload(&mut parsed) {
+        Ok(payload) => payload,
+        Err(e) => return e.into_compile_error().into(),
+    };
+
     // The R wrapper, in the parts the wrapper writer merges per type (#1776).
     let class = generate_class_wrapper(&mut parsed);
     let parent_name = parsed
@@ -5513,12 +5532,12 @@ pub fn expand_impl(
                        defines: &[String]| {
         // A part that names the parent is picked when the block compiles, by
         // whether the type has one; only the picked text is in the binary.
+        let literal = |lines: &[String]| crate::r_wrapper_raw_literal(&lines.join("\n"), &formals);
         let r_part = |part: fn(&ClassWrapper) -> &Vec<String>| {
-            let literal = |class| crate::r_wrapper_raw_literal(&part(class).join("\n"), &formals);
-            let text = literal(class);
+            let text = literal(part(class));
             match subclass {
                 Some(subclass) if part(subclass) != part(class) => {
-                    let with_parent = literal(subclass);
+                    let with_parent = literal(part(subclass));
                     quote! {
                         match __MX_PARENT {
                             ::core::option::Option::Some(_) => #with_parent,
@@ -5529,7 +5548,10 @@ pub fn expand_impl(
                 _ => text,
             }
         };
-        let head = r_part(|class| &class.head);
+        // Only a vctrs class has a rendering per payload type, and it has no
+        // parent.
+        let head = crate::vctrs_payload::pick(&renderings, |(head, _)| literal(head))
+            .unwrap_or_else(|| r_part(|class| &class.head));
         let class_docs = r_part(|class| &class.class_docs);
         let class_doc_lines = r_part(|class| &class.class_doc_lines);
         let members = r_part(|class| &class.members);
@@ -5572,7 +5594,11 @@ pub fn expand_impl(
         );
     // The read-only form takes the standalone setters away too (#2268).
     let read_only_fields = field_syntax && parsed.r_data_accessors == RDataAccessors::ReadOnly;
-    let settings = parsed.class_settings();
+    let settings = crate::vctrs_payload::pick(&renderings, |(_, settings)| quote!(#settings))
+        .unwrap_or_else(|| {
+            let settings = parsed.class_settings();
+            quote!(#settings)
+        });
     let parts = class_parts(&class, &parsed.class_definitions());
     let constructor = parsed
         .constructor()
@@ -5648,6 +5674,7 @@ pub fn expand_impl(
 
         #(#cfg_attrs)*
         const _: () = {
+            #payload_items
             // The parent `RSubclass` gives the type, if it does: the inherent
             // constant, else the one of the trait imported here.
             const __MX_PARENT: ::core::option::Option<fn() -> &'static ::core::primitive::str> = {

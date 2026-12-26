@@ -242,9 +242,9 @@ datafusion-default = ["datafusion-sql", "datafusion/default"]
 ## Enable log crate integration. Routes Rust log macros (info!, warn!, error!)
 ## to R's console output (Rprintf/REprintf). Automatically installed during package_init().
 log = ["dep:log"]
-## Enable vctrs integration. Provides access to vctrs' maturing C API (obj_is_vector,
-## short_vec_size, short_vec_recycle) via R_GetCCallable. Requires vctrs R package.
-## Also enables the #[derive(Vctrs)] proc-macro.
+## Enable vctrs integration: the functions that build vctrs objects (new_vctr, new_rcrd,
+## new_list_of), the class traits, and the #[derive(Vctrs)] proc-macro. The generated R
+## methods need the vctrs R package.
 vctrs = ["miniextendr-macros/vctrs"]
 ## Enable macro expansion coverage module. Used for `cargo expand` auditing.
 macro-coverage = []

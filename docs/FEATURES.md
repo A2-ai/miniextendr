@@ -15,7 +15,7 @@ Only `default` features are enabled automatically.
 | [`tokio`](#tokio) | Async functions and inherent methods with interruptible waits | tokio (rt, time) |
 | `connections` | Experimental custom R connection framework | (none) |
 | `indicatif` | Progress bars via R connections / console | indicatif (implies `connections`, `nonapi`) |
-| `vctrs` | vctrs C API + `#[derive(Vctrs)]` macro | (forwarded to miniextendr-macros) |
+| `vctrs` | vctrs class construction + `#[derive(Vctrs)]` macro | (forwarded to miniextendr-macros) |
 | **Error reports** | | |
 | `rootcause` | `rootcause::Report` as an R error with causes and visible attachments | rootcause 0.13 (Rust 1.89 or later) |
 | `exn` | `exn::Exn<E>` as an R error with causes and frame locations | exn 0.3 |
@@ -249,14 +249,11 @@ See [PROGRESS.md](PROGRESS.md) for the full guide with examples.
 
 ### `vctrs`
 
-Access to the vctrs R package's maturing C API, plus the `#[derive(Vctrs)]` proc macro
-for defining custom vctrs-compatible classes.
+The `#[derive(Vctrs)]` proc macro for defining custom vctrs-compatible classes, and the
+functions that build their objects.
 
-**C API wrappers:**
-- `init_vctrs()` -- load function pointers via `R_GetCCallable`
-- `obj_is_vector()` -- check if object is a vctrs vector
-- `short_vec_size()` -- get vector size
-- `short_vec_recycle()` -- recycle to target size
+**Construction helpers:**
+- `new_vctr()`, `new_rcrd()`, `new_list_of()` -- the Rust counterparts of the vctrs functions
 
 **Derive macro:**
 - `#[derive(Vctrs)]` with `Vctr`, `Rcrd`, `ListOf` kinds
