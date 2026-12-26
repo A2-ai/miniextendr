@@ -241,12 +241,10 @@ several Rust types.
 - **Forgetting the rebuild**: class shape changes (new method, renamed
   property) need `minirextendr::miniextendr_build()`, which regenerates the
   wrappers, refreshes NAMESPACE and `man/`, then installs.
-- **Holding references across mutations**: the R object is a pointer to the
-  Rust value. `obj2 <- obj` aliases the same Rust state in every class system
-  (external-pointer semantics), even in "value-semantics" systems like S4/S7.
-  Provide an explicit `clone`/copy method if callers need independent copies.
-- **Panics in methods** become R errors — fine and intended. But a panic
-  mid-mutation leaves the Rust struct in whatever state it reached; design
-  mutating methods to validate before mutating.
+- **Holding references across mutations**: `obj2 <- obj` aliases the same Rust
+  value in every class system, S4 and S7 included. Provide an explicit
+  `clone`/copy method if callers need independent copies.
+- **Panics in methods** become R errors, but a panic halfway leaves the struct
+  in whatever state it reached. Validate before mutating.
 
 Full manual (class systems chapter): https://a2-ai.github.io/miniextendr
