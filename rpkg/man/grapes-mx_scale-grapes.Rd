@@ -3,6 +3,9 @@
 \name{\%mx_scale\%}
 \alias{\%mx_scale\%}
 \title{The \verb{\%mx_scale\%} generic}
+\usage{
+`\%mx_scale\%`(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

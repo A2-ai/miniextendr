@@ -3,6 +3,9 @@
 \name{saved_s3_value}
 \alias{saved_s3_value}
 \title{The \code{saved_s3_value()} generic}
+\usage{
+saved_s3_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

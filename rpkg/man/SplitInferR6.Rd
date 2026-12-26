@@ -4,13 +4,10 @@
 \alias{SplitInferR6}
 \alias{SplitInferR6$from_value}
 \title{SplitInferR6 R6 Class}
-\arguments{
-\item{value}{Starting value.}
-}
 \description{
 R6 class with an inferred constructor in its second impl block.
 
-\code{SplitInferR6$from_value()} is another name for the constructor \code{SplitInferR6$new()}.
+\code{SplitInferR6$from_value()}: \code{SplitInferR6$from_value()} is another name for the constructor \code{SplitInferR6$new()}.
 }
 \section{Methods}{
 \subsection{Public methods}{

@@ -51,7 +51,7 @@ Counter$set("public", "increment", function() {
 })
 
 # Counter::from_value (<unspecified>:1:1)
-#' @description Create from value (static factory)
+#' @description \code{Counter$from_value()}: Create from value (static factory)
 #' @name Counter$from_value
 #' @rdname Counter
 Counter$from_value <- function(v) {

@@ -3,6 +3,9 @@
 \name{infer7_value}
 \alias{infer7_value}
 \title{The \code{infer7_value()} generic}
+\usage{
+infer7_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

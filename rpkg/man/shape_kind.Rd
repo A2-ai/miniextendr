@@ -3,6 +3,9 @@
 \name{shape_kind}
 \alias{shape_kind}
 \title{The \code{shape_kind()} generic}
+\usage{
+shape_kind(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

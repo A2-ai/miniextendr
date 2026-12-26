@@ -3,6 +3,9 @@
 \name{s4_optional_integer}
 \alias{s4_optional_integer}
 \title{The \code{s4_optional_integer()} generic}
+\usage{
+s4_optional_integer(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

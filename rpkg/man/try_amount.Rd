@@ -3,6 +3,9 @@
 \name{try_amount}
 \alias{try_amount}
 \title{The \code{try_amount()} generic}
+\usage{
+try_amount(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

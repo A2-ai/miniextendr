@@ -3,6 +3,9 @@
 \name{s4_raise_warning}
 \alias{s4_raise_warning}
 \title{The \code{s4_raise_warning()} generic}
+\usage{
+s4_raise_warning(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

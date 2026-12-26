@@ -3,6 +3,9 @@
 \name{value}
 \alias{value}
 \title{The \code{value()} generic}
+\usage{
+value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

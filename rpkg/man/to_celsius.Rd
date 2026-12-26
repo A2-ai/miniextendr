@@ -3,6 +3,9 @@
 \name{to_celsius}
 \alias{to_celsius}
 \title{The \code{to_celsius()} generic}
+\usage{
+to_celsius(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

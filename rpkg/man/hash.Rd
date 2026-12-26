@@ -3,6 +3,9 @@
 \name{hash}
 \alias{hash}
 \title{The \code{hash()} generic}
+\usage{
+hash(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

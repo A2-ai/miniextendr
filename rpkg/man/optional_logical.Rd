@@ -3,6 +3,9 @@
 \name{optional_logical}
 \alias{optional_logical}
 \title{The \code{optional_logical()} generic}
+\usage{
+optional_logical(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

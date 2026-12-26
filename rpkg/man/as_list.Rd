@@ -3,6 +3,9 @@
 \name{as_list}
 \alias{as_list}
 \title{The \code{as_list()} generic}
+\usage{
+as_list(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

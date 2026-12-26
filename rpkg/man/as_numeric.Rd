@@ -3,6 +3,9 @@
 \name{as_numeric}
 \alias{as_numeric}
 \title{The \code{as_numeric()} generic}
+\usage{
+as_numeric(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

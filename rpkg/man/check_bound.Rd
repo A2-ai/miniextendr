@@ -3,6 +3,9 @@
 \name{check_bound}
 \alias{check_bound}
 \title{The \code{check_bound()} generic}
+\usage{
+check_bound(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{bump}
 \alias{bump}
 \title{The \code{bump()} generic}
+\usage{
+bump(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{s4_shown}
 \alias{s4_shown}
 \title{The \code{s4_shown()} generic}
+\usage{
+s4_shown(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

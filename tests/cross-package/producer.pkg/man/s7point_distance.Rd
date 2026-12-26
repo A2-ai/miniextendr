@@ -3,6 +3,9 @@
 \name{s7point_distance}
 \alias{s7point_distance}
 \title{The \code{s7point_distance()} generic}
+\usage{
+s7point_distance(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

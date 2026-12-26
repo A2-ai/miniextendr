@@ -3,6 +3,9 @@
 \name{dots_pos_s3_collect}
 \alias{dots_pos_s3_collect}
 \title{The \code{dots_pos_s3_collect()} generic}
+\usage{
+dots_pos_s3_collect(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

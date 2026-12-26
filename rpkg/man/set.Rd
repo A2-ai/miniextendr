@@ -3,6 +3,9 @@
 \name{set}
 \alias{set}
 \title{Set mode (S7)}
+\usage{
+set(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

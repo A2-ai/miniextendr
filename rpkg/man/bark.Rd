@@ -3,6 +3,9 @@
 \name{bark}
 \alias{bark}
 \title{The \code{bark()} generic}
+\usage{
+bark(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

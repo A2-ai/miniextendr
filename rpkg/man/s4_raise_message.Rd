@@ -3,6 +3,9 @@
 \name{s4_raise_message}
 \alias{s4_raise_message}
 \title{The \code{s4_raise_message()} generic}
+\usage{
+s4_raise_message(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

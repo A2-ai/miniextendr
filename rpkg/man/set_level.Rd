@@ -3,6 +3,9 @@
 \name{set_level}
 \alias{set_level}
 \title{The \code{set_level()} generic}
+\usage{
+set_level(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

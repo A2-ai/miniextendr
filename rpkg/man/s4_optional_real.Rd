@@ -3,6 +3,9 @@
 \name{s4_optional_real}
 \alias{s4_optional_real}
 \title{The \code{s4_optional_real()} generic}
+\usage{
+s4_optional_real(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

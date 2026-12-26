@@ -3,6 +3,9 @@
 \name{plan_routes_s7}
 \alias{plan_routes_s7}
 \title{The \code{plan_routes_s7()} generic}
+\usage{
+plan_routes_s7(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,6 +3,9 @@
 \name{label}
 \alias{label}
 \title{The \code{label()} generic}
+\usage{
+label(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

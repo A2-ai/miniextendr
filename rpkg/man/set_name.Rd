@@ -3,6 +3,9 @@
 \name{set_name}
 \alias{set_name}
 \title{The \code{set_name()} generic}
+\usage{
+set_name(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

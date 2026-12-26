@@ -3,6 +3,9 @@
 \name{mx_s7_pair}
 \alias{mx_s7_pair}
 \title{The \code{mx_s7_pair()} generic}
+\usage{
+mx_s7_pair(x, other, ...)
+}
 \arguments{
 \item{x}{An object.}
 

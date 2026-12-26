@@ -5,15 +5,12 @@
 \alias{MarkedR6$with_value}
 \alias{MarkedR6$zero}
 \title{MarkedR6 R6 Class}
-\arguments{
-\item{value}{Starting value.}
-}
 \description{
 R6 class with a marked constructor.
 
-\code{MarkedR6$with_value()} is another name for the constructor \code{MarkedR6$new()}.
+\code{MarkedR6$with_value()}: \code{MarkedR6$with_value()} is another name for the constructor \code{MarkedR6$new()}.
 
-An object holding zero.
+\code{MarkedR6$zero()}: An object holding zero.
 }
 \section{Methods}{
 \subsection{Public methods}{

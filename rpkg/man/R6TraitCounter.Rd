@@ -9,13 +9,10 @@
 \alias{R6TraitCounter$Counter$default_initial}
 \alias{R6TraitCounter$Counter$MAX_VALUE}
 \title{R6TraitCounter R6 Class}
-\arguments{
-\item{initial}{Starting value.}
-}
 \description{
 R6TraitCounter inherent methods (constructor and getters).
 
-\code{R6TraitCounter$new_r6trait()} is another name for the constructor \code{R6TraitCounter$new()}.
+\code{R6TraitCounter$new_r6trait()}: \code{R6TraitCounter$new_r6trait()} is another name for the constructor \code{R6TraitCounter$new()}.
 }
 \section{Methods}{
 \subsection{Public methods}{

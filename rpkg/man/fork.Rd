@@ -3,6 +3,9 @@
 \name{fork}
 \alias{fork}
 \title{The \code{fork()} generic}
+\usage{
+fork(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

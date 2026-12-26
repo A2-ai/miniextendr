@@ -3,6 +3,9 @@
 \name{s7_total}
 \alias{s7_total}
 \title{The \code{s7_total()} generic}
+\usage{
+s7_total(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

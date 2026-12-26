@@ -3,6 +3,9 @@
 \name{s3_inc}
 \alias{s3_inc}
 \title{The \code{s3_inc()} generic}
+\usage{
+s3_inc(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

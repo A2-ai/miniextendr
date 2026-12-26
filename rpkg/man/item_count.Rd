@@ -3,6 +3,9 @@
 \name{item_count}
 \alias{item_count}
 \title{The \code{item_count()} generic}
+\usage{
+item_count(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

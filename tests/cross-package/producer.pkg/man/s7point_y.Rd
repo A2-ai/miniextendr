@@ -3,6 +3,9 @@
 \name{s7point_y}
 \alias{s7point_y}
 \title{The \code{s7point_y()} generic}
+\usage{
+s7point_y(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

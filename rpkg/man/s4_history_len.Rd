@@ -3,6 +3,9 @@
 \name{s4_history_len}
 \alias{s4_history_len}
 \title{The \code{s4_history_len()} generic}
+\usage{
+s4_history_len(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

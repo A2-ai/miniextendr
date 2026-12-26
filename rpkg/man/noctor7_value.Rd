@@ -3,6 +3,9 @@
 \name{noctor7_value}
 \alias{noctor7_value}
 \title{The \code{noctor7_value()} generic}
+\usage{
+noctor7_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

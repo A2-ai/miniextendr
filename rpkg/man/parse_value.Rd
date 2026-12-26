@@ -3,6 +3,9 @@
 \name{parse_value}
 \alias{parse_value}
 \title{The \code{parse_value()} generic}
+\usage{
+parse_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

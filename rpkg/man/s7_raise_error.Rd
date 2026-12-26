@@ -3,6 +3,9 @@
 \name{s7_raise_error}
 \alias{s7_raise_error}
 \title{The \code{s7_raise_error()} generic}
+\usage{
+s7_raise_error(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

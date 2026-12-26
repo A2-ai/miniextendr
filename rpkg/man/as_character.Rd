@@ -3,6 +3,9 @@
 \name{as_character}
 \alias{as_character}
 \title{The \code{as_character()} generic}
+\usage{
+as_character(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

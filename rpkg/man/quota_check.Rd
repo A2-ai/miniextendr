@@ -3,6 +3,9 @@
 \name{quota_check}
 \alias{quota_check}
 \title{The \code{quota_check()} generic}
+\usage{
+quota_check(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -150,7 +150,7 @@ Coerce to an integer.
 
 An R6 class on an author topic.
 
-Start from an offset.
+\code{TopicR6$origin()}: Start from an offset.
 
 An S3 class on an author topic.
 

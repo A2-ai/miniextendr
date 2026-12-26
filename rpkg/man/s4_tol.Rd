@@ -3,6 +3,9 @@
 \name{s4_tol}
 \alias{s4_tol}
 \title{The \code{s4_tol()} generic}
+\usage{
+s4_tol(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

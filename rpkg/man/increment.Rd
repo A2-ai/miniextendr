@@ -3,6 +3,9 @@
 \name{increment}
 \alias{increment}
 \title{The \code{increment()} generic}
+\usage{
+increment(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
