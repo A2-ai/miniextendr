@@ -264,3 +264,25 @@ fn a_shared_slice_never_exposes_a_native_pointer_or_mutable_accessor() {
     assert!(out.contains("__impl_altvec_materializing_dataptr"));
     assert!(!out.contains("ScoresMut"));
 }
+
+#[test]
+fn reader_requires_generated_guarded_callbacks_and_no_field_selectors() {
+    for (option, message) in [
+        (quote!(field = "v"), "remove field selectors"),
+        (quote!(len = "n"), "remove field selectors"),
+        (quote!(elt = "v"), "remove field selectors"),
+        (quote!(no_lowlevel), "no_lowlevel"),
+        (quote!(rust_unwind), "r_unwind"),
+        (quote!(unsafe), "r_unwind"),
+        (quote!(reader = Other), "duplicate `reader`"),
+    ] {
+        let msg = error(
+            derive_altrep_integer,
+            quote! {
+                #[altrep(reader = Read, #option)]
+                struct Source { v: Vec<i32>, n: usize }
+            },
+        );
+        assert!(msg.contains(message), "{option}: {msg}");
+    }
+}

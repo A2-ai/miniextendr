@@ -26,6 +26,12 @@ Return types mirror the same table. `&[T]` / `&str` arguments borrow the R
 data with no copy — prefer them for read-only inputs. No lifetime annotations
 needed; explicit `<'a>` lifetimes are also fine (type/const generics are not).
 
+Take `RVector<T>` when the function reads part of a vector, stops early, or
+returns or stores the vector. `get(i)`, `iter()`, `try_copy(range)` and
+`try_for_each_region(|block| ...)` read on demand, so `1:n` and other lazy
+(ALTREP) vectors stay lazy, where `&[T]` makes R build the whole buffer.
+`RVector<RObject>` reads a list. Refused beside a `&mut [T]` of the same vector.
+
 ## Three conversion modes
 
 - **Normal** — exact types. `i32` accepts only `integer()`, `f64` only
@@ -122,7 +128,10 @@ Heterogeneous / structured data?   → see miniextendr-dataframe (rows) or
   double becomes a JSON float (`5` is `5.0`). To get integers, take a `SEXP` and
   read it with `json_object_from_sexp_with` or `json_from_sexp_with` and
   `JsonOptions::new().whole_number(WholeNumberHandling::Integer)`, all in
-  `miniextendr_api::serde_impl`.
+  `miniextendr_api::serde_impl`. A nested list whose shape only the Rust side
+  knows reads the same way: `data_frame(DataFrameHandling::Rows)` gives one
+  object per row, `I(5)` stays an array, and an error names the place of the
+  value (`entry 'visits[[2]]$dose': NA is not allowed`).
 - For a value R only stores and passes back, return and accept
   `miniextendr_api::serde::Exact<T>`. It keeps any serde value, including
   128-bit integers inside a struct and maps with keys that are not strings. R code must keep the `serde` attributes on it,
@@ -196,6 +205,18 @@ Returning `Result<T, E>` also works: `Err` becomes an R error. Without the
 arrives in quotes; `Err(RError::new("..."))` (`miniextendr_api::condition`)
 gives a plain message and lets you add classes. The runtime keeps R's raw
 error binding private because a direct jump skips Rust destructors.
+
+## Return types that shape the R function
+
+| Return type | Same as the attribute | In R |
+|---|---|---|
+| `Invisible<T>` / `Visible<T>` | `invisible` / `visible` | returns without / with printing |
+| `AsResult<T, E>` | `unwrap_in_r` | an `Err` is `list(error = ...)` |
+| `Experimental<T>`, `Superseded<T>`, `SoftDeprecated<T>`, `Defunct<T>` | `lifecycle = "experimental"`, ... | lifecycle badge and signal; needs `Imports: lifecycle` |
+
+`#[deprecated]` is the form of `lifecycle = "deprecated"`. Give the version and the
+replacement in `#[miniextendr(lifecycle(when = "0.4.0", with = "new_fn()"))]`. All
+but `AsResult` also go inside a `Result`, so `?` works: `Result<Experimental<f64>, E>`.
 
 ## Pitfalls
 

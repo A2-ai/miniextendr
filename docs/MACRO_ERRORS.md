@@ -311,6 +311,34 @@ impl MyType { /* ... */ }
 impl Display for MyType { /* ... */ }
 ```
 
+### Two `as.<class>()` methods for one generic
+
+A class has one method per R generic. `#[miniextendr(as = "character")]` and
+`#[miniextendr] impl RCoerceCharacter` for one type are both
+`as.character.<Class>`, so rustc reports "conflicting implementations of trait
+`RCoerceCharacter`" and points at both. If the attribute's method has a shape the
+trait doesn't (further parameters, another error type), the install stops
+instead, with "the R class of `Person` has 2 `as.character()` methods" and the
+two places. Remove one. `"numeric"`, `"double"` and `RCoerceNumeric` are all
+`as.double()`.
+
+### "`r6` cannot be set on an `RCoerceCharacter` impl"
+
+The impl block that defines the class decides its class system, its name and
+`internal`, so an `RCoerce*` impl takes a plain `#[miniextendr]`:
+
+```rust
+#[miniextendr(r6)]
+impl Person { /* ... */ }
+
+#[miniextendr]
+impl RCoerceCharacter for Person { /* ... */ }
+```
+
+Without such a block the type has no R class, and the install stops with "no
+`#[miniextendr]` impl block gives `Person` an R class to write it for". See
+[R_COERCE.md](R_COERCE.md).
+
 ### "`MyType` is not a type an `ExternalPtr` stores"
 
 Types used in `#[miniextendr]` impl blocks, and the `T` of a `&T` / `&mut T`
@@ -485,6 +513,34 @@ plain functions, such as `Gauge_s4_level()`, and take any name.
 A vctrs object is an R vector with a class. The constructor returns the
 vector itself, such as `Vec<f64>`. See
 [Constructors and static methods only](VCTRS.md#constructors-and-static-methods-only).
+
+### "`base = "double"` contradicts the type of the value `new` returns"
+
+The Rust type and the attribute name different R vectors: here `new` returns a
+`Vec<i32>`, an integer vector. Leave `base` out and the type decides, or return
+the vector the attribute names. `kind` and `ptype` are checked in the same way,
+and so are `base` and `ptype` of `#[derive(Vctrs)]`, against the field.
+
+### "`Vec<i64>` doesn't say which R vector the vctrs class holds"
+
+Without `base` (and `kind`, on an impl block), a vctrs class reads its base from
+the Rust type. This type has none: a `Vec<i64>` becomes integers or doubles
+depending on the values, and `SEXP` or `List` can be anything. Write the options,
+as in `vctrs(kind = "vctr", base = "double")` or `#[vctrs(base = "double")]`, or
+return a type with one R type. In a struct with several fields, which is a
+record, mark a field that is not part of the vector `#[vctrs(skip)]`. See
+[The Base Vector](VCTRS.md#the-base-vector-type-or-attribute).
+
+"the vctrs class `Amounts` has no constructor to read `base` from" is the same for
+a type without a constructor in any impl block. "type annotations needed", with a
+note about `one_constructor_or_write_base`, means that two impl blocks have a
+constructor each: keep one.
+
+### "`base = "double"` makes a vector of one field, but `Money` has 2 that aren't skipped"
+
+Every field of a `#[derive(Vctrs)]` struct is part of the vector unless it is marked
+`#[vctrs(skip)]`, and several fields are a record. Skip the others, or write
+`base = "record"`.
 
 ### "vctrs impl method `m` uses a `&self` receiver"
 
@@ -977,6 +1033,45 @@ marker) and `` `Invisible<T>` / `Visible<T>` mark the return type only ``
 (a marker as a parameter type). See
 [MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#return-visibility-markers-and-defaults).
 
+### A type of your own with the name of a return marker
+
+"`Experimental<f64>` has the name of a miniextendr return marker, but is another
+type". A macro sees the text of a type and not the type. `#[miniextendr]` reads these names
+in a return type as its own markers, around the whole type or around the value of a
+`Result`, `Option` or `Nullable`: `Invisible`, `Visible`, `Experimental`,
+`Superseded`, `SoftDeprecated`, `Defunct` (with one type argument) and `AsResult`
+(with two). A type of your own with one of these names is taken for the marker. Name
+it through an alias, which the macro doesn't look into, or rename it:
+
+```rust
+type Trial = crate::Experimental<f64>;
+
+#[miniextendr]
+pub fn trial() -> Trial { /* ... */ }
+```
+
+As a parameter type the names are free, apart from `Invisible<T>` and `Visible<T>`.
+
+### "the return type says this function is experimental, and its `lifecycle` option that it is superseded"
+
+The [stage marker](LIFECYCLE.md#when-two-places-name-a-stage) and the attribute name two
+stages. Remove one, or make them agree. The same family: `` a function has one
+lifecycle stage, and the return type names experimental and superseded `` (two
+markers), and `` `#[deprecated]` says this item is deprecated, and its return type
+that it is experimental `` (also for the `lifecycle` option, and for superseded).
+
+### "`lifecycle(...)` names no stage, so its details have nothing to describe"
+
+`lifecycle(when = "0.4.0", with = "new_fn()")` gives a version and a replacement, but
+the function doesn't say which stage they belong to. Add `stage = "..."`, return a
+marker such as `SoftDeprecated<T>`, or put `#[deprecated]` on the function.
+
+### "`AsResult<T, E>` returns the `Result` to R as a value and raises nothing, so it cannot be combined with `serialize`"
+
+`AsResult<T, E>` is the return-type form of `unwrap_in_r`, and refuses the same
+options: `serialize` converts the whole `Result` itself, and `serde_error(...)` classes
+a condition that is never raised.
+
 ### "`f` defines the `$<-` method of `Class`, which `s3(r_data_accessors)` generates for the `#[r_data]` fields"
 
 Both `s3(r_data_accessors)` and `s4(r_data_accessors)` generate `$`, `[[`, `$<-`
@@ -1142,6 +1237,12 @@ The seed contract gives the result a `seed` attribute, and a function
 returning `()` (or `Result<(), E>`, `Option<()>`, `Invisible<()>`) returns
 `NULL`. Return the simulated values, or use plain `rng`. Reported with the
 other `rng(seed = ..)` problems of the function at once.
+
+### "a `&RngGuard` parameter makes the wrapper load R's RNG state, and `rng = false` says not to"
+
+The parameter is the type form of the `rng` option, so the two contradict each
+other. Drop `rng = false` to draw from the guard, or the parameter if the
+function doesn't draw.
 
 ### "`rng(seed = ..)` is for standalone functions and their `s3(...)` methods, not an impl method"
 

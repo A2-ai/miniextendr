@@ -17,7 +17,7 @@
 //! - [`ListBuilder`] — fixed-size batch construction
 //! - [`NamedListBuilder`] — owned, GC-rooted named lists and data frames
 //! - [`BuiltList`] — the builder's rooted plain-list finish
-//! - [`IntoList`] / [`TryFromList`] — conversion traits
+//! - [`IntoList`] and `TryFrom<List>` — use `#[derive(IntoList, TryFromList)]` on structs
 
 mod named_builder;
 pub use named_builder::{BuiltList, NamedListBuilder, StaticStrings};
@@ -30,7 +30,7 @@ use crate::from_r::{
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
 use crate::sys::{self};
-use crate::{SEXP, SexpExt};
+use crate::{RString, RVector, SEXP, SexpExt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -52,7 +52,19 @@ fn list_length(len: usize) -> isize {
 ///
 /// let list: List = vec![1i32, 2, 3].into_list();
 /// assert_eq!(list.len(), 3);
-/// let first: Option<i32> = list.get_index(0);
+/// let first: Option<i32> = list.get_index(0)?;
+/// # Ok::<(), miniextendr_api::from_r::SexpError>(())
+/// ```
+///
+/// A `#[miniextendr(list)]` argument reads owned fields. A generic field
+/// cannot smuggle a borrowed slice out of a list; use `Vec<i32>` instead.
+///
+/// ```compile_fail
+/// use miniextendr_api::{miniextendr, TryFromSexp};
+/// #[miniextendr(list)]
+/// struct Row<T> { values: T }
+/// fn accepts_input<T: TryFromSexp>() {}
+/// accepts_input::<Row<&'static [i32]>>();
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct List(SEXP);
@@ -124,19 +136,30 @@ impl List {
 
     /// Get element at 0-based index and convert to type `T`.
     ///
-    /// Returns `None` if index is out of bounds or conversion fails.
+    /// `Ok(None)` means that the index is out of bounds.
     ///
-    /// The conversion error is discarded, so `T`'s `TryFromSexp::Error` is
-    /// unconstrained — any element type works, not only those whose error is
-    /// `SexpError`. Callers that need the error (e.g. to distinguish "missing"
-    /// from "wrong type") should use [`get`](Self::get) and convert directly.
+    /// # Errors
+    ///
+    /// [`SexpError::Elements`], with the element's position counted from 1, if
+    /// `T` refuses the element. For an error type that does not convert to
+    /// [`SexpError`], use [`get`](Self::get) and convert the element directly.
     #[inline]
-    pub fn get_index<T>(self, idx: isize) -> Option<T>
+    pub fn get_index<T>(self, idx: isize) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
-        let sexp = self.get(idx)?;
-        T::try_from_sexp(sexp).ok()
+        let Some(sexp) = self.get(idx) else {
+            return Ok(None);
+        };
+        match T::try_from_sexp(sexp) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => {
+                let mut errors = crate::from_r::ElementErrors::default();
+                errors.push(idx.unsigned_abs(), e.into());
+                errors.into_result(None, "element")
+            }
+        }
     }
 
     /// The names this list can be looked up by: `(position, name)` for each
@@ -235,17 +258,43 @@ impl List {
 
     /// Get element by name and convert to type `T`.
     ///
-    /// Returns `None` if name not found or conversion fails.
+    /// `Ok(None)` means that no element has the name. An optional entry is one
+    /// call, and an entry of the wrong type is still an error:
     ///
-    /// The conversion error is discarded, so `T`'s `TryFromSexp::Error` is
-    /// unconstrained. Use [`get_named_sexp`](Self::get_named_sexp) and convert
-    /// directly when you need to inspect the conversion failure.
-    pub fn get_named<T>(self, name: &str) -> Option<T>
+    /// ```no_run
+    /// use miniextendr_api::{List, from_r::SexpError, miniextendr};
+    /// # miniextendr_api::miniextendr_init!(entry_example);
+    /// # fn main() {}
+    ///
+    /// #[miniextendr]
+    /// pub fn dose(rule: List) -> Result<f64, SexpError> {
+    ///     Ok(rule.get_named("dose")?.unwrap_or(100.0))
+    /// }
+    /// // dose(list())             100
+    /// // dose(list(dose = "x"))   Error: entry 'dose': expected numeric, got character
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`SexpError::Entry`], with the name and the conversion's own error, if
+    /// `T` refuses the element. For an error type that does not convert to
+    /// [`SexpError`], use [`get_named_sexp`](Self::get_named_sexp) and convert
+    /// the element directly.
+    pub fn get_named<T>(self, name: &str) -> Result<Option<T>, SexpError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
+        SexpError: From<T::Error>,
     {
-        let sexp = self.get_named_sexp(name)?;
-        T::try_from_sexp(sexp).ok()
+        let Some(sexp) = self.get_named_sexp(name) else {
+            return Ok(None);
+        };
+        match T::try_from_sexp(sexp) {
+            Ok(value) => Ok(Some(value)),
+            Err(e) => Err(SexpError::Entry {
+                name: name.to_owned(),
+                error: Box::new(e.into()),
+            }),
+        }
     }
 
     // region: Attribute getters (equivalent to R's GET_* macros)
@@ -281,34 +330,14 @@ impl List {
         self.get_attr_opt(SEXP::dimnames_symbol())
     }
 
-    /// Get row names from the `dimnames` attribute.
-    #[inline]
-    pub fn get_rownames(self) -> Option<SEXP> {
-        let dimnames = self.0.get_dimnames();
-        if dimnames.is_nil() {
-            return None;
-        }
-        let rownames = unsafe { sys::Rf_GetRowNames(dimnames) };
-        if rownames.is_nil() {
-            None
-        } else {
-            Some(rownames)
-        }
-    }
-
-    /// Get column names from the `dimnames` attribute.
-    #[inline]
-    pub fn get_colnames(self) -> Option<SEXP> {
-        let dimnames = self.0.get_dimnames();
-        if dimnames.is_nil() {
-            return None;
-        }
-        let colnames = unsafe { sys::Rf_GetColNames(dimnames) };
-        if colnames.is_nil() {
-            None
-        } else {
-            Some(colnames)
-        }
+    /// Root the labels of a zero-based axis as in [`crate::RArray::axis_names`].
+    /// A plain list has one axis, labelled by its names.
+    pub fn axis_names(self, axis: usize) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+        let rank = match self.get_dim() {
+            None => 1,
+            Some(dim) => unsafe { crate::unwind_protect::call_r_callback(|| dim.len())? },
+        };
+        crate::rarray::axis_names(self.0, axis, rank)
     }
 
     /// Get the `levels` attribute if present (for factors).
@@ -382,7 +411,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_pairs(vec![("x", vec![1, 2, 3])]);
+    /// let list = crate::list!(x = vec![1, 2, 3]);
     /// let df = list.set_class_str(&["data.frame"]);
     /// ```
     #[inline]
@@ -454,10 +483,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_pairs(vec![
-    ///     ("x", vec![1, 2, 3]),
-    ///     ("y", vec![4, 5, 6]),
-    /// ])
+    /// let list = crate::list!(x = vec![1, 2, 3], y = vec![4, 5, 6])
     /// .set_class_str(&["data.frame"])
     /// .set_row_names_int(3);  // Row names: "1", "2", "3"
     /// ```
@@ -487,9 +513,7 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = List::from_pairs(vec![
-    ///     ("x", vec![1, 2, 3]),
-    /// ])
+    /// let list = crate::list!(x = vec![1, 2, 3])
     /// .set_class_str(&["data.frame"])
     /// .set_row_names_str(&["row_a", "row_b", "row_c"]);
     /// ```
@@ -643,7 +667,7 @@ use crate::gc_protect::ProtectScope;
 /// ```
 ///
 /// When a child takes several allocations to build, build the list with
-/// [`List::from_values`] over a lazy iterator, which stores each child in the
+/// `collect::<BuiltList>()` over a lazy iterator, which stores each child in the
 /// list as the iterator makes it, or push each child into a
 /// [`ListAccumulator`].
 pub struct ListBuilder<'a> {
@@ -801,10 +825,15 @@ mod named;
 pub use accumulator::*;
 pub use named::*;
 
-// region: IntoList and TryFromList traits
+// region: IntoList and TryFrom<List>
 
 /// Convert things into an R list.
 pub trait IntoList {
+    /// Whether the list can be built after the call that made `self`, as
+    /// [`IntoR::OUTLIVES_CALL`] describes. `#[derive(IntoList)]` sets it from
+    /// the fields.
+    const OUTLIVES_CALL: bool = false;
+
     /// Convert `self` into an R list wrapper.
     fn into_list(self) -> List;
 }
@@ -824,15 +853,6 @@ impl IntoList for ListMut {
     }
 }
 
-/// Fallible conversion from an R list into a Rust value.
-pub trait TryFromList: Sized {
-    /// Error returned when conversion fails.
-    type Error;
-
-    /// Attempt to convert an R list wrapper into `Self`.
-    fn try_from_list(list: List) -> Result<Self, Self::Error>;
-}
-
 // Tuple lists use the same positional representation and batched diagnostics
 // as IntoR/TryFromSexp; no second conversion implementation is needed here.
 macro_rules! impl_tuple_list {
@@ -843,13 +863,13 @@ macro_rules! impl_tuple_list {
             }
         }
 
-        impl<$($T: TryFromSexp<Access: crate::from_r::access::RawReadable>),+> TryFromList for ($($T,)+)
+        impl<$($T: TryFromSexp<Access: crate::from_r::access::RawReadable>),+> TryFrom<List> for ($($T,)+)
         where
             $($T::Error: Into<SexpError>,)+
         {
             type Error = SexpError;
 
-            fn try_from_list(list: List) -> Result<Self, Self::Error> {
+            fn try_from(list: List) -> Result<Self, Self::Error> {
                 Self::try_from_sexp(list.0)
             }
         }
@@ -858,33 +878,41 @@ macro_rules! impl_tuple_list {
 
 crate::tuple_macros::for_each_tuple!(impl_tuple_list);
 
-impl<T: IntoR> IntoList for Vec<T> {
-    fn into_list(self) -> List {
-        // Allocate + protect the parent first, then call `into_sexp()` per
-        // element and write straight into the parent. Pre-collecting elements
-        // into `Vec<SEXP>` would leave them unrooted across allocations — same
-        // UAF shape as the columnar `Generic` buffer (PR #424 / issue #307).
-        let n = list_length(self.len());
-        unsafe {
-            let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-            for (idx, val) in (0..n).zip(self) {
-                list.get().set_vector_elt(idx, val.into_sexp());
+// These collections know their exact length. Allocate the R parent once
+// and store each converted child before the next conversion can trigger GC.
+macro_rules! impl_unnamed_list {
+    ($collection:ident, $make:expr $(, $bound:ident)*) => {
+        impl<T: IntoR> IntoList for $collection<T> {
+            fn into_list(self) -> List {
+                let n = list_length(self.len());
+                unsafe {
+                    let list = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
+                    for (idx, val) in (0..n).zip(self) {
+                        list.get().set_vector_elt(idx, val.into_sexp());
+                    }
+                    List(list.get())
+                }
             }
-            List(list.get())
         }
-    }
+
+        impl<T> TryFrom<List> for $collection<T>
+        where
+            T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> $(+ $bound)*,
+        {
+            type Error = SexpError;
+
+            fn try_from(list: List) -> Result<Self, Self::Error> {
+                crate::from_r::map_vecsxp_batched_as(
+                    list.as_sexp(), "element", $make, T::try_from_sexp,
+                )
+            }
+        }
+    };
 }
 
-impl<T> TryFromList for Vec<T>
-where
-    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
-{
-    type Error = SexpError;
-
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        map_vecsxp_batched(list.as_sexp(), T::try_from_sexp)
-    }
-}
+impl_unnamed_list!(Vec, Vec::with_capacity);
+impl_unnamed_list!(HashSet, HashSet::with_capacity, Eq, Hash);
+impl_unnamed_list!(BTreeSet, |_| BTreeSet::new(), Ord);
 
 // endregion
 
@@ -921,13 +949,13 @@ where
 /// empty names share the key `""` (the last one wins). A non-empty key that occurs more than once,
 /// including a positional key matching an explicit name, is an error
 /// ([`SexpError::DuplicateName`]).
-impl<V> TryFromList for HashMap<String, V>
+impl<V> TryFrom<List> for HashMap<String, V>
 where
     V: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
+    fn try_from(list: List) -> Result<Self, Self::Error> {
         // A repeated name would leave only one of its values in the map.
         if let Some(name) = list.first_duplicate_name() {
             return Err(SexpError::DuplicateName(name));
@@ -1009,13 +1037,13 @@ where
 /// empty names share the key `""` (the last one wins). A non-empty key that occurs more than once,
 /// including a positional key matching an explicit name, is an error
 /// ([`SexpError::DuplicateName`]).
-impl<V> TryFromList for BTreeMap<String, V>
+impl<V> TryFrom<List> for BTreeMap<String, V>
 where
     V: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable>,
 {
     type Error = SexpError;
 
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
+    fn try_from(list: List) -> Result<Self, Self::Error> {
         // A repeated name would leave only one of its values in the map.
         if let Some(name) = list.first_duplicate_name() {
             return Err(SexpError::DuplicateName(name));
@@ -1064,133 +1092,36 @@ where
 }
 // endregion
 
-// region: HashSet conversions (unnamed list <-> set)
+// region: Collecting lists
 
-impl<T> IntoList for HashSet<T>
-where
-    T: IntoR,
-{
-    fn into_list(self) -> List {
-        let values: Vec<T> = self.into_iter().collect();
-        values.into_list()
-    }
-}
-
-impl<T> TryFromList for HashSet<T>
-where
-    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> + Eq + Hash,
-{
-    type Error = SexpError;
-
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        let vec: Vec<T> = TryFromList::try_from_list(list)?;
-        Ok(vec.into_iter().collect())
-    }
-}
-// endregion
-
-// region: BTreeSet conversions (unnamed list <-> set)
-
-impl<T> IntoList for BTreeSet<T>
-where
-    T: IntoR,
-{
-    fn into_list(self) -> List {
-        let values: Vec<T> = self.into_iter().collect();
-        values.into_list()
-    }
-}
-
-impl<T> TryFromList for BTreeSet<T>
-where
-    T: TryFromSexp<Error = SexpError, Access: crate::from_r::access::RawReadable> + Ord,
-{
-    type Error = SexpError;
-
-    fn try_from_list(list: List) -> Result<Self, Self::Error> {
-        let vec: Vec<T> = TryFromList::try_from_list(list)?;
-        Ok(vec.into_iter().collect())
-    }
-}
-
-impl List {
-    /// Build a named list from `(name, value)` pairs: a `Vec`, a map, or any
-    /// iterator.
-    ///
-    /// Each value is converted as the iterator yields it and stored straight
-    /// into the rooted list. An empty input gives `names = character(0)`.
-    ///
-    /// Pass typed values such as `i32` or [`crate::RValue`]. If you already
-    /// have raw [`SEXP`]s, keep each one rooted from its creation through
-    /// this call. Building the input and allocating the destination can both
-    /// trigger GC before the first pair is read. To add fresh raw values
-    /// one at a time, use [`NamedListBuilder::push_sexp`].
-    ///
-    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
-    /// is built, not on the protect stack: the iterator may be the caller's
-    /// code, protecting through an outer scope, which an entry held on the
-    /// stack would break. When a raw R error (such as "cannot allocate
-    /// vector") jumps out of the build, that root, with the values stored so
-    /// far, stays until the session ends. For pairs you already hold,
-    /// [`AsNamedList`](crate::convert::AsNamedList) roots the list on the
-    /// protect stack instead.
-    ///
-    /// The returned view is unrooted: root it before the next allocation.
-    pub fn from_pairs<I, N, T>(pairs: I) -> Self
-    where
-        I: IntoIterator<Item = (N, T)>,
-        N: AsRef<str>,
-        T: IntoR,
-    {
-        let pairs = pairs.into_iter();
-        let mut list = ListAccumulator::named(pairs.size_hint().0);
-        for (name, value) in pairs {
-            list.push_named(name.as_ref(), value);
-        }
-        List(list.into_sexp())
-    }
-
-    /// Build an unnamed list from values: a `Vec`, a set, or any iterator.
-    ///
-    /// Each value is converted as the iterator yields it and stored straight
-    /// into the rooted list. Pass typed values or build one element per
-    /// input row with a lazy iterator.
-    ///
-    /// ```ignore
-    /// let list = List::from_values(rows.iter().map(|row| row_to_list(row)));
-    /// // R: list(<row 1>, <row 2>, ...)
-    /// ```
-    ///
-    /// If you already have a `Vec<SEXP>`, keep each element rooted from
-    /// its creation through this call. Even allocating the destination can
-    /// trigger GC before the first element is read. To add fresh raw values
-    /// one at a time, use [`ListAccumulator::push`].
-    ///
-    /// The list is rooted with [`R_PreserveObject`](crate::Preserved) while it
-    /// is built, not on the protect stack: the iterator may be the caller's
-    /// code, protecting through an outer scope, which an entry held on the
-    /// stack would break. When a raw R error (such as "cannot allocate
-    /// vector") jumps out of the build, that root, with the values stored so
-    /// far, stays until the session ends. For a `Vec` or set you already hold,
-    /// [`IntoList::into_list`] roots the list on the protect stack instead.
-    ///
-    /// The returned view is unrooted: root it before the next allocation.
-    pub fn from_values<I>(values: I) -> Self
-    where
-        I: IntoIterator,
-        I::Item: IntoR,
-    {
+/// Collect values directly into a rooted list. Each child is stored before
+/// requesting the next item, even if the iterator has no known length.
+/// The destination takes over the accumulator’s [`crate::Preserved`] root.
+/// An iterator can therefore use its own protection scope between yields.
+/// Prefer typed values. Raw [`SEXP`]s already in an input collection must
+/// be rooted from their creation through collection, since allocating the
+/// destination can trigger GC before the first value is read.
+///
+/// ```no_run
+/// use miniextendr_api::BuiltList;
+/// let list: BuiltList = (0..5).map(|i| format!("row {i}")).collect();
+/// assert_eq!(list.len(), 5);
+/// ```
+impl<T: IntoR> FromIterator<T> for BuiltList {
+    fn from_iter<I: IntoIterator<Item = T>>(values: I) -> Self {
         let values = values.into_iter();
         let mut list = ListAccumulator::new(values.size_hint().0);
         for value in values {
             list.push(value);
         }
-        List(list.into_sexp())
+        list.into_list()
     }
+}
 
+impl List {
     /// Build an unnamed list from SEXPs that already exist.
     ///
-    /// Use [`crate::list!`] or [`Self::from_values`] to convert values as the list is built.
+    /// Use [`crate::list!`] or `collect::<BuiltList>()` to convert values as the list is built.
     ///
     /// # Safety
     ///
@@ -1301,7 +1232,7 @@ impl List {
 
     /// Build a list from `(name, SEXP)` pairs (heterogeneous-friendly).
     ///
-    /// Use [`crate::list!`] or [`Self::from_pairs`] to convert values as the list is built.
+    /// Use [`crate::list!`] or `collect::<NamedList>()` to convert values as the list is built.
     ///
     /// # Safety
     ///
@@ -1327,17 +1258,6 @@ impl List {
             list.get().set_names(names.get());
             List(list.get())
         }
-    }
-
-    /// Build an empty named-list SEXP (zero elements, `names` attribute set).
-    ///
-    /// Equivalent to [`Self::from_raw_pairs`]`(vec![])`, but avoids the
-    /// `Vec<(&str, SEXP)>` type annotation that Rust requires at empty-vector
-    /// callsites where type inference cannot resolve the element type.
-    #[must_use]
-    pub fn from_raw_pairs_empty() -> Self {
-        // SAFETY: there are no input values to root.
-        unsafe { Self::from_raw_pairs(Vec::<(&str, SEXP)>::new()) }
     }
 }
 

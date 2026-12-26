@@ -119,7 +119,7 @@ Now create `src/rust/world.rs`. The blocks in this step and the next one are the
 
 use itertools::Itertools;
 use miniextendr_api::{
-    BuiltDataFrame, DataFrameError, DataFrameRow, ExternalPtr, IntoDataFrame, check_user_interrupt,
+    DataFrame, DataFrameError, DataFrameRow, ExternalPtr, IntoDataFrame, check_user_interrupt,
     miniextendr,
 };
 use rand::{SeedableRng, rngs::StdRng};
@@ -385,7 +385,7 @@ R users would rather have a data frame than four vectors. `Pig` derives `DataFra
     ///
     /// @return `$snapshot()`: a data frame with one row per pig and the columns
     ///   `id`, `x`, `y`, `energy` and `age`. Later ticks don't change it.
-    pub fn snapshot(&self) -> Result<BuiltDataFrame, DataFrameError> {
+    pub fn snapshot(&self) -> Result<DataFrame, DataFrameError> {
         self.pigs.as_slice().into_dataframe()
     }
 ```

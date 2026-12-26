@@ -65,23 +65,23 @@ my_func(as.raw(1))  # OK → 1i64
 REALSXP values must be whole numbers in range. A double that is an R object
 is read only when R's own `is.numeric()` returns `TRUE`, so a `Date`,
 `POSIXct` or `difftime` is refused; the reader asks R only for an object.
-The R wrapper refuses logical and raw input before it evaluates later
-arguments; Rust refuses a fractional, `NA` or out-of-range value after every
-argument is evaluated. For the element marker `Vec<Strict<T>>` the R wrapper
-checks only the storage, `is.integer(x) || is.double(x)`, before later
-arguments are evaluated. The element values and the class rule are checked
-by the reader, after every argument is evaluated. The other strict
-parameters' R guards test `is.numeric()` too, so they refuse such an object
-first.
+Logical and raw input, and such an object, are refused before the next
+argument is evaluated; a fractional, `NA` or out-of-range value after every
+argument is evaluated. For the element marker `Vec<Strict<T>>` only the
+storage, integer or double, is checked before the next argument. The element
+values and the class rule are checked by the reader, after every argument is
+evaluated. A wrapper that keeps its type checks as R guards words the first
+kind of refusal by the guard (`'x' must be numeric`); see
+[ARGUMENT_CHECKS.md](ARGUMENT_CHECKS.md#guards-that-stay-in-r).
 
 ```r
 # Strict: only numeric types accepted
 strict_func(1L)     # OK
 strict_func(1.0)    # OK (whole number)
 strict_func(1.5)    # Error: 'x' must be a single whole number: precision loss
-strict_func(TRUE)   # Error: 'x' must be numeric
-strict_func(as.raw(1))  # Error: 'x' must be numeric
-strict_func(Sys.Date())  # Error: 'x' must be numeric
+strict_func(TRUE)   # Error: 'x' must be a single whole number: got logical
+strict_func(as.raw(1))  # Error: 'x' must be a single whole number: got raw
+strict_func(Sys.Date())  # Error: 'x' must be a single whole number: got an object of class "Date"
 ```
 
 ## How to Enable
@@ -134,13 +134,12 @@ Use `#[miniextendr(no_strict)]` to opt out.
 A rejected **input** (a logical, raw, fractional, out-of-range or `NA` value,
 or a double object R does not call numeric, for a lossy integer parameter) is an argument error, the same condition as
 any other failed conversion (`kind = "conversion"`, `e$param`; see
-[ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)). The R
-wrapper refuses logical and raw input itself, without `e$rust_type`. The
-conversion refuses the rest and sets `e$rust_type`; a vector reports every
-failing element at once, with R's 1-based positions:
+[ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)), with the Rust
+type in `e$rust_type` (an R guard, in the wrappers that keep them, sets none).
+A vector reports every failing element at once, with R's 1-based positions:
 
 ```text
-'count' must be numeric
+'count' must be a single whole number: got logical
 'count' must be a single whole number: precision loss
 'ids' must be integer or whole-number numeric: precision loss (elements 2, 4); NA is not allowed (element 3)
 'ids' must be integer or whole-number numeric: got an object of class "Date"

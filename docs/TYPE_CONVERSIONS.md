@@ -34,10 +34,13 @@ No integer conversion reads a factor, whose values are level codes. `i32`,
 `Option<i32>`, `&[i32]`, `Vec<i32>` and the containers read through it,
 `Vec<Option<i32>>`, `RArray<i32, N>`, and the integer input of the wider
 numeric types (`i64`, `Vec<i64>`, `Option<u32>`, ...) refuse it with
-`got a factor`, also when the R-side check is off (`no_preconditions`, a
-direct `.Call`). Take the codes with `as.integer(f)` in R, or a numeric label
+`got a factor`, also in a direct `.Call`. Take the codes with `as.integer(f)` in R, or a numeric label
 such as `"42"` with [AsNumeric](#numbers-from-text-factors-or-numbers-asnumeric)
 or [AsInteger](#integers-from-text-factors-or-numbers-asinteger).
+
+On **return**, a plain native `Vec<T>` or `Box<[T]>` copies into R by default.
+The exporting crate can [transfer large native buffers by size](ALTREP.md#native-vector-returns-by-size)
+with `altrep_min_bytes`. This setting does not affect input conversion.
 
 For Rust-to-R returns, `[T; N]` uses the same conversion as `&[T]`, without
 an intermediate `Vec<T>`. This includes native values, smart integers
@@ -155,18 +158,802 @@ reads as `None` for every row, `Option<i32>` and `Option<String>` included, as
 [CONVERSION_MATRIX.md](CONVERSION_MATRIX.md#the-absence-contract-what-none-becomes-in-r)
 for every return-type category, including the `Result` side.
 
-### ALTREP-Aware Types
+### Choosing a Vector Input
 
-R frequently passes ALTREP vectors (e.g., `1:10`, `seq_len(N)`) to Rust. All
-parameter types handle this transparently:
+R often passes ALTREP vectors, which hold no buffer until something asks for
+one: `1:10`, `seq_len(n)`, `as.character(1:n)`, or a vector a Rust function
+returned as `Altrep(...)`. Every type below accepts them. They differ in what
+they hold and in what they make R build.
 
-| Rust Type | ALTREP Handling |
-|-----------|-----------------|
-| `Vec<i32>`, `&[f64]`, etc. | Auto-materialized during conversion |
-| `SEXP` | Auto-materialized via `ensure_materialized` |
-| `AltrepSexp` | Accepted only if ALTREP, `!Send + !Sync` |
+| Rust type | What the function gets | An ALTREP input |
+|-----------|------------------------|-----------------|
+| `RVector<T>` | A rooted handle that reads elements when asked | Requests elements or blocks of at most 256; the provider may materialize |
+| `Vec<T>` | Its own copy, free to change and send to a thread | A native `T` (`i32`, `f64`, `u8`, `RLogical`, `Rcomplex`): R builds the whole buffer and keeps it with the vector, then it is copied. Any other `T` reads the elements |
+| `&[T]`, `&mut [T]` | A borrow of R's contiguous buffer | R builds the whole buffer and keeps it with the vector |
+| `RArray<T, N>` / `RMatrix<T>` | Rooted vector plus checked dimensions; `RArray1D<T>` also accepts a vector without `dim` | [Read cells, rows or columns](RARRAY.md) without requesting a slice of the whole input |
+| `SEXP` | The object | R builds the buffer (`ensure_materialized`) |
+| `AltrepSexp` | The object, refused if it is not ALTREP | Unchanged until a `materialize_*` call |
 
-See [Receiving ALTREP from R](ALTREP_SEXP.md) for details.
+An integer `NA` is a sentinel in `RVector<i32>`, `None` in
+`RVector<Option<i32>>`, and a conversion error in `RVector<i64>` when you
+read that position. `Vec<i64>` checks every position immediately. It also
+accepts whole doubles: the double `-2147483648` is a number, not a missing
+integer. Neither reader treats factor codes as numbers.
+
+For numeric conversions that decode slots (such as `Vec<i16>`,
+`Vec<Option<i64>>` and `Vec<bool>`), ordinary inputs are read in place.
+ALTREP inputs are read in blocks of at most 256 into the final Rust
+collection without requesting a contiguous source buffer. The provider
+can still choose to materialize. A failed conversion reports positions
+in the original vector, not offsets within the block.
+
+`Altrep<C>` goes the other way. It returns a Rust value to R as a lazy vector.
+
+Take `RVector<T>` when a function reads part of a vector, stops early, hands
+the vector back, or keeps it in a struct. Take `Vec<T>` for an owned copy and
+`&[T]` for the fastest pass over a whole vector. `Vec::try_from(&x)` on an
+`RVector<T>` also makes an owned copy, without requiring an R buffer. It can be
+slower than `Vec<T>` on a long lazy vector (6 ms against 1 ms for ten million
+integers of `1:n`), so choose it to save memory.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, RVector, SexpError, miniextendr};
+
+/// The first value above `limit`. Reads nothing after it.
+#[miniextendr]
+pub fn first_above(x: RVector<f64>, limit: f64) -> Result<Option<f64>, SexpError> {
+    for value in &x {
+        let value = value?;
+        if value > limit {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+/// Sum non-missing values in order, reading up to 256 slots at a time.
+#[miniextendr]
+pub fn block_sum(x: RVector<Option<f64>>) -> Result<f64, SexpError> {
+    x.try_fold(0.0, |sum, value| Ok(sum + value.unwrap_or_default()))
+}
+
+/// The integer vectors in a list, each read only as far as its length.
+#[miniextendr]
+pub fn integer_lengths(items: RVector<RObject>) -> Result<Vec<i32>, SexpError> {
+    let mut lengths = Vec::new();
+    for item in items {
+        if let Ok(ints) = item?.vector::<i32>() {
+            lengths.push(i32::try_from(ints.len()).unwrap_or(i32::MAX));
+        }
+    }
+    Ok(lengths)
+}
+```
+
+`for value in &x` borrows the handle. `for value in x` moves the handle
+into the iterator. Both yield `Result<T, SexpError>` in R order, without
+copying the vector. A failed read is one item, not the end of the sequence.
+Use `?` to stop there or `RVector::from_results` to collect all errors.
+
+`x.iter()` and `x.into_iter()` are exact-size, double-ended and fused. The
+cursor can jump directly to an index: `nth`, `nth_back` and `last` request
+only the selected element; `count` uses the length without reading. This
+skips errors at unrequested positions. The provider can still do more work:
+[a one-pass iterator](ALTREP.md#iterator-backed-altrep) generates the prefix
+through the requested index. Cloning the cursor doesn't clone any elements.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn every_other_reversed(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::from_results(x.into_iter().rev().step_by(2))
+}
+```
+
+When Rust already owns the collection and will keep working with it, use
+`RVector::try_from(values)?`. It chooses the element reader and roots the
+existing ALTREP conversion in one step. No bare R handle crosses your code.
+Use `Altrep(values)` instead if the next step is simply returning it to R.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+use std::collections::VecDeque;
+
+fn total(samples: VecDeque<Option<i32>>) -> Result<i64, SexpError> {
+    let x = RVector::try_from(samples)?;
+    x.try_with_slices(|front, back| {
+        front.iter().chain(back).flatten().copied().map(i64::from).sum()
+    })
+}
+```
+
+This is different from `values.into_iter().collect::<RVector<_>>()`, which
+writes an ordinary R vector. The owner determines what can be reused: a
+native `Vec` or `BinaryHeap` keeps its buffer, a native `VecDeque` can stay
+split, and sets and linked lists move into indexed storage in iteration
+order. Nullable integer deques scan both segments for `Some(i32::MIN)` without
+rotating. `try_with_slices` visits the two segments without joining them.
+`try_with_slice` takes a snapshot when the values are split. After a writable
+pointer or R edit, both methods use current values rather than stale storage.
+A supported string-keyed map becomes a named `RVector<RObject>` (a list);
+`RVector::try_from(NamedVector(map))?` chooses an atomic vector instead.
+For a custom owner or a different compatible reader, name the reader in
+`RVector::<T>::try_from(Altrep(owner))?`.
+
+`RVector::try_from` accepts half-open and inclusive integer ranges over
+`i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u64` and `usize`,
+including `0..x.len()` and partially consumed iterators. It keeps only the
+remaining range. The reader matches the endpoint type. Bytes (`u8`) use raw
+storage. Other integers use R integer slots: `i32::MIN` is the native missing
+sentinel, while a non-native reader cannot read missing slots. The direct
+conversion therefore rejects non-native integer ranges with values outside
+`-2147483647..=2147483647` up front. For a `Range<i64>`, use
+`RVector::<Option<i32>>::try_from(Altrep(range))?` to read those slots as missing.
+Half-open `Range<f64>` steps by one, with the length rounded up.
+All conversions check R's vector length limit.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn last_pair() -> Result<Vec<i32>, SexpError> {
+    let x = RVector::try_from(0..1_000_000)?;
+    x.try_copy(999_998..)
+}
+```
+
+A half-open `usize` range can also carry `rev`, `skip`, `take` and `step_by`
+in any order. Only the remaining positions must fit. A contiguous run keeps
+the compact range representation. A stride computes positions on demand with
+no prefix cache; R serialization saves its values. To use positions to read
+*another* vector, use `x.project(...)` instead. Arbitrary callbacks such as
+`inspect` can have side effects and are not positional adapters.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn newest_positions(n: usize) -> Result<RVector<usize>, SexpError> {
+    RVector::try_from((0..n).rev().step_by(4).take(1000))
+}
+```
+
+When Rust can compute each position independently, use `RVector::indexed_fn`.
+The closure takes a zero-based index. Capture owned Rust data, not R roots:
+R cannot trace a Rust closure. No index vector or prefix cache is needed.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn alternating(n: usize) -> Result<RVector<bool>, SexpError> {
+    RVector::indexed_fn(n, |i| i % 2 == 0)
+}
+```
+
+`alternating(1000000L)[[1000000L]]` asks for just the last value. R can
+request it again, in any order, so the answers must be repeatable. For a
+stateful iterator use `RVector::lazy` instead. For already contiguous native
+storage prefer `Altrep(values)`.
+
+To specialize bulk reads, give `RVector::indexed` an owned `IndexedSource`
+with `len` and `get` methods. No per-source registration is needed.
+For native, logical and nullable map outputs, the default `region` calls
+`get` for each requested position. Override it for chunked data:
+`fn region(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = Self::Item> + '_`
+can return an iterator borrowing the source. Yield exactly the requested
+values, in order, or the read fails. Single-slot reads use `get`.
+
+Use `source.iter()` before moving the source into R. It borrows the provider
+and uses `get` only on visited positions, without calling `region`. `nth`,
+`nth_back` and `last` request just the chosen item, and `count` uses the
+remaining length. Ordinary Rust adapters may evaluate more items. The
+iterator itself needs neither a running R session nor an owned source;
+any requirements of the provider still apply.
+
+If a lookup can fail, use `RVector::try_indexed_fn` or set
+`type Item = Result<T, E>` on an `IndexedSource` and call `RVector::try_indexed(source)`. The constructor
+checks the length, not every item. Reading position 100 need not evaluate
+a failing position 2. A failed read is retryable; `try_lazy` instead
+remembers the error in a one-pass prefix. In a custom atomic `region`,
+yield a `Result` per requested position, including every failure. Errors
+in the request are reported together with one-based positions in the source.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn parsed(cells: Vec<String>) -> Result<RVector<i32>, SexpError> {
+    RVector::try_indexed_fn(cells.len(), move |i| cells[i].parse::<i32>())
+}
+```
+
+For `String`, `RString`, either optional form and `RObject` (an R list),
+R asks for individual children, not regions. The first successful `get`
+at each index installs that child in R-traced storage. Reading the last
+child first does not generate its predecessors. Repeated reads and lazy
+duplicates share the same child, even for an R environment, `NULL` or `NA`.
+The cache indexes regular scans (including reverse and strided reads) as
+runs and keeps a sparse table for irregular positions. This compresses the
+index, not the children: a complete scan still retains every child in R.
+An edit materializes a private vector. A failed string conversion is not
+cached; a later read can retry it. Keep Rust data, not R roots, in the
+provider itself. Serialization saves the values, not the Rust provider.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{IndexedSource, RVector, SexpError};
+
+struct Labels(usize);
+impl IndexedSource for Labels {
+    type Item = String;
+    fn len(&self) -> usize { self.0 }
+    fn get(&self, i: usize) -> String { format!("observation-{}", i + 1) }
+}
+
+fn last_label(source: &Labels) -> Option<String> {
+    source.iter().last()
+}
+
+fn labels(n: usize) -> Result<RVector<String>, SexpError> {
+    RVector::indexed(Labels(n))
+}
+```
+
+When the result depends on an existing vector and R may only need a
+few positions, `map` returns another `RVector`, backed by ALTREP. Constructing
+it reads no elements. A scalar lookup transforms one element; a region read
+uses input blocks of at most 256 slots. A provider can still materialize its
+own data. Each map keeps its source reachable through R, so retaining a map
+also retains its input chain. Use `try_copy_to_r(..)` for an independent copy.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, miniextendr};
+
+#[miniextendr]
+pub fn scale_values(x: RVector<f64>, scale: f64) -> RVector<f64> {
+    x.map(move |value| value * scale)
+}
+```
+
+The result has the same length but no names, dimensions or class. A map can
+change the element type. Native `i32`, `f64`, `RLogical`, `Rcomplex` and `u8`
+pass their slots through as stored. For instance, `x.map(f64::from)` on an
+integer vector converts `NA_integer_` to the number −2147483648.
+
+A `#[repr(transparent)]` newtype deriving `RNativeType` can appear on
+both sides of a map. Use the same type directly with `indexed_fn`,
+`lazy` or `chain`. Rust retains the distinction between newtypes; R sees
+the underlying integer, double, logical, raw or complex vector. Generic
+maps need one bound, `miniextendr_api::rvector::MapElement`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RNativeType, RVector, SexpError};
+
+#[repr(transparent)]
+#[derive(Clone, Copy, RNativeType)]
+struct Metres(f64);
+
+fn distances(n: usize) -> Result<RVector<Metres>, SexpError> {
+    let steps = RVector::indexed_fn(n, |i| Metres(if i % 2 == 0 { 0.5 } else { 1.0 }))?;
+    Ok(steps.map(|step| Metres(step.0 * 2.0)))
+}
+```
+
+`bool` maps to logical slots and rejects missing inputs.
+To handle missing values as `None`, use `Option<i32>`, `Option<f64>`,
+`Option<bool>`, `Option<RLogical>` or `Option<Rcomplex>` on either side of
+`map`, `try_map`, `zip_map` or `try_zip_map`. The closure receives every successfully decoded value, including
+`None`: use `Option::map` to propagate it, or `unwrap_or` to replace it.
+Ordinary double `NaN` is `Some(NaN)`, not `None`. Outer `Option` means `NULL`:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, miniextendr};
+
+#[miniextendr]
+pub fn roots(x: Option<RVector<Option<f64>>>) -> Option<RVector<Option<f64>>> {
+    x.map(|values| values.map(|v| v.map(f64::sqrt)))
+}
+```
+
+A lazy `Option<i32>` **map result always uses R doubles**. This stores every
+`i32` exactly, including `Some(i32::MIN)`, without inspecting future results
+or running the closure twice. In contrast, an already populated `Vec<Option<i32>>`
+only needs doubles if a present value collides with R's integer NA. On input,
+a fractional or out-of-range double is an error when that position is read.
+
+`x.try_map(f)` applies a fallible function by position. Construction reads no
+values. Asking for position 500,000 does not call `f` on the preceding
+positions, even if some of those would fail. An error is reported when that
+position is read; it is not an NA. A region groups failures of the function
+by one-based input position. When maps are composed, a rejected input skips
+that call to the next closure. The other requested positions still contribute
+to the same diagnostic. After `select`, a downstream map numbers its input in
+selection order, including repeated positions. Reading a position again can
+run `f` again.
+A source that itself generates a sequential prefix still has to advance it.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::RVector;
+
+fn checked_roots(x: &RVector<Option<f64>>) -> RVector<Option<f64>> {
+    x.try_map(|value| match value {
+        Some(v) if v < 0.0 => Err("negative input"),
+        other => Ok(other.map(f64::sqrt)),
+    })
+}
+```
+
+Use `RVector::try_lazy` instead for a one-pass iterator that caches results
+and errors. Use `try_update` to validate all elements before replacing a handle.
+
+`x.select(&[4, 0, 4])?` selects positions in the given order without reading
+other values. `x.filter(|v| *v > 0.0)?` scans a native or nullable vector in
+bounded blocks first, because R needs the length. Only membership is stored
+(a range, sparse positions or an indexed bitmap), never the predicate.
+Reading a region walks just the matching positions, so a mapped source need
+not evaluate the skipped values again.
+Both return a view that preserves storage type, selected names and attributes
+such as factor levels. Indices are zero-based; on an array these operations
+return a flat vector in column-major order. For example:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn roots(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    Ok(x.filter(|v| *v > 0.0)?.map(f64::sqrt))
+}
+```
+
+`x.chain(&y)?` returns an indexed, unnamed ALTREP vector for native,
+logical and nullable map outputs of the same Rust element type. It checks
+the combined length without reading either input. Unlike a sequential
+iterator chain, a read in `y` never advances through `x`. A range crossing
+the join reads just the overlapping part of each input. A one-pass source
+can still generate a prefix within the requested input. As in `map`,
+`Option<i32>` output uses doubles and attributes are not copied.
+
+A read passes through every `map`, `zip_map` and `chain` step below it, and
+each step needs some of the C stack. When you build a vector in a loop, copy
+it with `try_copy_to_r(..)` every few hundred steps. Reading a vector of a
+thousand or more steps is an error.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn joined_readings(
+    earlier: &RVector<Option<f64>>,
+    later: &RVector<Option<f64>>,
+) -> Result<RVector<Option<f64>>, SexpError> {
+    earlier.chain(later)
+}
+```
+
+Keep `x.iter().chain(y.iter())` for ordinary Rust traversal. Standard
+adapters may visit skipped positions: for example, `inspect` must observe
+items passed over by `nth`. For sparse reads from a pure transformation,
+apply `map`, `chain`, `zip_map` or `project` to the vector before calling
+`iter()`. This keeps position-based access without changing the order or
+side effects of Rust iterator closures.
+
+`x.zip_map(&y, f)` combines two vectors lazily by position. Lengths
+must match, or one input must have length one. A scalar paired with an empty
+vector gives an empty vector. There is no truncation or other recycling:
+length 2 paired with length 4 is an error before any element is read. Both
+inputs remain reachable from the result. A region request reads a broadcast
+scalar once, not once per output element.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn differences(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    x.zip_map(&y, |a, b| a - b)
+}
+```
+
+When both arguments are the same R object with the same Rust element type,
+`zip_map` and `try_zip_map` read each requested position once and pass the
+value twice. This also applies to cloned handles, not to different views
+of the same storage. A later request reads the source again.
+
+`try_zip_map` checks the same length rules at construction, but the closure
+can reject individual pairs. The example below returns `NA` if either value
+is missing and raises an error for a zero divisor in a complete pair. Reading
+another position does not evaluate the rejected pair. Repeating a read can
+run the closure again.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn ratios(
+    x: RVector<Option<f64>>,
+    y: RVector<Option<f64>>,
+) -> Result<RVector<Option<f64>>, SexpError> {
+    x.try_zip_map(&y, |a, b| match a.zip(b) {
+        Some((_, 0.0)) => Err("zero divisor"),
+        pair => Ok(pair.map(|(a, b)| a / b)),
+    })
+}
+```
+
+A region read groups closure failures and slot decoding failures by one-based
+output position. If either slot cannot be decoded, the closure skips that
+pair. The diagnostic distinguishes the left and right inputs. An error from
+an upstream provider that cannot supply a region still stops that read.
+
+As with `map`, the vector result has no attributes. Use [array maps](RARRAY.md)
+to preserve shape and axis labels.
+
+Consecutive maps can share a scalar or region read. A scalar read can go
+straight to the preceding Rust producer even when storage types change;
+it still encodes and decodes each intermediate slot, including R missing values. For example, in
+`x.zip_map(&y, |a, b| a - b)?.map(|v| v * v)` on doubles, the subtraction
+fills the requested output slots and the square updates them in place. This
+saves a trip through R for each intermediate block, not the arithmetic itself.
+Nullable inputs are decoded as the closure runs, without staging a block of
+Rust `Option` values. Keeping an intermediate handle is safe: if it acquires
+an R buffer, subsequent reads use that buffer, including any edits.
+
+Use a deterministic `Fn + 'static`: R may skip, repeat or reorder reads. Move
+owned Rust data into the closure, not borrowed data, bare R pointers or rooted
+R handles. R can trace the source but not roots captured by a Rust closure.
+Ordinary R assignment uses copy-on-write. An R pointer request materializes
+the mapped values; subsequent reads see that buffer, including edits. Saving
+writes the values, not the closure. For exactly-once computation or batched
+conversion errors, generate an ordinary vector instead.
+
+### Collecting an iterator
+
+To generate values by index, map a range and collect it directly into R:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn squares() -> RVector<i32> {
+    (0..10).map(|i| i * i).collect()
+}
+
+fn scale(x: &RVector<f64>) -> Result<RVector<f64>, SexpError> {
+    RVector::from_results(x.iter().map(|value| value.map(|v| v * 2.0)))
+}
+```
+
+Unlike `RVector::map` and `RVector::filter`, collection is eager. The
+iterator runs once and can borrow local data. When `size_hint()` gives
+matching bounds (as for a mapped range), values go straight into R storage.
+For unknown lengths, numeric and logical slots grow in a Rust `Vec` before
+the final copy. Character and list slots grow in a rooted R vector so R can
+trace every child. Neither path reserves a filter's upper bound. If you want
+to transfer the Rust allocation instead, collect into a `Vec` and return
+`Altrep(values)`.
+
+Collection and array generators use the element type for encoding. A `bool` becomes a logical,
+`Option<String>` uses `NA_character_` for `None`, and `RObject` builds a list.
+`MatchArg` writes canonical labels and `RFactor` writes codes with **all**
+declared levels, including for an empty iterator. `Option<i32>` writes integers,
+like `Vec<Option<i32>>`, and doubles only when a present `Some(i32::MIN)` has to
+stay distinct from `None`. A lazy map can't know that in advance, so it always
+declares doubles. Other non-native integers must fit non-missing
+R integer slots so the same reader can read them back. Use `f64` explicitly
+for wider numeric storage. Native slots keep their R sentinels. An ordinary
+NaN is not `NA_real_`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn labels(count: usize) -> Result<RVector<Option<String>>, SexpError> {
+    RVector::try_from_iter((0..count).map(|i| (i != 0).then(|| format!("row {i}"))))
+}
+```
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn even_squares(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::try_from_iter((0..n).step_by(2).map(|i| f64::from(i).powi(2)))
+}
+```
+
+`collect::<RVector<_>>()` panics on a construction error. For plain values,
+use `RVector::try_from_iter(iter)` to propagate it instead. For an iterator
+of `Result<T, SexpError>`, `RVector::from_results(iter)` reports all failing
+positions in the collected order, starting at one. Rust's standard
+`collect::<Result<RVector<_>, _>>()` stops at the first returned error.
+An R exit interrupts either operation. Neither returns a partial vector.
+
+### Editing without changing the input
+
+A cloned handle shares an R object. Even the last Rust handle can have aliases
+in R. `make_mut()` on a native vector or array therefore **always detaches**:
+it copies current values into fresh ordinary R storage, shallow-copies R
+attributes (including names and dimensions), then lends an exclusive native
+slice. Use one borrow for all edits. The original, its clones and any lazy
+computations over it keep seeing their old values. An error while detaching
+leaves the handle unchanged. No check of a Rust reference count alone can
+establish R-side uniqueness.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn shift(mut x: RVector<f64>, by: f64) -> Result<RVector<f64>, SexpError> {
+    for value in x.make_mut()?.iter_mut() {
+        *value += by;
+    }
+    Ok(x)
+}
+```
+
+`iter_mut()` belongs to the detached slice, not the shared handle. Logical
+`bool`, `Option<T>`, strings and enums are decoded values, not mutable Rust
+slots in R memory. To edit those values, call `update` on the vector or
+array. It eagerly writes the replacement into fresh R storage. The closure
+can borrow local state and runs once per readable element, in column-major
+order for arrays.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn normalize(labels: &mut RVector<Option<String>>) -> Result<(), SexpError> {
+    labels.update(|label| label.map(|s| s.trim().to_uppercase()))
+}
+
+fn roots(x: &mut RVector<Option<f64>>) -> Result<(), SexpError> {
+    x.try_update(|value| match value {
+        Some(v) if v < 0.0 => Err("negative value".into()),
+        other => Ok(other.map(f64::sqrt)),
+    })
+}
+```
+
+Both methods combine read and encoding errors with any errors returned by
+`try_update`, by one-based position. Only a complete success replaces the
+handle. For live ALTREP inputs, each readable value reaches the closure
+before the next read. An edit that materializes the source can therefore
+change what the next read sees. Atomic, character and list producer failures skip the closure
+and are grouped by their positions in the vector being edited. For example,
+if a selection repeats one failing child at positions 2 and 5, a copy or
+edit reports both positions together. A single lookup still identifies
+the failing child in the source.
+This does not roll back side effects of the closure or deep-copy
+list children. Use class-specific operations for data frames and S4 objects.
+
+When the R storage type stays the same, all attributes carry over, including
+unused levels and ordering for `RFactor`. The caller must maintain any
+class-specific constraints. When storage changes, only names, dimensions
+and dimension labels carry over: `MatchArg` writes character labels even for a
+factor, and `Option<i32>` turns an integer input into doubles when an edit
+returns `Some(i32::MIN)`. A double input stays double, whatever the values.
+
+Use `map` instead for a lazy, replayable computation on supported types,
+or `RVector::from_results` to build a new vector without source attributes.
+
+### Reusing R strings
+
+Use `RString` when a character element must survive its source vector or
+when most labels can be returned unchanged. A handle roots one immutable
+R string, even when a lazy provider does not cache it. It borrows UTF-8
+text directly and owns a UTF-8 translation if needed. Returning the handle
+reuses the original element, including its encoding mark, rather than
+interning the translation. A vector edit still allocates a new character
+vector for the result.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RString, RVector, SexpError};
+
+fn trim(labels: &mut RVector<RString>) -> Result<(), SexpError> {
+    labels.try_update(|s| {
+        let trimmed = s.trim();
+        if trimmed.len() == s.len() { Ok(s) } else { RString::new(trimmed) }
+    })
+}
+```
+
+`RString` rejects missing or byte-marked text. Use `Option<RString>` for
+`NA_character_`, including in scalar arguments and returns. Each live handle
+uses a root pool slot on R's thread. Prefer `&str` for a call-scoped borrow
+and `String` for owned Rust text that can travel to another thread.
+
+### Inspecting strings and list children without retaining them
+
+For a scan, `try_for_each` lends `&str` for `String` and `RString`, and
+`Option<&str>` for their optional forms. An `RVector<RObject>` lends a
+`Root` for each list child. On arrays, scan `array.values()` in column-major
+order. The visitor can call R. The first read or visitor error stops the
+scan; it does not batch failures like a transactional `try_update`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, RString, RVector, SexpError, TryFromRoot};
+
+fn prefix_count(labels: &RVector<Option<RString>>) -> Result<usize, SexpError> {
+    let mut count = 0;
+    labels.try_for_each(|s| {
+        count += usize::from(s.is_some_and(|s| s.starts_with('h')));
+        Ok(())
+    })?;
+    Ok(count)
+}
+
+fn count_integers(children: &RVector<RObject>) -> Result<usize, SexpError> {
+    let mut count = 0;
+    children.try_for_each(|child| {
+        count += <&[i32]>::try_from_root(child)?.len();
+        Ok(())
+    })?;
+    Ok(count)
+}
+```
+
+The scan reuses one protection slot, including for uncached ALTREP elements.
+A UTF-8 translation, if needed, lives only through the callback. Neither the
+text nor the child's root can escape. To retain an element independently,
+use `get()` or `iter()` with `RString` or `RObject` instead.
+
+### Editing borrowed strings and list children
+
+Use `try_update_with` to edit the same views that `try_for_each` lends.
+For `String` and `RString`, return `Cow<str>`: `s.trim().into()` borrows a
+slice and `s.to_uppercase().into()` owns the replacement. Returning borrowed
+text equal to the full input reuses the original R string and its encoding
+mark. A shorter slice, different text or an owned result is interned instead.
+For nullable strings, `None` writes `NA_character_`.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RObject, RVector, SexpError};
+
+fn trim(labels: &mut RVector<Option<String>>) -> Result<(), SexpError> {
+    labels.try_update_with(|s| Ok(s.map(|s| s.trim().into())))
+}
+
+fn replace_nulls(items: &mut RVector<RObject>, default: RObject) -> Result<(), SexpError> {
+    items.try_update_with(|child| Ok(child.get().is_nil().then(|| default.clone())))
+}
+```
+
+For **lists**, `None` keeps the exact child just read. `Some(obj)` replaces
+it, even if `obj` holds R `NULL`. Neither removes a slot. The result is a
+fresh vector with the same attributes; arrays are edited in column-major
+order. As with `try_update`, errors are collected across all positions and
+the handle changes only on success. Side effects in the callback, including
+changes to shared objects such as environments, are not rolled back.
+
+### Reading a typed vector
+
+To use a different reader for an existing vector or array, borrow it:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, RVector, SexpError};
+
+fn nullable(x: &RMatrix<i32>) -> Result<RMatrix<Option<i32>>, SexpError> {
+    RMatrix::try_from(x)
+}
+
+fn checked(x: &RVector<f64>) -> Result<RVector<Option<i32>>, SexpError> {
+    RVector::try_from(x)
+}
+```
+
+This shares the root, length and any dimensions. The result can outlive the
+original handle. It checks storage and class, not individual values: `checked`
+accepts double storage, but reading a fraction fails at that position. No
+coercion or new buffer is involved. Editing either handle detaches it.
+
+For a list child, move a vector or array into `RObject` with `x.into()`.
+Use `x.clone().into()` to keep the original handle too. This transfers or
+shares the root without stripping attributes. `child.vector::<T>()?` opens
+the stored object again with a checked reader.
+
+`T` decides how an element reads:
+
+| `T` | R vector | `NA` |
+|-----|----------|------|
+| `i32`, `f64`, `RLogical`, `Rcomplex`, `u8` | The same storage type | Read as R stores it |
+| `bool`, `String`, `RString` | logical or character | An error at that element |
+| `Option<f64>`, `Option<bool>`, `Option<String>`, ... | As without `Option` | `None`. A `NaN` that is not `NA` stays `Some` |
+| `Option<i32>` | integer, or double holding whole numbers | `None`. The double `-2147483648` is `Some(i32::MIN)` |
+| An `RFactor` enum, or `Option` of one | A factor with exactly that enum's levels | An error, or `None` |
+| A `MatchArg` enum, or `Option` of one | character, or a factor of its choices | An error unless `NA` is a choice, or `None` |
+| `RObject` | A list | A `NULL` element is an object (`is_null()`) |
+
+R reserves the lowest integer code for `NA_integer_`. To return a present
+`Some(i32::MIN)`, miniextendr writes the exact double `-2147483648` and
+uses `NA_real_` for `None`. To read that result back, use `RVector<Option<i32>>`
+or opt into `coerce` on `Option<i32>` or `Vec<Option<i32>>`. Without `coerce`,
+those two eager types still require integer storage for non-`NULL` values.
+Ordinary `NaN`, fractional doubles and values outside the `i32` range are
+errors even with `coerce`.
+
+A derived `RFactor` checks the ordered levels once when the vector is
+opened. A range copy checks codes only in that range and reports positions
+in the original vector. A `MatchArg` without `RFactor` matches labels instead,
+so changing the order of the factor levels does not change their meaning.
+
+A factor is refused for `i32`, as it is for `Vec<i32>`. `Option<RVector<T>>`
+reads and returns `NULL` as `None`. An empty vector is still `Some`.
+
+- `get(i)` and `iter()` read one element at a time and report its error alone.
+- `try_copy(range)` copies to a Rust `Vec<T>`; `Vec::try_from(&x)` copies the whole
+  vector. One conversion error names all invalid positions in the requested
+  range, numbered from one in the source vector.
+- `try_copy_to_r(range)` (native `T`) copies directly into a new, ordinary
+  `RVector<T>` with no attributes or reference to the original owner. Both
+  range methods take zero-based Rust bounds: `..` for everything, `..3` for
+  the first three, `2..=4` for positions 3 through 5 in R. Out-of-bounds
+  requests fail rather than clipping. A provider may still choose to build
+  its own buffer, but the copy never asks it for a full pointer.
+- `try_fold(init, reduce)` passes each decoded numeric, logical, raw or
+  complex value to `reduce` in order. It accepts the same element types as
+  `map`, including nullable values. It reads up to 256 slots at a time and
+  never requests a full pointer. A reducer error stops further calls, but
+  the provider may already have supplied the rest of the block. A failed
+  block is not visited. If a slot cannot be decoded, the fold stops calling
+  the reducer and reports all invalid slots together. Use
+  `x.iter().try_fold(init, |acc, item| ...)` to read just one element at a
+  time; the closure then receives a `Result` for each element.
+- `try_for_each_region` (native `T`) calls the closure with a block of Rust
+  memory, so the closure may call R.
+- `try_with_slice` calls a closure once with contiguous `&[T]` values, or
+  reports conversion errors before calling it. The slice cannot escape.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn checksum(x: &RVector<u8>) -> Result<u64, SexpError> {
+    x.try_with_slice(|bytes| bytes.iter().copied().map(u64::from).sum())
+}
+```
+
+A matching `Vec<T>`, `Box<[T]>`, `Rc<[T]>` or `Arc<[T]>` ALTREP from this
+package can lend its Rust allocation. This includes converted values such as
+strings, factors and optional integers, even when R uses doubles to distinguish
+`Some(i32::MIN)` from `None`. A shared owner need not detach just to read it.
+The owner stays borrowed during the closure: a conflicting request to write
+that allocation is refused. To edit the same input during a computation, use
+`Vec::try_from(&x)` first.
+
+Ordinary R vectors, foreign classes and incompatible owners use a temporary
+Rust `Vec<T>`. So do edited caches and native buffers for which R already
+requested a writable pointer: the pointer may still be in use. The temporary
+also preserves R's interpretation when a Rust value would decode differently,
+for example `Some(NA_real_)` becoming `None`. Use `try_for_each_region` for
+native vectors when a full temporary would be too large.
+
+The handle roots the original object, so returning it gives R back the same
+vector with its attributes. A list element read as `RObject` has its own root
+and outlives the list. Both stay on R's main thread (`!Send + !Sync`).
+
+A range read probes for an existing buffer but never demands one. The class
+decides how it answers. It may allocate for each read, or build its data and
+keep it. The vectors R wraps when it sets an attribute (`structure(1:n, a = 1)`)
+would do that for a block read from R 4.6.2 on, so `RVector` reads the vector
+inside the wrapper instead.
+
+See [Receiving ALTREP from R](ALTREP_SEXP.md) for `SEXP` and `AltrepSexp`.
 
 ---
 
@@ -233,7 +1020,10 @@ conversion boundaries.
 For a transparent native newtype, derive `RNativeType` and `IsNA`
 together to forward its missing-value check. Generic wrappers get the
 `IsNA` implementation only where their field implements it; a raw-byte
-instantiation remains usable as native storage.
+instantiation remains usable as native storage. `RNativeType::Storage`
+is the underlying physical scalar even for nested wrappers. A mapped,
+filtered or edited view reads those slots directly and wraps successful
+values, so provider errors retain the same positions as on the scalar view.
 
 `IsNA` follows `R_IsNA`. R's `is.na()` / `anyNA()` and ALTREP
 `no_na` hints also count ordinary NaNs; their real/complex checks must
@@ -326,6 +1116,39 @@ pub fn mixed(
     x + y as f64
 }
 ```
+
+### Coercion on access
+
+Choose `Vec<T>` to convert and validate the entire argument before Rust runs.
+Choose `RVector<T>` to check the input storage now and convert elements only
+when requested. For example, this function can read the last value of `1:1000000`
+without building a million doubles:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn last_number(
+    #[miniextendr(coerce)] x: RVector<Option<f64>>,
+) -> Result<Option<f64>, SexpError> {
+    x.iter().next_back().transpose().map(Option::flatten)
+}
+```
+
+- `f64` and `i32` accept integer, double, logical and raw storage, not
+  factors or text. Narrowing to `i32` rejects fractional, non-finite and
+  out-of-range numbers. `NA` passes through as the native sentinel.
+- `bool` accepts logicals and integer zeros and ones. Missing values are
+  errors unless the element is optional.
+- `RVector<Option<T>>` reads `NA` as `None`. For `Option<i32>`, a double
+  `-2147483648` is a present integer, distinct from `NA`.
+
+Returning the coerced vector to R returns **converted values** without names,
+dimensions or class. Invalid positions can therefore raise an error later, even
+in R. Reading a valid position does not check the other positions. Explicit
+`no_na` still checks the whole input at the boundary. The lazy reader can retain
+the original storage, so do not pass it alongside a mutable slice of that storage.
 
 ---
 
@@ -493,7 +1316,7 @@ total(c("", "NA", NA))             # 0      blank, "NA" and NA are NA
 total(c("1", "n/a", "3", "<0.1"))
 #> Error: ... non-numeric value(s): "n/a", "<0.1" (elements 2, 4)
 total(list(1))
-#> Error: 'x' must be numeric, logical, character, or factor
+#> Error: 'x' must be numeric: got list
 ```
 
 | Input | Result |
@@ -502,7 +1325,16 @@ total(list(1))
 | integer, logical | widened to `f64`; `NA` → `None` |
 | character | R's `R_strtod` on each value, the rest must be blank (surrounding spaces, `Inf`, `-inf`, `NaN`, `1e3`, hex such as `0x1A` all accepted); `NA_character_`, blank strings and the token `"NA"` → `None` |
 | factor | each label (`levels(x)[x]`) parsed as character; code `NA` → `None` |
-| raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
+| raw, complex, list, … | refused by the type check, and by the conversion (`SexpError::Type`) |
+
+When a factor has lazy ALTREP levels, the numeric and integer readers fetch
+only labels used by nonmissing codes. Repeated codes reuse the parsed result.
+An unused level cannot trigger a label lookup, even for an empty factor.
+
+Malformed codes and recoverable failures from indexed character providers
+are reported alongside invalid text. Positions refer to input rows, not
+level numbers: if rows 1 and 4 use a failed level, both appear in `index`.
+An R error or interrupt from a callback still stops the read.
 
 Every value that is not a number is reported in one error, with 1-based element
 numbers and at most 10 values listed (the rest counted as `and N more`).
@@ -557,7 +1389,7 @@ total(c(1, 2.5, -2^31))
 | double | a whole number in R's integer range as is; `NA` and `NaN` → `None` (`as.integer(NaN)` is `NA`) |
 | character | parsed as for `AsNumericVec`, then read as a double |
 | factor | each label (`levels(x)[x]`) read as character; code `NA` → `None` |
-| raw, complex, list, … | refused (R precondition, then `SexpError::Type`) |
+| raw, complex, list, … | refused by the type check, and by the conversion (`SexpError::Type`) |
 
 R's integer range is `-2147483647` to `2147483647`: `-2147483648` is
 `NA_integer_`'s bit pattern, so it is refused as out of range. Every refused
@@ -597,7 +1429,7 @@ n_subjects(c(101L, 102L, 101L))        # 2
 n_subjects(factor(c("S1", "S2", NA)))  # 2  factor labels, not codes
 n_subjects(c(0.1 + 0.2, 0.3))          # 1  both read as "0.3"
 n_subjects(list(1))
-#> Error: 'ids' must be atomic
+#> Error: 'ids' must be coercible to character: got list
 ```
 
 | Input | Result |
@@ -607,7 +1439,7 @@ n_subjects(list(1))
 | logical | `"TRUE"` / `"FALSE"`; `NA` → `None` |
 | complex, raw | `"1+2i"`, `"ff"` (as `as.character()`) |
 | classed vector (factor, `Date`, `POSIXct`, …) | its `as.character()` method: factor labels, `"2024-01-15"` for a `Date` |
-| list, data frame, `NULL`, … | refused (R precondition `is.atomic(x)`, then `SexpError::Type`) |
+| list, data frame, `NULL`, … | refused by the type check, as `is.atomic(x)` would, and by the conversion (`SexpError::Type`) |
 
 The text always comes from R, never from Rust formatting (`format!("{}", 0.1 +
 0.2)` is `"0.30000000000000004"`). A plain vector goes through R's
@@ -751,7 +1583,10 @@ the R side.
 
 R lets a name appear more than once (`list(a = 1, a = 2)`), and so does
 `List`; `get_named` returns the first element with the name, as `x[["a"]]`
-does. A function that needs unique names checks for them itself, with its own
+does. It gives `Ok(None)` when no element has the name, and an error that names
+the entry when its value has the wrong type (`entry 'a': expected numeric, got
+character`), so `x.get_named::<f64>("a")?.unwrap_or(1.0)` reads an optional
+entry with a default. A function that needs unique names checks for them itself, with its own
 message:
 
 ```rust
@@ -766,25 +1601,25 @@ pub fn settings_count(settings: List) -> i32 {
 
 `first_duplicate_name` skips `NA` and empty names. The conversions that would
 have to drop a value refuse a repeated name themselves: `HashMap` / `BTreeMap`
-(from a list or via `TryFromList`), `NamedVector`, `typed_list!` specs, and a
+(via `TryFromSexp` or `TryFrom<List>`), `NamedVector`, `typed_list!` specs, and a
 `#[derive(TryFromList)]` struct whose field name appears twice. `NamedVec<T>`
 keeps every value and its name, repeated or not.
 
 ### Data Frames
 
-Accept a validated `DataFrame` view and use its typed column accessors:
+Accept a rooted `DataFrame` and use its typed column accessors:
 
 ```rust
 #[miniextendr]
 pub fn get_column(df: DataFrame, name: &str) -> Result<Vec<f64>, String> {
-    df.column(name)
-        .ok_or_else(|| format!("missing or non-numeric column {name:?}"))
+    df.column::<Vec<f64>>(name)
+        .map_err(|error| format!("column {name:?}: {error}"))?
+        .ok_or_else(|| format!("missing column {name:?}"))
 }
 ```
 
-Rust-side constructors return `BuiltDataFrame`, a rooted owner that dereferences
-to `DataFrame` and implements `IntoR`. See [Data Frames](DATAFRAME.md) for the
-view/handle split and conversion traits.
+Rust-side constructors return the same rooted `DataFrame` type. See
+[Data Frames](DATAFRAME.md) for the ownership and conversion traits.
 
 ### Dynamic R-native values (`RValue`)
 
@@ -928,10 +1763,10 @@ A value that fails its Rust-side conversion raises an R error with
 `'<p>' must be <expected>: <reason>` (`invalid '<p>' argument: <reason>` for an
 opaque custom type without an R-facing expectation). A vector reports every
 failing element at once, by reason and 1-based position
-(`NA is not allowed (elements 2, 4)`). Most built-in types are checked by an
-R-side precondition first, which raises the same condition with its own
-message (`'x' must have length 1`); the examples below use `no_preconditions`
-(or, per argument, `Unchecked<T>`) so the value reaches Rust. An argument type whose error implements
+(`NA is not allowed (elements 2, 4)`). Some wrappers check the type and length
+with R guards first, which raise the same condition with their own message
+(`'x' must have length 1`): methods, and the functions
+[listed here](ARGUMENT_CHECKS.md#guards-that-stay-in-r). An argument type whose error implements
 `RConditionData` contributes its own classes and fields; see
 [ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors) for the wording
 table and [classed conversion errors](ERROR_HANDLING.md#classed-conversion-errors).
@@ -941,7 +1776,7 @@ table and [classed conversion errors](ERROR_HANDLING.md#classed-conversion-error
 When R type doesn't match expected Rust type:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_integer(x: i32) -> i32 { x }
 ```
 
@@ -955,7 +1790,7 @@ needs_integer(1.5)
 When NA is passed to non-Option parameter:
 
 ```rust
-#[miniextendr(no_preconditions)]
+#[miniextendr]
 pub fn needs_value(x: i32) -> i32 { x }
 ```
 
@@ -1042,20 +1877,20 @@ miniextendr-api = { version = "0.1", features = ["uuid", "time"] }
 R lists with names can be accessed via `NamedList`, which builds a `HashMap` index for O(1) lookup:
 
 ```rust
-use miniextendr_api::NamedList;
+use miniextendr_api::{NamedList, from_r::SexpError, miniextendr};
 
 #[miniextendr]
-pub fn get_option(config: NamedList) -> Option<String> {
+pub fn get_option(config: NamedList) -> Result<Option<String>, SexpError> {
     config.get::<String>("name")
 }
 ```
 
 | Method | Description |
 |--------|-------------|
-| `get::<T>(name)` | O(1) lookup by name, converting to type `T` |
+| `get::<T>(name)` | O(1) lookup by name, converting to type `T`: `Ok(None)` when absent, an error that names the entry when `T` refuses it |
 | `get_raw(name)` | O(1) lookup returning raw SEXP |
 | `contains(name)` | Check if a name exists |
-| `get_index::<T>(i)` | Positional access (no name lookup) |
+| `get_index::<T>(i)` | Positional access (no name lookup), with the same rules |
 | `len()` / `is_empty()` | Size queries |
 
 **When to use**: `List::get_named()` is fine for a single lookup. Use `NamedList` when you need multiple lookups on the same list (O(n) build + O(1) per lookup vs O(n) per lookup).
@@ -1101,70 +1936,75 @@ pub fn scaled(x: NamedVec<f64>, by: f64) -> NamedVec<f64> {
 `NamedVector<M>` (below) reads into a map instead, which needs unique names
 and forgets their order.
 
-### Returning name/value pairs (`AsNamedList`, `AsNamedVector`)
+### Returning named pairs
 
-To return pairs as a named R object, wrap a `Vec<(K, V)>`, an array
-`[(K, V); N]` or a slice `&[(K, V)]` (`K: AsRef<str>`):
+Choose the R representation for a `Vec<(K, V)>`, an array `[(K, V); N]`
+or a slice `&[(K, V)]` (`K: AsRef<str>`):
 
-- `AsNamedList(pairs)` gives a named list; `V` is any `IntoR` type, one type
-  for all the values.
-- `AsNamedVector(pairs)` gives a named atomic vector; `V` is `i32`, `f64`,
+- `#[miniextendr(prefer = "named_list")]` collects the returned pairs into a
+  named list. `V` must implement `IntoR`. For borrowed pairs only `V` must
+  also implement `Clone`; keys are read by reference.
+- `#[miniextendr(prefer = "named_vector")]` gives a named atomic vector;
+  `V` is `i32`, `f64`,
   `u8`, `bool`, `String` or an `Option` of `i32`, `f64`, `bool` or `String`
   (`None` is `NA`).
 
 Both keep the pairs' order and every name, repeated ones included, as R's
 `c()` and `list()` do:
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{AsNamedList, AsNamedVector, miniextendr};
+use miniextendr_api::miniextendr;
 
-#[miniextendr]
-pub fn column_widths() -> AsNamedVector<Vec<(&'static str, i32)>> {
-    AsNamedVector(vec![("id", 8), ("name", 24), ("id", 4)])
+#[miniextendr(prefer = "named_vector")]
+pub fn column_widths() -> Vec<(&'static str, i32)> {
+    vec![("id", 8), ("name", 24), ("id", 4)]
 }
 // column_widths()  #> c(id = 8L, name = 24L, id = 4L)
 
-#[miniextendr]
-pub fn readings() -> AsNamedVector<[(&'static str, Option<f64>); 2]> {
-    AsNamedVector([("before", Some(1.5)), ("after", None)])
+#[miniextendr(prefer = "named_vector")]
+pub fn readings() -> [(&'static str, Option<f64>); 2] {
+    [("before", Some(1.5)), ("after", None)]
 }
 // readings()  #> c(before = 1.5, after = NA)
 
-#[miniextendr]
-pub fn bands() -> AsNamedList<Vec<(String, Vec<f64>)>> {
-    AsNamedList(vec![
+#[miniextendr(prefer = "named_list")]
+pub fn bands() -> Vec<(String, Vec<f64>)> {
+    vec![
         ("low".to_string(), vec![0.0, 0.5]),
         ("high".to_string(), vec![0.5, 1.0, 2.0]),
-    ])
+    ]
 }
-// bands()  #> list(low = c(0, 0.5), high = c(0.5, 1, 2))
+// bands()  #> list(low = c(0, 0.5), high = c(0.5, 1.0, 2.0))
 ```
 
-`pairs.wrap_named_list()` / `pairs.wrap_named_vector()` (the
-`AsNamedListExt` / `AsNamedVectorExt` traits, in the prelude) do the same in
-method position, at the end of an iterator chain:
-`counts.into_iter().collect::<Vec<_>>().wrap_named_vector()`.
+When Rust needs the list itself, collect into `NamedList` on R's main thread.
+Both `pairs.into_iter().collect::<NamedList>()` and
+`pairs.iter().collect::<NamedList>()` work, as do iterator pipelines without
+a known length. The resulting list is rooted. An empty iterator sets
+`names = character(0)`. Use `RValue` for mixed types. Do not precompute raw
+`SEXP` children: they could be collected before the list exists. For freshly
+allocated raw children, use `NamedListBuilder::push_sexp` as each is made.
+
+For an explicit named atomic return (including a nested value), use
+`NamedVector(pairs)`. On input, `NamedVector<M>` converts a
+`HashMap<String, V>` or `BTreeMap<String, V>` to and from a named atomic
+vector: a map has one value per name, in its own order (sorted for a
+`BTreeMap`, unspecified for a `HashMap`), and reading a vector with a
+repeated name into one is an error.
 
 A package type can be the value too: implement `AtomicElement`
 (`miniextendr_api::named_vector`), which says how a `Vec` of it becomes an R
 atomic vector and back.
 
-They differ from `NamedVector<M>`, which converts a `HashMap<String, V>` or
-`BTreeMap<String, V>` to and from a named atomic vector: a map has one value
-per name, in its own order (sorted for a `BTreeMap`, unspecified for a
-`HashMap`), and reading a vector with a repeated name into one is an error.
-`AsNamedList` and `AsNamedVector` only return values; they have no
-`TryFromSexp`. Give them typed values, not raw `SEXP`s: each value is converted
-and rooted as the list is built, and a `SEXP` built earlier is unrooted
-until then. For values of several types, or a list built up across other
-allocations, use `NamedListBuilder`.
-
 List constructors check the requested length against R's vector limit before
 allocating. A direct constructor raises an R error for an impossible length.
 A fallible map conversion returns `IntoRError::LengthOverflow`.
 
-When reading a list into a vector, `HashMap` or `BTreeMap`, `TryFromList`
-reports failed element conversions together, using one-based R positions.
+Use `let values: Vec<i32> = list.try_into()?;` to read a `List` of integers.
+`TryFrom<List>` also supports `HashSet`, `BTreeSet`, `HashMap<String, _>` and
+`BTreeMap<String, _>`. All five report failed element conversions together,
+using one-based R positions.
 The rules for duplicate map keys still apply.
 
 ---
@@ -1172,34 +2012,36 @@ The rules for duplicate map keys still apply.
 ## Choosing the R Form at the Return
 
 A type can have several R forms. A wrapper in the return type picks one for that
-function, whatever the type's own `IntoR` does, and each has an extension
-method for the end of a chain:
+function, whatever the type's own `IntoR` does:
 
-| Return type | R value | Method |
-|---|---|---|
-| `AsList<T>` | list, through `IntoList` | `value.wrap_list()` (`AsListExt`) |
-| `AsExternalPtr<T>` | external pointer | `value.wrap_external_ptr()` (`AsExternalPtrExt`) |
-| `AsRNative<T>` | length-one vector of the native type | `value.wrap_r_native()` (`AsRNativeExt`) |
-| `AsDataFrame<T>` | data frame, through `IntoDataFrame` | `rows.wrap_data_frame()` (`AsDataFrameExt`) |
-| `AsVctrs<T>` (feature `vctrs`) | vctrs vector, through `IntoVctrs` | `value.wrap_vctrs()` (`AsVctrsExt`) |
+| Return type | R value |
+|---|---|
+| `AsList<T>` | list, through `IntoList` |
+| `AsExternalPtr<T>` | external pointer |
+| `AsRNative<T>` | length-one vector of the native type |
+| `AsDataFrame<T>` | data frame, through `IntoDataFrame` |
+| `AsVctrs<T>` (feature `vctrs`) | vctrs vector, through `IntoVctrs` |
+
+Each wrapper also has `From<T>`, so `value.into()` works at the end of a chain.
+`#[miniextendr(prefer = "...")]` picks the form without a wrapper in the type.
 
 ### Returning an iterator
 
-`Collect(iter)` writes an `ExactSizeIterator` of native values straight into a
+Collect an iterator into an [`RVector`](ALTREP.md) to write it straight into a
 new R vector, without a `Vec` in between:
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{Collect, miniextendr};
+use miniextendr_api::{RVector, miniextendr};
 
 #[miniextendr]
-pub fn squares(x: &[i32]) -> Collect<impl ExactSizeIterator<Item = f64>> {
-    Collect(x.iter().map(|&x| f64::from(x).powi(2)))
+pub fn squares(x: &[i32]) -> RVector<f64> {
+    x.iter().map(|&x| f64::from(x).powi(2)).collect()
 }
 ```
 
-`CollectStrings` does the same for `String` items. `CollectNA` takes
-`Option<f64>` items and `CollectNAInt` takes `Option<i32>`, writing `None` as
-`NA`. An iterator whose length is unknown has to be collected first.
+The item type picks the R type. `Option` items write `None` as `NA`, and the
+iterator doesn't need to know its length.
 
 ---
 
@@ -1311,6 +2153,17 @@ this protection because the parent need not keep its children alive.
 An undecided arm or custom converter that would still need to fetch a
 borrowed child after the check is refused. Pass an ordinary list instead.
 Borrowing a native ALTREP vector directly does not require this list step.
+
+`RVector<T>` and `RObject` hold no pointer, but they read during the call, so
+they are checked against every mutable borrow: `f(x, x)` with
+`x: RVector<f64>, y: &mut [f64]` is refused, and so is a list that contains
+the vector `y` borrows, at any depth. The check does not make a lazy argument
+build a buffer. The elements of an ALTREP list are unknown until they are
+read, so such a list is refused beside a non-empty mutable slice. An ALTREP
+class that computes its values from another argument's vector without exposing
+a buffer (`as.character(y)` before R expands it) can't be recognized: don't
+write to `y` while reading it. The same goes for a handle kept in a struct
+from an earlier call.
 
 The wrapper checks object identity first. When a distinct ALTREP vector is
 involved, it compares the byte ranges the native conversions will borrow.

@@ -1,7 +1,7 @@
 //! `i128` and `u128`: decimal text to R, decimal text or whole numbers back,
 //! in every shape, through the generated wrappers.
 
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, IntoList, miniextendr};
 
 // region: every shape
@@ -96,7 +96,7 @@ pub struct WideRow {
 }
 
 #[miniextendr(noexport)]
-pub fn wide_integer_rows() -> BuiltDataFrame {
+pub fn wide_integer_rows() -> DataFrame {
     vec![
         WideRow {
             id: u128::MAX,
@@ -112,8 +112,8 @@ pub fn wide_integer_rows() -> BuiltDataFrame {
 }
 
 #[miniextendr(noexport)]
-pub fn wide_integer_rows_roundtrip(df: DataFrame) -> BuiltDataFrame {
-    Vec::<WideRow>::from_dataframe(df)
+pub fn wide_integer_rows_roundtrip(df: DataFrame) -> DataFrame {
+    Vec::<WideRow>::from_dataframe(&df)
         .unwrap()
         .into_dataframe()
         .unwrap()

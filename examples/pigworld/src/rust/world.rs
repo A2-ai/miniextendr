@@ -7,7 +7,7 @@
 
 use itertools::Itertools;
 use miniextendr_api::{
-    BuiltDataFrame, DataFrameError, DataFrameRow, ExternalPtr, IntoDataFrame, check_user_interrupt,
+    DataFrame, DataFrameError, DataFrameRow, ExternalPtr, IntoDataFrame, check_user_interrupt,
     miniextendr,
 };
 use rand::{SeedableRng, rngs::StdRng};
@@ -230,7 +230,7 @@ impl World {
     ///
     /// @return `$snapshot()`: a data frame with one row per pig and the columns
     ///   `id`, `x`, `y`, `energy` and `age`. Later ticks don't change it.
-    pub fn snapshot(&self) -> Result<BuiltDataFrame, DataFrameError> {
+    pub fn snapshot(&self) -> Result<DataFrame, DataFrameError> {
         self.pigs.as_slice().into_dataframe()
     }
 

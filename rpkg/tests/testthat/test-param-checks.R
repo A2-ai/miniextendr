@@ -91,7 +91,7 @@ test_that("both checks on one parameter run NA first, then the class", {
 test_that("no_preconditions keeps no_na but drops the type checks", {
   expect_identical(miniextendr:::param_no_na_no_preconditions(2), 2)
   expect_error(miniextendr:::param_no_na_no_preconditions(NA_real_), "'x' must not be NA", fixed = TRUE)
-  # "a" reaches Rust: the conversion error, not an R-side type check.
+  # "a" reaches Rust: the conversion error, not an R guard.
   e <- tryCatch(miniextendr:::param_no_na_no_preconditions("a"), error = identity)
   expect_s3_class(e, "rust_error")
   expect_false(grepl("must be double", conditionMessage(e), fixed = TRUE))
@@ -518,11 +518,11 @@ test_that("not_inherits lets a number, NULL and a factor through", {
 test_that("a value of another class still gets the marker's own checks", {
   expect_identical(
     caught_msg(miniextendr:::param_takes_duration(list(1))),
-    "'tau' must be NULL or numeric, logical, character, or factor"
+    "'tau' must be NULL or a single number: got list"
   )
   expect_identical(
     caught_msg(miniextendr:::param_takes_duration(c(1, 2))),
-    "'tau' must be NULL or have length 1"
+    "'tau' must be NULL or a single number: got length 2"
   )
   expect_identical(caught_msg(miniextendr:::param_takes_duration(NA_real_)), "'tau' must not be NA")
   expect_identical(caught_msg(miniextendr:::param_takes_duration("NA")), "'tau' must not be NA")
@@ -673,7 +673,8 @@ test_that("optional checks skip NULL once and check missingness before type", {
   probe <- function() trace_argument_checks(miniextendr:::param_no_na_number_opt)
   traced <- probe()
   expect_identical(traced$run(1), "1")
-  expect_identical(traced$events(), c("is.null", "anyNA", "is.logical", "is.logical", "length"))
+  # The type and length checks are the frame entry's.
+  expect_identical(traced$events(), c("is.null", "anyNA"))
   traced <- probe()
   expect_identical(traced$run(NULL), "NULL")
   expect_identical(traced$events(), "is.null")
@@ -702,10 +703,12 @@ test_that("optional numeric checks honor R methods and stop at the first refusal
   for (x in list(as.Date("1970-01-03"), structure(2, class = "mx_guard_label"))) {
     e <- tryCatch(f(x), error = identity)
     expect_s3_class(e, "rust_error")
-    expect_identical(conditionMessage(e), "'x' must be NULL or numeric, logical, character, or factor")
-    expect_null(e$rust_type)
+    expect_identical(
+      conditionMessage(e),
+      sprintf("'x' must be NULL or a single number: got an object of class \"%s\"", class(x))
+    )
     expect_identical(conditionCall(e), quote(f(x)))
-    # Bypassing the R checks reads the number stored in the object.
+    # Bypassing the wrapper reads the number stored in the object.
     expect_identical(.Call(miniextendr:::C_miniextendr_param_no_na_number_opt, NULL, x), "2")
   }
 })
@@ -716,7 +719,7 @@ test_that("a failed nullable check leaves the next argument unforced", {
   e <- tryCatch(constant_logical(x, stop("forced n")), error = identity)
   expect_s3_class(e, "rust_error")
   expect_identical(e$param, "value")
-  expect_identical(conditionMessage(e), "'value' must be NULL or have length 1")
+  expect_identical(conditionMessage(e), "'value' must be NULL or a single integer: got length NA")
   expect_identical(conditionCall(e), quote(constant_logical(x, stop("forced n"))))
   expect_error(constant_logical(NULL, stop("forced n")), "forced n")
 })
@@ -836,7 +839,7 @@ test_that("no_na refuses an NA as NA before the type and range checks", {
   expect_identical(miniextendr:::param_no_na_opt_string("a"), "a")
   expect_identical(miniextendr:::param_no_na_path("a/b"), "a/b")
   expect_identical(caught_msg(miniextendr:::param_no_na_u64(-1)), caught_msg(miniextendr:::conv_u64_arg(-1)))
-  expect_identical(caught_msg(miniextendr:::param_no_na_opt_string(1)), "'x' must be NULL or character")
+  expect_identical(caught_msg(miniextendr:::param_no_na_opt_string(1)), "'x' must be NULL or a single string: got numeric")
 })
 
 # endregion

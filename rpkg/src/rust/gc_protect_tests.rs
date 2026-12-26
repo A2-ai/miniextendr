@@ -4,7 +4,7 @@
 
 use miniextendr_api::SEXPTYPE;
 use miniextendr_api::gc_protect::ProtectScope;
-use miniextendr_api::list::{List, ListBuilder};
+use miniextendr_api::list::{BuiltList, List, ListBuilder, NamedList};
 use miniextendr_api::miniextendr;
 use miniextendr_api::prelude::SexpExt;
 use miniextendr_api::strvec::{StrVec, StrVecBuilder};
@@ -206,26 +206,21 @@ pub fn test_reprotect_slot_no_growth(iterations: i32) -> i32 {
 }
 // endregion
 
-// region: Vec<T>::into_list / List::from_pairs UAF regression
+// region: Rooted list collection under gctorture (#307)
 
-/// Build a list from a Vec of allocating values via the blanket
-/// `IntoList for Vec<T>` impl. Each `String::into_sexp()` allocates a fresh
-/// STRSXP; pre-fix the buffer was held unrooted across allocations and crashed
-/// under `gctorture(TRUE)` (same shape as the columnar UAF, issue #307).
+/// Each string allocates. The list must root it before generating the next one.
 #[miniextendr(noexport)]
-pub fn test_list_from_values_strings_gctorture() -> List {
-    let v: Vec<String> = (0..16).map(|i| format!("element-{i}")).collect();
-    List::from_values(v)
+pub fn test_list_from_values_strings_gctorture() -> BuiltList {
+    (0..16).map(|i| format!("element-{i}")).collect()
 }
 
-/// Build a named list from a Vec of allocating `(name, value)` pairs via
-/// `List::from_pairs`. Same UAF shape as `test_list_from_values_strings_gctorture`.
+/// The iterator hides its length to force growth while storing names and children.
 #[miniextendr(noexport)]
-pub fn test_list_from_pairs_strings_gctorture() -> List {
-    let pairs: Vec<(String, String)> = (0..16)
+pub fn test_list_from_pairs_strings_gctorture() -> NamedList {
+    (0..16)
+        .filter(|_| true)
         .map(|i| (format!("k{i}"), format!("v{i}")))
-        .collect();
-    List::from_pairs(pairs)
+        .collect()
 }
 
 // endregion

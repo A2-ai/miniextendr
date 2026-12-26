@@ -1,13 +1,13 @@
 //! Owned list construction: growth, both finishes (the rooted `BuiltList` and
-//! `BuiltDataFrame` handles, and the data frame's editing chain), and
+//! `DataFrame` handles, and the data frame's editing chain), and
 //! GC/drop-order invariants.
 
 use crate::r_test_utils;
 
 use miniextendr_api::expression::{RCall, r_eval_str_global};
 use miniextendr_api::{
-    BuiltDataFrame, BuiltList, DataFrame, DataFrameError, IntoList, IntoR, NamedListBuilder,
-    OwnedProtect, Preserved, SEXP, SEXPTYPE, SexpExt, TryFromSexp, sys,
+    BuiltList, DataFrame, DataFrameError, IntoList, IntoR, NamedListBuilder, OwnedProtect,
+    Preserved, SEXP, SEXPTYPE, SexpExt, TryFromSexp, sys,
 };
 
 fn with_gctorture(f: impl FnOnce()) {
@@ -119,12 +119,21 @@ fn built_list_reads_through_its_list_view_and_is_handed_to_r() {
             // Reads go through `Deref<Target = List>`.
             assert_eq!(built.len(), 3);
             assert!(!built.is_empty());
-            assert_eq!(built.get_named::<Vec<i32>>("id"), Some(vec![1, 2, 3]));
-            assert_eq!(built.get_named::<String>("label").as_deref(), Some("three"));
-            assert_eq!(built.get_named::<Option<f64>>("missing"), Some(None));
-            assert_eq!(built.get_named::<i32>("absent"), None);
-            assert_eq!(built.get_index::<Vec<i32>>(0), Some(vec![1, 2, 3]));
-            assert_eq!(built.get_index::<Vec<i32>>(3), None);
+            assert_eq!(
+                built.get_named::<Vec<i32>>("id").unwrap(),
+                Some(vec![1, 2, 3])
+            );
+            assert_eq!(
+                built.get_named::<String>("label").unwrap().as_deref(),
+                Some("three")
+            );
+            assert_eq!(
+                built.get_named::<Option<f64>>("missing").unwrap(),
+                Some(None)
+            );
+            assert_eq!(built.get_named::<i32>("absent").unwrap(), None);
+            assert_eq!(built.get_index::<Vec<i32>>(0).unwrap(), Some(vec![1, 2, 3]));
+            assert_eq!(built.get_index::<Vec<i32>>(3).unwrap(), None);
 
             // Handed to R in the middle of a chain: the handle keeps the list
             // alive while R evaluates a call on it, and while the class and the
@@ -163,8 +172,8 @@ fn empty_built_list_keeps_empty_names_and_takes_attributes() {
             allocation_burst();
             assert_eq!(format!("{built:?}"), "BuiltList { len: 0 }");
             assert!(built.is_empty());
-            assert_eq!(built.get_index::<i32>(0), None);
-            assert_eq!(built.get_named::<i32>(""), None);
+            assert_eq!(built.get_index::<i32>(0).unwrap(), None);
+            assert_eq!(built.get_named::<i32>("").unwrap(), None);
             let names = built.names().expect("an empty finish has names");
             assert_eq!(names.type_of(), SEXPTYPE::STRSXP);
             assert_eq!(names.xlength(), 0);
@@ -208,16 +217,16 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             columns.push("x_value", vec![0.5, 1.5, 2.5]);
             columns.push("x_label", vec!["a", "b", "c"]);
             columns.push("note", vec!["n1", "n2", "n3"]);
-            let frame: BuiltDataFrame = columns.into_data_frame().unwrap();
+            let frame: DataFrame = columns.into_data_frame().unwrap();
             allocation_burst();
-            assert_eq!(format!("{frame:?}"), "BuiltDataFrame { nrow: 3, ncol: 4 }");
+            assert_eq!(format!("{frame:?}"), "DataFrame { nrow: 3, ncol: 4 }");
 
             // The added columns are the caller's to keep reachable.
             let flag = Preserved::new(vec![true, false, true]);
             let row = Preserved::new(vec!["r1", "r2", "r3"]);
             // Each link allocates (new lists, names, CHARSXPs) while only the
             // previous link's handle roots its input.
-            let edited: BuiltDataFrame = frame
+            let edited: DataFrame = frame
                 .strip_prefix("x_")
                 .rename("value", "estimate")
                 .drop("label")
@@ -228,11 +237,14 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             assert_eq!((edited.nrow(), edited.ncol()), (3, 4));
             assert_eq!(edited.names().unwrap(), ["row", "id", "estimate", "flag"]);
             // Reads go through `Deref<Target = DataFrame>`.
-            assert_eq!(edited.column::<Vec<i32>>("id"), Some(vec![1, 2, 3]));
-            assert_eq!(edited.column::<Vec<f64>>("value"), None);
+            assert_eq!(
+                edited.column::<Vec<i32>>("id").unwrap(),
+                Some(vec![1, 2, 3])
+            );
+            assert_eq!(edited.column::<Vec<f64>>("value").unwrap(), None);
             assert!(!edited.contains_column("note"));
 
-            let rows: BuiltDataFrame = edited.select_rows(&[2, 0]);
+            let rows: DataFrame = edited.select_rows(&[2, 0]);
             allocation_burst();
             assert_r_identical(
                 edited.as_sexp(),
@@ -247,7 +259,10 @@ fn built_data_frame_editing_chain_is_rooted_at_every_link() {
             drop(edited);
             allocation_burst();
             // The row subset owns its own root.
-            assert_eq!(rows.column::<Vec<String>>("row").unwrap(), ["r3", "r1"]);
+            assert_eq!(
+                rows.column::<Vec<String>>("row").unwrap().unwrap(),
+                ["r3", "r1"]
+            );
         });
     });
 }
@@ -269,11 +284,14 @@ fn built_data_frame_no_op_and_empty_edits() {
 
             // Keep the original root while reading both frames after collections.
             let replacement = Preserved::new(vec![10, 20]);
-            let replaced = (*same).with_column("id", replacement.as_sexp());
+            let replaced = same.with_column("id", replacement.as_sexp());
             assert_ne!(replaced.as_sexp(), original);
             allocation_burst();
-            assert_eq!(same.column::<Vec<i32>>("id"), Some(vec![1, 2]));
-            assert_eq!(replaced.column::<Vec<i32>>("id"), Some(vec![10, 20]));
+            assert_eq!(same.column::<Vec<i32>>("id").unwrap(), Some(vec![1, 2]));
+            assert_eq!(
+                replaced.column::<Vec<i32>>("id").unwrap(),
+                Some(vec![10, 20])
+            );
 
             // No rows: every column keeps its type.
             let no_rows = replaced.select_rows(&[]);
@@ -297,22 +315,120 @@ fn built_data_frame_no_op_and_empty_edits() {
 }
 
 #[test]
-fn adopted_frames_are_rooted_by_their_handle() {
+fn frame_roots_survive_input_clone_and_group_drop_order() {
     r_test_utils::with_r_thread(|| {
         with_gctorture(|| {
-            // A frame R made, rooted only by the handle once adopted.
-            let adopted = unsafe {
-                BuiltDataFrame::adopt_sexp(
-                    r_eval_str_global("data.frame(a = 1:2, b = c('x', 'y'))").unwrap(),
-                )
-            };
+            // SAFETY: on the R thread; frame admission immediately roots the result.
+            let raw = unsafe { r_eval_str_global("data.frame(a = 1:2, b = c('x', 'y'))").unwrap() };
+            let frame = DataFrame::try_from_sexp(raw).unwrap();
             allocation_burst();
-            // Two handles over one frame each hold their own root.
-            let second = unsafe { BuiltDataFrame::adopt(*adopted) };
-            drop(adopted);
+            let object = miniextendr_api::RObject::from(frame);
+            let frame = object.dataframe().unwrap();
+            drop(object);
+            let second = frame.clone();
+            let groups = frame.group_by("a").unwrap();
+            drop(frame);
+            assert_eq!(second.into_sexp(), raw);
             allocation_burst();
-            assert_r_identical(second.as_sexp(), "data.frame(a = 1:2, b = c('x', 'y'))");
+            assert_eq!(groups.source().as_sexp(), raw);
+            assert_r_identical(
+                groups.source().as_sexp(),
+                "data.frame(a = 1:2, b = c('x', 'y'))",
+            );
+            let identity = groups.source().column_raw("a").unwrap();
+            let keys = groups
+                .source()
+                .column::<miniextendr_api::RVector<i32>>("a")
+                .unwrap()
+                .unwrap();
+            let reordered = groups
+                .source()
+                .prepend_column("b", keys)
+                .with_column("c", vec![3, 4]);
+            assert_eq!(reordered.names().unwrap(), ["b", "a", "c"]);
+            assert_eq!(reordered.column_raw("b"), Some(identity));
+            assert_eq!(reordered.column_raw("a"), Some(identity));
+            assert_eq!(reordered.column::<Vec<i32>>("c").unwrap(), Some(vec![3, 4]));
+            drop(reordered);
+            let column = groups
+                .source()
+                .column::<miniextendr_api::RVector<String>>("b")
+                .unwrap()
+                .unwrap();
+            drop(groups);
+            allocation_burst();
+            assert_eq!(column.get(1).unwrap(), "y");
         });
+    });
+}
+
+#[test]
+fn frame_promotion_counts_rows_without_reading_lazy_cells() {
+    use miniextendr_api::{RMatrix, RVector};
+    r_test_utils::with_r_thread(|| {
+        for (n, k) in [(2, 3), (3, 0), (0, 3), (100_000, 2)] {
+            let x = RMatrix::<i32>::indexed_fn([n, k], |_| panic!("unexpected cell read")).unwrap();
+            let mut list = NamedListBuilder::new();
+            list.push("m", x.clone());
+            list.push(
+                "v",
+                RVector::<bool>::indexed_fn(n, |_| panic!("unexpected vector read")).unwrap(),
+            );
+            let frame = list.into_data_frame().unwrap();
+            assert_eq!(frame.nrow(), n);
+            assert_eq!(frame.column_raw("m"), Some(x.as_sexp()));
+            assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()) }.is_null());
+        }
+        let mut list = NamedListBuilder::new();
+        list.push("m", RMatrix::from_fn([2, 3], |_| 1).unwrap());
+        list.push("flat", vec![1; 6]);
+        list.push(
+            "cube",
+            miniextendr_api::RArray3D::from_fn([3, 1, 2], |_| 1).unwrap(),
+        );
+        let DataFrameError::UnequalLengths { expected, columns } =
+            list.into_data_frame().unwrap_err()
+        else {
+            panic!("expected row counts")
+        };
+        assert_eq!(expected, 2);
+        assert_eq!(columns, [("flat".into(), 6), ("cube".into(), 3)]);
+    });
+}
+
+#[test]
+fn missing_row_names_use_the_first_axis_and_classed_rows() {
+    r_test_utils::with_r_thread(|| {
+        for (expr, rows) in [
+            ("matrix(1:6, 2)", 2),
+            ("matrix(integer(), 3, 0)", 3),
+            ("data.frame(v=1:4)", 4),
+            ("NULL", 0),
+        ] {
+            let code = format!("structure(list(m={expr}), class='data.frame')");
+            let frame = DataFrame::from_sexp(unsafe { r_eval_str_global(&code).unwrap() }).unwrap();
+            assert_eq!(frame.nrow(), rows);
+        }
+    });
+}
+
+#[test]
+fn classed_columns_dispatch_nrow_during_promotion() {
+    r_test_utils::with_r_thread(|| {
+        with_gctorture(|| {
+            let mut list = NamedListBuilder::new();
+            list.push_sexp("nested", unsafe {
+                r_eval_str_global("data.frame(a=1:3, b=4:6)").unwrap()
+            });
+            list.push("v", vec![0; 3]);
+            let frame = list.into_data_frame().unwrap();
+            allocation_burst();
+            assert_eq!(frame.nrow(), 3);
+            assert_r_identical(
+                frame.column_raw("nested").unwrap(),
+                "data.frame(a=1:3, b=4:6)",
+            );
+        })
     });
 }
 
@@ -506,6 +622,42 @@ fn serde_dispatch_result_can_be_held_before_into_r() {
             assert_r_identical(
                 value.as_sexp(),
                 "list(ok = data.frame(id = c(1L, 3L)), err = data.frame(id = 2L))",
+            );
+        });
+    });
+}
+
+#[test]
+fn selected_transient_pointers_survive_gc_and_private_materialization() {
+    use miniextendr_api::{RObject, RVector};
+    r_test_utils::with_r_thread(|| {
+        with_gctorture(|| unsafe {
+            let strings = RVector::<String>::try_from_sexp(
+                crate::rooted_strings::TransientStrings.into_sexp(),
+            )
+            .unwrap()
+            .select(&[0, 0])
+            .unwrap();
+            let list =
+                RVector::<RObject>::try_from_sexp(crate::rooted_lists::TransientList.into_sexp())
+                    .unwrap()
+                    .select(&[0, 0])
+                    .unwrap();
+            let child = list.get(0).unwrap();
+            assert!(strings.get(0).unwrap().starts_with("borrowed-"));
+            let _ = sys::DATAPTR_RO(strings.as_sexp());
+            let _ = sys::DATAPTR_RO(list.as_sexp());
+            let cached = strings.as_sexp().string_elt(1);
+            allocation_burst();
+            assert_eq!(strings.as_sexp().string_elt(1), cached);
+            assert_eq!(
+                Vec::try_from(list.get(1).unwrap().vector::<i32>().unwrap()).unwrap(),
+                [0, 10]
+            );
+            drop(list);
+            assert_eq!(
+                Vec::try_from(child.vector::<i32>().unwrap()).unwrap(),
+                [0, 10]
             );
         });
     });

@@ -117,7 +117,7 @@ pub fn param_checks_both(
 /// `no_preconditions` drops the type checks but keeps `no_na`: `"a"` fails in Rust,
 /// `NA_real_` in R.
 /// @param x A non-NA double.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn param_no_na_no_preconditions(#[miniextendr(no_na)] x: f64) -> f64 {
     x
 }
@@ -185,7 +185,7 @@ pub fn param_no_na_custom(
 
 /// `no_preconditions` keeps a check with a message, like any named check.
 /// @param x A non-NA double.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn param_no_na_custom_no_preconditions(
     #[miniextendr(no_na(message = "no NA here"))] x: f64,
 ) -> f64 {
@@ -196,7 +196,7 @@ pub fn param_no_na_custom_no_preconditions(
 /// type checks are gone, so a value of the class that is not a list reaches
 /// the Rust conversion and gets its message.
 /// @param model An `mx_model` or `mx_model2` object.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn param_model_custom_no_preconditions(
     #[miniextendr(inherits(
         "mx_model",
@@ -293,7 +293,7 @@ pub fn param_no_na_number_missing(#[miniextendr(no_na)] x: Missing<AsNumeric>) -
 
 /// `no_preconditions` drops the type checks; the `no_na` guard and the Rust check stay.
 /// @param x Numbers, strings or factor labels, none of them missing.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn param_no_na_numbers_no_preconditions(#[miniextendr(no_na)] x: AsNumericVec) -> i32 {
     count_refused(&x.0)
 }
@@ -458,7 +458,7 @@ pub fn param_not_inherits_with_inherits(
 /// `param_takes_duration` under `no_preconditions`: the refusal stays, the
 /// marker's type checks are gone.
 /// @param tau `NULL`, or a number in the time unit of the data.
-#[miniextendr(noexport, no_preconditions)]
+#[miniextendr(noexport, call_arg, no_preconditions)]
 pub fn param_takes_duration_no_preconditions(
     #[miniextendr(
         no_na,

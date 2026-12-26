@@ -52,12 +52,10 @@ per_call <- function(f, ..., n = 2000L) {
 
 x10 <- as.numeric(1:10)
 cases <- list(
-  list("pcb_i32_u", "i32, no R checks", 2L),
   list("pcb_i32", "i32", 2L),
   list("pcb_f64", "f64", 2),
   list("pcb_str", "&str", "abc"),
   list("pcb_opt_i32", "Option<i32>", 2L),
-  list("pcb_two_u", "i32 + f64, no R checks", 2L, 3),
   list("pcb_two", "i32 + f64", 2L, 3),
   list("pcb_slice_f64", "&[f64], length 10", x10),
   list("pcb_vec_f64", "Vec<f64>, length 10", x10)
