@@ -218,8 +218,13 @@ Always use `just` recipes — they iterate every manifest in the multi-crate
 workspace (root, `rpkg/src/rust`, `tests/cross-package/*`,
 `examples/pigworld/src/rust`) with the correct
 `[patch.crates-io]` overrides. Raw `cargo --workspace` only sees the top-level
-manifest. If a recipe doesn't exist, say so and fall back — don't invent
-shortcuts.
+manifest.
+If a maintainer task needs a missing recipe, add it to the justfile and use
+it rather than falling back to a one-off command.
+
+For focused iteration, use `just test-api` for the runtime or `just test-macros`
+for proc-macro unit tests. Both forward Cargo arguments and test filters.
+Use `just test-ui` for compiler snapshots and `just test` for the full suite.
 
 `just --list` prints every recipe with its description. `just build-rpkg`
 runs `just configure` (required before R CMD operations), regenerates wrappers
@@ -332,7 +337,8 @@ The gctorture-heavy testthat blocks are **opt-in**. They run only when
 `MINIEXTENDR_STRESS` is true (`true`/`TRUE`/`T` as parsed by `as.logical()`,
 so `1` leaves them off, see `rpkg/tests/testthat/helper-gc-stress.R`).
 `just devtools-test` skips them. `just devtools-test-stress [FILTER]` turns
-them on. In CI only the sharded `r-stress-tests` job and the manual full
+them on. After `just build-rpkg`, `just test-installed-stress [FILTER]` runs
+against this worktree's installed package without rebuilding it. In CI only the sharded `r-stress-tests` job and the manual full
 sweep set the variable. **Label any PR that adds SEXP storage `gc-stress`.**
 All six shards run on the weekly schedule, `v*` tags, manual dispatch and
 matching R changes on PRs labeled `gc-stress`. Ordinary pushes to `main`
@@ -390,7 +396,8 @@ build a container from n inputs? if yes, is there a headroom test?" See
 
 ### Reproducing CI clippy before PR
 
-`just clippy` ≠ CI. Three CI clippy steps must all pass `-D warnings`:
+Run `just clippy-ci` before pushing. Unlike `just clippy`, it runs all three
+root workspace CI configurations with `-D warnings`:
 
 - `clippy_default`: `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - `clippy_all`: same + `full-codegen` and a long curated integration feature list
