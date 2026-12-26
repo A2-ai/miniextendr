@@ -17,6 +17,21 @@ impl<T: RVectorElement + Provider> LazyElement for T {}
 
 // Sealed: the provider must return fresh storage of the admitted family.
 pub trait Provider: RVectorElement {
+    // SAFETY: x is the rooted input of a map over Self. The requested range
+    // lies within the admitted length. Root each child before calling user code.
+    unsafe fn visit<S: RNativeType>(
+        x: SEXP,
+        start: usize,
+        dst: &mut [S],
+        mut visit: impl FnMut(usize, Result<Self, SexpError>, &mut S),
+    ) {
+        for (offset, slot) in dst.iter_mut().enumerate() {
+            let i = start + offset;
+            let value = unsafe { RVector::<Self>::read_slot(x, i, true) };
+            visit(i, value, slot);
+        }
+    }
+
     fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
         source: S,
         len: usize,
@@ -174,6 +189,15 @@ impl<T: LazyElement> RVector<T> {
 }
 
 impl<T: MapElement> Provider for T {
+    unsafe fn visit<S: RNativeType>(
+        x: SEXP,
+        start: usize,
+        dst: &mut [S],
+        visit: impl FnMut(usize, Result<Self, SexpError>, &mut S),
+    ) {
+        super::map::Source(x).visit::<T, _>(start, dst, visit);
+    }
+
     fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
         source: S,
         len: usize,

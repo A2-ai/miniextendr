@@ -7728,7 +7728,24 @@ pub fn gc_stress_owner_projection() -> SEXP {
 /// while the inner reader borrows the source owner, then materialize a copy.
 #[miniextendr(noexport)]
 pub fn gc_stress_rvector_map() {
-    use miniextendr_api::{RNativeType, RVector};
+    use miniextendr_api::{RNativeType, RObject, RString, RVector, TryFromSexp};
+    // Neither provider retains the child. Collect inside the closure, after
+    // both the source handle and the element callback are gone.
+    let numbers = RVector::<RObject>::try_from_sexp(GcTransientBorrowList.into_sexp())
+        .unwrap()
+        .try_map(|child| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            child.vector::<i32>()?.get(2)
+        });
+    let labels = RVector::<RString>::try_from_sexp(GcTransientBorrowString.into_sexp())
+        .unwrap()
+        .map(|s| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            s.starts_with("borrowed-")
+        });
+    assert_eq!(numbers.get(7).unwrap(), 7);
+    assert!(labels.get(0).unwrap());
+
     let input = (0..4).collect::<RVector<_>>();
     let projected = {
         let names = unsafe { OwnedProtect::new(vec!["a", "b", "c", "d"].into_sexp()) };

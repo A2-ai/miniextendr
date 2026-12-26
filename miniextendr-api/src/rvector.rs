@@ -557,10 +557,15 @@ impl<T: RVectorElement> RVector<T> {
                 self.len
             )));
         }
-        let x = self.object.as_sexp();
+        // SAFETY: self roots the admitted storage and index is in range.
+        unsafe { Self::read_slot(self.as_sexp(), index, batch) }
+    }
+
+    // SAFETY: x is rooted and admitted as T, index is within the admitted length.
+    unsafe fn read_slot(x: SEXP, index: usize, batch: bool) -> Result<T, SexpError> {
         // A live ALTREP provider may have shortened the vector since admission.
         let i = isize::try_from(index).expect("index below XLENGTH");
-        // SAFETY: x stays rooted by self. No Rust borrow of its data survives
+        // SAFETY: x stays rooted by the caller. No Rust borrow of its data survives
         // a provider call. The bridge catches R exits before dropping roots.
         unsafe {
             let read = || {

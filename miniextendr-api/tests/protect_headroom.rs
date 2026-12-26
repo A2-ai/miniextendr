@@ -387,6 +387,9 @@ fn chained_native_maps_use_constant_protect_headroom() {
 fn indexed_children_use_constant_protect_headroom() {
     with_r(|| {
         let x = miniextendr_api::RVector::indexed_fn(N, |i| format!("label{i}")).unwrap();
+        let lengths = x.map(|s| i32::try_from(s.len()).unwrap());
+        let copy = under_headroom(|| lengths.try_copy_to_r(..).unwrap());
+        assert_eq!(copy.get(N - 1).unwrap(), 9);
         assert_eq!(x.get(N - 1).unwrap(), "label4999");
         under_headroom(|| unsafe {
             assert!(!miniextendr_api::sys::DATAPTR_RO(x.as_sexp()).is_null())

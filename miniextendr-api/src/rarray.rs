@@ -678,8 +678,8 @@ impl<T, const NDIM: usize> RArray<T, NDIM> {
 
 // region: Allocation
 
-impl<T: crate::rvector::MapElement, const N: usize> RArray<T, N> {
-    /// Map native or nullable slots lazily, preserving shape and axis labels, not class
+impl<T: crate::rvector::LazyElement, const N: usize> RArray<T, N> {
+    /// Map elements lazily to atomic slots, preserving shape and axis labels, not class
     /// or other attributes. See [`RVector::map`] for the closure contract.
     pub fn map<U: crate::rvector::MapElement>(&self, f: impl Fn(T) -> U + 'static) -> RArray<U, N> {
         self.shaped_map(self.values.map(f))
@@ -693,7 +693,9 @@ impl<T: crate::rvector::MapElement, const N: usize> RArray<T, N> {
     ) -> RArray<U, N> {
         self.shaped_map(self.values.try_map(f))
     }
+}
 
+impl<T: crate::rvector::MapElement, const N: usize> RArray<T, N> {
     /// Pair identical shapes by position. Output labels come from `self`;
     /// names do not align or reorder values. Use [`RVector::zip_map`] on
     /// [`Self::values`] for flat pairing and scalar broadcasting.
@@ -728,7 +730,9 @@ impl<T: crate::rvector::MapElement, const N: usize> RArray<T, N> {
         }
         Ok(self.shaped_map(self.values.try_zip_map(&other.values, f)?))
     }
+}
 
+impl<T, const N: usize> RArray<T, N> {
     // Only attach metadata to a fresh map. Reuse the validated dimensions
     // instead of reconstructing them, including the bare rank-one case.
     fn shaped_map<U>(&self, values: RVector<U>) -> RArray<U, N> {

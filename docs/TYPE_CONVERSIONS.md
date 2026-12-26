@@ -406,8 +406,9 @@ fn labels(n: usize) -> Result<RVector<String>, SexpError> {
 
 When the result depends on an existing vector and R may only need a
 few positions, `map` returns another `RVector`, backed by ALTREP. Constructing
-it reads no elements. A scalar lookup transforms one element; a region read
-uses input blocks of at most 256 slots. A provider can still materialize its
+it reads no elements. A scalar lookup transforms one element; an atomic region read
+uses input blocks of at most 256 slots. Character and list inputs read one
+child at a time. A provider can still materialize its
 own data. Each map keeps its source reachable through R, so retaining a map
 also retains its input chain. Use `try_copy_to_r(..)` for an independent copy.
 
@@ -429,8 +430,23 @@ integer vector converts `NA_integer_` to the number −2147483648.
 A `#[repr(transparent)]` newtype deriving `RNativeType` can appear on
 both sides of a map. Use the same type directly with `indexed_fn`,
 `lazy` or `chain`. Rust retains the distinction between newtypes; R sees
-the underlying integer, double, logical, raw or complex vector. Generic
-maps need one bound, `miniextendr_api::rvector::MapElement`.
+the underlying integer, double, logical, raw or complex vector. Use
+`miniextendr_api::rvector::MapElement` for atomic results and both sides of
+`zip_map`. Unary `map` and `try_map` accept `LazyElement` inputs, including
+`String`, `RString`, their optional forms and `RObject` for list elements.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RString, RVector};
+
+fn blank(labels: RVector<Option<RString>>) -> RVector<Option<bool>> {
+    labels.map(|label| label.map(|s| s.is_empty()))
+}
+```
+
+Use `RString` to retain the R string rather than copy it into a Rust `String`.
+A closure like `x.try_map(|s| s.parse::<f64>())` on `RVector<String>` uses
+Rust's parser, not R's coercion rules.
 
 <!-- docs-examples-check -->
 ```rust
