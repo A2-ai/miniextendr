@@ -132,7 +132,7 @@ pub struct Observation {
 #[miniextendr]
 impl RCoerceDataFrame for Series {
     /// One row per observation.
-    fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> {
+    fn as_data_frame(&self) -> Result<DataFrame, RCoerceError> {
         let rows: Vec<Observation> = self.observations.clone();
         rows.into_dataframe()
             .map_err(|e| RCoerceError::Custom(e.to_string()))

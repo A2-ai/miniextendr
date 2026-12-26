@@ -10,8 +10,8 @@ use miniextendr_api::r_coerce::{
     RCoerceTs, RCoerceVector,
 };
 use miniextendr_api::{
-    BuiltDataFrame, DataFrameRow, ExternalPtr, IntoDataFrame, IntoR, List, OwnedProtect, Rcomplex,
-    SEXP, SexpExt, miniextendr, sys,
+    DataFrame, DataFrameRow, ExternalPtr, IntoDataFrame, IntoR, List, OwnedProtect, Rcomplex, SEXP,
+    SexpExt, miniextendr, sys,
 };
 
 /// One row of `as.data.frame()`, `as_tibble()` and `as.data.table()`.
@@ -38,7 +38,7 @@ impl CoerceTargets {
 
     /// One row of days and hours.
     #[miniextendr(as = "data.frame")]
-    pub fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> {
+    pub fn as_data_frame(&self) -> Result<DataFrame, RCoerceError> {
         let row = CoerceTargetRow {
             days: self.days,
             hours: self.days * 24,
@@ -235,7 +235,7 @@ impl CoerceTargetsByTrait {
 #[miniextendr]
 impl RCoerceDataFrame for CoerceTargetsByTrait {
     /// One row of days and hours.
-    fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> {
+    fn as_data_frame(&self) -> Result<DataFrame, RCoerceError> {
         self.0.as_data_frame()
     }
 }

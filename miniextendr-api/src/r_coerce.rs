@@ -185,7 +185,7 @@ impl From<&str> for RCoerceError {
 
 /// The `as.data.frame()` method of a type's R class.
 ///
-/// Return a data frame: the [`BuiltDataFrame`](crate::BuiltDataFrame) of a
+/// Return a data frame: the [`DataFrame`](crate::DataFrame) of a
 /// `Vec` of `#[derive(DataFrameRow)]` rows or of
 /// [`DataFrame::builder`](crate::DataFrame::builder), or a
 /// [`List`](crate::List) with the class `"data.frame"` and `row.names` set.
@@ -200,7 +200,7 @@ impl From<&str> for RCoerceError {
 /// #[miniextendr]
 /// impl RCoerceDataFrame for Series {
 ///     /// One row per observation.
-///     fn as_data_frame(&self) -> Result<BuiltDataFrame, RCoerceError> {
+///     fn as_data_frame(&self) -> Result<DataFrame, RCoerceError> {
 ///         let rows: Vec<Observation> = self.observations.clone();
 ///         rows.into_dataframe()
 ///             .map_err(|e| RCoerceError::Custom(e.to_string()))
