@@ -190,19 +190,52 @@ macro_rules! impl_set_string_try_from_sexp {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let vec: Vec<String> = TryFromSexp::try_from_sexp(sexp)?;
-                Ok(vec.into_iter().collect())
+                Ok(texts_without_repeats(sexp)?.into_iter().collect())
             }
         }
     };
 }
 
+/// The text of each element, `NA` as the empty string, without most repeats.
+///
+/// R keeps one CHARSXP per string, so a repeat is the same pointer. A small
+/// table of the last ones finds it without hashing the text, and a set only has
+/// to look at what is left. Two spellings of a text (its bytes in two encodings)
+/// both come through.
+fn texts_without_repeats(sexp: SEXP) -> Result<Vec<String>, SexpError> {
+    use crate::SexpExt;
+
+    const SLOTS: usize = 64;
+    // An ordinary vector keeps its strings alive. One from a lazy vector can be
+    // collected during the walk, and its address given to another string.
+    let stable = !sexp.is_altrep();
+    let mut last = [std::ptr::null_mut(); SLOTS];
+    let mut texts = Vec::with_capacity(if stable { sexp.len().min(SLOTS) } else { 0 });
+    // `Vec<()>` allocates nothing: this collects only the refused elements.
+    map_strsxp_with(sexp, |charsxp, _| {
+        let slot = &mut last[(charsxp.as_ptr().addr() >> 4) % SLOTS];
+        if stable && *slot == charsxp.as_ptr() {
+            return Ok(());
+        }
+        texts.push(if charsxp == SEXP::na_string() {
+            String::new()
+        } else {
+            // SAFETY: a live element, and only an owned copy leaves the call.
+            unsafe { try_charsxp_to_str(charsxp)? }.to_owned()
+        });
+        // Only now: every position of a refused string is reported.
+        *slot = charsxp.as_ptr();
+        Ok(())
+    })?;
+    Ok(texts)
+}
+
 impl_set_string_try_from_sexp!(
-    /// Convert R character vector to `HashSet<String>`.
+    /// Collect distinct strings directly, treating NA as the empty string.
     HashSet
 );
 impl_set_string_try_from_sexp!(
-    /// Convert R character vector to `BTreeSet<String>`.
+    /// Collect distinct strings in sorted order, treating NA as the empty string.
     BTreeSet
 );
 // endregion

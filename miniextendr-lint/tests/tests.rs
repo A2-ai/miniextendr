@@ -285,6 +285,22 @@ fn mxl121_marked_constructor() {
     assert!(diags.is_empty(), "{diags:?}");
 }
 
+/// A return marker around the type, or inside a `Result`, returns the type.
+#[test]
+fn mxl121_marked_return() {
+    for output in [
+        "Experimental<Self>",
+        "Result<SoftDeprecated<Invisible<Self>>, String>",
+        "AsResult<Widget, String>",
+    ] {
+        let source = format!(
+            "#[miniextendr(r6)]\nimpl Widget {{\n    pub fn open(id: i32) -> {output} {{ todo!() }}\n}}\n"
+        );
+        let diags = mxl121(&[("lib.rs", &source)]);
+        assert!(diags.is_empty(), "{output}: {diags:?}");
+    }
+}
+
 /// `new` returning a handle is a constructor.
 #[test]
 fn mxl121_pointer_constructor() {
@@ -756,18 +772,19 @@ fn mxl302_into_sexp_inside_vec_literal_fires() {
 #[test]
 fn mxl302_catches_raw_values_before_deferred_and_generic_list_builds() {
     let diagnostics = diagnostics_for(
-        r#"fn deferred() -> AsNamedList<Vec<(&'static str, SEXP)>> {
-    AsNamedList(vec![
+        r#"#[miniextendr(prefer = "named_list")]
+fn deferred() -> Vec<(&'static str, SEXP)> { vec![
         ("a", 1_i32.into_sexp()),
         ("b", 2_i32.into_sexp()),
-    ])
+    ]
 }
 fn eager() {
-    List::from_values(vec![1_i32.into_sexp(), 2_i32.into_sexp()]);
-    List::from_pairs(vec![("a", 1_i32.into_sexp()), ("b", 2_i32.into_sexp())]);
+    vec![1_i32.into_sexp(), 2_i32.into_sexp()].into_iter().collect::<BuiltList>();
+    vec![("a", 1_i32.into_sexp()), ("b", 2_i32.into_sexp())].into_iter().collect::<NamedList>();
 }
-fn typed() -> AsNamedList<Vec<(&'static str, RValue)>> {
-    AsNamedList(vec![("a", RValue::from(1_i32)), ("b", RValue::from("two"))])
+#[miniextendr(prefer = "named_list")]
+fn typed() -> Vec<(&'static str, RValue)> {
+    vec![("a", RValue::from(1_i32)), ("b", RValue::from("two"))]
 }
 fn incremental() -> NamedListBuilder {
     let mut list = NamedListBuilder::new();

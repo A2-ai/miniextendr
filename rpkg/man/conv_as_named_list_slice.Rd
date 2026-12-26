@@ -7,5 +7,5 @@
 conv_as_named_list_slice()
 }
 \description{
-Return test: \code{AsNamedList} from a borrowed slice -> R named list via SEXP.
+Return borrowed pairs as a named list.
 }

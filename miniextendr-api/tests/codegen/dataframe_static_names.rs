@@ -2,9 +2,9 @@
 use crate::r_test_utils;
 
 use miniextendr_api::dataframe::{DataFrameShape, IntoDataFrameSplit};
-use miniextendr_api::{BuiltDataFrame, DataFrameRow, IntoDataFrame, SEXP, SexpExt};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, SEXP, SexpExt};
 
-fn check_independent(make: impl Fn() -> BuiltDataFrame, expected: &[&str]) {
+fn check_independent(make: impl Fn() -> DataFrame, expected: &[&str]) {
     let first = make();
     let second = make();
     // Bypass R copy-on-modify, like an in-place rename in a C extension.
@@ -110,7 +110,7 @@ fn varying_widths_keep_literal_positions_and_values() {
             check_independent(
                 || {
                     let frame = rows.as_slice().into_dataframe().unwrap();
-                    assert_eq!(frame.column::<Vec<i32>>("last").unwrap(), [13]);
+                    assert_eq!(frame.column::<Vec<i32>>("last").unwrap().unwrap(), [13]);
                     frame
                 },
                 &names,

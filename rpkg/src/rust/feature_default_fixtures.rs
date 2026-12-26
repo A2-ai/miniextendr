@@ -45,12 +45,13 @@ pub fn fdefault_no_coerce_flag(x: bool) -> bool {
     x
 }
 
-/// i32 identity, bare (no knob attrs): under `no-preconditions-default` the
-/// R-side type check is dropped, so bad input surfaces from `TryFromSexp` instead
-/// (`'x' must be a single integer: ...`); otherwise the R-side check raises
-/// `'x' must be integer`. Both are the same argument-error condition.
+/// i32 identity, without a precondition knob. `call_arg` keeps the wrapper's
+/// type guards in R, which raise `'x' must be integer`. Under
+/// `no-preconditions-default` they are dropped, so bad input surfaces from
+/// `TryFromSexp` instead (`'x' must be a single integer: ...`). Both are the
+/// same argument-error condition.
 /// @param x Integer-like scalar.
-#[miniextendr]
+#[miniextendr(call_arg)]
 pub fn fdefault_bare_i32(x: i32) -> i32 {
     x
 }
@@ -58,7 +59,7 @@ pub fn fdefault_bare_i32(x: i32) -> i32 {
 /// Same as `fdefault_bare_i32` with `preconditions`: the checks are kept
 /// even under `no-preconditions-default`.
 /// @param x Integer-like scalar.
-#[miniextendr(preconditions)]
+#[miniextendr(call_arg, preconditions)]
 pub fn fdefault_checks_restored_i32(x: i32) -> i32 {
     x
 }
@@ -66,7 +67,7 @@ pub fn fdefault_checks_restored_i32(x: i32) -> i32 {
 /// Same as `fdefault_bare_i32` with a `Checked` parameter: the parameter's
 /// own spelling keeps its checks even under `no-preconditions-default` (#1566).
 /// @param x Integer-like scalar.
-#[miniextendr]
+#[miniextendr(call_arg)]
 pub fn fdefault_checked_i32(x: miniextendr_api::Checked<i32>) -> i32 {
     *x
 }
@@ -74,7 +75,7 @@ pub fn fdefault_checked_i32(x: miniextendr_api::Checked<i32>) -> i32 {
 /// Same as `fdefault_bare_i32` with an `Unchecked` parameter: its checks are
 /// dropped in every build.
 /// @param x Integer-like scalar.
-#[miniextendr]
+#[miniextendr(call_arg)]
 pub fn fdefault_unchecked_i32(x: miniextendr_api::Unchecked<i32>) -> i32 {
     *x
 }

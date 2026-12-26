@@ -53,10 +53,7 @@ pub use indexmap::IndexMap;
 
 use crate::from_r::prepared::{Elements, Prepared};
 use crate::from_r::{SexpError, TryFromSexp, charsxp_to_string_lossy, vecsxp_len};
-use crate::gc_protect::OwnedProtect;
-use crate::into_r::IntoR;
-use crate::sys::Rf_allocVector;
-use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
+use crate::{R_xlen_t, SEXP, SexpExt};
 
 // region: TryFromSexp for IndexMap<String, T>
 
@@ -153,35 +150,7 @@ fn visit_indexed_values(
 }
 // endregion
 
-// region: IntoR for IndexMap<String, T>
-
-impl<T> IntoR for IndexMap<String, T>
-where
-    T: IntoR,
-{
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
-        let n = self.len();
-        let list = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::VECSXP, n as R_xlen_t)) };
-        let names = unsafe { OwnedProtect::new(Rf_allocVector(SEXPTYPE::STRSXP, n as R_xlen_t)) };
-
-        for (i, (key, value)) in self.into_iter().enumerate() {
-            // `value.into_sexp()` and `checked_mkchar` can trigger GC;
-            // `list` and `names` are protected for the duration by OwnedProtect.
-            unsafe {
-                list.get().set_vector_elt(i as R_xlen_t, value.into_sexp());
-                let charsxp = crate::altrep_impl::checked_mkchar(&key);
-                names.get().set_string_elt(i as R_xlen_t, charsxp);
-            }
-        }
-
-        list.get().set_names(names.get());
-        // Guards drop here; the returned SEXP is rooted by the caller.
-        Ok(list.get())
-    }
-}
-// endregion
+// `IntoR` for `IndexMap<String, V>`: `crate::into_r::collections`.
 
 // region: RIndexMapOps adapter trait
 

@@ -2001,6 +2001,7 @@ dependencies = [
  "log",
  "miniextendr-api",
  "miniextendr-lint",
+ "rustversion",
  "satellite",
 ]
 

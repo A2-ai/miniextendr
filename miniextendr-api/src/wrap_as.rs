@@ -66,6 +66,7 @@ macro_rules! wrap_marker {
 
         impl<T: IntoR> IntoR for $name<T> {
             type Error = T::Error;
+            const OUTLIVES_CALL: bool = T::OUTLIVES_CALL;
             fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
                 self.0.try_into_sexp()
             }

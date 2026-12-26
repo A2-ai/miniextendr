@@ -67,6 +67,10 @@ use crate::from_r::{ElementErrors, NativeBorrow, SexpError, TryFromSexp, charsxp
 use crate::gc_protect::ProtectScope;
 use crate::{R_xlen_t, SEXP, SEXPTYPE, SexpExt};
 
+/// Physical factor codes are a single read/write contract, never one-way.
+#[doc(hidden)]
+pub type FactorCodec<T> = (fn(&T) -> i32, fn(i32) -> Option<T>);
+
 /// Trait for enum types that support `match.arg`-style string conversion.
 ///
 /// Implementors provide a fixed set of choice strings and bidirectional
@@ -121,6 +125,10 @@ pub trait MatchArg: Sized + 'static {
 
     /// Convert the enum variant to its canonical choice string.
     fn to_choice(&self) -> &'static str;
+
+    /// Encode and decode exact factor codes instead of choice labels.
+    #[doc(hidden)]
+    const __MX_FACTOR: Option<FactorCodec<Self>> = None;
 
     /// How `Vec<Self>` converts to R, through the
     /// [`IntoRVecElement`](crate::newtype::IntoRVecElement) bridge below:
@@ -1240,6 +1248,8 @@ pub fn match_arg_elements_into_sexp<T: MatchArg>(values: &[T]) -> SEXP {
 /// *second* `impl<T: …> IntoR for Vec<T>` blanket would conflict directly; this
 /// indirection is what avoids that.
 impl<T: MatchArg> crate::newtype::IntoRVecElement for T {
+    const OUTLIVES_CALL: bool = true;
+
     fn elements_into_sexp(values: Vec<Self>) -> SEXP {
         T::__mx_vec_into_sexp(values)
     }
@@ -1263,6 +1273,108 @@ fn choice_labels<T: MatchArg>(
             (!charsxp.is_na_string()).then(|| choice_label(charsxp))
         }
     })
+}
+
+// Type selection happens once, not once per label. A factor derive
+// requires its own ordered levels; a choice enum accepts factor labels.
+unsafe impl<T: MatchArg> crate::RVectorElement for Option<T> {
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<crate::RVector<Self>, SexpError> {
+        crate::RVector::choices(items)
+    }
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        if T::__MX_FACTOR.is_some() {
+            return unsafe {
+                crate::unwind_protect::call_r_callback(|| {
+                    crate::factor::validate_factor_levels(x, T::CHOICES)
+                })?
+            };
+        }
+        if x.type_of() == SEXPTYPE::STRSXP
+            || (unsafe { crate::from_r::checked_is_factor(x)? }
+                && x.get_levels().type_of() == SEXPTYPE::STRSXP)
+        {
+            return Ok(());
+        }
+        Err(SexpError::InvalidValue(
+            "expected a character vector or a factor".into(),
+        ))
+    }
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+        if let Some((_, decode)) = T::__MX_FACTOR {
+            return crate::factor::decode_code(x.integer_elt(i), decode);
+        }
+        let ch = if x.type_of() == SEXPTYPE::STRSXP {
+            unsafe { crate::rvector::child(x, i, batch)? }
+        } else {
+            let code = x.integer_elt(i);
+            if code == i32::MIN {
+                return Ok(None);
+            }
+            let levels = x.get_levels();
+            if code < 1 || i64::from(code) > i64::try_from(levels.len()).unwrap() {
+                return Err(SexpError::InvalidValue(format!(
+                    "code {code} is not a level of the factor"
+                )));
+            }
+            unsafe { crate::rvector::child(levels, isize::try_from(code - 1).unwrap(), batch)? }
+        };
+        if ch.is_na_string() {
+            return Ok(None);
+        }
+        let _child = unsafe { crate::OwnedProtect::new(ch) };
+        match_choice::<T>(&choice_label(ch))
+            .map(Some)
+            .map_err(Into::into)
+    }
+    unsafe fn copy(
+        v: &crate::RVector<Self>,
+        range: std::ops::Range<usize>,
+        stride: usize,
+    ) -> Result<Vec<Self>, SexpError> {
+        let Some((_, decode)) = T::__MX_FACTOR else {
+            // A plain MatchArg matches labels, not physical codes.
+            return v.copy_elements(range.step_by(stride));
+        };
+        crate::rvector::decode_blocks(v.as_sexp(), range, stride, |code| {
+            crate::factor::decode_code(code, decode)
+        })
+    }
+}
+
+unsafe impl<T: MatchArg> crate::RVectorElement for T {
+    fn collect_vector(
+        items: impl Iterator<Item = Result<Self, SexpError>>,
+    ) -> Result<crate::RVector<Self>, SexpError> {
+        crate::RVector::choices(items.map(|v| v.map(Some)))
+    }
+    fn check(x: SEXP) -> Result<(), SexpError> {
+        Option::<T>::check(x)
+    }
+    unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError> {
+        match unsafe { Option::<T>::read(x, i, batch)? } {
+            Some(v) => Ok(v),
+            None if T::__MX_FACTOR.is_some() => Err(crate::from_r::SexpNaError {
+                sexp_type: SEXPTYPE::INTSXP,
+            }
+            .into()),
+            None => match_na::<T>().map_err(Into::into),
+        }
+    }
+    unsafe fn copy(
+        v: &crate::RVector<Self>,
+        range: std::ops::Range<usize>,
+        stride: usize,
+    ) -> Result<Vec<Self>, SexpError> {
+        let Some((_, decode)) = T::__MX_FACTOR else {
+            // A plain MatchArg matches labels, not physical codes.
+            return v.copy_elements(range.step_by(stride));
+        };
+        crate::rvector::decode_blocks(v.as_sexp(), range, stride, |code| {
+            crate::factor::required_code(code, decode)
+        })
+    }
 }
 
 /// A fixed array has no omitted-argument default. It accepts a typed empty

@@ -1,0 +1,47 @@
+error[E0277]: `Vec<i64>` doesn't say which R vector the vctrs class holds
+  --> tests/ui_vctrs/derive_vctrs_payload_unknown.rs:11:13
+   |
+11 |     values: Vec<i64>,
+   |             ^^^^^^^^ the R type of this isn't fixed by its Rust type
+   |
+   = help: the trait `VctrsPayload` is not implemented for `Vec<i64>`
+   = note: write it in the attribute: `base = "double"` in `#[vctrs(...)]`, `kind = "vctr", base = "double"` in `#[miniextendr(vctrs(...))]`; a list_of also takes `ptype = "integer()"`
+   = note: a struct field that is not part of the vector takes `#[vctrs(skip)]`
+   = note: for a type of your own, implement `VctrsPayload`, or `VctrsElement` for the element of a vector
+help: the trait `VctrsPayload` is conditionally implemented for `Vec<T>`
+  --> $WORKSPACE/miniextendr-api/src/vctrs_payload.rs
+   |
+   |           impl<$($generics)*> VctrsPayload for $ty {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+   | / vectors! {
+   | |     [T: VctrsElement] Vec<T>,
+   | |         ------------ unsatisfied requirement introduced here: `i64: VctrsElement`
+   | |     [T: VctrsElement] VecDeque<T>,
+   | |     [T: VctrsElement] Box<[T]>,
+...  |
+   | |     [T: VctrsElement, const N: usize] [T; N],
+   | | }
+   | |_- in this macro invocation
+   = note: this error originates in the macro `vectors` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `miniextendr_api::List` doesn't say which R vector the vctrs class holds
+  --> tests/ui_vctrs/derive_vctrs_payload_unknown.rs:18:13
+   |
+18 |     values: List,
+   |             ^^^^ the R type of this isn't fixed by its Rust type
+   |
+   = help: the trait `VctrsPayload` is not implemented for `miniextendr_api::List`
+   = note: write it in the attribute: `base = "double"` in `#[vctrs(...)]`, `kind = "vctr", base = "double"` in `#[miniextendr(vctrs(...))]`; a list_of also takes `ptype = "integer()"`
+   = note: a struct field that is not part of the vector takes `#[vctrs(skip)]`
+   = note: for a type of your own, implement `VctrsPayload`, or `VctrsElement` for the element of a vector
+   = help: the following other types implement trait `VctrsPayload`:
+             &[T]
+             AsList<T>
+             Box<[T]>
+             Cow<'_, [T]>
+             Option<T>
+             Result<T, E>
+             Vec<T>
+             VecDeque<T>
+             [T; N]

@@ -1,0 +1,17 @@
+error: the return type says this function is experimental, and its `lifecycle` option that it is superseded; keep one of them (or make them agree)
+ --> tests/ui/fn_lifecycle_marker_conflicts.rs:5:40
+  |
+5 | pub fn attribute() -> miniextendr_api::Experimental<i32> {
+  |                                        ^^^^^^^^^^^^
+
+error: `#[deprecated]` says this item is deprecated, and its return type that it is superseded; keep one of them
+  --> tests/ui/fn_lifecycle_marker_conflicts.rs:10:1
+   |
+10 | #[deprecated(since = "1.0.0")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: a function has one lifecycle stage, and the return type names defunct and experimental; keep one marker
+  --> tests/ui/fn_lifecycle_marker_conflicts.rs:16:57
+   |
+16 | pub fn two_markers() -> miniextendr_api::Defunct<Result<miniextendr_api::Experimental<i32>, String>>
+   |                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -109,43 +109,20 @@ where
             return None;
         }
 
-        // Check cache first
-        {
-            let cache = self.cache.borrow();
-            if let Some(&val) = cache.get(&i) {
-                return Some(val);
-            }
+        if let Some(&value) = self.cache.borrow().get(&i) {
+            return Some(value);
         }
 
-        // Need to get from iterator
-        let mut iter_opt = self.iter.borrow_mut();
-        let (iter, pos) = iter_opt.as_mut()?;
-
-        // Element already passed? It was skipped.
-        if i < *pos {
-            return None;
-        }
-
-        // Skip to element i using nth()
-        let skip_count = i - *pos;
-        let elem = match iter.nth(skip_count) {
-            Some(elem) => elem,
-            None => {
-                // Like the prefix and windowed states, never resume a source
-                // after None: it need not implement FusedIterator.
-                iter_opt.take();
-                return None;
-            }
-        };
-        *pos = i + 1;
-        if *pos == self.len {
-            iter_opt.take();
-        }
-
-        // Cache the element
-        drop(iter_opt);
+        let mut cursor = self.iter.borrow_mut();
+        // Looking behind the cursor must not discard a live source.
+        let skip = i.checked_sub(cursor.as_ref()?.1)?;
+        // Neither early exhaustion nor a panic in nth leaves a resumable cursor.
+        let (mut source, _) = cursor.take()?;
+        let elem = source.nth(skip)?;
         self.cache.borrow_mut().insert(i, elem);
-
+        if i + 1 < self.len {
+            *cursor = Some((source, i + 1));
+        }
         Some(elem)
     }
 

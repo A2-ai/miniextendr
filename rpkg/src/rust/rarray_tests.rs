@@ -1,4 +1,4 @@
-//! Test fixtures for RArray/RMatrix/RVector.
+//! Test fixtures for RArray/RMatrix/RArray1D.
 
 use std::cell::Cell;
 
@@ -7,19 +7,14 @@ use miniextendr_api::expression::RCall;
 use miniextendr_api::list::List;
 use miniextendr_api::prelude::SEXP;
 use miniextendr_api::prelude::*;
-use miniextendr_api::rarray::{RMatrix, RVector};
 use miniextendr_api::{RNativeType, SEXPTYPE};
-
-fn strings_from_sexp(sexp: SEXP) -> Vec<String> {
-    Vec::<String>::try_from_sexp(sexp).expect("expected character names")
-}
 
 /// Get dimensions of a matrix as integer vector.
 /// @param x A double matrix.
 #[miniextendr]
 pub fn rarray_matrix_dims(x: RMatrix<f64>) -> [i32; 2] {
     // R stores each dimension in an integer vector.
-    unsafe { x.dims() }.map(|n| i32::try_from(n).unwrap())
+    x.dims().map(|n| i32::try_from(n).unwrap())
 }
 
 /// Get total length of a matrix.
@@ -29,89 +24,93 @@ pub fn rarray_matrix_len(x: RMatrix<f64>) -> usize {
     x.len()
 }
 
-/// Sum all elements of a numeric vector via RVector.
-/// @param x An R vector or matrix accepted by the selected helper.
+/// Sum all elements of a numeric vector via RArray1D.
+/// @param x A double vector or one-dimensional array.
 #[miniextendr]
-pub fn rarray_vector_sum(x: SEXP) -> f64 {
-    let vec = unsafe { RVector::<f64>::from_sexp(x).expect("expected numeric vector") };
-    let slice = unsafe { vec.as_slice() };
-    slice.iter().sum()
+pub fn rarray_vector_sum(x: RArray1D<f64>) -> Result<f64, SexpError> {
+    let mut total = 0.0;
+    x.values().try_for_each_region(|block| {
+        total += block.iter().sum::<f64>();
+        Ok(())
+    })?;
+    Ok(total)
 }
 
 /// Copy one column of a double matrix to an ordinary, unnamed double vector.
 /// @param x A double matrix.
 /// @param col 1-based column index. Errors if `col` is not in `1..=ncol`.
 #[miniextendr]
-pub fn rarray_matrix_column(x: RMatrix<f64>, col: i32) -> Result<Preserved, SexpError> {
+pub fn rarray_matrix_column(x: RMatrix<f64>, col: i32) -> Result<RVector<f64>, SexpError> {
     if col < 1 {
-        let ncol = unsafe { x.ncol() };
+        let ncol = x.ncol();
         return Err(SexpError::InvalidValue(format!(
             "column {col} is out of bounds (must be a positive 1-based index, matrix has {ncol} columns)"
         )));
     }
-    // The .Call arguments root x for the full read on R's main thread.
-    unsafe { x.copy_column_to_r(usize::try_from(col - 1).unwrap()) }
+    x.column(usize::try_from(col - 1).unwrap())?.try_copy_to_r()
 }
 
 /// Read one double matrix cell.
 /// @param x A double matrix.
 /// @param row,col 1-based row and column indices.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_cell(x: RMatrix<f64>, row: usize, col: usize) -> f64 {
+pub fn rarray_matrix_cell(x: RMatrix<f64>, row: usize, col: usize) -> Result<f64, SexpError> {
     let row = row
         .checked_sub(1)
         .expect("row must be a positive 1-based index");
     let col = col
         .checked_sub(1)
         .expect("column must be a positive 1-based index");
-    unsafe { x.get_rc(row, col) }
+    x.get([row, col])
 }
 
-/// Does this matrix provider currently expose a contiguous double buffer?
-/// @param x A double matrix.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_has_buffer(x: RMatrix<f64>) -> bool {
+pub fn rarray_map_negate(x: RMatrix<f64>) -> RMatrix<f64> {
+    x.map(|v| -v)
+}
+
+#[miniextendr(noexport)]
+pub fn rarray_zip_sub(x: RMatrix<f64>, y: RMatrix<f64>) -> Result<RMatrix<f64>, SexpError> {
+    x.zip_map(&y, |a, b| a - b)
+}
+
+/// Does this provider currently expose a contiguous double buffer?
+/// @param x A double vector or matrix.
+#[miniextendr(noexport)]
+pub fn rarray_matrix_has_buffer(x: RVector<f64>) -> bool {
     !unsafe { miniextendr_api::sys::REAL_OR_NULL(x.as_sexp()) }.is_null()
-}
-
-/// Run `f::<T>` for the native element type of `x`.
-fn with_native_type<R>(x: SEXP, f: impl NativeTypeFn<R>) -> Result<R, SexpError> {
-    use miniextendr_api::{RLogical, Rcomplex};
-    match x.type_of() {
-        SEXPTYPE::INTSXP => f.call::<i32>(x),
-        SEXPTYPE::REALSXP => f.call::<f64>(x),
-        SEXPTYPE::LGLSXP => f.call::<RLogical>(x),
-        SEXPTYPE::RAWSXP => f.call::<u8>(x),
-        SEXPTYPE::CPLXSXP => f.call::<Rcomplex>(x),
-        other => Err(SexpError::InvalidValue(format!(
-            "expected a native vector, got {other:?}"
-        ))),
-    }
-}
-
-/// A function generic over the native element type.
-trait NativeTypeFn<R> {
-    fn call<T: RNativeType>(self, x: SEXP) -> Result<R, SexpError>;
 }
 
 /// Copy one column of a matrix of any native type; the result keeps the type.
 /// @param x An integer, double, logical, raw or complex matrix.
 /// @param col 1-based column index.
 #[miniextendr(noexport)]
-pub fn rarray_native_matrix_column(x: SEXP, col: usize) -> Result<Preserved, SexpError> {
-    struct Column(usize);
-    impl NativeTypeFn<Preserved> for Column {
-        fn call<T: RNativeType>(self, x: SEXP) -> Result<Preserved, SexpError> {
-            let matrix = RMatrix::<T>::try_from_sexp(x)?;
-            let index = self
-                .0
-                .checked_sub(1)
-                .ok_or_else(|| SexpError::InvalidValue("column indices start at 1".into()))?;
-            // The .Call arguments root x for the full read on R's main thread.
-            unsafe { matrix.copy_column_to_r(index) }
-        }
+pub fn rarray_native_matrix_column(x: RObject, col: usize) -> Result<SEXP, SexpError> {
+    let index = col
+        .checked_sub(1)
+        .ok_or_else(|| SexpError::InvalidValue("column indices start at 1".into()))?;
+    macro_rules! copy {
+        ($t:ty) => {
+            x.vector::<$t>()?
+                .array::<2>()?
+                .column(index)?
+                .try_copy_to_r()?
+                .into_sexp()
+        };
     }
-    with_native_type(x, Column(col))
+    use miniextendr_api::{RLogical, Rcomplex};
+    Ok(match x.sexptype() {
+        SEXPTYPE::INTSXP => copy!(i32),
+        SEXPTYPE::REALSXP => copy!(f64),
+        SEXPTYPE::LGLSXP => copy!(RLogical),
+        SEXPTYPE::RAWSXP => copy!(u8),
+        SEXPTYPE::CPLXSXP => copy!(Rcomplex),
+        other => {
+            return Err(SexpError::InvalidValue(format!(
+                "expected a native vector, got {other:?}"
+            )));
+        }
+    })
 }
 
 /// Copy one column of an integer matrix. An `RMatrix` argument is not
@@ -120,12 +119,11 @@ pub fn rarray_native_matrix_column(x: SEXP, col: usize) -> Result<Preserved, Sex
 /// @param x An integer matrix.
 /// @param col 1-based column index.
 #[miniextendr(noexport)]
-pub fn rarray_int_matrix_column(x: RMatrix<i32>, col: usize) -> Result<Preserved, SexpError> {
+pub fn rarray_int_matrix_column(x: RMatrix<i32>, col: usize) -> Result<RVector<i32>, SexpError> {
     let index = col
         .checked_sub(1)
         .ok_or_else(|| SexpError::InvalidValue("column indices start at 1".into()))?;
-    // The .Call arguments root x for the full read on R's main thread.
-    unsafe { x.copy_column_to_r(index) }
+    x.column(index)?.try_copy_to_r()
 }
 
 /// Does this integer matrix currently expose a buffer? Asking doesn't
@@ -243,40 +241,68 @@ pub fn rarray_region_matrix(
 pub fn rarray_guarded_read(x: RMatrix<f64>, column: bool) -> Result<Preserved, SexpError> {
     let _sentinel = crate::quoted_tests::DropSentinel;
     if column {
-        unsafe { x.copy_column_to_r(1) }
+        Ok(Preserved::new(x.column(1)?.try_copy_to_r()?))
     } else {
-        Ok(Preserved::new(unsafe { x.get_rc(2, 1) }))
+        Ok(Preserved::new(x.get([2, 1])?))
     }
 }
 
-/// Return row names through `RMatrix::get_rownames`.
+/// Return one matrix axis without decoding its strings.
 /// @param x A double matrix.
+/// @param axis Zero-based axis.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_rownames(x: RMatrix<f64>) -> Vec<String> {
-    let names = unsafe { x.get_rownames().expect("expected row names") };
-    strings_from_sexp(names)
+pub fn rarray_axis_names(
+    x: RMatrix<f64>,
+    axis: usize,
+) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+    x.axis_names(axis)
 }
 
-/// Return column names through `RMatrix::get_colnames`.
-/// @param x A double matrix.
+/// Return one axis of a list array, or the names of a plain list.
+/// @param x An R list or list array.
+/// @param axis Zero-based axis.
 #[miniextendr(noexport)]
-pub fn rarray_matrix_colnames(x: RMatrix<f64>) -> Vec<String> {
-    let names = unsafe { x.get_colnames().expect("expected column names") };
-    strings_from_sexp(names)
+pub fn list_axis_names(
+    x: List,
+    axis: usize,
+) -> Result<Option<RVector<Option<RString>>>, SexpError> {
+    x.axis_names(axis)
 }
 
-/// Return row names through `List::get_rownames` for a VECSXP matrix.
-/// @param x An R vector or matrix accepted by the selected helper.
+/// Copy one zero-based row independently of its source.
 #[miniextendr(noexport)]
-pub fn list_matrix_rownames(x: SEXP) -> Vec<String> {
-    let list = List::try_from_sexp(x).expect("expected list matrix");
-    strings_from_sexp(list.get_rownames().expect("expected row names"))
+pub fn rarray_row(x: RMatrix<f64>, i: usize) -> Result<RVector<f64>, SexpError> {
+    x.row(i)?.try_copy_to_r()
 }
 
-/// Return column names through `List::get_colnames` for a VECSXP matrix.
-/// @param x An R vector or matrix accepted by the selected helper.
+/// Sum a column by bounded regions, not a slice of the whole matrix.
 #[miniextendr(noexport)]
-pub fn list_matrix_colnames(x: SEXP) -> Vec<String> {
-    let list = List::try_from_sexp(x).expect("expected list matrix");
-    strings_from_sexp(list.get_colnames().expect("expected column names"))
+pub fn rarray_column_sum(x: RMatrix<f64>, i: usize) -> Result<f64, SexpError> {
+    let mut total = 0.0;
+    x.column(i)?.try_for_each_region(|block| {
+        total += block.iter().sum::<f64>();
+        Ok(())
+    })?;
+    Ok(total)
+}
+
+/// Check lazy matrix reads against mutable arguments.
+#[miniextendr(noexport)]
+pub fn rarray_beside_slice(x: RMatrix<f64>, y: &mut [f64]) -> Result<f64, SexpError> {
+    if let Some(first) = y.first_mut() {
+        *first += 1.0;
+    }
+    x.get([0, 0])
+}
+
+/// Return a compact integer matrix in column-major order, with column labels.
+#[miniextendr(noexport)]
+pub fn rarray_lazy_grid() -> Result<RMatrix<i32>, SexpError> {
+    Altrep(1..7).with_dimnames([2, 3], [None, Some(&["a", "b", "c"])])
+}
+
+/// Generate an ordinary transpose without asking the input for a data pointer.
+#[miniextendr(noexport)]
+pub fn rarray_transpose(x: RMatrix<f64>) -> Result<RMatrix<f64>, SexpError> {
+    RMatrix::try_from_fn([x.ncol(), x.nrow()], |[row, col]| x.get([col, row]))
 }

@@ -5,7 +5,7 @@
 use miniextendr_api::condition::RError;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::named_vector::AtomicElement;
-use miniextendr_api::{AsNamedVector, IntoR, MaybeNa, NonNa, SEXP, miniextendr};
+use miniextendr_api::{IntoR, MaybeNa, NamedVector, NonNa, SEXP, miniextendr};
 
 // region: AtomicElement
 
@@ -53,14 +53,14 @@ impl AtomicElement for Grade {
 pub fn value_trait_raise_grades(
     grades: SEXP,
     students: Vec<String>,
-) -> Result<AsNamedVector<Vec<(String, Grade)>>, RError> {
+) -> Result<NamedVector<Vec<(String, Grade)>>, RError> {
     let raised = Grade::vec_from_sexp(grades)?
         .into_iter()
         .map(|grade| match grade {
             Grade::A | Grade::B => Grade::A,
             Grade::C => Grade::B,
         });
-    Ok(AsNamedVector(students.into_iter().zip(raised).collect()))
+    Ok(NamedVector(students.into_iter().zip(raised).collect()))
 }
 
 // endregion

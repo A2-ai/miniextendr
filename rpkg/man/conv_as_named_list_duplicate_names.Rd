@@ -7,5 +7,5 @@
 conv_as_named_list_duplicate_names()
 }
 \description{
-Return test: \code{AsNamedList} with duplicate key names -> R named list (duplicates preserved).
+Preserve repeated names in order.
 }

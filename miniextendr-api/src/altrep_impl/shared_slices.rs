@@ -5,16 +5,13 @@
 //! unique, duplication copies the allocation instead of re-sharing it, preserving
 //! exposed pointers. This conservatively copies even an unexposed unique owner.
 //!
-//! bool and String keep R's values in data2 (a logical vector or the string
-//! element cache). Duplication copies data2 when present, through
-//! `duplicate_altrep_data2`, and R serializes the current values as an
-//! ordinary vector, independent of the Rust owner.
+//! Rust `bool` and `String` owners use the snapshot callbacks in `builtins`
+//! instead: their pointers always address a private R cache.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::altrep_data::{AltrepExtract, materialized_altrep_data2};
-use crate::altrep_ext::AltrepSexpExt;
 use crate::altrep_traits::Altrep;
 use crate::{IntoR, OwnedProtect, SEXP, SexpExt};
 
@@ -51,7 +48,7 @@ macro_rules! impl_shared_slice {
                     // rather than rebuild them from data1.
                     unsafe {
                         let copy = super::duplicate_altrep_data2(data2);
-                        AltrepSexpExt::set_altrep_data2(&out.get(), copy);
+                        out.get().set_altrep_data2(copy);
                     }
                 }
                 out.get()
@@ -93,19 +90,11 @@ impl_shared_native!(
     __impl_altlogical_methods,
     impl_inferbase_logical
 );
-crate::__impl_altvec_materializing_dataptr!(Rc<[bool]>, crate::RLogical);
-crate::__impl_altlogical_methods!(Rc<[bool]>);
-crate::impl_inferbase_logical!(Rc<[bool]>);
-crate::__impl_altvec_string_dataptr!(Rc<[String]>);
-crate::__impl_altstring_methods!(Rc<[String]>);
-crate::impl_inferbase_string!(Rc<[String]>);
 impl_shared_slice!(Rc, i32, "Rc_i32");
 impl_shared_slice!(Rc, f64, "Rc_f64");
 impl_shared_slice!(Rc, u8, "Rc_u8");
 impl_shared_slice!(Rc, crate::Rcomplex, "Rc_Rcomplex");
 impl_shared_slice!(Rc, crate::RLogical, "Rc_RLogical");
-impl_shared_slice!(Rc, bool, "Rc_bool");
-impl_shared_slice!(Rc, String, "Rc_String");
 impl_shared_native!(
     Arc,
     i32,
@@ -129,16 +118,8 @@ impl_shared_native!(
     __impl_altlogical_methods,
     impl_inferbase_logical
 );
-crate::__impl_altvec_materializing_dataptr!(Arc<[bool]>, crate::RLogical);
-crate::__impl_altlogical_methods!(Arc<[bool]>);
-crate::impl_inferbase_logical!(Arc<[bool]>);
-crate::__impl_altvec_string_dataptr!(Arc<[String]>);
-crate::__impl_altstring_methods!(Arc<[String]>);
-crate::impl_inferbase_string!(Arc<[String]>);
 impl_shared_slice!(Arc, i32, "Arc_i32");
 impl_shared_slice!(Arc, f64, "Arc_f64");
 impl_shared_slice!(Arc, u8, "Arc_u8");
 impl_shared_slice!(Arc, crate::Rcomplex, "Arc_Rcomplex");
 impl_shared_slice!(Arc, crate::RLogical, "Arc_RLogical");
-impl_shared_slice!(Arc, bool, "Arc_bool");
-impl_shared_slice!(Arc, String, "Arc_String");
