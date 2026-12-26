@@ -145,18 +145,26 @@ fn an_error_says_where_the_value_is() {
 }
 
 /// An object is what this function returns, also for a data frame and with
-/// `DataFrameHandling::Rows`: one array per column.
+/// `DataFrameHandling::Rows`: one value per column. The option applies to the
+/// frames inside it.
 #[test]
 fn a_data_frame_as_an_object_has_its_columns() {
     use miniextendr_api::serde_impl::json_object_from_sexp_with;
     r_test_utils::with_r_thread(|| {
-        let src = "data.frame(id = c('a', 'b'), dose = c(1, 2))";
+        let src = "local({
+            x <- data.frame(id = c('a', 'b'), dose = c(1, 2))
+            x$visit <- data.frame(day = c(1L, 8L))
+            x
+        })";
         let x = unsafe { OwnedProtect::new(r_eval_str_global(src).unwrap()) };
-        for options in [JsonOptions::strict(), rows()] {
+        for (options, visit) in [
+            (JsonOptions::strict(), json!({"day": [1, 8]})),
+            (rows(), json!([{"day": 1}, {"day": 8}])),
+        ] {
             let object = json_object_from_sexp_with(x.get(), &options).unwrap();
             assert_eq!(
                 JsonValue::Object(object),
-                json!({"id": ["a", "b"], "dose": [1.0, 2.0]})
+                json!({"id": ["a", "b"], "dose": [1.0, 2.0], "visit": visit})
             );
         }
     });

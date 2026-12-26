@@ -430,6 +430,8 @@ pub fn json_from_sexp_permissive(sexp: SEXP) -> Result<JsonValue, SexpError> {
 /// - A repeated name is an error, as for [`JsonValue`].
 /// - `NULL`, an atomic vector (a named one too) and any other object are
 ///   errors. `Option<serde_json::Map<..>>` reads `NULL` as `None`.
+/// - A data frame gives its columns, whatever [`JsonOptions::data_frame`] says,
+///   since rows are no object. The option applies to the frames inside it.
 ///
 /// # Key order
 ///
