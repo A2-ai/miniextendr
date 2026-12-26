@@ -45,6 +45,18 @@
 //!     (0..n).map(|i| f64::from(i).powi(2)).collect()
 //! }
 //! ```
+//!
+//! A derived native newtype collects directly. Generic code that only knows
+//! [`RNativeType`] can instead collect its physical slots, without requiring
+//! a custom reader or a temporary `Vec`:
+//!
+//! ```no_run
+//! use miniextendr_api::{RNativeType, RVector};
+//!
+//! fn slots<T: RNativeType>(values: impl IntoIterator<Item = T>) -> RVector<T::Storage> {
+//!     values.into_iter().map(RNativeType::into_storage).collect()
+//! }
+//! ```
 
 /// `IntoR` for `Option<marker>` of a reading marker: `Some` converts the
 /// marker, `None` gives `NULL`, as for the other containers. The marker's
