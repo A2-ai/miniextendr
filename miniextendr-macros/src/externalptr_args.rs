@@ -106,15 +106,14 @@ pub(crate) fn external_arg(ty: &syn::Type) -> Option<ExternalArg> {
         Some((inner, spelling)) => (inner, Some(spelling)),
         None => (ty, None),
     };
-    let (inner, list) = match inner {
-        syn::Type::Path(path)
-            if path.qself.is_none()
-                && let Some(seg) = path.path.segments.last()
-                && seg.ident == "Vec" =>
-        {
-            (crate::type_inspect::first_type_argument(seg)?, true)
-        }
-        _ => (inner, false),
+    let (inner, list) = if let syn::Type::Path(path) = inner
+        && path.qself.is_none()
+        && let Some(seg) = path.path.segments.last()
+        && seg.ident == "Vec"
+    {
+        (crate::type_inspect::first_type_argument(seg)?, true)
+    } else {
+        (inner, false)
     };
     let (value, mode) = match inner {
         syn::Type::Reference(reference) if is_external_value(&reference.elem) => {
