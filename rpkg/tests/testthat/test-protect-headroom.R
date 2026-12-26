@@ -91,7 +91,7 @@ test_that("Vec<Option<Class>> builds a large list with bounded protection", {
   expect_identical(boards[[n]]$signature(), paste0(n, "x5@7"))
 })
 
-test_that("List::from_values and List::from_pairs", {
+test_that("collecting BuiltList and NamedList", {
   values <- fits_headroom(function() miniextendr:::protect_headroom_list_from_values(n))
   expect_identical(values[[n]], n - 1L)
   pairs <- fits_headroom(function() miniextendr:::protect_headroom_list_from_pairs(n))
@@ -121,6 +121,17 @@ test_that("map, list-of-vectors and tuple-row returns", {
   expect_identical(nested[[n]], c(n - 1L, n - 1L))
   rows <- fits_headroom(function() miniextendr:::protect_headroom_tuple_rows(n))
   expect_identical(rows[[n]], list(n - 1L, as.character(n - 1L)))
+})
+
+test_that("a lazy named list: making it, reading every child, and its pointer", {
+  x <- fits_headroom(function() miniextendr:::altrep_large_list(n))
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(x))
+  children <- fits_headroom(function() lapply(x, identity))
+  expect_length(children, n)
+  expect_identical(children[[n - 1L]], c(n - 1L, 1L - n))
+  # rev() reads the names and the children of a list nobody has read.
+  reversed <- fits_headroom(function() rev(miniextendr:::altrep_large_list(n)))
+  expect_identical(reversed, rev(children))
 })
 
 test_that("character, match_arg and external-pointer vectors", {
@@ -267,3 +278,23 @@ test_that("Arrow batches with n columns, and n Arrow batches", {
 })
 
 # endregion
+
+test_that("independent RVector list children use pooled rather than stack roots", {
+  x <- as.list(seq_len(5000L))
+  expect_equal(fits_headroom(function() miniextendr:::rvector_children(x)), length(x))
+})
+
+test_that("selecting thousands of columns uses bounded protect headroom", {
+  df <- structure(rep(list(c(1, 2, 3)), 5000L), names = paste0("x", 1:5000),
+                  class = "data.frame", row.names = c(NA_integer_, -3L))
+  idx <- c(3L, 1L, 3L)
+  out <- fits_headroom(function() miniextendr:::dataframe_select_rows(df, idx))
+  expect_identical(out[[5000]], c(3, 1, 3))
+})
+
+
+test_that("collecting an iterator does not protect one entry per value", {
+  input <- as.double(seq_len(5000L))
+  out <- fits_headroom(function() miniextendr:::collect_scale(input, 2))
+  expect_identical(out, input * 2)
+})

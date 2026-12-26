@@ -15,7 +15,7 @@
 //! | rank | spelling | where |
 //! |------|----------|-------|
 //! | 1 | `x: Checked<T>` / `x: Unchecked<T>` | a parameter of a function or inherent-impl method |
-//! | 1 | `#[miniextendr(preconditions)]` / `#[miniextendr(no_preconditions)]` on the parameter | a function parameter |
+//! | 1 | `#[miniextendr(preconditions)]` / `#[miniextendr(no_preconditions)]` on the parameter | a function or impl method parameter |
 //! | 1 | `preconditions(x, y)` / `no_preconditions(x)` | a method attribute (inherent and trait impls) |
 //! | 2 | `preconditions` / `no_preconditions` | the function or method attribute |
 //! | 3 | `preconditions` / `no_preconditions` | the impl-block attribute |
@@ -30,7 +30,7 @@
 //! /// those of `data` and `tol`.
 //! #[miniextendr(no_preconditions)]
 //! pub fn fit(data: List, n_iter: Checked<i32>, tol: f64) -> f64 {
-//!     let n = *n_iter; // or n_iter.into_inner()
+//!     let n = *n_iter;
 //!     // ...
 //! #   let _ = (data, n, tol); 0.0
 //! }
@@ -38,7 +38,7 @@
 //! /// `xs` skips `is.double(xs)`; `factor` keeps its guards.
 //! #[miniextendr]
 //! pub fn scale_by(factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-//!     xs.into_inner().into_iter().map(|x| x * factor).collect()
+//!     xs.0.into_iter().map(|x| x * factor).collect()
 //! }
 //! ```
 //!
@@ -63,7 +63,7 @@
 //! The guards are R text the macro writes before any type is resolved, so
 //! only the syntax `Checked<..>` / `Unchecked<..>` on the parameter selects
 //! them. The markers therefore implement neither `TryFromSexp` nor `IntoR`:
-//! the macro converts the inner `T` and wraps it (`__mx_from_inner`) before the
+//! the macro converts the inner `T` and uses the tuple constructor before the
 //! call. A type alias (`type N = Checked<i32>`) or a rename is not seen as a
 //! marker, and fails to compile (E0277, no `TryFromSexp`) instead of silently
 //! following the crate default. The return-visibility markers
@@ -92,23 +92,6 @@ pub struct Unchecked<T>(pub T);
 
 macro_rules! precondition_marker_impls {
     ($name:ident) => {
-        impl<T> $name<T> {
-            /// Wrap a converted argument. Generated code calls this after the
-            /// conversion of the inner `T`; user code can build the marker
-            /// directly (`Checked(x)`).
-            #[doc(hidden)]
-            #[inline]
-            pub const fn __mx_from_inner(value: T) -> Self {
-                $name(value)
-            }
-
-            /// The wrapped value.
-            #[inline]
-            pub fn into_inner(self) -> T {
-                self.0
-            }
-        }
-
         impl<T> ::std::ops::Deref for $name<T> {
             type Target = T;
 

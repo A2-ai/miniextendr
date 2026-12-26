@@ -901,7 +901,8 @@ pub fn producer_int_twice(x: i32) -> i32 {
 /// @param num,den A number, string or factor label of length 1.
 #[miniextendr(noexport)]
 pub fn producer_ratio(num: Checked<AsNumeric>, den: AsNumeric) -> Option<f64> {
-    Some(num.into_inner().0? / den.0?)
+    let Checked(AsNumeric(num)) = num;
+    Some(num? / den.0?)
 }
 
 /// An `AsNumericVec` argument: `"BLQ"` passes the R-side type check and fails

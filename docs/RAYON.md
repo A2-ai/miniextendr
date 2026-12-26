@@ -276,7 +276,7 @@ The builder owns the PROTECT discipline internally: every column SEXP is kept
 protected from the moment it is built until it is rooted in the parent
 `VECSXP`, and the `names` / `row.names` transients are protected across each
 allocation. Before those temporary protects are released, `build()` transfers
-the frame into a GC-rooted `BuiltDataFrame`. Return that handle directly from a
+the frame into a GC-rooted `DataFrame`. Return that handle directly from a
 `#[miniextendr]` function, or keep it alive while reading or editing the frame
 in Rust.
 

@@ -42,17 +42,19 @@ fn new_looks_into_containers() {
 fn accessors_give_the_value() {
     let x = NonNa::new(2.5_f64).unwrap();
     assert_eq!(*x, 2.5);
-    assert_eq!(x.get(), 2.5);
     assert_eq!(x.into_inner(), 2.5);
-    assert_eq!(x.unwrap(), 2.5);
+    // A marker accessor named `get` would shadow the slice method for Copy arrays.
+    let array = NonNa::new([1, 2, 3]).unwrap();
+    assert_eq!(array.get(1), Some(&2));
     let xs = NonNa::new(vec![1, 2, 3]).unwrap();
     assert_eq!(xs.len(), 3, "Deref");
+    assert_eq!(xs.get(1), Some(&2));
     assert_eq!(AsRef::<Vec<i32>>::as_ref(&xs), &vec![1, 2, 3]);
     assert_eq!(Borrow::<Vec<i32>>::borrow(&xs), &vec![1, 2, 3]);
     assert_eq!(xs.into_inner(), vec![1, 2, 3]);
     // SAFETY: 4 is not NA.
     let y = unsafe { NonNa::new_unchecked(4_i32) };
-    assert_eq!(y.get(), 4);
+    assert_eq!(*y, 4);
 }
 
 #[test]

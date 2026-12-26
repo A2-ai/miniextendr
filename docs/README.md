@@ -57,8 +57,8 @@ framework.
 - **[GC Protection](GC_PROTECT.md)** -- RAII-based protect/unprotect
 - **[Cached SEXPs](CACHED_SEXPS.md)** -- Safe session-lifetime caches for
   symbols, strings, class vectors, and names
-- **[R Allocator](ALLOCATOR.md)** -- R-backed `GlobalAlloc` using `RAWSXP` plus
-  preserve lists
+- **[R Allocator](ALLOCATOR.md)** -- Scoped R storage for Rust collections and
+  push-based native output
 - **[FFI Guard & Panic Telemetry](FFI_GUARD.md)** -- Panic boundaries and
   telemetry hooks
 - **[Encoding](ENCODING.md)** -- strings in any locale and encoding probing
@@ -105,7 +105,7 @@ framework.
 | vctrs | [Vctrs](VCTRS.md) | vctrs integration with `#[derive(Vctrs)]` |
 | `serde` | [Serde](SERDE_R.md) | Native Rust <-> R serialization |
 | `serde_json` | [Serde](SERDE_R.md) | JSON-based serialization helpers |
-| DataFrames | [DataFrames](DATAFRAME.md), [Interface](DATAFRAME_INTERFACE.md), [All-None columns](COLUMNAR_OPTION_NONE.md) | `DataFrame` views, rooted `BuiltDataFrame` handles, row derives, and serde helpers |
+| DataFrames | [DataFrames](DATAFRAME.md), [Interface](DATAFRAME_INTERFACE.md), [All-None columns](COLUMNAR_OPTION_NONE.md) | rooted `DataFrame` handles, row derives, and serde helpers |
 | Dots | [Dots](DOTS_TYPED_LIST.md) | R's `...` args plus `typed_list!` validation |
 | Adapters | [Adapter Traits](ADAPTER_TRAITS.md), [Cookbook](ADAPTER_COOKBOOK.md) | Export external crate traits to R |
 | Lifecycle | [Lifecycle](LIFECYCLE.md) | Deprecation badges and runtime warnings |

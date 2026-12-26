@@ -26,6 +26,26 @@ pub(crate) fn second_type_argument(seg: &syn::PathSegment) -> Option<&syn::Type>
     nth_type_argument(seg, 1)
 }
 
+/// The `Lazy<T>` marker of a return type, bare or inside one outer `Option` or
+/// `Result`: the type form of `prefer = "lazy"`, matched on the last path
+/// segment.
+pub(crate) fn lazy_return_marker(output: &syn::ReturnType) -> Option<&syn::PathSegment> {
+    fn last(ty: &syn::Type) -> Option<&syn::PathSegment> {
+        match ty {
+            syn::Type::Path(path) if path.qself.is_none() => path.path.segments.last(),
+            _ => None,
+        }
+    }
+    let syn::ReturnType::Type(_, ty) = output else {
+        return None;
+    };
+    let mut segment = last(ty)?;
+    if segment.ident == "Option" || segment.ident == "Result" {
+        segment = last(first_type_argument(segment)?)?;
+    }
+    (segment.ident == "Lazy" && first_type_argument(segment).is_some()).then_some(segment)
+}
+
 /// Peel a return-visibility marker (`Invisible<T>` / `Visible<T>`, matched
 /// on the last path segment like `Dots` / `Missing`).
 ///
@@ -709,11 +729,15 @@ impl ParamMarker {
     /// holding an `NA` before converting it.
     pub(crate) fn wrap(self, value: &syn::Ident) -> proc_macro2::TokenStream {
         match self {
-            Self::Checked => quote::quote!(::miniextendr_api::Checked::__mx_from_inner(#value)),
-            Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked::__mx_from_inner(#value)),
+            Self::Checked => quote::quote!(::miniextendr_api::Checked(#value)),
+            Self::Unchecked => quote::quote!(::miniextendr_api::Unchecked(#value)),
             Self::Strict { present: false } => quote::quote!(::miniextendr_api::Strict(#value)),
             Self::StrictElements => {
-                quote::quote!(::miniextendr_api::Strict::__mx_wrap_elements(#value))
+                quote::quote!(::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+                    ::core::iter::Iterator::map(
+                        ::core::iter::IntoIterator::into_iter(#value), ::miniextendr_api::Strict,
+                    ),
+                ))
             }
             Self::Lax { present: false } => quote::quote!(::miniextendr_api::Lax(#value)),
             Self::Strict { present: true } => {
@@ -1323,7 +1347,7 @@ pub(crate) fn r_value_noun(ty: &syn::Type) -> String {
                 .segments
                 .last()
                 .and_then(|seg| match seg.ident.to_string().as_str() {
-                    "DataFrame" | "BuiltDataFrame" => Some("a data frame"),
+                    "DataFrame" => Some("a data frame"),
                     "List" | "ListMut" | "NamedList" | "HashMap" | "BTreeMap" => Some("a list"),
                     "String" | "str" | "char" | "PathBuf" | "Path" => Some("a string"),
                     "f64" | "f32" => Some("a number"),

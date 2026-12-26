@@ -1,79 +1,62 @@
-//! Wrapper helpers to force specific `IntoR` representations.
+//! Choose the R representation of a Rust value.
 //!
-//! This module provides two approaches for controlling how Rust types are converted to R:
+//! For a single export, put the policy on the function. Rust callers still
+//! receive the declared type. For example, `prefer = "list"` selects
+//! [`IntoList`] instead of the default `IntoR` conversion:
 //!
-//! ## 1. `As*` Wrappers (Call-site Control)
+//! ```no_run
+//! use miniextendr_api::{IntoList, miniextendr};
 //!
-//! Use these wrappers when you want to override the conversion for a single return value:
+//! #[derive(IntoList)]
+//! pub struct Point { pub x: f64, pub y: f64 }
 //!
-//! - [`AsList<T>`]: Convert `T` to an R list via [`IntoList`]
-//! - [`AsExternalPtr<T>`]: Convert `T` to an R external pointer
-//! - [`AsRNative<T>`]: Convert scalar `T` to a length-1 R vector
-//!
-//! ```ignore
-//! #[miniextendr]
-//! fn get_data() -> AsList<MyStruct> {
-//!     AsList(MyStruct { x: 1, y: 2 })
-//! }
+//! #[miniextendr(prefer = "list")]
+//! pub fn origin() -> Point { Point { x: 0.0, y: 0.0 } }
 //! ```
 //!
-//! ## 2. `Prefer*` Derive Macros (Type-level Control)
+//! To choose the default for a type, use `#[miniextendr(list)]` for list
+//! arguments and results, or `#[derive(IntoList, PreferList)]` for output
+//! alone. `#[derive(ExternalPtr)]` defaults to an external pointer, and
+//! `#[derive(RNativeType, PreferRNativeType)]` to a native scalar.
 //!
-//! Use these derives when a type should *always* use a specific conversion:
+//! For an explicit value, use a tuple constructor or `From`. Each of
+//! [`AsList`], [`AsExternalPtr`], [`AsRNative`], [`AsDataFrame`] and the
+//! feature-gated `AsVctrs` implements `From<T>` for its supported types.
 //!
-//! - `#[derive(IntoList, PreferList)]`: Type always converts to R list
-//! - `#[derive(ExternalPtr)]`: Type always converts to external pointer
-//!   (`PreferExternalPtr` is for a hand-written `TypedExternal` impl)
-//! - `#[derive(RNativeType, PreferRNativeType)]`: Newtype always converts to native R scalar
+//! ```
+//! use miniextendr_api::{AsList, IntoList};
 //!
-//! ```ignore
-//! #[derive(IntoList, PreferList)]
+//! #[derive(IntoList)]
 //! struct Point { x: f64, y: f64 }
 //!
+//! let point = Point { x: 1.0, y: 2.0 };
+//! let as_list: AsList<Point> = point.into();
+//! assert_eq!(as_list.0.x, 1.0);
+//! ```
+//!
+//! For an iterator, collect directly into a rooted [`RVector`](crate::RVector).
+//! The item type selects the R storage, including missing values and strings.
+//!
+//! ```no_run
+//! use miniextendr_api::{RVector, miniextendr};
+//!
 //! #[miniextendr]
-//! fn make_point() -> Point {  // Automatically becomes R list
-//!     Point { x: 1.0, y: 2.0 }
+//! pub fn squares(n: i32) -> RVector<f64> {
+//!     (0..n).map(|i| f64::from(i).powi(2)).collect()
 //! }
 //! ```
 //!
-//! ## 3. `#[miniextendr(prefer = "...")]` Attribute
+//! A derived native newtype collects directly. Generic code that only knows
+//! [`RNativeType`] can instead collect its physical slots, without requiring
+//! a custom reader or a temporary `Vec`:
 //!
-//! Use this when you want to control conversion for a specific `#[miniextendr]` function
-//! without modifying the type itself:
+//! ```no_run
+//! use miniextendr_api::{RNativeType, RVector};
 //!
-//! - `prefer = "list"`: Wrap result in `AsList`
-//! - `prefer = "externalptr"`: Wrap result in `AsExternalPtr`
-//! - `prefer = "native"`: Wrap result in `AsRNative`
-//!
-//! ```ignore
-//! #[miniextendr(prefer = "list")]
-//! fn get_as_list() -> MyStruct {
-//!     MyStruct { x: 1 }
+//! fn slots<T: RNativeType>(values: impl IntoIterator<Item = T>) -> RVector<T::Storage> {
+//!     values.into_iter().map(RNativeType::into_storage).collect()
 //! }
 //! ```
-//!
-//! ## Choosing the Right Approach
-//!
-//! | Situation | Recommended Approach |
-//! |-----------|---------------------|
-//! | Type should *always* convert one way | `Prefer*` derive |
-//! | Override conversion for one function | `As*` wrapper or `prefer` attribute |
-//! | Type has multiple valid representations | Don't use `Prefer*`; use `As*` or `prefer` |
-//!
-//! ## A note on the `Collect*` adapters (naming-convention boundary)
-//!
-//! This module also exposes [`Collect`], [`CollectStrings`], [`CollectNA`], and
-//! [`CollectNAInt`]. These are representation-forcing `IntoR` wrappers in the same
-//! spirit as the `As*` family, but they deliberately **do not** carry the `As*`
-//! prefix. The distinction is structural: the `As*` wrappers wrap a *finished value*
-//! `T` and re-route its conversion (`AsList<T>`, `AsExternalPtr<T>`, `AsRNative<T>`),
-//! whereas the `Collect*` wrappers wrap an *iterator* `I: ExactSizeIterator` and
-//! materialize it directly into a freshly allocated R vector. The `As*`-of-`T` shape
-//! ("convert this value *as* a list / pointer / native scalar") does not describe what
-//! these do — `Collect` names the operation (drain an iterator into an R vector),
-//! which is the more accurate verb. This divergence is intentional and tracked; see
-//! the conversion control-surface analysis (`analysis/conversion-control-surface-2026-06-07.md`,
-//! §3.4 / §4.5) and issue #871.
 
 /// `IntoR` for `Option<marker>` of a reading marker: `Some` converts the
 /// marker, `None` gives `NULL`, as for the other containers. The marker's
@@ -125,8 +108,7 @@ pub use as_numeric::{AsDenseNumericVec, AsNumeric, AsNumericVec};
 use crate::RNativeType;
 use crate::externalptr::{ExternalPtr, TypedExternal};
 use crate::into_r::IntoR;
-use crate::list::{IntoList, List};
-use crate::named_vector::AtomicElement;
+use crate::list::IntoList;
 
 /// Wrap a value and convert it to an R list via [`IntoList`] when returned from Rust.
 ///
@@ -156,6 +138,7 @@ impl<T: IntoList> From<T> for AsList<T> {
 
 impl<T: IntoList> IntoR for AsList<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = T::OUTLIVES_CALL;
 
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -177,7 +160,7 @@ impl<T: IntoList> IntoR for AsList<T> {
 // now lives in `crate::dataframe::ColumnSource` (an internal `#[doc(hidden)]` trait that the
 // enum-flatten codegen and the new public `dataframe::IntoDataFrame` both delegate to). The
 // public verb surface is `dataframe::{IntoDataFrame, FromDataFrame}` (returning
-// `Result<BuiltDataFrame, DataFrameError>`), which mirrors `IntoR` / `TryFromSexp`.
+// `Result<DataFrame, DataFrameError>`), which mirrors `IntoR` / `TryFromSexp`.
 pub use crate::dataframe::ColumnSource;
 
 // region: Column gather/scatter helpers
@@ -199,8 +182,8 @@ pub use crate::dataframe::ColumnSource;
 /// - anything else → VECSXP (R_NilValue fill)
 ///
 /// Contiguous primitive columns (real/integer/logical/raw/complex) scatter as a
-/// flat slice write via `scatter_native` — the NA-filled inverse of
-/// `gather_native`. String and list columns stay element-by-element because
+/// flat slice write via `scatter_native`.
+/// String and list columns stay element-by-element because
 /// they are write-barriered arrays of `SEXP` pointers, not flat buffers.
 ///
 /// When the output type mirrors the input, the column keeps every attribute
@@ -267,7 +250,7 @@ pub unsafe fn scatter_column(
 /// `j`-th source value at row `present_idx[j]` and the per-type NA sentinel
 /// ([`RNativeType::R_NA`]) at every absent row.
 ///
-/// The sparse-placing inverse of [`gather_native`]. Generic over the R element
+/// Place dense values in a sparse column. Generic over the R element
 /// type: `f64`/`i32`/`RLogical`/`u8`/`Rcomplex` each resolve to the correct
 /// storage via their `RNativeType` impl, so the whole copy is a flat slice write
 /// with no per-element FFI call. Raw (`u8`) has no R NA, so absent positions
@@ -302,100 +285,6 @@ unsafe fn scatter_native<T: RNativeType + Copy>(
     }
 }
 
-/// Gather the rows at `idx` (0-based, in order) from a contiguous primitive
-/// column into a fresh dense vector, where `out[j] = src[idx[j]]`.
-///
-/// Generic over the R element type: `f64`/`i32`/`RLogical`/`u8`/`Rcomplex` each
-/// resolve to the correct `REAL`/`INTEGER`/`LOGICAL`/`RAW`/`COMPLEX` storage via
-/// their `RNativeType` impl, so the copy is a plain slice gather with no
-/// per-element FFI call.
-///
-/// # Safety
-///
-/// R main thread; `src` must be a `T::SEXP_TYPE` vector and every index in `idx`
-/// must be `< xlength(src)`. The returned SEXP is unprotected (see
-/// [`gather_column`]). No allocation occurs between allocating `out` and filling
-/// it, so `out` cannot be reaped mid-gather.
-#[inline]
-unsafe fn gather_native<T: RNativeType + Copy>(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
-    unsafe {
-        use crate::SexpExt as _;
-        let src_vals: &[T] = src.as_slice::<T>();
-        let (out, slots) = crate::into_r::alloc_r_vector::<T>(idx.len());
-        for (slot, &row_i) in slots.iter_mut().zip(idx) {
-            slot.write(src_vals[row_i]);
-        }
-        out
-    }
-}
-
-/// Gather the elements at `idx` (0-based, in order) out of a typed vector SEXP
-/// into a new dense SEXP of length `idx.len()`, where `out[j] = src[idx[j]]`.
-///
-/// The selecting inverse of [`scatter_column`]: where `scatter_column` places a
-/// dense column's values at sparse positions, `gather_column` pulls a dense
-/// subset out of a vector by element index. An element is a row only for a
-/// plain vector or list column: `DataFrame::select_rows` expands a row index to
-/// the element indices of every matrix column and recurses into data.frame
-/// columns before calling this.
-///
-/// Contiguous primitive columns (real/integer/logical/raw/complex) are copied as
-/// a slice gather via `gather_native`; string and list columns are copied
-/// element-by-element because they are write-barriered arrays of `SEXP` pointers,
-/// not flat buffers. The output type mirrors the input; any other type falls back
-/// to a logical `NA` column (normal `data.frame` columns never reach it).
-///
-/// Column attributes (`class`, `levels`, `tzone`, element `names`, …) are **not**
-/// copied — the caller restores them after rooting the gathered column
-/// (`DataFrame::select_rows` uses [`SexpExt::copy_most_attrib`](crate::SexpExt::copy_most_attrib)
-/// plus a names gather).
-///
-/// # Safety
-///
-/// Must be called on the R main thread. `src` must be a valid SEXP and every
-/// index in `idx` must be `< xlength(src)`. The returned SEXP is unprotected;
-/// the caller must root it (e.g. via `SET_VECTOR_ELT` into a protected list)
-/// before performing any allocation.
-pub(crate) unsafe fn gather_column(src: crate::SEXP, idx: &[usize]) -> crate::SEXP {
-    // SAFETY: caller guarantees R main thread, a valid `src`, and in-range indices.
-    #[allow(unused_unsafe)]
-    unsafe {
-        use crate::{RLogical, Rcomplex, SEXPTYPE, SexpExt as _};
-
-        match src.type_of() {
-            SEXPTYPE::REALSXP => gather_native::<f64>(src, idx),
-            SEXPTYPE::INTSXP => gather_native::<i32>(src, idx),
-            SEXPTYPE::LGLSXP => gather_native::<RLogical>(src, idx),
-            SEXPTYPE::RAWSXP => gather_native::<u8>(src, idx),
-            SEXPTYPE::CPLXSXP => gather_native::<Rcomplex>(src, idx),
-            ty @ (SEXPTYPE::STRSXP | SEXPTYPE::VECSXP) => {
-                // Both ALTSTRING and ALTLIST can allocate on every read.
-                // A slice of usize takes at least one byte per element, so
-                // its length fits in isize. Source indices fit by contract.
-                let len = isize::try_from(idx.len()).expect("slice length fits isize");
-                let out = crate::OwnedProtect::new(crate::sys::Rf_allocVector(ty, len));
-                if ty == SEXPTYPE::STRSXP {
-                    for (j, &row_i) in (0..len).zip(idx) {
-                        out.set_string_elt(j, src.string_elt(row_i as isize));
-                    }
-                } else {
-                    for (j, &row_i) in (0..len).zip(idx) {
-                        out.set_vector_elt(j, src.vector_elt(row_i as isize));
-                    }
-                }
-                *out
-            }
-            _ => {
-                // Unknown SEXPTYPE: fall back to a logical NA column of the right length.
-                let (out, slots) = crate::into_r::alloc_r_vector::<RLogical>(idx.len());
-                for slot in slots.iter_mut() {
-                    slot.write(RLogical::NA);
-                }
-                out
-            }
-        }
-    }
-}
 // endregion
 
 /// Wrap a value and convert it to an R external pointer when returned from Rust.
@@ -428,6 +317,7 @@ impl<T: TypedExternal> From<T> for AsExternalPtr<T> {
 
 impl<T: TypedExternal> IntoR for AsExternalPtr<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     #[inline]
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
@@ -523,7 +413,7 @@ impl<T: RNativeType> IntoR for AsRNative<T> {
 /// The inner `T` is typically a `Vec<Row>` where `Row` derives
 /// [`DataFrameRow`](crate::markers::DataFrameRow). To return a frame directly,
 /// return the generated `{Row}DataFrame` companion or build a
-/// [`BuiltDataFrame`](crate::dataframe::BuiltDataFrame) with `IntoDataFrame`.
+/// [`DataFrame`](crate::dataframe::DataFrame) with `IntoDataFrame`.
 ///
 /// A failed conversion ([`DataFrameError`](crate::dataframe::DataFrameError)) surfaces in R as
 /// an error condition.
@@ -610,393 +500,6 @@ impl<T: crate::vctrs::IntoVctrs> IntoR for AsVctrs<T> {
         self.try_into_sexp()
     }
 }
-// endregion
-
-// region: Named pair wrappers
-
-/// Wrap a tuple pair collection and convert it to a **named R list** (VECSXP).
-///
-/// Preserves insertion order and allows duplicate names (sequence semantics).
-///
-/// # Supported input types
-///
-/// | Input | Bounds |
-/// |-------|--------|
-/// | `Vec<(K, V)>` | `K: AsRef<str>`, `V: IntoR` |
-/// | `[(K, V); N]` | `K: AsRef<str>`, `V: IntoR` |
-/// | `&[(K, V)]` | `K: AsRef<str>`, `V: Clone + IntoR` |
-///
-/// # GC safety — use *typed* values, never raw `SEXP` (#1030)
-///
-/// Prefer typed value types (`i32`, `String`, `Vec<T>`, …) over raw
-/// [`crate::SEXP`]. With a typed `V`, each value's `into_sexp()` runs *inside*
-/// [`AsNamedList::into_sexp`][IntoR::into_sexp], immediately before the value is
-/// protected and placed into the list — no allocation ever fires while a sibling
-/// value sits unprotected.
-///
-/// The `V: IntoR` bound accepts `SEXP`, so the type checker cannot catch
-/// a vector of unrooted raw values. Rust evaluates every element before
-/// `AsNamedList` receives the vector.
-/// In `vec![("a", a.into_sexp()), ("b", b.into_sexp())]`, converting `b`
-/// can already collect the unrooted result for `a`. MXL302 flags this
-/// pattern. A local protect scope also ends before the generated wrapper
-/// converts the returned `AsNamedList`.
-///
-/// For mixed values use [`crate::RValue`]. For raw R objects, create a
-/// [`crate::NamedListBuilder`] first, call [`push_sexp`](crate::NamedListBuilder::push_sexp)
-/// as each object is made, and return the builder. It holds a root across
-/// the return to the wrapper.
-///
-/// # Example
-///
-/// ```ignore
-/// #[miniextendr]
-/// fn make_config() -> AsNamedList<Vec<(String, i32)>> {
-///     AsNamedList(vec![
-///         ("width".into(), 100),
-///         ("height".into(), 200),
-///     ])
-/// }
-/// // In R: make_config() returns list(width = 100L, height = 200L)
-/// ```
-#[derive(Debug, Clone)]
-pub struct AsNamedList<T>(pub T);
-
-impl<T> From<T> for AsNamedList<T> {
-    fn from(value: T) -> Self {
-        AsNamedList(value)
-    }
-}
-
-impl<K: AsRef<str>, V: IntoR> IntoR for AsNamedList<Vec<(K, V)>> {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-
-    fn into_sexp(self) -> crate::SEXP {
-        // SAFETY: `into_sexp` for `#[miniextendr]` return values runs on the R
-        // main thread. Each value's `into_sexp()` is built and immediately
-        // `protect_raw`-rooted before the next value's allocation, mirroring the
-        // `#[derive(IntoList)]` codegen — no sibling sits unprotected across an
-        // allocation. The scope drops after `from_raw_pairs` returns. (#1030)
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
-            let pairs: Vec<(K, crate::SEXP)> = self
-                .0
-                .into_iter()
-                .map(|(k, v)| (k, scope.protect_raw(v.into_sexp())))
-                .collect();
-            List::from_raw_pairs(pairs).into_sexp()
-        }
-    }
-}
-
-impl<K: AsRef<str>, V: IntoR, const N: usize> IntoR for AsNamedList<[(K, V); N]> {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-
-    fn into_sexp(self) -> crate::SEXP {
-        // SAFETY: see the `Vec<(K, V)>` impl above — main thread, each value
-        // rooted before the next allocates. (#1030)
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
-            let pairs: Vec<(K, crate::SEXP)> = self
-                .0
-                .into_iter()
-                .map(|(k, v)| (k, scope.protect_raw(v.into_sexp())))
-                .collect();
-            List::from_raw_pairs(pairs).into_sexp()
-        }
-    }
-}
-
-impl<K: AsRef<str>, V: Clone + IntoR> IntoR for AsNamedList<&[(K, V)]> {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-
-    fn into_sexp(self) -> crate::SEXP {
-        // SAFETY: see the `Vec<(K, V)>` impl above — main thread, each value
-        // rooted before the next allocates. (#1030)
-        unsafe {
-            let scope = crate::gc_protect::ProtectScope::new();
-            let pairs: Vec<(&K, crate::SEXP)> = self
-                .0
-                .iter()
-                .map(|(k, v)| (k, scope.protect_raw(v.clone().into_sexp())))
-                .collect();
-            List::from_raw_pairs(pairs).into_sexp()
-        }
-    }
-}
-
-/// Wrap a tuple pair collection and convert it to a **named atomic R vector**
-/// (INTSXP, REALSXP, LGLSXP, RAWSXP, or STRSXP).
-///
-/// Preserves insertion order and allows duplicate names (sequence semantics).
-/// Values must be homogeneous and implement [`AtomicElement`].
-///
-/// # Supported input types
-///
-/// | Input | Bounds |
-/// |-------|--------|
-/// | `Vec<(K, V)>` | `K: AsRef<str>`, `V: AtomicElement` |
-/// | `[(K, V); N]` | `K: AsRef<str>`, `V: AtomicElement` |
-/// | `&[(K, V)]` | `K: AsRef<str>`, `V: Clone + AtomicElement` |
-///
-/// # Example
-///
-/// ```ignore
-/// #[miniextendr]
-/// fn make_scores() -> AsNamedVector<Vec<(&str, f64)>> {
-///     AsNamedVector(vec![("alice", 95.0), ("bob", 87.5)])
-/// }
-/// // In R: make_scores() returns c(alice = 95.0, bob = 87.5)
-/// ```
-#[derive(Debug, Clone)]
-pub struct AsNamedVector<T>(pub T);
-
-impl<T> From<T> for AsNamedVector<T> {
-    fn from(value: T) -> Self {
-        AsNamedVector(value)
-    }
-}
-
-impl<K: AsRef<str>, V: AtomicElement> IntoR for AsNamedVector<Vec<(K, V)>> {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-
-    fn into_sexp(self) -> crate::SEXP {
-        named_vector_from_pairs(self.0)
-    }
-}
-
-impl<K: AsRef<str>, V: AtomicElement, const N: usize> IntoR for AsNamedVector<[(K, V); N]> {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-
-    fn into_sexp(self) -> crate::SEXP {
-        named_vector_from_pairs(self.0)
-    }
-}
-
-impl<K: AsRef<str>, V: Clone + AtomicElement> IntoR for AsNamedVector<&[(K, V)]> {
-    type Error = std::convert::Infallible;
-
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        self.try_into_sexp()
-    }
-
-    fn into_sexp(self) -> crate::SEXP {
-        let (keys, values): (Vec<&K>, Vec<V>) = self.0.iter().map(|(k, v)| (k, v.clone())).unzip();
-        let sexp = V::vec_to_sexp(values);
-        unsafe {
-            let _guard = crate::OwnedProtect::new(sexp);
-            crate::named_vector::set_names_on_sexp(sexp, &keys);
-        }
-        sexp
-    }
-}
-
-/// Shared helper: build a named atomic vector from an owning iterator of (key, value) pairs.
-fn named_vector_from_pairs<K, V>(pairs: impl IntoIterator<Item = (K, V)>) -> crate::SEXP
-where
-    K: AsRef<str>,
-    V: AtomicElement,
-{
-    let (keys, values): (Vec<K>, Vec<V>) = pairs.into_iter().unzip();
-    let sexp = V::vec_to_sexp(values);
-    unsafe {
-        let _guard = crate::OwnedProtect::new(sexp);
-        crate::named_vector::set_names_on_sexp(sexp, &keys);
-    }
-    sexp
-}
-// endregion
-
-// region: Extension traits for ergonomic wrapping
-//
-// These extension traits provide method-style wrapping that works even when
-// the destination type isn't constrained (i.e., `value.wrap_list()` instead
-// of `value.into()` which requires type inference).
-//
-// ```ignore
-// // These all work without type annotations:
-// let wrapped = my_struct.wrap_list();
-// let ptr = my_value.wrap_external_ptr();
-// let native = my_num.wrap_r_native();
-// ```
-
-/// Extension trait for wrapping values as [`AsList`].
-///
-/// This trait is automatically implemented for all types that implement [`IntoList`].
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::convert::AsListExt;
-///
-/// #[derive(IntoList)]
-/// struct Point { x: f64, y: f64 }
-///
-/// let point = Point { x: 1.0, y: 2.0 };
-/// let wrapped: AsList<Point> = point.wrap_list();
-/// ```
-pub trait AsListExt: IntoList + Sized {
-    /// Wrap `self` in [`AsList`] for R list conversion.
-    fn wrap_list(self) -> AsList<Self> {
-        AsList(self)
-    }
-}
-
-impl<T: IntoList> AsListExt for T {}
-
-/// Extension trait for wrapping values as [`AsExternalPtr`].
-///
-/// This trait is automatically implemented for all types that implement [`TypedExternal`].
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::convert::AsExternalPtrExt;
-///
-/// #[derive(ExternalPtr)]
-/// struct Connection { handle: u64 }
-///
-/// let conn = Connection { handle: 42 };
-/// let wrapped: AsExternalPtr<Connection> = conn.wrap_external_ptr();
-/// ```
-pub trait AsExternalPtrExt: TypedExternal + Sized {
-    /// Wrap `self` in [`AsExternalPtr`] for R external pointer conversion.
-    fn wrap_external_ptr(self) -> AsExternalPtr<Self> {
-        AsExternalPtr(self)
-    }
-}
-
-impl<T: TypedExternal> AsExternalPtrExt for T {}
-
-/// Extension trait for wrapping values as [`AsRNative`].
-///
-/// This trait is automatically implemented for all types that implement [`RNativeType`].
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::convert::AsRNativeExt;
-///
-/// let x: f64 = 42.5;
-/// let wrapped: AsRNative<f64> = x.wrap_r_native();
-/// ```
-pub trait AsRNativeExt: RNativeType + Sized {
-    /// Wrap `self` in [`AsRNative`] for native R scalar conversion.
-    fn wrap_r_native(self) -> AsRNative<Self> {
-        AsRNative(self)
-    }
-}
-
-impl<T: RNativeType> AsRNativeExt for T {}
-
-/// Extension trait for wrapping values as [`AsDataFrame`].
-///
-/// Automatically implemented for all `T: IntoDataFrame` (typically `Vec<Row>` where `Row`
-/// derives `DataFrameRow`).
-pub trait AsDataFrameExt: crate::dataframe::IntoDataFrame + Sized {
-    /// Wrap `self` in [`AsDataFrame`] for R data.frame conversion.
-    fn wrap_data_frame(self) -> AsDataFrame<Self> {
-        AsDataFrame(self)
-    }
-}
-
-impl<T: crate::dataframe::IntoDataFrame> AsDataFrameExt for T {}
-
-/// Extension trait for wrapping values as [`AsVctrs`].
-///
-/// Automatically implemented for all `T: IntoVctrs` (typically a `#[derive(Vctrs)]` type).
-#[cfg(feature = "vctrs")]
-pub trait AsVctrsExt: crate::vctrs::IntoVctrs + Sized {
-    /// Wrap `self` in [`AsVctrs`] for R vctrs conversion.
-    fn wrap_vctrs(self) -> AsVctrs<Self> {
-        AsVctrs(self)
-    }
-}
-
-#[cfg(feature = "vctrs")]
-impl<T: crate::vctrs::IntoVctrs> AsVctrsExt for T {}
-
-/// Extension trait for wrapping tuple pair collections as [`AsNamedList`].
-///
-/// # Example
-///
-/// ```ignore
-/// let pairs = vec![("x".to_string(), 1i32), ("y".to_string(), 2i32)];
-/// let wrapped = pairs.wrap_named_list();
-/// ```
-pub trait AsNamedListExt: Sized {
-    /// Wrap `self` in [`AsNamedList`] for named R list conversion.
-    fn wrap_named_list(self) -> AsNamedList<Self> {
-        AsNamedList(self)
-    }
-}
-
-impl<K: AsRef<str>, V: IntoR> AsNamedListExt for Vec<(K, V)> {}
-impl<K: AsRef<str>, V: IntoR, const N: usize> AsNamedListExt for [(K, V); N] {}
-impl<K: AsRef<str>, V: Clone + IntoR> AsNamedListExt for &[(K, V)] {}
-
-/// Extension trait for wrapping tuple pair collections as [`AsNamedVector`].
-///
-/// # Example
-///
-/// ```ignore
-/// let pairs = vec![("alice".to_string(), 95.0f64), ("bob".to_string(), 87.5)];
-/// let wrapped = pairs.wrap_named_vector();
-/// ```
-pub trait AsNamedVectorExt: Sized {
-    /// Wrap `self` in [`AsNamedVector`] for named atomic R vector conversion.
-    fn wrap_named_vector(self) -> AsNamedVector<Self> {
-        AsNamedVector(self)
-    }
-}
-
-impl<K: AsRef<str>, V: AtomicElement> AsNamedVectorExt for Vec<(K, V)> {}
-impl<K: AsRef<str>, V: AtomicElement, const N: usize> AsNamedVectorExt for [(K, V); N] {}
-impl<K: AsRef<str>, V: Clone + AtomicElement> AsNamedVectorExt for &[(K, V)] {}
 // endregion
 
 // region: Display/FromStr trait adapters
@@ -1225,224 +728,6 @@ impl<T: std::fmt::Display> IntoR for AsFromStrVec<T> {
 
 fn display_strings<T: std::fmt::Display>(values: Vec<T>) -> Vec<String> {
     values.into_iter().map(|v| v.to_string()).collect()
-}
-// endregion
-
-// region: Collect — zero-allocation iterator-to-R-vector adapters
-//
-// Naming-convention exemption: the four `Collect*` types below are
-// representation-forcing `IntoR` wrappers, like the `As*` family above, but they
-// intentionally diverge from the `As*` prefix. `As*` wraps a finished value `T`
-// and re-routes its conversion; `Collect*` wraps an *iterator*
-// (`I: ExactSizeIterator`) and drains it straight into a freshly allocated R
-// vector. The `As*`-of-`T` shape does not describe an iterator adapter, so
-// `Collect` (the verb for the operation) is the accurate name. See the module-level
-// docs, `analysis/conversion-control-surface-2026-06-07.md` (§3.4 / §4.5), and #871.
-
-/// Write an `ExactSizeIterator` of native R types directly into an R vector.
-///
-/// Skips the intermediate `Vec` allocation — the R vector is allocated once
-/// and the iterator writes directly into it.
-///
-/// Requires `ExactSizeIterator` because R vectors must know their length
-/// at allocation time.
-///
-/// # Naming
-///
-/// `Collect` is in the representation-forcing wrapper family but does not take the
-/// `As*` prefix used by [`AsList`] / [`AsExternalPtr`] / [`AsRNative`]: those wrap a
-/// finished value `T`, whereas `Collect` wraps an *iterator* and materializes it into
-/// an R vector. The divergence is intentional — see the module docs and #871.
-///
-/// # Example
-///
-/// ```ignore
-/// #[miniextendr]
-/// fn sines(n: i32) -> Collect<impl ExactSizeIterator<Item = f64>> {
-///     Collect((0..n).map(|i| (i as f64).sin()))
-/// }
-/// ```
-pub struct Collect<I>(pub I);
-
-impl<I, T> IntoR for Collect<I>
-where
-    I: ExactSizeIterator<Item = T>,
-    T: crate::RNativeType,
-{
-    type Error = std::convert::Infallible;
-
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<T>(self.0.len());
-            for (slot, val) in dst.iter_mut().zip(self.0) {
-                slot.write(val);
-            }
-            sexp
-        }
-    }
-
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector_unchecked::<T>(self.0.len());
-            for (slot, val) in dst.iter_mut().zip(self.0) {
-                slot.write(val);
-            }
-            sexp
-        }
-    }
-}
-
-/// Write an `ExactSizeIterator` of `String` directly into an R character vector.
-///
-/// Strings require per-element CHARSXP allocation (no bulk `copy_from_slice`),
-/// so this is a separate type from [`Collect`]. Like [`Collect`], it is an
-/// iterator adapter and is exempt from the `As*` naming convention (see #871).
-///
-/// # Example
-///
-/// ```ignore
-/// #[miniextendr]
-/// fn upper(words: Vec<String>) -> CollectStrings<impl ExactSizeIterator<Item = String>> {
-///     CollectStrings(words.into_iter().map(|w| w.to_uppercase()))
-/// }
-/// ```
-pub struct CollectStrings<I>(pub I);
-
-impl<I> IntoR for CollectStrings<I>
-where
-    I: ExactSizeIterator<Item = String>,
-{
-    type Error = std::convert::Infallible;
-
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        // Collect String refs for str_iter_to_strsxp.
-        let strings: Vec<String> = self.0.collect();
-        Ok(crate::into_r::str_iter_to_strsxp(
-            strings.iter().map(|s| s.as_str()),
-        ))
-    }
-
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        let strings: Vec<String> = self.0.collect();
-        Ok(unsafe {
-            crate::into_r::str_iter_to_strsxp_unchecked(strings.iter().map(|s| s.as_str()))
-        })
-    }
-}
-
-/// Write an `ExactSizeIterator` of `Option<T>` directly into an R vector with NA support.
-///
-/// `None` values become `NA` in R. Works for `f64` and `i32`.
-///
-/// Like [`Collect`], this is an iterator adapter and is exempt from the `As*`
-/// naming convention (see #871).
-///
-/// # Example
-///
-/// ```ignore
-/// #[miniextendr]
-/// fn with_gaps(n: i32) -> CollectNA<impl ExactSizeIterator<Item = Option<f64>>> {
-///     CollectNA((0..n).map(|i| if i % 3 == 0 { None } else { Some(i as f64) }))
-/// }
-/// ```
-pub struct CollectNA<I>(pub I);
-
-impl<I> IntoR for CollectNA<I>
-where
-    I: ExactSizeIterator<Item = Option<f64>>,
-{
-    type Error = std::convert::Infallible;
-
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<f64>(self.0.len());
-            for (slot, val) in dst.iter_mut().zip(self.0) {
-                slot.write(val.unwrap_or(crate::altrep_traits::NA_REAL));
-            }
-            sexp
-        }
-    }
-
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector_unchecked::<f64>(self.0.len());
-            for (slot, val) in dst.iter_mut().zip(self.0) {
-                slot.write(val.unwrap_or(crate::altrep_traits::NA_REAL));
-            }
-            sexp
-        }
-    }
-}
-
-/// Write an `ExactSizeIterator` of `Option<i32>` directly into an R integer vector with NA.
-///
-/// Like [`Collect`], this is an iterator adapter and is exempt from the `As*`
-/// naming convention (see #871).
-pub struct CollectNAInt<I>(pub I);
-
-impl<I> IntoR for CollectNAInt<I>
-where
-    I: ExactSizeIterator<Item = Option<i32>>,
-{
-    type Error = std::convert::Infallible;
-
-    #[inline]
-    fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(self.into_sexp())
-    }
-
-    #[inline]
-    unsafe fn try_into_sexp_unchecked(self) -> Result<crate::SEXP, Self::Error> {
-        Ok(unsafe { self.into_sexp_unchecked() })
-    }
-
-    #[inline]
-    fn into_sexp(self) -> crate::SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector::<i32>(self.0.len());
-            for (slot, val) in dst.iter_mut().zip(self.0) {
-                slot.write(val.unwrap_or(crate::altrep_traits::NA_INTEGER));
-            }
-            sexp
-        }
-    }
-
-    #[inline]
-    unsafe fn into_sexp_unchecked(self) -> crate::SEXP {
-        unsafe {
-            let (sexp, dst) = crate::into_r::alloc_r_vector_unchecked::<i32>(self.0.len());
-            for (slot, val) in dst.iter_mut().zip(self.0) {
-                slot.write(val.unwrap_or(crate::altrep_traits::NA_INTEGER));
-            }
-            sexp
-        }
-    }
 }
 // endregion
 

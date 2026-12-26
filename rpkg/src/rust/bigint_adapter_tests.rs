@@ -135,8 +135,8 @@ pub fn bigint_bit_ops(
     x: BigInt,
     y: &str,
     n: u32,
-) -> Result<miniextendr_api::AsNamedVector<Vec<(&'static str, String)>>, String> {
-    Ok(miniextendr_api::AsNamedVector(vec![
+) -> Result<miniextendr_api::NamedVector<Vec<(&'static str, String)>>, String> {
+    Ok(miniextendr_api::NamedVector(vec![
         ("and", RBigIntBitOps::bit_and_str(&x, y)?.to_string()),
         ("or", RBigIntBitOps::bit_or_str(&x, y)?.to_string()),
         ("xor", RBigIntBitOps::bit_xor_str(&x, y)?.to_string()),
@@ -163,8 +163,8 @@ pub fn biguint_bit_ops(
     x: BigUint,
     y: &str,
     n: u32,
-) -> Result<miniextendr_api::AsNamedVector<Vec<(&'static str, String)>>, String> {
-    Ok(miniextendr_api::AsNamedVector(vec![
+) -> Result<miniextendr_api::NamedVector<Vec<(&'static str, String)>>, String> {
+    Ok(miniextendr_api::NamedVector(vec![
         ("and", RBigUintBitOps::bit_and_str(&x, y)?.to_string()),
         ("or", RBigUintBitOps::bit_or_str(&x, y)?.to_string()),
         ("xor", RBigUintBitOps::bit_xor_str(&x, y)?.to_string()),

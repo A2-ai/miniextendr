@@ -161,7 +161,7 @@ fn is_external_value(ty: &syn::Type) -> bool {
     path.qself.is_none()
         && path.path.segments.last().is_some_and(|seg| {
             !NOT_EXTERNAL.contains(&seg.ident.to_string().as_str())
-                && !crate::r_preconditions::has_type_check(ty)
+                && !crate::r_preconditions::has_type_check(ty, false)
         })
 }
 

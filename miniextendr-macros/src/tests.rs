@@ -317,6 +317,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &defaults,
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("defaults(nargs = ..)")
@@ -328,6 +329,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(nargs)")
@@ -442,6 +444,7 @@ fn lazy_dots_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(rest)")
@@ -1365,8 +1368,8 @@ fn param_marker_rebind_follows_the_last_statement() {
         .with_no_na("n".into(), None);
     let pat = |tokens: proc_macro2::TokenStream| -> syn::PatType { syn::parse2(tokens).unwrap() };
     let sexp: syn::Ident = syn::parse_quote!(arg_0);
-    let rebind_s = "let s = :: miniextendr_api :: Checked :: __mx_from_inner (s) ;";
-    let rebind_n = "let n = :: miniextendr_api :: Unchecked :: __mx_from_inner (n) ;";
+    let rebind_s = "let s = :: miniextendr_api :: Checked (s) ;";
+    let rebind_n = "let n = :: miniextendr_api :: Unchecked (n) ;";
 
     let main = builder.build_conversion(&pat(quote::quote!(s: &str)), &sexp);
     assert_eq!(main.last().unwrap().to_string(), rebind_s);
@@ -2112,6 +2115,7 @@ fn method_level_inherits_hints() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("pkg_old is required and hinted")
@@ -3970,7 +3974,7 @@ fn test_derive_altrep_list_generates_registration() {
     );
     assert!(output_str.contains("__impl_altrep_base"));
     assert!(output_str.contains("AltList"));
-    assert!(output_str.contains("with_altrep_data"));
+    assert!(output_str.contains("with_reader"));
     assert!(output_str.contains("impl_inferbase_list"));
 }
 // endregion
@@ -5064,4 +5068,34 @@ fn literal_choice_labels_reject_nul() {
         quote::quote! { pub fn pick(#[miniextendr(choices("a\0b"))] label: String) -> String { label } },
     );
     assert_eq!(errors, ["choices for parameter `label` cannot contain NUL"]);
+}
+
+/// `Lazy<T>` is the type form of `prefer = "lazy"`: the same conversion of the
+/// same payload, for a plain return and inside `Option` and `Result`.
+#[test]
+fn lazy_marker_and_attribute_generate_the_same_conversion() {
+    let expand = |attr: proc_macro2::TokenStream, output: &str| {
+        let output: syn::Type = syn::parse_str(output).unwrap();
+        let item = quote::quote!(pub fn rows(n: i32) -> #output { unimplemented!() });
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item);
+        normalize_tokens(expanded)
+    };
+    for shape in ["{}", "Option<{}>", "Result<{}, String>"] {
+        let plain = shape.replace("{}", "Vec<Row>");
+        let marked = shape.replace("{}", "Lazy<Vec<Row>>");
+        let attribute = expand(quote::quote!(prefer = "lazy"), &plain);
+        assert!(
+            attribute.contains("IntoLazy::into_lazy_sexp("),
+            "{attribute}"
+        );
+        for attr in [quote::quote!(), quote::quote!(prefer = "lazy")] {
+            let marker = expand(attr, &marked);
+            let unmarked = marker
+                .replace("Lazy<Vec<Row>>", "Vec<Row>")
+                .replace(".0)", ")");
+            assert_eq!(unmarked, attribute.replace(".0)", ")"), "{shape}");
+        }
+    }
+    let conflict = expand(quote::quote!(prefer = "list"), "Lazy<Vec<Row>>");
+    assert!(conflict.contains("removeoneofthem"), "{conflict}");
 }

@@ -938,6 +938,7 @@ pub(super) fn extract_methods(
                 &sig.inputs,
                 &[],
                 &attrs.defaults,
+                attrs.coerce,
                 attrs.per_param_span.unwrap_or(span),
             )?;
             check_trait_method_defaults(

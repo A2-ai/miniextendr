@@ -452,7 +452,7 @@ mod exact_numbers;
 pub mod from_r;
 pub mod into_r;
 pub mod into_r_error;
-pub use into_r::{Altrep, IntoR, IntoRAltrep};
+pub use into_r::{Altrep, IntoLazy, IntoR, IntoRAltrep, Lazy};
 /// Container conversions for newtypes (`#[derive(TryFromSexp)]` /
 /// `#[derive(IntoR)]`) and string-parsed types
 /// (`try_from_sexp_via_str_parse!`). See the module docs, #844 and #1766.
@@ -683,9 +683,9 @@ pub use ffi_guard::{GuardMode, guarded_ffi_call, guarded_ffi_call_with_fallback}
 // The unified owned data.frame type + conversion trait family
 pub mod dataframe;
 pub use dataframe::{
-    BuiltDataFrame, ColumnarFrame, DataFrame, DataFrameError, DataFrameShape, FromDataFrame,
-    GroupDeclaration, GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey,
-    SplitResults, group_rows,
+    ColumnarFrame, DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration,
+    GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults,
+    group_rows,
 };
 
 // Closure-per-column DataFrame builder (parallel fill with `rayon`, serial
@@ -838,19 +838,15 @@ pub mod rvalue;
 pub use rvalue::RValue;
 pub mod strvec;
 pub mod typed_list;
-pub use convert::{
-    AsCharacter, AsCharacterVec, AsDataFrame, AsDataFrameExt, AsDenseNumericVec, AsDisplay,
-    AsDisplayVec, AsExternalPtr, AsExternalPtrExt, AsFromStr, AsFromStrVec, AsInteger,
-    AsIntegerVec, AsList, AsListExt, AsNamedList, AsNamedListExt, AsNamedVector, AsNamedVectorExt,
-    AsNumeric, AsNumericVec, AsRNative, AsRNativeExt, Collect, CollectNA, CollectNAInt,
-    CollectStrings, ColumnSource,
-};
 #[cfg(feature = "vctrs")]
-pub use convert::{AsVctrs, AsVctrsExt};
-pub use into_r::Lazy;
+pub use convert::AsVctrs;
+pub use convert::{
+    AsCharacter, AsCharacterVec, AsDataFrame, AsDenseNumericVec, AsDisplay, AsDisplayVec,
+    AsExternalPtr, AsFromStr, AsFromStrVec, AsInteger, AsIntegerVec, AsList, AsNumeric,
+    AsNumericVec, AsRNative, ColumnSource,
+};
 pub use list::{
     BuiltList, IntoList, List, ListAccumulator, ListBuilder, ListMut, NamedList, NamedListBuilder,
-    TryFromList,
 };
 pub use missing::{Missing, is_missing_arg};
 pub use named_vector::{AtomicElement, NamedVec, NamedVector};
@@ -1268,7 +1264,9 @@ pub use optionals::datafusion_impl;
 
 /// N-dimensional R arrays with const generic dimension count.
 pub mod rarray;
-pub use rarray::{RArray, RArray3D, RMatrix, RVector};
+pub mod rvector;
+pub use rarray::{RArray, RArray1D, RArray3D, RMatrix};
+pub use rvector::{IndexedSource, RObject, RString, RVector, RVectorElement};
 
 /// Direct R serialization via serde (no JSON intermediate).
 ///
