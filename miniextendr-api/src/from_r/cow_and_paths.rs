@@ -170,19 +170,34 @@ macro_rules! impl_set_string_try_from_sexp {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let vec: Vec<String> = TryFromSexp::try_from_sexp(sexp)?;
-                Ok(vec.into_iter().collect())
+                let mut set = Self::new();
+                // Collect only success/failure; the distinct count need not
+                // resemble the source length, especially for ALTREP.
+                super::collect_children(sexp, crate::SEXPTYPE::STRSXP, "element", |_| (), |ch, _| {
+                    let text = if ch == SEXP::na_string() {
+                        ""
+                    } else {
+                        // SAFETY: this child is rooted until the next lookup. Only
+                        // an owned copy can escape, and only for a new value.
+                        unsafe { try_charsxp_to_str(ch)? }
+                    };
+                    if !set.contains(text) {
+                        set.insert(text.to_owned());
+                    }
+                    Ok(())
+                })?;
+                Ok(set)
             }
         }
     };
 }
 
 impl_set_string_try_from_sexp!(
-    /// Convert R character vector to `HashSet<String>`.
+    /// Collect distinct strings directly, treating NA as the empty string.
     HashSet
 );
 impl_set_string_try_from_sexp!(
-    /// Convert R character vector to `BTreeSet<String>`.
+    /// Collect distinct strings in sorted order, treating NA as the empty string.
     BTreeSet
 );
 // endregion

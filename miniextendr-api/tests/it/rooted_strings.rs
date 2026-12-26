@@ -4,6 +4,7 @@ use crate::r_test_utils;
 use miniextendr_api::altrep_traits::{AltString, AltVec, Altrep};
 use miniextendr_api::{IntoR, ProtectScope, ProtectedStrVec, R_xlen_t, SEXP, StrVec, TryFromRoot};
 use std::borrow::Cow;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(miniextendr_api::AltrepString)]
@@ -179,6 +180,8 @@ fn indexed_string_failures_are_batched_for_borrowed_and_owned_reads() {
         let root = unsafe { scope.protect(x.as_sexp()) };
         for err in [
             Vec::<String>::try_from_sexp(root.get()).unwrap_err(),
+            HashSet::<String>::try_from_sexp(root.get()).unwrap_err(),
+            BTreeSet::<String>::try_from_sexp(root.get()).unwrap_err(),
             Vec::<Option<String>>::try_from_sexp(root.get()).unwrap_err(),
             Vec::<&str>::try_from_root(root).unwrap_err(),
             Vec::<Option<Cow<str>>>::try_from_root(root).unwrap_err(),
@@ -190,5 +193,31 @@ fn indexed_string_failures_are_batched_for_borrowed_and_owned_reads() {
             assert_eq!(error.r_reason(false), "unavailable (elements 2, 4)");
         }
         assert_eq!(x.get(4).unwrap(), "value 4");
+    });
+}
+
+#[test]
+fn string_sets_match_vector_semantics_for_plain_and_indexed_inputs() {
+    use miniextendr_api::{RVector, TryFromSexp};
+    r_test_utils::with_r_thread(|| {
+        let values = [Some("é"), None, Some(""), Some("東京"), Some("é")];
+        let indexed = RVector::<Option<String>>::indexed_fn(values.len(), move |i| {
+            values[i].map(str::to_owned)
+        })
+        .unwrap();
+        let scope = unsafe { ProtectScope::new() };
+        let plain = unsafe { scope.protect(values.to_vec().into_sexp()) };
+        for input in [plain.get(), indexed.as_sexp()] {
+            let strings = Vec::<String>::try_from_sexp(input).unwrap();
+            assert_eq!(strings, ["é", "", "", "東京", "é"]);
+            assert_eq!(
+                HashSet::<String>::try_from_sexp(input).unwrap(),
+                strings.iter().cloned().collect()
+            );
+            assert_eq!(
+                BTreeSet::<String>::try_from_sexp(input).unwrap(),
+                strings.into_iter().collect()
+            );
+        }
     });
 }
