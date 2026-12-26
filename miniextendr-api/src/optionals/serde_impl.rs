@@ -405,7 +405,9 @@ pub fn json_object_from_sexp_with(
     if sexp.xlength() == 0 {
         return Ok(serde_json::Map::new());
     }
-    let names = sexp.get_names();
+    // SAFETY: a conversion runs on R's main thread. The names that are checked
+    // here are the keys, also when reading them detaches them from the list.
+    let names = unsafe { OwnedProtect::new(sexp.get_names()) };
     if names.type_of() != SEXPTYPE::STRSXP {
         return Err(SexpError::InvalidValue("got a list without names".into()));
     }
@@ -419,10 +421,40 @@ pub fn json_object_from_sexp_with(
     if !unnamed.is_empty() {
         return Err(unnamed.into_element_error());
     }
-    match json_from_sexp_with(sexp, opts)? {
-        JsonValue::Object(map) => Ok(map),
-        _ => unreachable!("a list with names is a JSON object"),
+    list_to_json_object(sexp, *names, opts)
+}
+
+/// The elements of the list `sexp` under the keys `names`, which the caller
+/// roots: converting an element can run ALTREP code that replaces them.
+fn list_to_json_object(
+    sexp: SEXP,
+    names: SEXP,
+    opts: &JsonOptions,
+) -> Result<serde_json::Map<String, JsonValue>, SexpError> {
+    let mut map = serde_json::Map::new();
+    for (position, i) in (0..sexp.xlength()).enumerate() {
+        let charsxp = names.string_elt(i);
+        let key = if charsxp == SEXP::na_string() {
+            format!("V{}", i + 1) // Auto-name for NA keys
+        } else {
+            unsafe { try_charsxp_to_str(charsxp) }
+                .map_err(|e| crate::from_r::name_refusal(position, &e))?
+                .to_string()
+        };
+        match map.entry(key) {
+            serde_json::map::Entry::Vacant(slot) => {
+                // SAFETY: a conversion runs on R's main thread. An ALTREP list
+                // need not keep an element it has returned, and the element's
+                // own callbacks can take it off the list.
+                let element = unsafe { OwnedProtect::new(sexp.vector_elt(i)) };
+                slot.insert(sexp_to_json_value(*element, opts)?);
+            }
+            serde_json::map::Entry::Occupied(slot) => {
+                return Err(SexpError::DuplicateName(slot.key().clone()));
+            }
+        }
     }
+    Ok(map)
 }
 
 /// Helper to handle NA values according to options.
@@ -464,19 +496,23 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
     }
 
     if sexp.is_factor() {
-        let codes: &[i32] = unsafe { sexp.as_slice() };
         let labels = match opts.factor {
             FactorHandling::Index => None,
             FactorHandling::Label => {
-                let levels = sexp.get_levels();
+                // SAFETY: a conversion runs on R's main thread. Reading the
+                // codes or the levels can run ALTREP code that replaces the
+                // levels, so take the ones the factor has now.
+                let levels = unsafe { OwnedProtect::new(sexp.get_levels()) };
                 if levels.type_of() != SEXPTYPE::STRSXP {
                     return Err(SexpError::InvalidValue(
                         "malformed factor: levels are not a character vector".into(),
                     ));
                 }
-                Some((levels, 1..=levels.xlength()))
+                let valid = 1..=levels.xlength();
+                Some((levels, valid))
             }
         };
+        let codes: &[i32] = unsafe { sexp.as_slice() };
         let to_json = |&code: &i32| {
             if code.is_na() {
                 return handle_na(opts);
@@ -576,43 +612,21 @@ fn sexp_to_json_value(sexp: SEXP, opts: &JsonOptions) -> Result<JsonValue, SexpE
             }
         }
         SEXPTYPE::VECSXP => {
-            // Check for names
-            let names = sexp.get_names();
-            let has_names = !names.is_nil() && names.type_of() == SEXPTYPE::STRSXP;
-
-            if has_names {
-                // Convert to object
-                let mut map = serde_json::Map::new();
-                for (position, i) in (0..len).enumerate() {
-                    let charsxp = names.string_elt(i);
-                    let key = if charsxp == SEXP::na_string() {
-                        format!("V{}", i + 1) // Auto-name for NA keys
-                    } else {
-                        unsafe { try_charsxp_to_str(charsxp) }
-                            .map_err(|e| crate::from_r::name_refusal(position, &e))?
-                            .to_string()
-                    };
-                    match map.entry(key) {
-                        serde_json::map::Entry::Vacant(slot) => {
-                            slot.insert(sexp_to_json_value(sexp.vector_elt(i), opts)?);
-                        }
-                        serde_json::map::Entry::Occupied(slot) => {
-                            return Err(SexpError::DuplicateName(slot.key().clone()));
-                        }
-                    }
-                }
-                Ok(JsonValue::Object(map))
+            // SAFETY: a conversion runs on R's main thread.
+            let names = unsafe { OwnedProtect::new(sexp.get_names()) };
+            if names.type_of() == SEXPTYPE::STRSXP {
+                list_to_json_object(sexp, *names, opts).map(JsonValue::Object)
             } else {
-                // Convert to array
                 // A nested element's error carries its own positions, so the
                 // first one is reported as is.
-                let arr: Result<Vec<JsonValue>, SexpError> = (0..len)
+                (0..len)
                     .map(|i| {
-                        let elem = sexp.vector_elt(i);
-                        sexp_to_json_value(elem, opts)
+                        // SAFETY: as in `list_to_json_object`.
+                        let element = unsafe { OwnedProtect::new(sexp.vector_elt(i)) };
+                        sexp_to_json_value(*element, opts)
                     })
-                    .collect();
-                Ok(JsonValue::Array(arr?))
+                    .collect::<Result<_, _>>()
+                    .map(JsonValue::Array)
             }
         }
         _ => Err(SexpError::InvalidValue(format!(

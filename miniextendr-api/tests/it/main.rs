@@ -18,6 +18,8 @@ miniextendr_api::miniextendr_init!();
 
 #[path = "../common/r_test_utils.rs"]
 mod r_test_utils;
+#[path = "../common/scripted_altrep.rs"]
+mod scripted_altrep;
 
 /// Exercise R's actual save and restore dispatch, not a Rust codec directly.
 fn roundtrip(x: &miniextendr_api::OwnedProtect) -> miniextendr_api::OwnedProtect {
@@ -97,6 +99,7 @@ pub mod iterator_adapters;
 pub mod iterator_reader;
 pub mod iterator_states;
 pub mod jiff;
+pub mod json_lifetimes;
 pub mod json_object;
 pub mod json_whole_numbers;
 pub mod language_alloc;
