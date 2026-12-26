@@ -3,6 +3,9 @@
 \name{renamed_text}
 \alias{renamed_text}
 \title{The \code{renamed_text()} generic}
+\usage{
+renamed_text(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

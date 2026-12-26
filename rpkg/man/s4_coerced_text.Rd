@@ -3,6 +3,9 @@
 \name{s4_coerced_text}
 \alias{s4_coerced_text}
 \title{The \code{s4_coerced_text()} generic}
+\usage{
+s4_coerced_text(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
