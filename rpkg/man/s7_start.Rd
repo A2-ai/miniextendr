@@ -3,6 +3,9 @@
 \name{s7_start}
 \alias{s7_start}
 \title{The \code{s7_start()} generic}
+\usage{
+s7_start(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

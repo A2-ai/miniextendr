@@ -3,6 +3,9 @@
 \name{strict_length}
 \alias{strict_length}
 \title{The \code{strict_length()} generic}
+\usage{
+strict_length(x)
+}
 \arguments{
 \item{x}{An object.}
 }

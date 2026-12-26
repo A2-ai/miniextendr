@@ -368,9 +368,9 @@ pub unsafe fn materialized_altrep_region<T: Copy>(
 /// Materialize an ALTREP SEXP into a plain R vector in data2.
 ///
 /// Called by `__impl_altvec_dataptr` when the custom `dataptr()` returns `None`.
-/// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it from
-/// `T::elt()` (which goes through R's ALTREP Elt dispatch), stores in data2,
-/// and returns its pointer. A read-only request records that the new cache
+/// Allocates a destination vector via `alloc_r_vector_unchecked`, fills it
+/// through R's `Get_region` dispatch (and `Elt` where a region reads nothing),
+/// stores in data2, and returns its pointer. A read-only request records that the new cache
 /// still mirrors the Rust values. Use [`cached_numeric_dataptr`] to service
 /// subsequent requests for the same cache.
 ///
@@ -388,17 +388,19 @@ pub unsafe fn materialize_altrep_data2<T: crate::RNativeType>(
     let n = x.len();
     let (vec, dst) = unsafe { crate::into_r::alloc_r_vector_unchecked::<T>(n) };
     let cache = unsafe { crate::OwnedProtect::new(vec) };
-    // One dispatch per run of slots, not one per slot: each has an unwind guard.
+    // One dispatch for a run of elements: each is guarded against unwinding.
     let mut filled = 0;
     while filled < n {
         let start = isize::try_from(filled).expect("ALTREP length fits isize");
         let rest = isize::try_from(n - filled).expect("ALTREP length fits isize");
+        // SAFETY: `rest` slots follow `filled` in the buffer. It is not cached
+        // on `x` yet, so the read goes to the class's own methods.
         let read = unsafe { T::get_region(x, start, rest, dst[filled..].as_mut_ptr().cast()) };
-        if read <= 0 {
+        if let Ok(read @ 1..) = usize::try_from(read) {
+            filled += read;
+        } else {
             dst[filled].write(T::elt(x, start));
             filled += 1;
-        } else {
-            filled += read.unsigned_abs();
         }
     }
 

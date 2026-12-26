@@ -3,6 +3,9 @@
 \name{s4_optional_str}
 \alias{s4_optional_str}
 \title{The \code{s4_optional_str()} generic}
+\usage{
+s4_optional_str(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

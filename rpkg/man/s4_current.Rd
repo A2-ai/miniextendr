@@ -3,6 +3,9 @@
 \name{s4_current}
 \alias{s4_current}
 \title{The \code{s4_current()} generic}
+\usage{
+s4_current(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

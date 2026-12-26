@@ -3051,7 +3051,27 @@ fn resolve_generic_doc_markers(content: String, hand_written: &[HandWrittenFile]
                     }
                 }
                 result.push_str("#' }\n");
-                for arg in dispatch.split(',').map(str::trim) {
+                // `R CMD check` reports `\arguments` without `\usage`, and
+                // roxygen2 can't derive the usage of a `NULL` block. In a usage
+                // section `%` starts a comment.
+                let quoted = |name: &str| {
+                    if is_syntactic_r_name(name) {
+                        name.to_owned()
+                    } else {
+                        format!("`{}`", name.replace('%', "\\%"))
+                    }
+                };
+                let formals = || dispatch.split(',').map(str::trim);
+                let mut usage: Vec<String> = formals().map(quoted).collect();
+                if !no_dots {
+                    usage.push("...".to_owned());
+                }
+                result.push_str(&format!(
+                    "#' @usage {}({})\n",
+                    quoted(&generic),
+                    usage.join(", ")
+                ));
+                for arg in formals() {
                     result.push_str(&format!("#' @param {arg} An object.\n"));
                 }
                 if !no_dots {

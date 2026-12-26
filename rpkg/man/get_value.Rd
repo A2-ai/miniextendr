@@ -3,6 +3,9 @@
 \name{get_value}
 \alias{get_value}
 \title{The \code{get_value()} generic}
+\usage{
+get_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

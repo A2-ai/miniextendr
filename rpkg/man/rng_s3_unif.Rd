@@ -3,6 +3,9 @@
 \name{rng_s3_unif}
 \alias{rng_s3_unif}
 \title{The \code{rng_s3_unif()} generic}
+\usage{
+rng_s3_unif(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

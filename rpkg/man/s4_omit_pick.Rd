@@ -3,6 +3,9 @@
 \name{s4_omit_pick}
 \alias{s4_omit_pick}
 \title{The \code{s4_omit_pick()} generic}
+\usage{
+s4_omit_pick(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

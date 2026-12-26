@@ -3,6 +3,9 @@
 \name{get}
 \alias{get}
 \title{The \code{get()} generic}
+\usage{
+get(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

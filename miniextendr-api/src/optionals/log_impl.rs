@@ -339,10 +339,10 @@ pub fn drain_log_queue() {
         return;
     }
 
-    // Bounded: other threads keep sending while this renders.
     RECEIVER.with(|cell| {
         // A thread without the queue has no overflow to report either.
         let Some(rx) = cell.get() else { return };
+        // Bounded: other threads keep sending while this renders.
         for (level, msg) in rx.try_iter().take(QUEUE_CAPACITY) {
             render(level, &msg);
         }

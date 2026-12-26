@@ -3,6 +3,9 @@
 \name{rule_check}
 \alias{rule_check}
 \title{The \code{rule_check()} generic}
+\usage{
+rule_check(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -3,7 +3,7 @@
 //! method of the same name can't stand in for it.
 
 use miniextendr_api::{
-    NamedVector, JiffDate, JiffDateTime, JiffTime, NamedListBuilder, RDateTime, RSignedDuration,
+    JiffDate, JiffDateTime, JiffTime, NamedListBuilder, NamedVector, RDateTime, RSignedDuration,
     RSpan, RTime, RTimestamp, RZoned, SignedDuration, Span, Timestamp, Zoned, miniextendr,
 };
 

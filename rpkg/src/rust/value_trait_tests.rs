@@ -5,7 +5,7 @@
 use miniextendr_api::condition::RError;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::named_vector::AtomicElement;
-use miniextendr_api::{NamedVector, IntoR, MaybeNa, NonNa, SEXP, miniextendr};
+use miniextendr_api::{IntoR, MaybeNa, NamedVector, NonNa, SEXP, miniextendr};
 
 // region: AtomicElement
 

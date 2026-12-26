@@ -3,6 +3,9 @@
 \name{read_level}
 \alias{read_level}
 \title{The \code{read_level()} generic}
+\usage{
+read_level(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

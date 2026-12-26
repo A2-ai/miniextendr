@@ -3,6 +3,9 @@
 \name{s7_end}
 \alias{s7_end}
 \title{The \code{s7_end()} generic}
+\usage{
+s7_end(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 
