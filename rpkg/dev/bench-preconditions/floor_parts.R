@@ -1,5 +1,7 @@
-# What is in the ~660 ns no-guard floor? Byte-compiled hand variants of the
-# generated `pcb_i32_u` wrapper, dropping one piece at a time.
+# What does a wrapper that passes its arguments cost, piece by piece?
+# Byte-compiled hand copies of that shape around the C wrapper of `pcb_i32`,
+# dropping one piece at a time, next to the generated wrapper, which passes its
+# frame.
 #
 # Usage: Rscript rpkg/dev/bench-preconditions/floor_parts.R > floor_parts.log
 # PCB_REPS (default 3) and PCB_MIN_TIME (default 0.4) as in bench.R.
@@ -13,24 +15,17 @@ cmp <- function(f) {
   environment(f) <- ns
   compiler::cmpfun(f)
 }
-generated <- ns$pcb_i32_u
+generated <- ns$pcb_i32
 full <- cmp(function(x) {
-  .val <- .Call(C_miniextendr_pcb_i32_u, .call = sys.call(), x)
+  .val <- .Call(C_miniextendr_pcb_i32, .call = sys.call(), x)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
-# The comparison is only meaningful while the hand copy is the generated body.
-same <- identical(deparse(body(full)), deparse(body(generated)))
-cat("hand copy matches the generated pcb_i32_u:", same, "\n")
-if (!same) {
-  cat("generated wrapper is now:\n")
-  print(generated)
-}
-no_post <- cmp(function(x) .Call(C_miniextendr_pcb_i32_u, .call = sys.call(), x))
+no_post <- cmp(function(x) .Call(C_miniextendr_pcb_i32, .call = sys.call(), x))
 no_syscall <- cmp(function(x) {
-  .val <- .Call(C_miniextendr_pcb_i32_u, .call = NULL, x)
+  .val <- .Call(C_miniextendr_pcb_i32, .call = NULL, x)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 })
-bare <- cmp(function(x) .Call(C_miniextendr_pcb_i32_u, .call = NULL, x))
+bare <- cmp(function(x) .Call(C_miniextendr_pcb_i32, .call = NULL, x))
 res <- list()
 for (rep in seq_len(REPS)) {
   bm <- bench::mark(generated = generated(1L), hand_full = full(1L), no_post_check = no_post(1L),
