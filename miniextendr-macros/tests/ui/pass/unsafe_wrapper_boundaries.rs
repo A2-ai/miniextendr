@@ -1,5 +1,5 @@
 //! Compile-pass test for #2124: an `unsafe fn` is accepted only where no
-//! generated wrapper calls it (a skipped trait method, an ignored inherent
+//! generated wrapper calls it (a skipped trait or inherent
 //! method, raw `extern "C-unwind"` registration). The rejected forms are the
 //! `unsafe_wrapper_*` compile-fail tests.
 
@@ -78,7 +78,7 @@ unsafe impl Trusted for Host {
 pub struct EnvHost;
 #[miniextendr(env, noexport)]
 impl EnvHost {
-    #[miniextendr(env(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     // A safe ABI-qualified method is an ordinary safe call.
     pub extern "C" fn c_abi(&self) -> i32 { 2 }
@@ -88,7 +88,7 @@ impl EnvHost {
 pub struct R6Host;
 #[miniextendr(r6, noexport)]
 impl R6Host {
-    #[miniextendr(r6(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn safe(&self) -> i32 { 2 }
 }
@@ -97,7 +97,7 @@ impl R6Host {
 pub struct S3Host;
 #[miniextendr(s3, noexport)]
 impl S3Host {
-    #[miniextendr(s3(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn s3_safe(&self) -> i32 { 2 }
 }
@@ -106,7 +106,7 @@ impl S3Host {
 pub struct S4Host;
 #[miniextendr(s4, noexport)]
 impl S4Host {
-    #[miniextendr(s4(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn host_safe(&self) -> i32 { 2 }
 }
@@ -115,7 +115,7 @@ impl S4Host {
 pub struct S7Host;
 #[miniextendr(s7, noexport)]
 impl S7Host {
-    #[miniextendr(s7(ignore))]
+    #[miniextendr(skip)]
     pub unsafe fn unchecked(&self) -> i32 { 1 }
     pub fn s7_safe(&self) -> i32 { 2 }
 }
@@ -135,6 +135,27 @@ pub fn safe_adapter(value: i32) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn raw_identity(value: SEXP) -> SEXP {
     value
+}
+
+// endregion
+
+// region: signatures that no wrapper could have
+
+/// The rules for an exposed method don't apply to a skipped one: names that R
+/// reserves, an `s4_` prefix, argument and return types without a conversion,
+/// an RNG guard and markers.
+#[derive(ExternalPtr)]
+pub struct Skipped;
+#[miniextendr(s4, noexport)]
+impl Skipped {
+    pub fn new() -> Self { Self }
+    #[miniextendr(skip)]
+    pub fn s4_apply(&self, repeat: i32, function: &dyn Fn(i32) -> i32) -> i32 { function(repeat) }
+    #[miniextendr(skip)]
+    pub fn draw(&self, _rng: &miniextendr_api::RngGuard) -> miniextendr_api::Invisible<Vec<Self>> {
+        miniextendr_api::Invisible(Vec::new())
+    }
+    pub fn size(&self) -> i32 { 0 }
 }
 
 // endregion

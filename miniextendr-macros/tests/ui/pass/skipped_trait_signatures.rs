@@ -42,12 +42,29 @@ impl Generic<i32> for Store {
 
 #[miniextendr(env, noexport)]
 impl Store {
-    #[miniextendr(env(ignore))]
+    #[miniextendr(skip)]
     pub async fn rust_future<T>(self, value: T, _dots: LazyDots<'_>) -> T { value }
+    #[miniextendr(skip)]
+    pub fn unboxed(self: Box<Self>) -> i32 { self.0 }
+}
+
+pub struct Payload(f64);
+
+// A vctrs class has no Rust object behind it, but a Rust-only method may
+// still take or return one.
+#[miniextendr(vctrs(kind = "vctr", base = "double"), class = "mx_payload", noexport)]
+impl Payload {
+    pub fn new(x: Vec<f64>) -> Vec<f64> { x }
+    #[miniextendr(skip)]
+    pub fn from_value(x: f64) -> Self { Payload(x) }
+    #[miniextendr(skip)]
+    pub fn value(&self) -> f64 { self.0 }
 }
 
 fn main() {
     assert_eq!(Store(7).map("ok"), "ok");
     assert_eq!(Store(7).array([3, 5]), [3, 5]);
     assert_eq!(Store(7).consume(), 7);
+    assert_eq!(Box::new(Store(7)).unboxed(), 7);
+    assert_eq!(Payload::from_value(2.0).value(), 2.0);
 }

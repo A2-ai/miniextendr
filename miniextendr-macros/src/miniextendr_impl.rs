@@ -737,8 +737,8 @@ pub struct S7MethodAttrs {
 /// Per-method attributes for class system customization.
 #[derive(Debug, Default)]
 pub struct MethodAttrs {
-    /// Skip this method
-    pub ignore: bool,
+    /// `skip`: the method stays Rust-only and gets no R wrapper
+    pub skip: bool,
     /// Mark as constructor
     pub constructor: bool,
     /// `invisible` / `visible` method option (#1213): `Some(true)` makes the R
@@ -1787,9 +1787,10 @@ impl ParsedMethod {
     /// Parse method attributes in #[miniextendr(class_system(...))] format.
     ///
     /// Supported formats:
-    /// - `#[miniextendr(r6(ignore, constructor, finalize, private, generic = "...")]`
-    /// - `#[miniextendr(s3(ignore, constructor, generic = "..."))]`
-    /// - `#[miniextendr(s7(ignore, constructor, generic = "..."))]`
+    /// - `#[miniextendr(skip)]` and `#[miniextendr(constructor)]`, for every class system
+    /// - `#[miniextendr(r6(finalize, private, generic = "..."))]`
+    /// - `#[miniextendr(s3(generic = "..."))]`
+    /// - `#[miniextendr(s7(getter, prop = "..."))]`
     /// - etc.
     ///
     /// `coerce_default` is the `coerce` of a method that spells neither
@@ -1823,16 +1824,12 @@ impl ParsedMethod {
                     || meta.path.is_ident("s4");
 
                 if is_class_meta {
-                    // Parse the inner options: r6(ignore, constructor, ...)
+                    // Parse the inner options: r6(finalize, ...)
                     meta.parse_nested_meta(|inner| {
-                        if inner.path.is_ident("ignore") {
-                            method_attrs.ignore = true;
-                        } else if inner.path.is_ident("invisible") {
+                        if inner.path.is_ident("invisible") {
                             method_attrs.force_invisible = Some(true);
                         } else if inner.path.is_ident("visible") {
                             method_attrs.force_invisible = Some(false);
-                        } else if inner.path.is_ident("constructor") {
-                            method_attrs.constructor = true;
                         } else if inner.path.is_ident("finalize") {
                             method_attrs.r6.finalize = true;
                             method_attrs.r6.finalize_span = Some(inner.path.span());
@@ -2003,7 +2000,7 @@ impl ParsedMethod {
                             }
                         } else {
                             return Err(inner.error(
-                                "unknown method option; expected one of: ignore, constructor, finalize, private, active, check_interrupt, coerce, no_coerce, rng, unwrap_in_r, wrap, serialize, serde_error, generic, receiver, class, getter, setter, validate, prop, default, required, frozen, deprecated, no_dots, dispatch, fallback, no_shortcut, convert_from, convert_to, deep_clone, r_entry, r_post_checks, r_on_exit, r_name, postfix, invisible, visible"
+                                "unknown method option; expected one of: finalize, private, active, check_interrupt, coerce, no_coerce, rng, unwrap_in_r, wrap, serialize, serde_error, generic, receiver, class, getter, setter, validate, prop, default, required, frozen, deprecated, no_dots, dispatch, fallback, no_shortcut, convert_from, convert_to, deep_clone, r_entry, r_post_checks, r_on_exit, r_name, postfix, invisible, visible; `skip` and `constructor` are written on their own, as `#[miniextendr(skip)]`"
                             ));
                         }
                         Ok(())
@@ -2273,6 +2270,10 @@ impl ParsedMethod {
                         })?;
                         method_attrs.r_on_exit = Some(crate::miniextendr_fn::ROnExit { expr, add, after });
                     }
+                } else if meta.path.is_ident("skip") {
+                    method_attrs.skip = true;
+                } else if meta.path.is_ident("constructor") {
+                    method_attrs.constructor = true;
                 } else if meta.path.is_ident("noexport") {
                     method_attrs.noexport = true;
                 } else if meta.path.is_ident("internal") {
@@ -2298,7 +2299,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: skip, constructor, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -2413,12 +2414,14 @@ impl ParsedMethod {
         let env = Self::detect_env(&item.sig);
         let mut method_attrs =
             Self::parse_method_attrs(&item.attrs, coerce_default, strict_default)?;
-        // An ignored method gets no wrapper, like a skipped trait method.
-        if !method_attrs.ignore {
+        // A skipped method gets no wrapper, as on a trait: the rules for an
+        // exposed signature, here and below, don't apply to it.
+        let skip = method_attrs.skip;
+        if !skip {
             crate::miniextendr_fn::check_async_export(&item.sig)?;
             crate::miniextendr_fn::require_safe_wrapper(
                 &item.sig,
-                "move it to an `impl` block without `#[miniextendr]`",
+                "mark it `#[miniextendr(skip)]`",
             )?;
         }
 
@@ -2432,14 +2435,17 @@ impl ParsedMethod {
             &mut method_attrs.defaults,
         )?;
         crate::miniextendr_fn::strip_parameter_options(&mut item.sig);
-        let dots_ident = crate::miniextendr_fn::find_dots_param(&item.sig.inputs)?;
+        let dots_ident = match crate::miniextendr_fn::find_dots_param(&item.sig.inputs) {
+            Err(_) if skip => None,
+            found => found?,
+        };
         let has_dots = dots_ident.is_some();
 
         // Keep the emitted method intact. Only the wrapper sees the peeled
         // types; record each rebinding while merging the parameter's policy.
         let mut peeled_sig = item.sig.clone();
         let mut param_markers = Vec::new();
-        for arg in &mut peeled_sig.inputs {
+        for arg in peeled_sig.inputs.iter_mut().filter(|_| !skip) {
             let syn::FnArg::Typed(pt) = arg else { continue };
             let (markers, inner) = crate::type_inspect::peel_param_markers(&pt.ty)?;
             if markers.is_empty() {
@@ -2537,7 +2543,12 @@ impl ParsedMethod {
             let param_name = crate::naming::ident_name(&pat_ident.ident);
 
             // Validate Missing nesting and Missing<Dots>
-            crate::miniextendr_fn::validate_param_type(pat_type.ty.as_ref(), pat_type.ty.span())?;
+            if !skip {
+                crate::miniextendr_fn::validate_param_type(
+                    pat_type.ty.as_ref(),
+                    pat_type.ty.span(),
+                )?;
+            }
 
             // Validate: no defaults on Dots-type parameters
             if crate::miniextendr_fn::is_dots_type(pat_type.ty.as_ref())
@@ -2557,7 +2568,11 @@ impl ParsedMethod {
 
         // Return markers (#1213): validated and recorded here, stripped from the
         // signature the codegen sees below.
-        let (markers, peeled_output) = crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?;
+        let (markers, peeled_output) = if skip {
+            (Default::default(), item.sig.output.clone())
+        } else {
+            crate::type_inspect::ReturnMarkers::peel(&item.sig.output)?
+        };
         let other_result_option = method_attrs
             .serialize
             .then_some("serialize")
@@ -2604,18 +2619,23 @@ impl ParsedMethod {
 
         // The RNG guard (#2002): a `&RngGuard` parameter turns `rng` on and
         // takes no option, which the method-level forms would name.
-        method_attrs.rng = crate::miniextendr_fn::manages_rng(
-            &peeled_sig.inputs,
-            method_attrs.rng.then_some(true),
-            |name| method_attrs.per_param.contains_key(name) || param_defaults.contains_key(name),
-        )?;
+        if !skip {
+            method_attrs.rng = crate::miniextendr_fn::manages_rng(
+                &peeled_sig.inputs,
+                method_attrs.rng.then_some(true),
+                |name| {
+                    method_attrs.per_param.contains_key(name) || param_defaults.contains_key(name)
+                },
+            )?;
+        }
 
         // Consuming `self` receivers (#1432): supported for every return shape
         // (see `ReceiverKind::Value`). Two things stay rejected: a receiver type
         // the wrapper cannot hand over (`self: Box<Self>` / `Rc<Self>` ...), and
         // the `constructor` marker, which describes receiverless `fn new()`.
         if env == ReceiverKind::Value {
-            if let Some(syn::FnArg::Receiver(r)) = item.sig.inputs.first()
+            if !skip
+                && let Some(syn::FnArg::Receiver(r)) = item.sig.inputs.first()
                 && r.colon_token.is_some()
                 && !matches!(r.ty.as_ref(), syn::Type::Path(tp)
                     if tp.path.segments.last().is_some_and(|seg| seg.ident == "Self")
@@ -2668,8 +2688,12 @@ impl ParsedMethod {
             ));
         }
 
-        crate::conversion_policy::strict_return(&sig.output, method_attrs.serialize, false)?;
-        let (return_wrap, output) = crate::return_wrap::resolve(&sig.output, method_attrs.wrap)?;
+        let (return_wrap, output) = if skip && method_attrs.wrap.is_none() {
+            (None, sig.output.clone())
+        } else {
+            crate::conversion_policy::strict_return(&sig.output, method_attrs.serialize, false)?;
+            crate::return_wrap::resolve(&sig.output, method_attrs.wrap)?
+        };
         if return_wrap.is_some() && (method_attrs.serialize || method_attrs.unwrap_in_r) {
             return Err(syn::Error::new_spanned(
                 &item.sig.output,
@@ -2696,8 +2720,7 @@ impl ParsedMethod {
 
     /// Returns true if this method should be included in the class.
     pub fn should_include(&self) -> bool {
-        // Skip ignored methods
-        !self.method_attrs.ignore
+        !self.method_attrs.skip
     }
 
     /// Returns true if this method should be private in R6.
@@ -3234,8 +3257,9 @@ impl ParsedImpl {
         // and carries no `.ptr`.  There is no Rust `Self`
         // stored anywhere — the vector payload IS the R object.  Instance methods must be
         // expressed as static methods receiving the vector data by parameter.
+        // A skipped method has no wrapper, so neither applies to it.
         if attrs.class_system == ClassSystem::Vctrs {
-            for method in &methods {
+            for method in methods.iter().filter(|m| m.should_include()) {
                 // Check 1: constructor return type
                 let is_ctor = method.is_constructor(attrs.class_system)
                     && method.env != ReceiverKind::Ref
@@ -3599,7 +3623,7 @@ impl ParsedImpl {
     }
 
     /// The constructor the block declares: the method marked
-    /// `#[miniextendr(<system>(constructor))]` (at most one,
+    /// `#[miniextendr(constructor)]` (at most one,
     /// [`check_constructor_markers`](Self::check_constructor_markers)), else
     /// a receiver-less `new` returning `Self` or `ExternalPtr<Self>`. A vctrs
     /// `new` returns the vector payload (e.g. `Vec<f64>`) for `vctrs::new_vctr()`.
@@ -3678,13 +3702,9 @@ impl ParsedImpl {
         std::borrow::Cow::Owned(tags)
     }
 
-    /// Refuse two methods marked `#[miniextendr(<system>(constructor))]`: a
+    /// Refuse two methods marked `#[miniextendr(constructor)]`: a
     /// class has one constructor.
     fn check_constructor_markers(&self) -> syn::Result<()> {
-        let marker = format!(
-            "#[miniextendr({}(constructor))]",
-            self.class_system.to_ident()
-        );
         let mut marked = self
             .included_methods()
             .filter(|m| m.method_attrs.constructor);
@@ -3692,7 +3712,7 @@ impl ParsedImpl {
             return Err(syn::Error::new_spanned(
                 &second.ident,
                 format!(
-                    "`{}` and `{}` are both marked `{marker}`; a class has one constructor. \
+                    "`{}` and `{}` are both marked `#[miniextendr(constructor)]`; a class has one constructor. \
                      Drop the marker from one: it becomes a static method.",
                     first.ident, second.ident,
                 ),
@@ -4496,8 +4516,7 @@ impl ClassWrapper {
         head.insert(pos, CLASS_DOC_LINES_MARKER.to_string());
         if let Some(import) = crate::lifecycle::collect_lifecycle_imports(
             parsed_impl
-                .methods
-                .iter()
+                .included_methods()
                 .filter_map(|m| m.method_attrs.lifecycle.as_ref()),
         ) {
             self.class_doc_lines.push(format!("#' {import}"));

@@ -106,7 +106,7 @@ impl Marked {
     pub fn new(values: Vec<f64>) -> Vec<f64> {
         values
     }
-    #[miniextendr(s3(constructor))]
+    #[miniextendr(constructor)]
     pub fn counts(values: Vec<i32>) -> Vec<i32> {
         values
     }
@@ -190,7 +190,7 @@ impl TwoConstructors {
 }
 #[miniextendr(vctrs)]
 impl TwoConstructors {
-    #[miniextendr(s3(constructor))]
+    #[miniextendr(constructor)]
     pub fn counts(values: Vec<i32>) -> Vec<i32> {
         values
     }

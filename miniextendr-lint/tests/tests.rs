@@ -277,7 +277,7 @@ fn mxl121_marked_constructor() {
         r#"
         #[miniextendr(env)]
         impl Widget {
-            #[miniextendr(env(constructor))]
+            #[miniextendr(constructor)]
             pub fn parse(text: &str) -> Result<Self, String> { todo!() }
         }
         "#,
@@ -2511,7 +2511,7 @@ impl Widget {
     /// See [in_method()].
     pub fn method(&self) {}
     /// [ignored()]
-    #[miniextendr(r6(ignore))]
+    #[miniextendr(skip)]
     pub fn ignored(&self) {}
     /// [no_rd()]
     /// @noRd

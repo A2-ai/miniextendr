@@ -590,7 +590,7 @@ pub struct ClassBlockEntry {
     /// [`collect_r_wrappers`] writes the type found here.
     pub parent_type: Option<fn() -> &'static str>,
     /// The Rust name of the block's class constructor, `""` when it has
-    /// none: the method marked `#[miniextendr(<system>(constructor))]`, else a
+    /// none: the method marked `#[miniextendr(constructor)]`, else a
     /// receiver-less `new` returning `Self` or `ExternalPtr<Self>`, else
     /// ([`constructor_inferred`](Self::constructor_inferred)) the block's one
     /// [candidate](Self::constructor_candidates).
@@ -705,7 +705,7 @@ pub struct CoercionImplEntry {
 }
 
 /// Implemented by `#[miniextendr]` for each type with an impl block that
-/// declares its class constructor (`#[miniextendr(<system>(constructor))]`,
+/// declares its class constructor (`#[miniextendr(constructor)]`,
 /// or a receiver-less `new` returning `Self` or `ExternalPtr<Self>`). The type
 /// `Block` is private to that impl block, so two such blocks don't conflict
 /// here. The wrapper writer refuses them (`merge_class_blocks`).
@@ -716,9 +716,8 @@ pub struct CoercionImplEntry {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` has several methods that could be its constructor, and none is declared",
     label = "this method returns `Self` and takes no receiver, like another method of `{Self}`",
-    note = "mark the constructor with the class system's `constructor` option, e.g. \
-            `#[miniextendr(r6(constructor))]`, or name it `new`; the other methods stay static \
-            factory methods"
+    note = "mark the constructor with `#[miniextendr(constructor)]`, or name it `new`; the other \
+            methods stay static factory methods"
 )]
 pub trait ClassConstructor<Block> {}
 
@@ -2149,7 +2148,7 @@ fn class_doc_conflicts(definer: &ClassBlockEntry, blocks: &[&ClassBlockEntry]) -
 /// merge, each in the rendering that agrees with the decision.
 ///
 /// - A block that declares the constructor
-///   (`#[miniextendr(<system>(constructor))]`, or a receiver-less `new`
+///   (`#[miniextendr(constructor)]`, or a receiver-less `new`
 ///   returning `Self` or `ExternalPtr<Self>`) has it. A block that would
 ///   infer one takes its [`demoted`](ClassBlockEntry::demoted) rendering,
 ///   where that method is a static method. Two declaring blocks are refused
@@ -2188,14 +2187,9 @@ fn resolve_class_constructor<'a>(
                 format!("{} in {}", names.join(", "), class_block_name(b))
             })
             .collect();
-        // The class system is the first word of the settings, `r6(...)`.
-        let settings = blocks[0].settings;
-        let system = &settings[..settings
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(settings.len())];
         return Err(format!(
             "miniextendr: `{}` has several methods that could be its constructor, and none \
-             is declared: {}. Mark the constructor with `#[miniextendr({system}(constructor))]` \
+             is declared: {}. Mark the constructor with `#[miniextendr(constructor)]` \
              (or name it `new`); the others stay static factory methods.",
             blocks[0].rust_type,
             listed.join("; "),

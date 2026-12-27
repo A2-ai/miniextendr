@@ -15,7 +15,7 @@ impl Money {
 
 #[miniextendr(vctrs)]
 impl Money {
-    #[miniextendr(s3(constructor))]
+    #[miniextendr(constructor)]
     pub fn cents(amounts: Vec<i32>) -> Vec<i32> {
         amounts
     }

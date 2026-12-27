@@ -105,8 +105,8 @@ same object twice where one borrow is mutable raises an error of class
 `miniextendr_borrow_conflict`; take `Vec<ExternalPtr<T>>` and `borrow_mut()`
 one element at a time for a list that may repeat an object.
 
-The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
-with the class system), else a receiver-less `new`, else the type's one
+The constructor is the method marked `#[miniextendr(constructor)]` (in any class
+system), else a receiver-less `new`, else the type's one
 receiver-less method returning bare `Self`. The others are static factories.
 Several such methods and no `new` or marker is an error. A constructor not named
 `new` is a static method under its own name too. A type without one (its

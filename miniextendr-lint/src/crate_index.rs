@@ -447,9 +447,11 @@ fn collect_doc_links(item: &Item, data: &mut FileData) {
         for impl_item in &item_impl.items {
             if let syn::ImplItem::Fn(method) = impl_item
                 && !doc_links::has_tag(&method.attrs, "noRd")
-                && !parse_miniextendr_impl_attrs(&method.attrs).omit_doc_comment
             {
-                data.doc_links.collect(&method.attrs, true);
+                let flags = parse_miniextendr_impl_attrs(&method.attrs);
+                if !flags.skip && !flags.omit_doc_comment {
+                    data.doc_links.collect(&method.attrs, true);
+                }
             }
         }
     }
@@ -477,9 +479,14 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                 }
             }
             Item::Impl(item_impl) if has_miniextendr_attr(&item_impl.attrs) => {
+                // The methods that get an R wrapper: a skipped one is plain Rust.
                 let methods = || {
                     item_impl.items.iter().filter_map(|item| match item {
-                        syn::ImplItem::Fn(method) => Some(method),
+                        syn::ImplItem::Fn(method)
+                            if !parse_miniextendr_impl_attrs(&method.attrs).skip =>
+                        {
+                            Some(method)
+                        }
                         _ => None,
                     })
                 };
@@ -513,7 +520,7 @@ fn collect_items_recursive(items: &[Item], data: &mut FileData) {
                             .class_system
                             .unwrap_or_default(),
                         has_constructor_marker: methods()
-                            .any(|method| has_constructor_attr(&method.attrs)),
+                            .any(|method| parse_miniextendr_impl_attrs(&method.attrs).constructor),
                         line,
                         first_line: item_impl
                             .attrs
@@ -816,32 +823,6 @@ fn scan_ffi_unchecked_calls(lines: &[&str], data: &mut FileData) {
             search_from = abs_pos + PREFIX.len() + ident_end;
         }
     }
-}
-
-/// Returns true when the attribute list contains `#[miniextendr(constructor)]` or
-/// `#[miniextendr(r6(constructor))]` / `#[miniextendr(s3(constructor))]` etc.
-fn has_constructor_attr(attrs: &[syn::Attribute]) -> bool {
-    for attr in attrs {
-        if attr
-            .path()
-            .segments
-            .last()
-            .is_none_or(|seg| seg.ident != "miniextendr")
-        {
-            continue;
-        }
-        if let syn::Meta::List(meta_list) = &attr.meta {
-            let tokens = meta_list.tokens.to_string();
-            // Accept both `constructor` at top level and inside `r6(...)`, `s3(...)`, etc.
-            if tokens
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|t| t == "constructor")
-            {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 // region: MXL305 — raw R evaluation in a `#[miniextendr]` body
