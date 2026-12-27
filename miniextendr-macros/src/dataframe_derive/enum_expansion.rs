@@ -18,7 +18,7 @@ use super::{
     column_sexp, companion_debug_clone, companion_lifetime_marker, datetime_column_ty,
     datetime_feature_assertions, expand_sequence, expand_struct, expanded_elem_idents,
     field_is_borrowed_ref, fixed_array_elems, from_rows_par_override, is_bare_reader_scalar_ty,
-    is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn, option_payload, parallel_columns_impl,
+    is_raw_scalar_ty, is_reader_scalar_ty, list_column, option_payload, parallel_columns_impl,
     parse_field_attrs, raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
@@ -893,8 +893,7 @@ pub(super) fn derive_enum_dataframe(
             let column = col(names.ident(&c.col_name));
             let ty = &c.ty;
             if as_list_struct_col_names.contains(&name) {
-                let into_list = list_column_fn(ty, true);
-                lists.push(FrameColumn::Fixed(name, quote! { #into_list(#column) }));
+                lists.push(FrameColumn::Fixed(name, list_column(&column, ty, true)));
             } else if factor_col_names.contains(&name) {
                 factors.push(FrameColumn::Fixed(
                     name,
@@ -1414,27 +1413,29 @@ pub(super) fn derive_enum_dataframe(
         col_struct_fields.push(quote! { #name: #local });
     }
 
-    let from_vec_impl = super::remote::from_vec(input, df_name, attrs.remote.as_ref(), |source| {
-        let match_arms = fill_arms(source, false, &|name| {
-            let local = column_local(name);
-            quote! { &mut #local }
-        });
-        quote! {
-            let __mx_len = rows.len();
-            #tag_init
-            #(#col_vec_inits)*
-            for __mx_row in rows {
-                match __mx_row {
-                    #(#match_arms)*
+    let from_rows_impl =
+        super::remote::from_rows(input, df_name, attrs.remote.as_ref(), |source| {
+            let match_arms = fill_arms(source, false, &|name| {
+                let local = column_local(name);
+                quote! { &mut #local }
+            });
+            quote! {
+                let rows = ::core::iter::IntoIterator::into_iter(rows);
+                let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
+                #tag_init
+                #(#col_vec_inits)*
+                for __mx_row in rows {
+                    match __mx_row {
+                        #(#match_arms)*
+                    }
+                }
+                #df_name {
+                    #tag_struct_field
+                    #phantom_init
+                    #(#col_struct_fields),*
                 }
             }
-            #df_name {
-                #tag_struct_field
-                #phantom_init
-                #(#col_struct_fields),*
-            }
-        }
-    });
+        });
     // endregion
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
@@ -2109,7 +2110,7 @@ pub(super) fn derive_enum_dataframe(
     Ok(quote! {
         #dataframe_struct
         #into_dataframe_impl
-        #from_vec_impl
+        #from_rows_impl
         #df_methods
         #parallel_columns_item
         #row_methods

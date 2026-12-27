@@ -19,6 +19,7 @@ pub(crate) use selection::{Rows, child, refuses_elements, selected_list};
 pub use string::RString;
 
 use std::{
+    fmt,
     marker::PhantomData,
     ops::{Bound, Range, RangeBounds},
     rc::Rc,
@@ -95,6 +96,19 @@ impl RObject {
     }
 }
 
+/// The object's header only: its type, whether it is ALTREP and its address.
+/// A length is left out, as an ALTREP provider would have to compute it.
+impl fmt::Debug for RObject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let x = self.as_sexp();
+        f.debug_struct("RObject")
+            .field("type", &self.sexptype())
+            .field("altrep", &x.is_altrep())
+            .field("sexp", &x)
+            .finish()
+    }
+}
+
 impl TryFromSexp for RObject {
     type Error = SexpError;
     // Its elements are read while the call's other borrows are live.
@@ -141,6 +155,19 @@ impl<T> Clone for RVector<T> {
             len: self.len,
             marker: PhantomData,
         }
+    }
+}
+
+/// Storage type, length at admission, whether it is ALTREP and address. No
+/// element is read, so `T` need not be `Debug` and a lazy vector stays lazy.
+impl<T> fmt::Debug for RVector<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RVector")
+            .field("type", &self.object.sexptype())
+            .field("len", &self.len)
+            .field("altrep", &self.is_altrep())
+            .field("sexp", &self.as_sexp())
+            .finish()
     }
 }
 

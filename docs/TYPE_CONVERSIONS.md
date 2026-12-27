@@ -196,6 +196,11 @@ the vector back, or keeps it in a struct. Take `Vec<T>` for an owned copy and
 slower than `Vec<T>` on a long lazy vector (6 ms against 1 ms for ten million
 integers of `1:n`), so choose it to save memory.
 
+A struct that keeps an `RVector<T>` or `RObject` can derive `Debug`, whatever
+`T` is. The output gives the storage type, the length (`RVector` only), whether
+the object is ALTREP and its address. It never reads an element, so printing a
+lazy vector leaves it lazy.
+
 <!-- docs-examples-check -->
 ```rust
 use miniextendr_api::{RObject, RVector, SexpError, miniextendr};

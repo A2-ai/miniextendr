@@ -764,123 +764,124 @@ fn drain_log_queue_if_available() {
 /// Core R_UnwindProtect wrapper. Returns `Ok(result)` on success,
 /// `Err(payload)` on Rust panic, or diverges via `R_ContinueUnwind` on R longjmp.
 ///
-/// Owns the callback state across the trampoline, cleanup handler and
-/// continuation. R uses the pointer only during the protected call.
-///
-/// Drains the cross-thread log queue (when the `log` feature is enabled) at
-/// each exit point so off-main-thread records reach R's console before the FFI
-/// boundary is crossed.
+/// Only this adapter knows the callback and return types. The R boundary and
+/// both panic catches are shared across callbacks. The borrow is synchronous:
+/// neither the callback nor its result needs a box or a static lifetime.
 pub(crate) fn run_r_unwind_protect<F, R>(f: F) -> Result<R, Box<dyn Any + Send>>
 where
     F: FnOnce() -> R,
 {
-    /// Marker type for R errors caught by R_UnwindProtect's cleanup handler.
-    struct RErrorMarker;
-
-    struct CallData<F, R> {
-        f: Option<F>,
-        result: Option<R>,
-        panic_payload: Option<Box<dyn Any + Send>>,
+    let guard = ProtectedCall::enter();
+    let mut f = Some(f);
+    let mut result = None;
+    match guard.run(&mut || {
+        let f = f.take().expect("R calls the trampoline once");
+        result = Some(f());
+    }) {
+        Ok(()) => {
+            let result = result.expect("the trampoline stores a result or a panic");
+            drain_log_queue_if_available();
+            Ok(result)
+        }
+        Err(failure) => {
+            // An R jump skips this frame. Drop even an uncalled callback or
+            // an already returned value before the guard can resume the jump.
+            drop(f);
+            drop(result);
+            Err(guard.finish_error(failure))
+        }
     }
+}
 
-    unsafe extern "C-unwind" fn trampoline<F, R>(data: *mut c_void) -> SEXP
-    where
-        F: FnOnce() -> R,
-    {
-        assert!(!data.is_null(), "trampoline: data pointer is null");
-        let data = unsafe { &mut *data.cast::<CallData<F, R>>() };
-        let f = data.f.take().expect("R calls the trampoline once");
+struct ProtectedCall {
+    deferred_mark: usize,
+    boundary: Boundary,
+    token: SEXP,
+}
 
-        match catch_unwind(AssertUnwindSafe(f)) {
-            Ok(result) => {
-                data.result = Some(result);
-                crate::SEXP::nil()
-            }
-            Err(payload) => {
-                data.panic_payload = Some(payload);
-                crate::SEXP::nil()
-            }
+/// Only a panic caught *inside* the trampoline can carry a checked R exit.
+/// The cleanup handler interrupts a raw R jump with a separate marker.
+enum GuardFailure {
+    Callback(Box<dyn Any + Send>),
+    Jump,
+    Outer(Box<dyn Any + Send>),
+}
+
+impl ProtectedCall {
+    fn enter() -> Self {
+        // Closing can allocate, unlike releasing a root. Only do this at
+        // call entry, never in the middle of evaluating a raw R operation.
+        #[cfg(feature = "connections")]
+        crate::connection::close_pending();
+        Self {
+            deferred_mark: crate::deferred_condition::mark(),
+            boundary: Boundary::enter(),
+            token: get_continuation_token(),
         }
     }
 
-    unsafe extern "C-unwind" fn cleanup_handler(_data: *mut c_void, jump: Rboolean) {
-        if jump != Rboolean::FALSE {
-            // R is about to longjmp - trigger a Rust panic so we can unwind properly
-            std::panic::panic_any(RErrorMarker);
+    fn run(&self, callback: &mut dyn FnMut()) -> Result<(), GuardFailure> {
+        struct RErrorMarker;
+
+        struct CallData<'a> {
+            callback: &'a mut dyn FnMut(),
+            panic_payload: Option<Box<dyn Any + Send>>,
         }
-    }
 
-    // Closing can allocate, unlike releasing a root. Only do this at
-    // call entry, never in the middle of evaluating a raw R operation.
-    #[cfg(feature = "connections")]
-    crate::connection::close_pending();
-    let deferred_mark = crate::deferred_condition::mark();
-    let boundary = Boundary::enter();
-    unsafe {
-        let token = get_continuation_token();
+        unsafe extern "C-unwind" fn trampoline(data: *mut c_void) -> SEXP {
+            // SAFETY: R receives a thin pointer to the live CallData below,
+            // not the trait object. Only this trampoline accesses it.
+            let data = unsafe { &mut *data.cast::<CallData<'_>>() };
+            data.panic_payload = catch_unwind(AssertUnwindSafe(&mut *data.callback)).err();
+            SEXP::nil()
+        }
 
-        // The trampoline runs synchronously. As in `call_unwinding`, its
-        // state lives in this frame, outside the protected call.
-        let mut data = CallData::<F, R> {
-            f: Some(f),
-            result: None,
+        unsafe extern "C-unwind" fn cleanup_handler(_data: *mut c_void, jump: Rboolean) {
+            if jump != Rboolean::FALSE {
+                std::panic::panic_any(RErrorMarker);
+            }
+        }
+
+        let mut data = CallData {
+            callback,
             panic_payload: None,
         };
-
-        let panic_result = catch_unwind(AssertUnwindSafe(|| {
+        // R calls the trampoline synchronously. Catch ordinary Rust panics
+        // inside it so R restores its context before we return the payload.
+        let outer = catch_unwind(AssertUnwindSafe(|| unsafe {
             R_UnwindProtect_C_unwind(
-                Some(trampoline::<F, R>),
+                Some(trampoline),
                 (&raw mut data).cast(),
                 Some(cleanup_handler),
                 std::ptr::null_mut(),
-                token,
+                self.token,
             )
         }));
+        match outer {
+            Ok(_) => match data.panic_payload {
+                Some(payload) => Err(GuardFailure::Callback(payload)),
+                None => Ok(()),
+            },
+            Err(payload) if payload.is::<RErrorMarker>() => Err(GuardFailure::Jump),
+            Err(payload) => Err(GuardFailure::Outer(payload)),
+        }
+    }
 
-        match panic_result {
-            Ok(_) => {
-                // Check if trampoline caught a panic
-                if let Some(payload) = data.panic_payload.take() {
-                    drop(data);
-                    // Drain off-main-thread log records before returning the panic
-                    // payload to the caller (which will convert it to an R error).
-                    drain_log_queue_if_available();
-                    // An R exit carried out of `call_unwinding` (#1835): the Rust
-                    // frames it crossed have dropped their values; continue it.
-                    let payload = resume_if_r_unwind(payload, deferred_mark, &boundary);
-                    Err(payload)
-                } else {
-                    // Normal completion - return the result
-                    let result = data
-                        .result
-                        .take()
-                        .expect("the trampoline stores a result or a panic");
-                    drop(data);
-                    // Drain off-main-thread log records on the normal success path.
-                    drain_log_queue_if_available();
-                    Ok(result)
-                }
+    #[cold]
+    fn finish_error(&self, failure: GuardFailure) -> Box<dyn Any + Send> {
+        drain_log_queue_if_available();
+        // SAFETY: the generic adapter has dropped its callback and result.
+        // Restore the enclosing boundary before any R jump skips its Drop.
+        match failure {
+            GuardFailure::Callback(payload) => unsafe {
+                resume_if_r_unwind(payload, self.deferred_mark, &self.boundary)
+            },
+            GuardFailure::Jump => {
+                crate::deferred_condition::discard(self.deferred_mark);
+                self.boundary.leave();
+                unsafe { R_ContinueUnwind(self.token) }
             }
-            Err(payload) => {
-                // Drop data first to run destructors
-                drop(data);
-                // Check if this was an R error or a Rust panic
-                if payload.downcast_ref::<RErrorMarker>().is_some() {
-                    // R error - drain log records before re-raising so off-main
-                    // thread output is not lost even on error exits.
-                    drain_log_queue_if_available();
-                    // No signalling while resuming an R error or exiting handler.
-                    // Conditions from the abandoned call must not survive it.
-                    crate::deferred_condition::discard(deferred_mark);
-                    boundary.leave();
-                    // Continue R's unwind (diverges, never returns)
-                    R_ContinueUnwind(token);
-                } else {
-                    // Rust panic — drain before returning the payload.
-                    drain_log_queue_if_available();
-                    Err(payload)
-                }
-            }
+            GuardFailure::Outer(payload) => payload,
         }
     }
 }
@@ -985,110 +986,112 @@ where
     };
     match outcome {
         Ok(result) => result,
-        Err(payload) if payload.is::<ReturnedError>() => {
-            let ReturnedError(parts) = *payload.downcast::<ReturnedError>().unwrap();
-            // SAFETY: the provider and all of its guards have dropped. Move
-            // the parts into the builder so they drop before R raises.
+        Err(payload) => raise_guard_error(payload, panic_message, call, source),
+    }
+}
+
+// Keep the condition builders out of the generic guard. Otherwise each
+// callback type gets its own copies of the builders and their raising code.
+#[cold]
+fn raise_guard_error(
+    payload: Box<dyn Any + Send>,
+    panic_message: Option<String>,
+    call: Option<SEXP>,
+    source: crate::panic_telemetry::PanicSource,
+) -> ! {
+    if payload.is::<ReturnedError>() {
+        let ReturnedError(parts) = *payload.downcast::<ReturnedError>().unwrap();
+        // SAFETY: the provider and all of its guards have dropped. Move
+        // the parts into the builder so they drop before R raises.
+        unsafe {
+            raise_rust_condition_via_stop(
+                move || crate::error_value::result_err_condition_value(parts, call),
+                call,
+            )
+        }
+    } else if payload.is::<crate::condition::RCondition>() {
+        // Take ownership so the payload's parts move into the tagged
+        // value without cloning — same idiom as `with_r_unwind_protect_shim`.
+        let cond = *payload
+            .downcast::<crate::condition::RCondition>()
+            .expect("checked is::<RCondition> above");
+        use crate::condition::ConditionKind;
+        let error_kind = match cond.kind {
+            ConditionKind::Error
+            | ConditionKind::Conversion
+            | ConditionKind::Panic
+            | ConditionKind::ResultErr
+            | ConditionKind::NoneErr => true,
+            ConditionKind::Warning | ConditionKind::Message | ConditionKind::Condition => false,
+        };
+        // The kind is the one the tagged path writes for this payload.
+        let (kind, mut parts) = cond.into_parts();
+        if error_kind {
+            // Approach 3 (issue-345): the helper the wrappers use raises
+            // the value, so `tryCatch(rust_error = h, ...)`,
+            // `tryCatch(my_class = h, ...)`, `e$kind` and the `data`
+            // fields (issue #996 path 2) all match the wrapper's
+            // condition. That copy of the helper cannot resolve an
+            // `arg_error!`'s class marker (#1740): Rust puts the
+            // package's registered classes in its place.
+            parts.class = crate::condition::resolve_conversion_error_class_marker(
+                parts.class,
+                crate::condition::crate_conversion_error_class(),
+            );
+            crate::panic_telemetry::fire(&parts.message, source);
             unsafe {
                 raise_rust_condition_via_stop(
-                    move || crate::error_value::result_err_condition_value(parts, call),
+                    move || crate::error_value::condition_parts_value(kind, parts, call),
+                    call,
+                )
+            }
+        } else {
+            // warning!/message!/condition! cannot be cleanly raised from an ALTREP
+            // or connection callback (no mechanism to suspend execution for
+            // non-fatal signals).
+            // Documented degradation: a plain R error with a fixed diagnostic,
+            // raised like the generic-panic branch below (`kind = "panic"`,
+            // `rust_error` class layering, issue #366): an error reporting the
+            // original kind would claim to be a warning. The classes and data
+            // fields are dropped along with the message; the call choice is
+            // kept (`call = none` drops the guard's call, a given call
+            // replaces it).
+            // The raise longjmps over this frame: free the rest first.
+            let call_choice = std::mem::take(&mut parts.call);
+            drop(parts);
+            let msg = "warning!/message!/condition! from an ALTREP or connection \
+                       callback context cannot be raised as non-fatal signals; use \
+                       error!() instead. This context has no R wrapper to handle \
+                       signal restart.";
+            crate::panic_telemetry::fire(msg, source);
+            unsafe {
+                raise_rust_condition_via_stop(
+                    move || {
+                        crate::error_value::make_rust_condition_value_with_data(
+                            msg,
+                            crate::error_value::kind::PANIC,
+                            &[],
+                            call,
+                            None,
+                            call_choice,
+                            None,
+                        )
+                    },
                     call,
                 )
             }
         }
-        Err(payload) => {
-            // region: RCondition recognition for the raising-variant path
-            if payload.is::<crate::condition::RCondition>() {
-                // Take ownership so the payload's parts move into the tagged
-                // value without cloning — same idiom as `with_r_unwind_protect_shim`.
-                let cond = *payload
-                    .downcast::<crate::condition::RCondition>()
-                    .expect("checked is::<RCondition> above");
-                use crate::condition::ConditionKind;
-                let error_kind = match cond.kind {
-                    ConditionKind::Error
-                    | ConditionKind::Conversion
-                    | ConditionKind::Panic
-                    | ConditionKind::ResultErr
-                    | ConditionKind::NoneErr => true,
-                    ConditionKind::Warning | ConditionKind::Message | ConditionKind::Condition => {
-                        false
-                    }
-                };
-                // The kind is the one the tagged path writes for this payload.
-                let (kind, mut parts) = cond.into_parts();
-                if error_kind {
-                    // Approach 3 (issue-345): the helper the wrappers use raises
-                    // the value, so `tryCatch(rust_error = h, ...)`,
-                    // `tryCatch(my_class = h, ...)`, `e$kind` and the `data`
-                    // fields (issue #996 path 2) all match the wrapper's
-                    // condition. That copy of the helper cannot resolve an
-                    // `arg_error!`'s class marker (#1740): Rust puts the
-                    // package's registered classes in its place.
-                    parts.class = crate::condition::resolve_conversion_error_class_marker(
-                        parts.class,
-                        crate::condition::crate_conversion_error_class(),
-                    );
-                    crate::panic_telemetry::fire(&parts.message, source);
-                    unsafe {
-                        raise_rust_condition_via_stop(
-                            move || crate::error_value::condition_parts_value(kind, parts, call),
-                            call,
-                        )
-                    }
-                } else {
-                    // warning!/message!/condition! cannot be cleanly raised from an ALTREP
-                    // or connection callback (no mechanism to suspend execution for
-                    // non-fatal signals).
-                    // Documented degradation: a plain R error with a fixed diagnostic,
-                    // raised like the generic-panic branch below (`kind = "panic"`,
-                    // `rust_error` class layering, issue #366): an error reporting the
-                    // original kind would claim to be a warning. The classes and data
-                    // fields are dropped along with the message; the call choice is
-                    // kept (`call = none` drops the guard's call, a given call
-                    // replaces it).
-                    // The raise longjmps over this frame: free the rest first.
-                    let call_choice = std::mem::take(&mut parts.call);
-                    drop(parts);
-                    let msg = "warning!/message!/condition! from an ALTREP or connection \
-                               callback context cannot be raised as non-fatal signals; use \
-                               error!() instead. This context has no R wrapper to handle \
-                               signal restart.";
-                    crate::panic_telemetry::fire(msg, source);
-                    unsafe {
-                        raise_rust_condition_via_stop(
-                            move || {
-                                crate::error_value::make_rust_condition_value_with_data(
-                                    msg,
-                                    crate::error_value::kind::PANIC,
-                                    &[],
-                                    call,
-                                    None,
-                                    call_choice,
-                                    None,
-                                )
-                            },
-                            call,
-                        )
-                    }
-                }
-            } else {
-                // Generic panic — no class layering, plain error string plus the
-                // `(at file:line)` suffix folded from the panic hook (this branch
-                // runs on the panicking thread for the ALTREP/FFI-guard path).
-                // Fire telemetry and raise via Approach 3 with rust_error class so
-                // tryCatch(rust_error = h, ...) matches even for plain panics.
-                let msg =
-                    panic_message.unwrap_or_else(|| panic_message_with_location(payload.as_ref()));
-                // The raise longjmps over this frame: free the payload first.
-                drop(payload);
-                crate::panic_telemetry::fire(&msg, source);
-                unsafe {
-                    raise_rust_condition_via_stop(move || panic_condition_value(&msg, call), call)
-                }
-            }
-            // endregion
-        }
+    } else {
+        // Generic panic — no class layering, plain error string plus the
+        // `(at file:line)` suffix folded from the panic hook (this branch
+        // runs on the panicking thread for the ALTREP/FFI-guard path).
+        // Fire telemetry and raise via Approach 3 with rust_error class so
+        // tryCatch(rust_error = h, ...) matches even for plain panics.
+        let msg = panic_message.unwrap_or_else(|| panic_message_with_location(payload.as_ref()));
+        // The raise longjmps over this frame: free the payload first.
+        drop(payload);
+        crate::panic_telemetry::fire(&msg, source);
+        unsafe { raise_rust_condition_via_stop(move || panic_condition_value(&msg, call), call) }
     }
 }
 

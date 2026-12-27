@@ -1,0 +1,5 @@
+error: expected `RVector<T>` or `Option<RVector<T>>` for a data-frame column
+ --> tests/ui/dataframe_columns_field.rs:5:9
+  |
+5 |     id: Vec<i32>,
+  |         ^^^^^^^^

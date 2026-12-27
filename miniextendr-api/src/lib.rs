@@ -205,7 +205,7 @@
 //!
 //! | Feature | Types | Description |
 //! |---------|-------|-------------|
-//! | `raw_conversions` | `Raw<T>`, `RawSlice<T>` | POD types ↔ raw vectors via bytemuck |
+//! | `raw_conversions` | `Raw<T>`, `RawVec<T>` | POD types ↔ raw vectors via bytemuck |
 //!
 //! ### Project-wide Defaults (mutually exclusive where noted)
 //!
@@ -255,8 +255,6 @@ pub use miniextendr_macros::r_ffi_checked;
 pub use miniextendr_macros::reexport;
 #[doc(inline)]
 pub use miniextendr_macros::register_external_snapshot;
-#[doc(inline)]
-pub use miniextendr_macros::typed_dataframe;
 #[doc(inline)]
 pub use miniextendr_macros::typed_list;
 #[doc(hidden)]
@@ -831,6 +829,10 @@ pub use precondition_marker::{Checked, Unchecked};
 pub mod non_na;
 pub use non_na::{MaybeNa, NonNa};
 
+/// Limits on number arguments: `range`, `finite`, `InRange` and `Finite`.
+pub mod limits;
+pub use limits::{Finite, InRange};
+
 /// Explicit R class-system return markers.
 pub mod wrap_as;
 pub use wrap_as::{
@@ -1305,14 +1307,14 @@ pub use ::serde as serde_crate;
 /// Provides explicit, safe conversions between Rust POD (Plain Old Data) types
 /// and R raw vectors:
 /// - `Raw<T>` - Single POD value (headerless, native layout)
-/// - `RawSlice<T>` - Sequence of POD values (headerless)
-/// - `RawTagged<T>` / `RawSliceTagged<T>` - With header metadata
+/// - `RawVec<T>` - Sequence of POD values (headerless)
+/// - `RawTagged<T>` / `RawVecTagged<T>` - With header metadata
 ///
 /// Enable with `features = ["raw_conversions"]`.
 ///
 /// ```ignore
 /// use bytemuck::{Pod, Zeroable};
-/// use miniextendr_api::raw_conversions::{Raw, RawSlice};
+/// use miniextendr_api::raw_conversions::{Raw, RawVec};
 ///
 /// #[derive(Copy, Clone, Pod, Zeroable)]
 /// #[repr(C)]
@@ -1327,7 +1329,7 @@ pub use ::serde as serde_crate;
 pub mod raw_conversions;
 #[cfg(feature = "raw_conversions")]
 pub use raw_conversions::{
-    Pod, Raw, RawError, RawHeader, RawSlice, RawSliceTagged, RawTagged, Zeroable, raw_from_bytes,
+    Pod, Raw, RawError, RawHeader, RawTagged, RawVec, RawVecTagged, Zeroable, raw_from_bytes,
     raw_slice_from_bytes, raw_slice_to_bytes, raw_to_bytes,
 };
 

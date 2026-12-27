@@ -39,6 +39,78 @@ fn borrowed_readers_check_storage_now_and_values_only_on_demand() {
 }
 
 #[test]
+fn debug_describes_lazy_vectors_without_asking_the_provider() {
+    use std::{cell::Cell, ops::Range, rc::Rc};
+
+    // Counts every provider call, the length included.
+    struct Counted(Rc<Cell<usize>>);
+    impl Counted {
+        fn hit(&self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+    impl IndexedSource for Counted {
+        type Item = f64;
+        fn len(&self) -> usize {
+            self.hit();
+            1_000_000
+        }
+        fn get(&self, _: usize) -> f64 {
+            self.hit();
+            0.5
+        }
+        fn region(&self, range: Range<usize>) -> impl Iterator<Item = f64> + '_ {
+            self.hit();
+            range.map(|_| 0.5)
+        }
+    }
+
+    // Deliberately not `Debug`.
+    #[derive(miniextendr_api::MatchArg)]
+    enum Mode {
+        Fast,
+    }
+    #[derive(Debug)]
+    struct Columns {
+        dose: RVector<f64>,
+        mode: RVector<Mode>,
+        extra: RObject,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let calls = Rc::new(Cell::new(0));
+        let dose = RVector::indexed(Counted(calls.clone())).unwrap();
+        let columns = Columns {
+            extra: dose.clone().into(),
+            dose,
+            mode: RVector::try_from_sexp(r("c('Fast', 'Fast')").get()).unwrap(),
+        };
+        let x = columns.dose.as_sexp();
+        let y = columns.mode.as_sexp();
+        assert_eq!(columns.extra.as_sexp(), x);
+
+        calls.set(0);
+        let text = format!("{columns:?}");
+        assert_eq!(calls.get(), 0);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(x) }.is_null());
+        assert_eq!(
+            text,
+            format!(
+                "Columns {{ \
+                 dose: RVector {{ type: REALSXP, len: 1000000, altrep: true, sexp: {x:?} }}, \
+                 mode: RVector {{ type: STRSXP, len: 2, altrep: false, sexp: {y:?} }}, \
+                 extra: RObject {{ type: REALSXP, altrep: true, sexp: {x:?} }} }}"
+            )
+        );
+
+        // The counter does see a read.
+        assert_eq!(columns.dose.get(999_999).unwrap(), 0.5);
+        assert!(calls.get() > 0);
+        assert!(matches!(columns.mode.get(0).unwrap(), Mode::Fast));
+    });
+}
+
+#[test]
 fn borrowed_array_reader_keeps_dimensions_and_detaches_on_edit() {
     r_test_utils::with_r_thread(|| {
         let x = RMatrix::<i32>::try_from_sexp(

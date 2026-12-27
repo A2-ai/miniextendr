@@ -797,6 +797,10 @@ pub(crate) enum ParamMarker {
     Lax {
         present: bool,
     },
+    /// `InRange<T, MIN, MAX>` or `Finite<T>`: limits on the converted numbers,
+    /// checked by the C wrapper after it has wrapped the value.
+    InRange,
+    Finite,
 }
 
 /// The decision family a [`ParamMarker`] belongs to: a parameter carries at
@@ -809,6 +813,8 @@ pub(crate) enum ParamMarkerFamily {
     NoNa,
     /// `Strict` and `Lax` choose mutually exclusive input readers.
     Conversion,
+    /// `InRange` and `Finite`: the limits of a number.
+    Limits,
 }
 
 impl ParamMarker {
@@ -820,6 +826,8 @@ impl ParamMarker {
             "NonNa" => Some(Self::NonNa),
             "Strict" => Some(Self::Strict { present: false }),
             "Lax" => Some(Self::Lax { present: false }),
+            "InRange" => Some(Self::InRange),
+            "Finite" => Some(Self::Finite),
             _ => None,
         }
     }
@@ -832,6 +840,16 @@ impl ParamMarker {
             Self::NonNa => "NonNa",
             Self::Strict { .. } | Self::StrictElements => "Strict",
             Self::Lax { .. } => "Lax",
+            Self::InRange => "InRange",
+            Self::Finite => "Finite",
+        }
+    }
+
+    /// The marker written around `inner`, for messages.
+    fn around(self, inner: &str) -> String {
+        match self {
+            Self::InRange => format!("InRange<{inner}, MIN, MAX>"),
+            _ => format!("{}<{inner}>", self.name()),
         }
     }
 
@@ -843,6 +861,7 @@ impl ParamMarker {
             Self::Strict { .. } | Self::StrictElements | Self::Lax { .. } => {
                 ParamMarkerFamily::Conversion
             }
+            Self::InRange | Self::Finite => ParamMarkerFamily::Limits,
         }
     }
 
@@ -874,6 +893,9 @@ impl ParamMarker {
             Self::NonNa => {
                 quote::quote!(unsafe { ::miniextendr_api::NonNa::new_unchecked(#value) })
             }
+            // The limits come from the parameter's type, by inference.
+            Self::InRange => quote::quote!(::miniextendr_api::InRange::__mx_unchecked(#value)),
+            Self::Finite => quote::quote!(::miniextendr_api::Finite::__mx_unchecked(#value)),
         }
     }
 
@@ -884,7 +906,12 @@ impl ParamMarker {
         match self {
             Self::Checked => Some(true),
             Self::Unchecked => Some(false),
-            Self::NonNa | Self::Strict { .. } | Self::StrictElements | Self::Lax { .. } => None,
+            Self::NonNa
+            | Self::Strict { .. }
+            | Self::StrictElements
+            | Self::Lax { .. }
+            | Self::InRange
+            | Self::Finite => None,
         }
     }
 
@@ -898,6 +925,8 @@ impl ParamMarker {
             Self::NonNa => format!("no_na({param})"),
             Self::Strict { .. } | Self::StrictElements => format!("strict({param})"),
             Self::Lax { .. } => format!("coerce({param})"),
+            Self::InRange => format!("range({param} = MIN..=MAX)"),
+            Self::Finite => format!("finite({param})"),
         }
     }
 }
@@ -912,6 +941,13 @@ fn outer_param_marker(ty: &syn::Type) -> Option<(ParamMarker, &syn::Type)> {
     };
     let seg = p.path.segments.last()?;
     let marker = ParamMarker::from_ident(&seg.ident)?;
+    if marker == ParamMarker::InRange {
+        // A limit can be a named constant, which reads as a type here.
+        let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+            return None;
+        };
+        return (args.args.len() == 3).then(|| first_type_argument(seg).map(|ty| (marker, ty)))?;
+    }
     Some((marker, sole_type_argument(seg)?))
 }
 
@@ -956,6 +992,11 @@ pub(crate) fn peel_param_markers(
                 ),
                 ParamMarkerFamily::Conversion => {
                     "at most one conversion marker per parameter: choose `Strict<T>` or `Lax<T>`"
+                        .to_owned()
+                }
+                ParamMarkerFamily::Limits => {
+                    "at most one of `InRange` and `Finite` per parameter: a number in a range \
+                     is finite"
                         .to_owned()
                 }
                 ParamMarkerFamily::NoNa => {
@@ -1025,9 +1066,11 @@ pub(crate) fn peel_param_markers(
         return Err(syn::Error::new_spanned(
             ty,
             format!(
-                "put `{0}` outermost: `{0}<Option<T>>`, not `Option<{0}<T>>`; the marker \
+                "put `{}` outermost: `{}`, not `Option<{}>`; the marker \
                  applies to the whole parameter",
-                nested.name()
+                nested.name(),
+                nested.around("Option<T>"),
+                nested.around("T"),
             ),
         ));
     }

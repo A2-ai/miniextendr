@@ -212,7 +212,7 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
 /// Mutually exclusive combinations (`as_list` + `expand`, `as_list` + `width`,
 /// `as_factor` + `as_list`, `as_factor` + `expand`, `as_factor` + `width`) are
 /// rejected during parsing.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct FieldAttrs {
     /// `#[dataframe(skip)]` -- omit this field from the DataFrame entirely.
     pub(super) skip: bool,
@@ -1211,9 +1211,7 @@ struct SingleFieldData {
     /// Index in tuple struct (None for named).
     tuple_index: Option<syn::Index>,
     /// `#[dataframe(as_list)]` on a struct-typed field (#485 workaround).
-    /// When `true`, the frame assembly builds the list-column with
-    /// `into_list_column`, which converts each value via `IntoList::into_list()`
-    /// straight into the rooted column (#1748).
+    /// Collect each `IntoList` result straight into the rooted column (#1748).
     needs_into_list: bool,
     /// `Some(elem)` when this Single field is an un-annotated *owned* collection
     /// (`Vec<scalar>` / `Box<[scalar]>`) stored as an opaque list-column (#809).
@@ -1398,7 +1396,7 @@ fn resolve_struct_field(
     // as_list suppresses expansion. For struct-typed fields (#485 opt-out), the
     // companion stores the struct values and the frame assembly converts each
     // one via `IntoList::into_list()` straight into the rooted list-column
-    // (`into_list_column`). For non-struct as_list fields, the existing
+    // via `BuiltList`. For non-struct as_list fields, the existing
     // behavior is preserved: the field type is serialized natively (this
     // requires `Vec<#ty>: IntoR`).
     if field_attrs.as_list {
@@ -2153,8 +2151,7 @@ fn column_sexp(
     is_factor: bool,
 ) -> TokenStream {
     if needs_into_list {
-        let into_list_column = list_column_fn(ty, false);
-        quote! { #into_list_column(#access) }
+        list_column(access, ty, false)
     } else if is_factor {
         let span = syn::spanned::Spanned::span(ty);
         // An `Option<T>` field writes `None` as `NA` (#2133).
@@ -2491,18 +2488,23 @@ fn auto_elements(
     }
 }
 
-/// `into_list_column::<#ty>` (or `into_option_list_column::<#ty>`, for a column
-/// with absent rows), spanned at the field type: a type without `IntoList` is
-/// then reported at the field instead of at the derive.
-pub(super) fn list_column_fn(ty: &syn::Type, optional: bool) -> TokenStream {
+/// Keep the `IntoList` bound on the field type. Collect directly into R:
+/// a `Vec<List>` would leave every earlier cell unrooted (#1748).
+fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStream {
     let span = syn::spanned::Spanned::span(ty);
-    let name = if optional {
-        "into_option_list_column"
+    let cell = quote_spanned! {span=> <#ty as ::miniextendr_api::IntoList>::into_list };
+    let convert = if optional {
+        quote! { |value| ::core::option::Option::map(value, #cell) }
     } else {
-        "into_list_column"
+        cell
     };
-    let func = syn::Ident::new(name, span);
-    quote_spanned! {span=> ::miniextendr_api::list::#func::<#ty> }
+    quote! {
+        ::miniextendr_api::IntoR::into_sexp(
+            ::core::iter::Iterator::collect::<::miniextendr_api::BuiltList>(
+                ::core::iter::Iterator::map(::core::iter::IntoIterator::into_iter(#access), #convert)
+            )
+        )
+    }
 }
 
 /// Generate `DataFrameRow` expansion for struct types.
@@ -3211,12 +3213,6 @@ fn derive_struct_dataframe(
         })
         .collect();
 
-    let len_struct_field = if has_len_field {
-        quote! { _len: __mx_len, }
-    } else {
-        TokenStream::new()
-    };
-
     let mut col_struct_fields: Vec<TokenStream> = flat_cols
         .iter()
         .map(|fc| {
@@ -3242,16 +3238,27 @@ fn derive_struct_dataframe(
         .map(|(name, _)| quote! { let _ = __mx_row.#name; })
         .collect();
 
-    let from_vec_impl = remote::from_vec(input, df_name, attrs.remote.as_ref(), |_| {
+    let from_rows_impl = remote::from_rows(input, df_name, attrs.remote.as_ref(), |_| {
+        if has_len_field {
+            // With no columns to carry the length, count actual rows, not a hint.
+            return quote! {
+                let mut __mx_len = 0usize;
+                for __mx_row in rows {
+                    #(#skip_bindings)*
+                    __mx_len += 1;
+                }
+                #df_name { _len: __mx_len, #phantom_init }
+            };
+        }
         quote! {
-            let __mx_len = rows.len();
+            let rows = ::core::iter::IntoIterator::into_iter(rows);
+            let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
             #(#col_vec_inits)*
             for __mx_row in rows {
                 #(#skip_bindings)*
                 #(#col_pushes)*
             }
             #df_name {
-                #len_struct_field
                 #phantom_init
                 #(#col_struct_fields),*
             }
@@ -4331,7 +4338,7 @@ fn derive_struct_dataframe(
     Ok(quote! {
         #dataframe_struct
         #into_dataframe_impl
-        #from_vec_impl
+        #from_rows_impl
         #df_methods
         #parallel_columns_item
         #into_iterator_impl
@@ -4658,8 +4665,7 @@ pub(super) struct EnumSingleFieldData {
     /// when `needs_into_list` is set (the companion holds no R objects).
     pub(super) ty: syn::Type,
     /// Whether the column is built by converting each value via `.into_list()`
-    /// when the frame is assembled (`into_option_list_column` /
-    /// `into_list_column`), rather than through `IntoR` for the whole `Vec`.
+    /// when the frame is assembled, rather than through `IntoR` for the whole `Vec`.
     ///
     /// Set to `true` only for struct-typed fields (`FieldTypeKind::Struct`)
     /// that carry `#[dataframe(as_list)]`.
@@ -4843,6 +4849,7 @@ fn row_readers(seq: TokenStream, par: TokenStream) -> (TokenStream, TokenStream)
     (methods, readers)
 }
 
+pub(crate) mod columns;
 mod enum_expansion;
 mod remote;
 use enum_expansion::derive_enum_dataframe;

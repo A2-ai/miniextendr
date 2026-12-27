@@ -173,7 +173,6 @@ mod trait_receiver;
 mod trait_self_ref;
 mod trait_signature;
 mod type_inspect;
-mod typed_dataframe;
 mod typed_list;
 mod util;
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
@@ -876,7 +875,11 @@ pub(crate) fn build_dots_validation_stmt(
 /// [`IntoList`](derive@IntoList), [`TryFromList`](derive@TryFromList) and
 /// [`PreferList`](derive@PreferList), and implements `TryFromSexp` through
 /// `TryFrom<List>` so the struct works as both an argument and a return value.
-/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
+/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow) for individual rows.
+/// `dataframe(columns)` instead reads and returns a whole frame through named
+/// `RVector<T>` fields. A field of type `Option<RVector<T>>` can be absent;
+/// `RVector<Option<T>>` permits missing cells. Use `dataframe(columns, exact)`
+/// to reject extra columns and `#[dataframe(rename = "...")]` for an R label.
 /// Put derive helpers such as `#[into_list(class = "fit")]` or
 /// `#[dataframe(name = "FitFrame")]` below the matching struct attribute.
 /// A fieldless enum defaults to [`RFactor`](derive@RFactor). Use
@@ -941,6 +944,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         return_pref_span,
         s3_generic,
         s3_class,
+        s3_print,
         dots_spec,
         dots_policy,
         dots_span,
@@ -1370,6 +1374,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 String::new()
             };
         s3_method_comment = format!("{}#' @method {} {}\n", import_comment, generic, class);
+        if let Some(span) = s3_print
+            && (package.is_some() || generic != "format")
+        {
+            return syn::Error::new(span, r_wrapper_builder::PRINT_NEEDS_FORMAT)
+                .into_compile_error()
+                .into();
+        }
         s3_qualified_registration =
             package.map(|package| format!("#' @exportS3Method {package}::{generic} {class}\n"));
     } else if let Some(ref custom_name) = fn_r_name {
@@ -1413,6 +1424,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     let mut layered_choice_params_list: Vec<(String, rust_conversion_builder::ChoiceLeaf)> =
         Vec::new();
     let mut no_na_params_list: Vec<(String, Option<String>)> = Vec::new();
+    let mut limits_list: Vec<(String, miniextendr_fn::Limits)> = Vec::new();
     for input in inputs.iter() {
         if let syn::FnArg::Typed(pt) = input
             && let syn::Pat::Ident(pat_ident) = pt.pat.as_ref()
@@ -1440,6 +1452,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 && attrs.checks.no_na
             {
                 no_na_params_list.push((param_name.clone(), attrs.checks.no_na_message.clone()));
+            }
+            if let Some(attrs) = parsed.param_attrs(&param_name) {
+                limits_list.push((param_name.clone(), attrs.limits.clone()));
             }
             if let Some(leaf) = parsed
                 .param_attrs(&param_name)
@@ -1570,6 +1585,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     }
     for (param, message) in no_na_params_list {
         c_wrapper_builder = c_wrapper_builder.no_na(param, message);
+    }
+    for (param, limits) in &limits_list {
+        c_wrapper_builder = c_wrapper_builder.limits(param, limits);
     }
     let mut has_convert = false;
     for input in inputs.iter() {
@@ -2286,6 +2304,22 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             formals_joined,
             r_wrapper_return_str
         )
+    };
+    let r_wrapper_string = match (&s3_class, s3_print) {
+        (Some(class), Some(_)) => {
+            let page = if has_no_rd_tag || noexport {
+                "@noRd".to_string()
+            } else {
+                let page = crate::roxygen::method_page(&roxygen_tags, &r_wrapper_ident_str);
+                format!("@rdname {page}")
+            };
+            let registered = has_export_tag || export_comment.contains("@export\n");
+            format!(
+                "{r_wrapper_string}\n\n#' {page}\n{}",
+                r_wrapper_builder::print_method(class, registered)
+            )
+        }
+        _ => r_wrapper_string,
     };
     // Use a raw string literal for better readability in macro expansion
     let r_wrapper_str = r_wrapper_raw_literal(
@@ -3587,7 +3621,7 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// # Public surface (which verbs to call)
 ///
 /// - **Remote rows → R `data.frame`** with `remote` on a local definition `Def`
-///   use `Def::from_remote(rows)` for a vector or `Def::from_remote_ref(&rows)`
+///   use `Def::from_remote(rows)` for owned rows (`IntoIterator`) or `Def::from_remote_ref(&rows)`
 ///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
 ///   ordinary conversions below still use the local definition.
 /// - **Rows → R `data.frame`**: `rows.into_dataframe()?` produces a rooted
@@ -4060,101 +4094,6 @@ pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn typed_list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let parsed = syn::parse_macro_input!(input as typed_list::TypedListInput);
     typed_list::expand_typed_list(parsed).into()
-}
-
-/// Define a compile-time-validated wrapper for an R `data.frame` input.
-///
-/// `typed_dataframe!` mirrors [`typed_list!`] for the data.frame shape:
-/// declare the columns once, get a struct that implements `TryFromSexp`
-/// (validating both the `data.frame` class and per-column SEXPTYPE) plus
-/// per-column borrowed accessors that return `&[T]`.
-///
-/// # Syntax
-///
-/// ```ignore
-/// typed_dataframe! {
-///     /// The shape we accept for the Theoph PK dataset.
-///     pub TheophDf {
-///         subject: i32,
-///         weight: f64,
-///         dose: f64,
-///         flag: Option<i32>,   // optional column
-///     }
-/// }
-/// ```
-///
-/// For strict mode (reject any column not declared):
-/// ```ignore
-/// typed_dataframe! {
-///     @exact;
-///     pub Strict { x: i32 }
-/// }
-/// ```
-///
-/// # Supported element types
-///
-/// v1 supports column element types that implement
-/// `miniextendr_api::RNativeType`:
-///
-/// - `i32` — `INTSXP`
-/// - `f64` — `REALSXP`
-/// - `u8` — `RAWSXP`
-/// - `miniextendr_api::RLogical` — `LGLSXP`
-/// - `miniextendr_api::Rcomplex` — `CPLXSXP`
-///
-/// `String`/`&str` column types are not yet supported (character vectors
-/// don't expose a contiguous slice). `bool` is also not yet supported as
-/// a direct field type — use `RLogical` and convert per-element, or
-/// follow the open follow-up issues from PR #698.
-///
-/// # Generated API
-///
-/// For each `name: T` column the macro emits:
-/// - `pub fn name(&self) -> &[T]` (required)
-/// - `pub fn name(&self) -> Option<&[T]>` (optional, `Option<T>`)
-///
-/// Plus housekeeping:
-/// - `pub fn nrow(&self) -> usize`
-/// - `pub fn ncol(&self) -> usize` (count of *declared* columns)
-/// - `pub fn as_sexp(&self) -> SEXP`
-///
-/// All borrowed accessors are bound to `&self`; the SEXP is protected
-/// by the surrounding `#[miniextendr]` call wrapper while the struct is
-/// alive.
-///
-/// # Error reporting
-///
-/// `TryFromSexp::try_from_sexp` batches every per-column error into a
-/// single `SexpError::InvalidValue`, so the R user sees one diagnostic
-/// covering all missing or wrong-typed columns rather than a sequence of
-/// stop-on-first-failure messages.
-///
-/// # Example
-///
-/// ```ignore
-/// use miniextendr_api::{miniextendr, typed_dataframe};
-///
-/// typed_dataframe! {
-///     pub TheophDf {
-///         subject: i32,
-///         weight: f64,
-///         dose: f64,
-///     }
-/// }
-///
-/// #[miniextendr]
-/// pub fn theoph_nrow(df: TheophDf) -> i32 {
-///     // df.subject() -> &[i32], df.weight() -> &[f64]
-///     // Lengths are guaranteed equal across columns (data.frame invariant).
-///     df.nrow() as i32
-/// }
-/// ```
-///
-/// [`typed_list!`]: macro@typed_list
-#[proc_macro]
-pub fn typed_dataframe(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let parsed = syn::parse_macro_input!(input as typed_dataframe::TypedDataframeInput);
-    typed_dataframe::expand_typed_dataframe(parsed).into()
 }
 
 /// Construct an R list from Rust values.

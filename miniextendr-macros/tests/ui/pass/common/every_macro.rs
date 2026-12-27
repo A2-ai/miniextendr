@@ -999,13 +999,12 @@ pub fn borrowed_rows(
     ))
 }
 
-miniextendr_api::typed_dataframe! {
-    pub ShadowFrame {
-        id: i32,
-        weight: f64,
-        flag: ::core::option::Option<i32>,
-    }
-}
+#[::miniextendr_api::miniextendr(dataframe(columns, exact))]
+pub struct ShadowFrame {
+        pub id: ::miniextendr_api::RVector<i32>,
+        pub weight: ::miniextendr_api::RVector<f64>,
+        pub flag: ::core::option::Option<::miniextendr_api::RVector<::core::option::Option<i32>>>,
+     }
 
 #[miniextendr]
 pub fn typed_frame(df: ShadowFrame) -> i32 {

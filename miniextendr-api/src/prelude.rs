@@ -61,7 +61,6 @@ pub use crate::{
     list,
     miniextendr,
     reexport,
-    typed_dataframe,
     typed_list,
 };
 // endregion
@@ -94,11 +93,11 @@ pub use crate::DotState;
 pub use crate::coerce::Coerced;
 pub use crate::{
     AsResult, BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut,
-    ExternalPtrRef, IntoLazy, IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut,
-    Missing, NArgs, NamedList, NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable,
-    OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope, Protected, ProtectedStrVec,
-    Quosure, Quoted, RCow, RFunction, SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict,
-    Superseded, Unchecked, Visible,
+    ExternalPtrRef, Finite, InRange, IntoLazy, IntoList, Invisible, Lax, Lazy, LazyDots, List,
+    ListBuilder, ListMut, Missing, NArgs, NamedList, NamedListBuilder, NamedVec, NamedVector,
+    NonNa, Nullable, OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope, Protected,
+    ProtectedStrVec, Quosure, Quoted, RCow, RFunction, SliceView, SoftDeprecated, StrVec,
+    StrVecBuilder, Strict, Superseded, Unchecked, Visible,
 };
 // endregion
 
@@ -349,7 +348,7 @@ pub use borsh;
 
 // --- raw_conversions ---
 #[cfg(feature = "raw_conversions")]
-pub use crate::{Pod, Raw, RawSlice, Zeroable};
+pub use crate::{Pod, Raw, RawVec, Zeroable};
 #[cfg(feature = "raw_conversions")]
 pub use bytemuck;
 
