@@ -21,7 +21,9 @@ test_that("print uses the format method of a subclass", {
 })
 
 test_that("noexport registers neither method", {
-  expect_null(getS3method("print", "mx_receipt_hidden", optional = TRUE, envir = globalenv()))
+  registered <- baseenv()[[".__S3MethodsTable__."]]
+  expect_true(exists("print.mx_receipt", envir = registered, inherits = FALSE))
+  expect_false(exists("print.mx_receipt_hidden", envir = registered, inherits = FALSE))
   hidden <- miniextendr:::print.mx_receipt_hidden
   expect_true(is.function(hidden))
 })
