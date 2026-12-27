@@ -458,7 +458,7 @@ impl<'a> Quosure<'a> {
     /// # Safety
     ///
     /// R's main thread; `quo` is a quosure, rooted for `'a`.
-    unsafe fn read(quo: SEXP) -> Self {
+    pub(crate) unsafe fn read(quo: SEXP) -> Self {
         let expr = quo.cdr().car();
         let env = quo.get_attr(unsafe { crate::sys::Rf_install(c".Environment".as_ptr()) });
         Quosure {
