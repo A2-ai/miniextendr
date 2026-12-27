@@ -1,32 +1,3 @@
-error[E0599]: no associated function or constant named `to_dataframe` found for struct `NotADataFrameRow` in the current scope
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:20:10
-   |
-17 |     pub struct NotADataFrameRow;
-   |     --------------------------- associated function or constant `to_dataframe` not found for this struct
-...
-20 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^ associated function or constant not found in `NotADataFrameRow`
-   |
-   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `NotADataFrameRow: DataFrameRowConvert` is not satisfied
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:23:12
-   |
-23 |     label: local::NotADataFrameRow,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
-   |
-help: the trait `DataFrameRowConvert` is not implemented for `NotADataFrameRow`
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:17:5
-   |
-17 |     pub struct NotADataFrameRow;
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: the trait `DataFrameRowConvert` is implemented for `Wrapper`
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:20:10
-   |
-20 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^
-   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
-
 error[E0277]: the trait `DataFrameRow` is not implemented for `NotADataFrameRow`
   --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:23:12
    |
@@ -41,29 +12,6 @@ help: the trait `DataFrameRow` is not implemented for `NotADataFrameRow`
    = note: struct- and enum-typed variant fields are flattened by default into prefixed columns; the inner type must implement `DataFrameRow` for this to work
    = note: a `jiff` or `time` datetime field is one column when its type is spelled by its crate path (`jiff::Timestamp`, `time::Date`, …); a bare imported name is flattened like a struct
 help: the trait `DataFrameRow` is implemented for `Wrapper`
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:20:10
-   |
-20 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^
-note: required by a bound in `_assert_inner_is_dataframe_row`
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:20:10
-   |
-20 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^ required by this bound in `_assert_inner_is_dataframe_row`
-   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `NotADataFrameRow: DataFramePayloadFields` is not satisfied
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:23:12
-   |
-23 |     label: local::NotADataFrameRow,
-   |            ^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
-   |
-help: the trait `DataFramePayloadFields` is not implemented for `NotADataFrameRow`
-  --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:17:5
-   |
-17 |     pub struct NotADataFrameRow;
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: the trait `DataFramePayloadFields` is implemented for `Wrapper`
   --> tests/ui/derive_dataframe_struct_field_multisegment_no_derive.rs:20:10
    |
 20 | #[derive(DataFrameRow)]

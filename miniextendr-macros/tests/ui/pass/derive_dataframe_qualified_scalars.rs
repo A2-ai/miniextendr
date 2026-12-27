@@ -36,7 +36,7 @@ enum QualifiedEvent {
     Empty,
 }
 
-// Calling the inherent reader is deliberate: DataFrameRowConvert's default
+// Calling the inherent reader is deliberate: DataFrameRow's default
 // exists even when the derive silently omits an unsupported shape's reader.
 fn read(df: SEXP) {
     let _: Result<Vec<Qualified>, String> = Qualified::try_from_dataframe(df);

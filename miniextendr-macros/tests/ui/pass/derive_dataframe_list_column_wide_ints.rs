@@ -84,7 +84,7 @@ fn _companions_convert() {
     assert_into_r::<BoxedStartsEventDataFrame>();
     assert_into_r::<MaybeBoxedStartsDataFrame>();
     let rows = vec![Row { starts: vec![1, 5] }, Row { starts: vec![] }];
-    let _df: RowDataFrame = Row::to_dataframe(rows);
+    let _df = RowDataFrame::from(rows);
 }
 
 fn main() {}

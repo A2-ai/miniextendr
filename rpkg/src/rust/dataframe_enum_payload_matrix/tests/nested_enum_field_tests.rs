@@ -14,7 +14,7 @@ fn test_direction_is_unit_only() {
 /// `Other` rows produce `None`; `Tracked` rows produce `Some(Status::*)`.
 #[test]
 fn test_nested_flatten_companion_struct_shape() {
-    let df = NestedFlattenEvent::to_dataframe(vec![
+    let df = NestedFlattenEventDataFrame::from(vec![
         NestedFlattenEvent::Tracked {
             id: 1,
             status: Status::Ok,
@@ -33,7 +33,7 @@ fn test_nested_flatten_companion_struct_shape() {
     assert!(df.status[1].is_none()); // Other → None (absent variant)
     assert!(df.status[2].is_some()); // Tracked → Some(Status::Err)
     // Verify Status discriminator via DataFrameRow
-    let inner_df = Status::to_dataframe(vec![Status::Ok, Status::Err { code: 500 }]);
+    let inner_df = StatusDataFrame::from(vec![Status::Ok, Status::Err { code: 500 }]);
     assert!(inner_df.code[0].is_none()); // Ok has no code
     assert_eq!(inner_df.code[1], Some(500i32)); // Err has code
 }
@@ -43,7 +43,7 @@ fn test_nested_flatten_companion_struct_shape() {
 #[test]
 fn test_nested_flatten_status_payload_columns() {
     // Verify inner Status companion struct has the expected column layout.
-    let inner_df = Status::to_dataframe(vec![Status::Ok, Status::Err { code: 404 }, Status::Ok]);
+    let inner_df = StatusDataFrame::from(vec![Status::Ok, Status::Err { code: 404 }, Status::Ok]);
     // `code` column: None for Ok rows, Some(i32) for Err rows.
     assert!(inner_df.code[0].is_none()); // Ok has no code
     assert_eq!(inner_df.code[1], Some(404i32));
@@ -52,7 +52,7 @@ fn test_nested_flatten_status_payload_columns() {
 
 #[test]
 fn test_nested_factor_align_col_types() {
-    let df = NestedFactorEvent::to_dataframe(vec![
+    let df = NestedFactorEventDataFrame::from(vec![
         NestedFactorEvent::Move {
             id: 1,
             dir: Direction::North,
@@ -78,7 +78,7 @@ fn test_direction_factor_levels_match_variant_order() {
 
 #[test]
 fn test_nested_list_align_col_types() {
-    let df = NestedListEvent::to_dataframe(vec![
+    let df = NestedListEventDataFrame::from(vec![
         NestedListEvent::Move {
             id: 1,
             dir: Direction::North,
@@ -92,7 +92,7 @@ fn test_nested_list_align_col_types() {
 
 #[test]
 fn test_nested_flatten_align_col_types() {
-    let df = NestedFlattenEvent::to_dataframe(vec![
+    let df = NestedFlattenEventDataFrame::from(vec![
         NestedFlattenEvent::Tracked {
             id: 1,
             status: Status::Ok,

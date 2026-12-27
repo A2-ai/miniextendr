@@ -4,7 +4,7 @@
 //! Before fix #514, `classify_field_type` silently fell through to `Scalar`
 //! for any path with `segs.len() > 1`. After the fix, multi-segment paths
 //! (e.g. `local::NotADataFrameRow`) are correctly classified as `Struct`,
-//! so the compile-time `_assert_inner_is_dataframe_row` assertion fires with
+//! so the `DataFrameRow` bound on the nested column reports
 //! a clear diagnostic rather than producing a silent scalar column.
 //!
 //! Uses a local non-implementing type (no stdlib) so the snapshot is stable

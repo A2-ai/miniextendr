@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn vec_width_align_pinned_columns() {
-    let df = VecWidthEvent::to_dataframe(vec![
+    let df = VecWidthEventDataFrame::from(vec![
         VecWidthEvent::Score {
             label: "a".into(),
             scores: vec![1.0, 2.0, 3.0],
@@ -20,7 +20,7 @@ fn vec_width_align_pinned_columns() {
 
 #[test]
 fn vec_expand_align_runtime_columns() {
-    let df = VecExpandEvent::to_dataframe(vec![
+    let df = VecExpandEventDataFrame::from(vec![
         VecExpandEvent::Vals {
             label: "a".into(),
             vals: vec![1.0, 2.0],
@@ -39,7 +39,7 @@ fn vec_expand_align_runtime_columns() {
 
 #[test]
 fn array_align_expanded_columns() {
-    let df = ArrayEvent::to_dataframe(vec![
+    let df = ArrayEventDataFrame::from(vec![
         ArrayEvent::Coords {
             id: 1,
             coords: [10.0, 20.0],
@@ -56,7 +56,7 @@ fn array_align_expanded_columns() {
 
 #[test]
 fn boxed_slice_expand_companion_shape() {
-    let df = BoxedSliceEvent::to_dataframe(vec![
+    let df = BoxedSliceEventDataFrame::from(vec![
         BoxedSliceEvent::Buffer {
             name: "a".into(),
             data: vec![1.0, 2.0, 3.0].into_boxed_slice(),
@@ -92,7 +92,7 @@ fn singleton_split_returns_bare_dataframe_shape() {
 #[test]
 fn test_hashmap_event_align_companion_shape() {
     // Verify companion struct has tally_keys and tally_values with correct option shape.
-    let df = HashMapEvent::to_dataframe(vec![
+    let df = HashMapEventDataFrame::from(vec![
         HashMapEvent::Tally {
             label: "a".into(),
             tally: HashMap::from([("x".to_string(), 1i32)]),
@@ -114,7 +114,7 @@ fn test_hashmap_event_align_companion_shape() {
 #[test]
 fn test_hashmap_empty_map_row() {
     // An empty HashMap produces Some(vec![]) (not None) in both columns.
-    let df = HashMapEvent::to_dataframe(vec![HashMapEvent::Tally {
+    let df = HashMapEventDataFrame::from(vec![HashMapEvent::Tally {
         label: "a".into(),
         tally: HashMap::new(),
     }]);
@@ -125,7 +125,7 @@ fn test_hashmap_empty_map_row() {
 #[test]
 fn test_btreemap_keys_sorted() {
     // BTreeMap preserves sorted order: keys should be ["a", "z"], values [1, 3].
-    let df = BTreeMapEvent::to_dataframe(vec![BTreeMapEvent::Tally {
+    let df = BTreeMapEventDataFrame::from(vec![BTreeMapEvent::Tally {
         label: "a".into(),
         tally: BTreeMap::from([("z".to_string(), 3i32), ("a".to_string(), 1i32)]),
     }]);
@@ -141,7 +141,7 @@ fn test_btreemap_keys_sorted() {
 
 #[test]
 fn test_btreemap_empty_map_row() {
-    let df = BTreeMapEvent::to_dataframe(vec![BTreeMapEvent::Tally {
+    let df = BTreeMapEventDataFrame::from(vec![BTreeMapEvent::Tally {
         label: "a".into(),
         tally: BTreeMap::new(),
     }]);
@@ -151,7 +151,7 @@ fn test_btreemap_empty_map_row() {
 
 #[test]
 fn test_btreemap_absent_variant_is_none() {
-    let df = BTreeMapEvent::to_dataframe(vec![BTreeMapEvent::Empty { label: "b".into() }]);
+    let df = BTreeMapEventDataFrame::from(vec![BTreeMapEvent::Empty { label: "b".into() }]);
     assert!(df.tally_keys[0].is_none());
     assert!(df.tally_values[0].is_none());
 }

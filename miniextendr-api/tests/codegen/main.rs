@@ -16,6 +16,7 @@ mod scripted_altrep;
 
 pub mod dataframe_borrowed_parallel;
 pub mod dataframe_column_spellings;
+pub mod dataframe_companion;
 pub mod dataframe_de;
 pub mod dataframe_de_borrowed;
 pub mod dataframe_enum_split;

@@ -8,7 +8,7 @@
 //!
 //! Expected: compile error at `#[derive(DataFrameRow)]` on `Middle`, because
 //! `Middle::derive` emits `assert_no_payload_field_collision(<Inner as
-//! DataFramePayloadFields>::FIELDS, <Inner as DataFramePayloadFields>::TAG)` —
+//! DataFrameRow>::FIELDS, <Inner as DataFrameRow>::TAG)` —
 //! and Inner::FIELDS contains "variant" which equals Inner::TAG = "variant".
 
 use miniextendr_macros::DataFrameRow;

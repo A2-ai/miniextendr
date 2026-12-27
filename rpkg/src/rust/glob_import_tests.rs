@@ -112,13 +112,13 @@ pub fn glob_import_roundtrip() -> Vec<i32> {
         rows.map_or(-2, |rows| i32::try_from(rows.len()).unwrap_or(i32::MAX))
     }
 
-    let rows = GlobRow::to_dataframe(glob_rows()).into_sexp();
+    let rows = GlobRowDataFrame::from(glob_rows()).into_sexp();
     // SAFETY: on the R thread; each frame is fresh and stays protected while
     // the readers allocate.
     let rows = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(rows) };
-    let events = GlobEvent::to_dataframe(glob_events()).into_sexp();
+    let events = GlobEventDataFrame::from(glob_events()).into_sexp();
     let events = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(events) };
-    let nested = GlobNested::to_dataframe(glob_nested()).into_sexp();
+    let nested = GlobNestedDataFrame::from(glob_nested()).into_sexp();
     let nested = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(nested) };
 
     #[cfg(feature = "rayon")]

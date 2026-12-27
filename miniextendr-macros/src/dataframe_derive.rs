@@ -399,7 +399,7 @@ fn frame_columns<'a>(
         } else {
             format!("{base}_")
         };
-        quote! { #path::Nested(#prefix, <#ty as ::miniextendr_api::markers::DataFramePayloadFields>::COLUMNS) }
+        quote! { #path::Nested(#prefix, <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS) }
     }).collect();
     let columns = quote! { &[
         #(#path::Name(#names),)*
@@ -413,7 +413,7 @@ fn frame_columns<'a>(
     });
     let metadata = quote! {
         const COLUMNS: &'static [#path<'static>] = #columns;
-        const HAS_RAW: bool = #raw #(|| <#children as ::miniextendr_api::markers::DataFramePayloadFields>::HAS_RAW)*;
+        const HAS_RAW: bool = #raw #(|| <#children as ::miniextendr_api::dataframe::DataFrameRow>::HAS_RAW)*;
     };
     (metadata, assertion)
 }
@@ -432,7 +432,11 @@ fn nested_source(rows: TokenStream, inner_ty: &syn::Type, borrowed: bool) -> Tok
     if borrowed {
         rows
     } else {
-        quote! { <#inner_ty>::to_dataframe(#rows) }
+        // `#[dataframe(name = "...")]` can rename the child's companion.
+        quote! {
+            <<#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::Companion
+                as ::core::convert::From<::std::vec::Vec<#inner_ty>>>::from(#rows)
+        }
     }
 }
 
@@ -483,7 +487,7 @@ fn nested_reader(base: &str, ty: &syn::Type, bare: bool) -> (String, TokenStream
         (
             String::new(),
             quote! { ::miniextendr_api::markers::is_frame_column(
-                <#ty as ::miniextendr_api::markers::DataFramePayloadFields>::COLUMNS, __n
+                <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS, __n
             ) },
             TokenStream::new(),
         )
@@ -626,14 +630,12 @@ pub(super) enum FieldTypeKind<'a> {
     /// A struct-typed field whose inner type implements `DataFrameRow`.
     ///
     /// Flattened into `<field>_<inner_col>` prefixed columns by default.
-    /// A compile-time assertion against `::miniextendr_api::markers::DataFrameRow`
-    /// is emitted so rustc gives a clear error when the inner type is missing the
-    /// derive.
+    /// The nested schema requires the inner type to implement `DataFrameRow`.
     ///
     /// Suppressed by `#[dataframe(as_list)]` — with as_list the field becomes
     /// a `Scalar` and uses the ordinary single-column codegen path.
     Struct {
-        /// The full field type (used for the compile-time DataFrameRow assertion).
+        /// The full field type used to look up the nested schema.
         inner_ty: &'a syn::Type,
     },
 }
@@ -717,7 +719,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
     {
         // Reject wrapper types that would silently fall through to Scalar /
         // Struct and produce a confusing opaque list-column or a downstream
-        // DataFrameRow assertion error.  These are the common smart-pointer
+        // DataFrameRow trait error.  These are the common smart-pointer
         // and interior-mutability types that wrap a meaningful inner type but
         // that DataFrameRow does not know how to expand.
         //
@@ -810,11 +812,8 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
         }
     }
 
-    // Any remaining path type whose LAST segment is a bare ident (no generic args)
-    // that is NOT a known scalar is treated as a user-defined struct whose
-    // `DataFrameRow` derive should be called.  The compile-time assertion
-    // `_assert_inner_is_dataframe_row::<Inner>()` in the generated code surfaces a
-    // clear error if the inner type doesn't have the derive.
+    // A remaining path with no arguments on its last segment denotes a nested
+    // row. The schema lookup points to the field if it lacks the derive.
     //
     // Known scalars (i32, f64, String, bool, …) are kept as `Scalar` so that existing
     // enum variants with primitive fields (e.g. `Click { id: i64, x: f64 }`) are not
@@ -1116,7 +1115,7 @@ fn generic_type_arg_count(ty: &syn::Type) -> usize {
 /// - `ExpandedVec` / `AutoExpandVec` (`Vec<T>`): suffixed `Option` columns
 ///   flattened back per row (bare-scalar elements only).
 /// - `Struct` (nested `DataFrameRow`): always eligible — the reader routes the
-///   un-prefixed sub-frame through the inner type's `DataFrameRowConvert`, which
+///   un-prefixed sub-frame through the inner type's `DataFrameRow`, which
 ///   degrades to a clear runtime error if the inner shape itself has no reader.
 ///
 /// Borrowed expansion origins (`&[T]` / `&[T; N]`) are not readable (owned R data
@@ -1173,7 +1172,7 @@ enum ResolvedField {
     /// Auto-expanded `Vec<T>`/`Box<[T]>`: column count determined at runtime from max row length.
     AutoExpandVec(Box<AutoExpandVecData>),
     /// Struct field whose inner type implements `DataFrameRow` (issue #485).
-    /// Companion holds `Vec<Inner>`; `into_data_frame` calls `Inner::to_dataframe`
+    /// Companion holds `Vec<Inner>`; `into_column_list` builds Inner's companion
     /// and flattens columns under the `<base>_` prefix.
     Struct(Box<StructFieldData>),
     /// Non-String-keyed `HashMap<K,V>` / `BTreeMap<K,V>` field (#919).
@@ -1274,7 +1273,7 @@ struct ExpandedVecData {
 ///
 /// A struct field whose inner type implements `DataFrameRow`. The companion
 /// struct holds the field values, including any Option wrapper. Present rows are
-/// converted via `Inner::to_dataframe` → `into_named_columns()`, prefixed with
+/// converted via Inner's companion → `into_named_columns()`, prefixed with
 /// `<base_name>_`, and pushed into the parent data.frame.
 struct StructFieldData {
     bare: bool,
@@ -1646,11 +1645,7 @@ fn resolve_struct_field(
 ///   `IntoDataFrameSplit`, implemented via the hidden `DataFrameRowSplit` bridge
 ///   on the enum type.
 ///
-/// All the traits above are re-exported from `miniextendr_api::prelude`. The row
-/// type also carries two `#[doc(hidden)]` helpers: `to_dataframe(rows) -> companion`,
-/// retained only because the struct-flatten / nested-enum write paths build a
-/// nested companion via `Inner::to_dataframe(..)` without naming its type, and
-/// `to_dataframe_split(rows)`, the body holder behind the `DataFrameRowSplit` bridge.
+/// The public conversion traits are re-exported from `miniextendr_api::prelude`.
 ///
 /// # Attributes
 ///
@@ -2519,7 +2514,9 @@ fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStr
 /// - `impl IntoDataFrame for {Name}DataFrame`
 /// - `impl From<Vec<{Name}>> for {Name}DataFrame`
 /// - `impl IntoIterator` (for named structs without expansion)
-/// - Associated methods: `to_dataframe`, `from_dataframe`, `from_rows`, `from_rows_par`
+/// - `impl DataFrameRow` on the row, which names the companion, and, with
+///   `rayon`, `impl ColumnarFrame` (`from_rows_par`)
+/// - Associated readers (`try_from_dataframe`), for a shape that has one
 ///
 /// Handles fixed-array expansion (`[T; N]`), pinned-width Vec expansion
 /// (`Vec<T>` + `width`), and auto-expand Vec (`Vec<T>` + `expand`).
@@ -3993,7 +3990,7 @@ fn derive_struct_dataframe(
                 // Nested `DataFrameRow` (#485): select the inner columns by
                 // prefix or, for `flatten`, by their own names. Strip any
                 // outer prefix from a fresh sub-frame and recurse through the
-                // inner type's `DataFrameRowConvert` reader. Routing through the
+                // inner type's `DataFrameRow` reader. Routing through the
                 // trait (rather than `Inner::try_from_dataframe`) keeps this
                 // compiling even when the inner shape has no reader — it degrades
                 // to a clear runtime error instead.
@@ -4011,12 +4008,12 @@ fn derive_struct_dataframe(
                         // A sibling can share the prefix without being part of the row.
                         belongs = quote! { __n.strip_prefix(__prefix).is_some_and(|__name|
                             ::miniextendr_api::markers::is_frame_column(
-                                <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::COLUMNS, __name
+                                <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS, __name
                             )
                         ) };
                         quote! { ::miniextendr_api::dataframe::read_optional_rows::<#inner_ty>(&__sub) }
                     } else {
-                        quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(&__sub) }
+                        quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(&__sub) }
                     };
                     extracts.push(quote! {
                         let #vec_var: ::std::vec::Vec<#ty> = {
@@ -4200,33 +4197,18 @@ fn derive_struct_dataframe(
         }
     };
 
-    // The row type carries the one-call SEXP readers (when reader-capable) plus a hidden
-    // `to_dataframe`. The documented rows↔companion verbs are `From`, `IntoIterator` and
-    // `ColumnarFrame::from_rows_par`; `to_dataframe` is retained `#[doc(hidden)]` because
-    // the struct-flatten write path builds a nested companion via `Inner::to_dataframe(..)`
-    // without naming the inner companion type (its name may be customised with
-    // `#[dataframe(name = ..)]`).
+    // The row type carries the one-call SEXP readers (when reader-capable). The
+    // rows↔companion verbs are `From`, `IntoIterator` and `ColumnarFrame::from_rows_par`.
     let row_methods = quote! {
         impl #impl_generics #row_name #ty_generics #where_clause {
-            #[doc(hidden)]
-            pub fn to_dataframe(rows: ::std::vec::Vec<Self>) -> #df_name #ty_generics {
-                ::core::convert::Into::into(rows)
-            }
-
             #reader_methods
         }
     };
 
-    // Marker trait impl: struct type implements DataFrameRow via IntoDataFrame chain.
-    let marker_impl = quote! {
-        impl #impl_generics ::miniextendr_api::markers::DataFrameRow
-            for #row_name #ty_generics #where_clause {}
-    };
-
-    // DataFramePayloadFields impl: exposes FIELDS (all resolved column names) and TAG
+    // Row schema: exposes FIELDS (all resolved column names) and TAG
     // (the #[dataframe(tag = "...")] value, or "") for compile-time collision detection
     // by outer DataFrameRow enums that nest this type as a struct-flattened field.
-    let payload_fields_impl = {
+    let row_impl = {
         // Collect all column names: flat_cols + struct_col base names.
         let mut field_names: Vec<String> =
             flat_cols.iter().map(|fc| fc.col_name_str.clone()).collect();
@@ -4248,42 +4230,28 @@ fn derive_struct_dataframe(
         );
         let tag_str = attrs.tag.as_deref().unwrap_or("");
         quote! {
-            impl #impl_generics ::miniextendr_api::markers::DataFramePayloadFields
+            impl #impl_generics ::miniextendr_api::dataframe::DataFrameRow
                 for #row_name #ty_generics #where_clause
             {
+                type Companion = #df_name #ty_generics;
                 const FIELDS: &'static [&'static str] = &[#(#field_names),*];
                 const TAG: &'static str = #tag_str;
                 #metadata
+                #reader_overrides
             }
             #assertion
         }
     };
 
-    // Compile-time assertions for struct-flattened fields (#485): each inner
-    // type must implement `DataFrameRow`, otherwise users get a confusing
-    // error pointing at the `to_dataframe` call site instead of the field.
-    let struct_assertions: Vec<TokenStream> = struct_cols
-        .iter()
-        .map(|sc| {
-            let optional = option_payload(&sc.inner_ty);
-            let inner_ty = optional.unwrap_or(&sc.inner_ty);
-            let check = optional.map(|ty| quote_spanned! {syn::spanned::Spanned::span(ty)=>
-                const _: () = ::core::assert!(
-                    !<#ty as ::miniextendr_api::markers::DataFramePayloadFields>::HAS_RAW,
-                    "an optional nested row cannot contain a raw column. R raw vectors have no NA value. Use u16 or i32 for the column."
-                );
-            });
-            quote! {
-                #check
-                const _: () = {
-                    fn _assert_inner_is_dataframe_row<T: ::miniextendr_api::markers::DataFrameRow>() {}
-                    fn _do_assert #impl_generics () #where_clause {
-                        _assert_inner_is_dataframe_row::<#inner_ty>();
-                    }
-                };
-            }
-        })
-        .collect();
+    // An absent nested row needs an NA in each of its columns.
+    let raw_checks = struct_cols.iter().filter_map(|sc| option_payload(&sc.inner_ty)).map(|ty| {
+        quote_spanned! {syn::spanned::Spanned::span(ty)=>
+            const _: () = ::core::assert!(
+                !<#ty as ::miniextendr_api::dataframe::DataFrameRow>::HAS_RAW,
+                "an optional nested row cannot contain a raw column. R raw vectors have no NA value. Use u16 or i32 for the column."
+            );
+        }
+    });
     let datetime_assertions =
         datetime_feature_assertions(resolved.iter().filter_map(|rf| match rf {
             ResolvedField::Single(d) if d.datetime => Some(option_payload(&d.ty).unwrap_or(&d.ty)),
@@ -4295,33 +4263,7 @@ fn derive_struct_dataframe(
             ResolvedField::Struct(_) => None,
         }));
 
-    // region: DataFrameRowConvert on Row — orphan-rule bridge for the public verbs
-    //
-    // The derive cannot write `impl IntoDataFrame for Vec<Row>` directly: the orphan rule
-    // forbids it (both `IntoDataFrame` and `Vec` are foreign in the user crate, and `Row` is
-    // only *covered* inside `Vec<_>`). Instead it implements the local `DataFrameRowConvert`
-    // marker on the local `Row`; miniextendr_api's blanket
-    // `impl<T: DataFrameRowConvert> IntoDataFrame/FromDataFrame for Vec<T>` then gives users the
-    // public verbs `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(&df)?`. The methods
-    // delegate to the companion engine (`to_dataframe` → `ColumnSource::into_dataframe`), the
-    // merged parallel builder (#777 `from_rows_par`) and reader (#765 `try_from_dataframe[_par]`),
-    // converting the reader's bare `String` error into the unified `DataFrameError`.
-
-    // The parallel build goes through `from_rows_par` when the derive overrides it for this
-    // shape; otherwise it is the sequential transposition.
-    let has_par_builder = !from_rows_par_method.is_empty();
-    let rows_into_dataframe_par_body = if has_par_builder {
-        quote! {
-            ::miniextendr_api::convert::ColumnSource::into_dataframe(
-                <#df_name #ty_generics as ::miniextendr_api::dataframe::ColumnarFrame<
-                    #row_name #ty_generics,
-                >>::from_rows_par(rows),
-            )
-        }
-    } else {
-        quote! { Self::rows_into_dataframe(rows) }
-    };
-
+    // region: Lazy projection
     // A selector borrows a stable field of the original owned row. Reuse
     // resolved names/ranges (including tuple positions, skips and renames).
     // Never approximate an unsupported schema or change its R representation.
@@ -4391,39 +4333,6 @@ fn derive_struct_dataframe(
         })
     })();
 
-    let datarow_convert_impl = quote! {
-        #lazy_writer
-
-        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
-            for #row_name #ty_generics #where_clause
-        {
-            fn rows_into_dataframe(
-                rows: ::std::vec::Vec<Self>,
-            ) -> ::core::result::Result<
-                ::miniextendr_api::dataframe::DataFrame,
-                ::miniextendr_api::dataframe::DataFrameError,
-            > {
-                ::miniextendr_api::convert::ColumnSource::into_dataframe(
-                    <#df_name #ty_generics as ::core::convert::From<
-                        ::std::vec::Vec<#row_name #ty_generics>,
-                    >>::from(rows),
-                )
-            }
-
-            ::miniextendr_api::__dataframe_row_when_rayon! {
-                fn rows_into_dataframe_par(
-                    rows: ::std::vec::Vec<Self>,
-                ) -> ::core::result::Result<
-                    ::miniextendr_api::dataframe::DataFrame,
-                    ::miniextendr_api::dataframe::DataFrameError,
-                > {
-                    #rows_into_dataframe_par_body
-                }
-            }
-
-            #reader_overrides
-        }
-    };
     // endregion
 
     Ok(quote! {
@@ -4434,11 +4343,10 @@ fn derive_struct_dataframe(
         #parallel_columns_item
         #into_iterator_impl
         #row_methods
-        #marker_impl
-        #datarow_convert_impl
+        #row_impl
+        #lazy_writer
         #borrow_impl
-        #(#struct_assertions)*
-        #payload_fields_impl
+        #(#raw_checks)*
         #(#datetime_assertions)*
     })
     // endregion
@@ -4852,7 +4760,7 @@ pub(super) struct EnumMapFieldData {
 ///
 /// The companion struct holds `Vec<Option<Inner>>` (not `Vec<Inner>`). The `into_data_frame`
 /// method collects present rows into a dense `Vec<Inner>` (tracking presence indices),
-/// calls `Inner::to_dataframe(present_rows)`, extracts named column SEXPs, and scatters
+/// builds Inner's companion from them, extracts named column SEXPs, and scatters
 /// them back to the full row count with `None`-fill for absent rows.
 pub(super) struct EnumStructFieldData {
     bare: bool,
@@ -4862,7 +4770,7 @@ pub(super) struct EnumStructFieldData {
     pub(super) binding: syn::Ident,
     /// Original Rust field name.
     pub(super) rust_name: syn::Ident,
-    /// Inner struct type (used for the compile-time DataFrameRow assertion and codegen).
+    /// Inner row type used to select its schema and columnar companion.
     pub(super) inner_ty: syn::Type,
 }
 
@@ -4913,7 +4821,7 @@ fn row_readers(seq: TokenStream, par: TokenStream) -> (TokenStream, TokenStream)
             {
                 let frame = ::miniextendr_api::DataFrame::from_sexp(sexp)
                     .map_err(|e| ::std::string::ToString::to_string(&e))?;
-                <Self as ::miniextendr_api::dataframe::DataFrameRowConvert>::#typed(&frame)
+                <Self as ::miniextendr_api::dataframe::DataFrameRow>::#typed(&frame)
             }
         };
         let reader = (!body.is_empty()).then(|| {

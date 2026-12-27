@@ -136,7 +136,7 @@ mod transpose {
     #[divan::bench(args = ROW_COUNTS)]
     fn point3(n: usize) {
         let rows = make_point3(n);
-        let df = Point3::to_dataframe(rows);
+        let df = Point3DataFrame::from(rows);
         divan::black_box(df);
     }
 
@@ -144,7 +144,7 @@ mod transpose {
     #[divan::bench(args = ROW_COUNTS)]
     fn wide10(n: usize) {
         let rows = make_wide10(n);
-        let df = Wide10::to_dataframe(rows);
+        let df = Wide10DataFrame::from(rows);
         divan::black_box(df);
     }
 
@@ -152,7 +152,7 @@ mod transpose {
     #[divan::bench(args = ROW_COUNTS)]
     fn mixed_row(n: usize) {
         let rows = make_mixed(n);
-        let df = MixedRow::to_dataframe(rows);
+        let df = MixedRowDataFrame::from(rows);
         divan::black_box(df);
     }
 
@@ -160,7 +160,7 @@ mod transpose {
     #[divan::bench(args = ROW_COUNTS)]
     fn event_enum(n: usize) {
         let rows = make_events(n);
-        let df = EventRow::to_dataframe(rows);
+        let df = EventRowDataFrame::from(rows);
         divan::black_box(df);
     }
 }
@@ -175,7 +175,7 @@ mod full_pipeline {
     #[divan::bench(args = ROW_COUNTS)]
     fn point3_to_sexp(n: usize) -> SEXP {
         let rows = make_point3(n);
-        let df = Point3::to_dataframe(rows);
+        let df = Point3DataFrame::from(rows);
         divan::black_box(df.into_column_list().as_sexp().into_sexp())
     }
 
@@ -183,7 +183,7 @@ mod full_pipeline {
     #[divan::bench(args = ROW_COUNTS)]
     fn mixed_to_sexp(n: usize) -> SEXP {
         let rows = make_mixed(n);
-        let df = MixedRow::to_dataframe(rows);
+        let df = MixedRowDataFrame::from(rows);
         divan::black_box(df.into_column_list().as_sexp().into_sexp())
     }
 
@@ -191,7 +191,7 @@ mod full_pipeline {
     #[divan::bench(args = ROW_COUNTS)]
     fn event_to_sexp(n: usize) -> SEXP {
         let rows = make_events(n);
-        let df = EventRow::to_dataframe(rows);
+        let df = EventRowDataFrame::from(rows);
         divan::black_box(df.into_column_list().as_sexp().into_sexp())
     }
 }
@@ -205,14 +205,14 @@ mod sexp_conversion {
     /// Point3DataFrame → SEXP (3 numeric columns).
     #[divan::bench(args = ROW_COUNTS)]
     fn point3_into_df(n: usize) -> SEXP {
-        let df = Point3::to_dataframe(make_point3(n));
+        let df = Point3DataFrame::from(make_point3(n));
         divan::black_box(df.into_column_list().as_sexp().into_sexp())
     }
 
     /// Wide10DataFrame → SEXP (10 numeric columns).
     #[divan::bench(args = ROW_COUNTS)]
     fn wide10_into_df(n: usize) -> SEXP {
-        let df = Wide10::to_dataframe(make_wide10(n));
+        let df = Wide10DataFrame::from(make_wide10(n));
         divan::black_box(df.into_column_list().as_sexp().into_sexp())
     }
 }

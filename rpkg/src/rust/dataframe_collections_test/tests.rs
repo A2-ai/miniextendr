@@ -15,7 +15,7 @@ fn test_vec_dataframe() {
         },
     ];
 
-    let df = WithVec::to_dataframe(rows.clone());
+    let df = WithVecDataFrame::from(rows.clone());
     assert_eq!(df.ids.len(), 2);
     assert_eq!(df.names.len(), 2);
 
@@ -35,7 +35,7 @@ fn test_boxed_slice_dataframe() {
         },
     ];
 
-    let df = WithBoxedSlice::to_dataframe(rows);
+    let df = WithBoxedSliceDataFrame::from(rows);
     assert_eq!(df.data.len(), 2);
 }
 
@@ -51,7 +51,7 @@ fn test_array_expansion() {
         },
     ];
 
-    let df = WithArray::to_dataframe(rows);
+    let df = WithArrayDataFrame::from(rows);
     assert_eq!(df.coords_1.len(), 2);
     assert_eq!(df.coords_2.len(), 2);
     assert_eq!(df.coords_3.len(), 2);
@@ -75,7 +75,7 @@ fn test_array_as_list() {
         },
     ];
 
-    let df = WithArrayAsList::to_dataframe(rows);
+    let df = WithArrayAsListDataFrame::from(rows);
     // Single column, not expanded
     assert_eq!(df.coords.len(), 2);
     assert_eq!(df.coords[0], [1.0, 2.0, 3.0]);
@@ -92,7 +92,7 @@ fn test_hashset_dataframe() {
 
     let rows = vec![WithHashSet { tags: tags1 }, WithHashSet { tags: tags2 }];
 
-    let df = WithHashSet::to_dataframe(rows);
+    let df = WithHashSetDataFrame::from(rows);
     assert_eq!(df.tags.len(), 2);
 }
 
@@ -110,7 +110,7 @@ fn test_btreeset_dataframe() {
         WithBTreeSet { categories: cats2 },
     ];
 
-    let df = WithBTreeSet::to_dataframe(rows);
+    let df = WithBTreeSetDataFrame::from(rows);
     assert_eq!(df.categories.len(), 2);
 }
 
@@ -130,7 +130,7 @@ fn test_mixed_collections() {
         },
     ];
 
-    let df = MixedCollections::to_dataframe(rows);
+    let df = MixedCollectionsDataFrame::from(rows);
     assert_eq!(df.vec_field.len(), 2);
     assert_eq!(df.array_field_1.len(), 2);
     assert_eq!(df.array_field_2.len(), 2);
@@ -155,7 +155,7 @@ fn test_skip_field() {
         },
     ];
 
-    let df = WithSkip::to_dataframe(rows);
+    let df = WithSkipDataFrame::from(rows);
     // Only name and value columns (internal_id skipped)
     assert_eq!(df.name.len(), 2);
     assert_eq!(df.value.len(), 2);
@@ -170,7 +170,7 @@ fn test_rename_field() {
         value: 1.0,
     }];
 
-    let df = WithRename::to_dataframe(rows);
+    let df = WithRenameDataFrame::from(rows);
     // Column is named "label" in the companion struct
     assert_eq!(df.label.len(), 1);
     assert_eq!(df.label[0], "hello");
@@ -193,7 +193,7 @@ fn test_pinned_vec_expansion() {
         },
     ];
 
-    let df = WithPinnedVec::to_dataframe(rows);
+    let df = WithPinnedVecDataFrame::from(rows);
     assert_eq!(df.name.len(), 3);
     assert_eq!(df.scores_1.len(), 3);
     assert_eq!(df.scores_2.len(), 3);
@@ -222,7 +222,7 @@ fn test_renamed_array_expansion() {
         WithRenamedArray { coords: [3.0, 4.0] },
     ];
 
-    let df = WithRenamedArray::to_dataframe(rows);
+    let df = WithRenamedArrayDataFrame::from(rows);
     // rename = "pos" → columns pos_1, pos_2
     assert_eq!(df.pos_1.len(), 2);
     assert_eq!(df.pos_2.len(), 2);
@@ -244,7 +244,7 @@ fn test_enum_array_expansion() {
         },
     ];
 
-    let df = EventWithCoords::to_dataframe(rows);
+    let df = EventWithCoordsDataFrame::from(rows);
     assert_eq!(df._tag.len(), 3);
     assert_eq!(df._tag[0], "Click");
     assert_eq!(df._tag[1], "Hover");
@@ -271,7 +271,7 @@ fn test_enum_pinned_vec_expansion() {
         },
     ];
 
-    let df = EventWithScores::to_dataframe(rows);
+    let df = EventWithScoresDataFrame::from(rows);
     assert_eq!(
         df.label,
         vec![
@@ -305,7 +305,7 @@ fn test_enum_skip() {
         EventWithSkip::B { value: 2.0 },
     ];
 
-    let df = EventWithSkip::to_dataframe(rows);
+    let df = EventWithSkipDataFrame::from(rows);
     assert_eq!(df.value, vec![Some(1.0), Some(2.0)]);
     // No `internal` column
 }
@@ -330,7 +330,7 @@ fn test_auto_expand_varying_lengths() {
         },
     ];
 
-    let df = WithAutoExpand::to_dataframe(rows);
+    let df = WithAutoExpandDataFrame::from(rows);
     assert_eq!(df.name.len(), 3);
     assert_eq!(df.values.len(), 3);
     assert_eq!(df.values[0], vec![1.0, 2.0, 3.0]);
@@ -351,7 +351,7 @@ fn test_auto_expand_all_empty() {
         },
     ];
 
-    let df = WithAutoExpand::to_dataframe(rows);
+    let df = WithAutoExpandDataFrame::from(rows);
     assert_eq!(df.name.len(), 2);
     assert_eq!(df.values.len(), 2);
     assert!(df.values[0].is_empty());
@@ -372,7 +372,7 @@ fn test_unnest_alias() {
         },
     ];
 
-    let df = WithUnnest::to_dataframe(rows);
+    let df = WithUnnestDataFrame::from(rows);
     assert_eq!(df.label.len(), 2);
     assert_eq!(df.items.len(), 2);
     assert_eq!(df.items[0], vec![10, 20]);
@@ -393,7 +393,7 @@ fn test_enum_auto_expand() {
         },
     ];
 
-    let df = EventWithAutoExpand::to_dataframe(rows);
+    let df = EventWithAutoExpandDataFrame::from(rows);
     assert_eq!(df._tag, vec!["Scores", "Empty", "Scores"]);
     assert_eq!(
         df.label,
@@ -426,7 +426,7 @@ fn test_boxed_slice_auto_expand() {
             scores: vec![].into_boxed_slice(),
         },
     ];
-    let df = WithBoxedSliceExpand::to_dataframe(rows);
+    let df = WithBoxedSliceExpandDataFrame::from(rows);
     assert_eq!(df.name, vec!["alice", "bob", "carol"]);
     // Auto-expand stores Box<[f64]> in companion struct
     assert_eq!(df.scores.len(), 3);
@@ -447,7 +447,7 @@ fn test_boxed_slice_pinned_width() {
             coords: vec![1.0, 1.0].into_boxed_slice(),
         },
     ];
-    let df = WithBoxedSlicePinned::to_dataframe(rows);
+    let df = WithBoxedSlicePinnedDataFrame::from(rows);
     assert_eq!(df.name, vec!["origin", "unit"]);
     // Pinned width = 3: coords_1, coords_2, coords_3
     assert_eq!(df.coords_1, vec![Some(0.0), Some(1.0)]);
@@ -475,7 +475,7 @@ fn test_slice_auto_expand() {
         },
     ];
 
-    let df = WithSliceExpand::to_dataframe(rows);
+    let df = WithSliceExpandDataFrame::from(rows);
     assert_eq!(df.name.len(), 3);
     assert_eq!(df.values.len(), 3);
     // Companion stores Vec<&[f64]> — verify slice contents
@@ -499,7 +499,7 @@ fn test_slice_pinned_width() {
         },
     ];
 
-    let df = WithSlicePinned::to_dataframe(rows);
+    let df = WithSlicePinnedDataFrame::from(rows);
     assert_eq!(df.label, vec!["origin", "far"]);
     // Pinned width = 2: coords_1, coords_2
     assert_eq!(df.coords_1, vec![Some(10.0), Some(30.0)]);
@@ -665,7 +665,7 @@ fn test_lifetime_enum_owned() {
             value: 2.0,
         },
     ];
-    let df = WithLifetimeEnumOwned::to_dataframe(rows);
+    let df = WithLifetimeEnumOwnedDataFrame::from(rows);
     assert_eq!(df.label.len(), 2);
     assert_eq!(df.label[0], Some("a".to_string()));
     assert_eq!(df.label[1], Some("b".to_string()));
@@ -694,7 +694,7 @@ fn test_option_hashmap_as_list() {
             }),
         },
     ];
-    let df = WithOptMapAsList::to_dataframe(rows);
+    let df = WithOptMapAsListDataFrame::from(rows);
     // Two rows → two entries in each companion column.
     assert_eq!(df.id.len(), 2);
     assert_eq!(df.id[0], 1);

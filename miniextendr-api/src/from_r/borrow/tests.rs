@@ -251,3 +251,17 @@ fn buffer_ranges_compare_nonempty_bytes_across_element_types() {
     assert!(!adjacent.overlaps(integers));
     assert!(!integers.overlaps(empty));
 }
+
+#[test]
+fn empty_metadata_skips_the_guard_but_list_retention_and_conflicts_do_not() {
+    type Count = i32;
+    assert!(!needs_guard(&[Count::NATIVE_BORROW, String::NATIVE_BORROW]));
+    let list = <Vec<&[i32]>>::NATIVE_BORROW;
+    assert!(!needs_check(&[list]));
+    assert!(needs_guard(&[None, list]));
+    assert!(needs_guard(&[
+        <&mut i32>::NATIVE_BORROW,
+        None,
+        <&[i32]>::NATIVE_BORROW
+    ]));
+}

@@ -84,3 +84,17 @@ test_that("topic inheritance preserves callable constructors and secondary membe
   expect_true(S7::S7_inherits(peer, TopicS7Peer))
   expect_identical(topic_s7_value(S7::convert(peer, TopicS7)), 4L)
 })
+
+test_that("trait constants raise conversion errors on the getter call", {
+  raw <- .Call(C_miniextendr_TopicS7__TopicStatic__FAILED, .call = NULL)
+  expect_s3_class(raw, "rust_condition_value")
+  expect_identical(raw$kind, "result_err")
+  for (call in list(quote(TopicS7_TopicStatic_FAILED()), quote(TopicVctrs$TopicStatic$FAILED()))) {
+    err <- tryCatch(eval(call), rust_error = identity)
+    expect_s3_class(err, "rust_error")
+    expect_identical(err$kind, "result_err")
+    expect_identical(conditionMessage(err), "constant conversion failed")
+    expect_identical(conditionCall(err), call)
+  }
+  expect_identical(withVisible(TopicVctrs$TopicStatic$CODE()), list(value = 7L, visible = TRUE))
+})
