@@ -263,6 +263,7 @@ impl TopicProbe for TopicS7 {
 #[miniextendr]
 pub trait TopicStatic {
     const CODE: i32;
+    const FAILED: Result<i32, &'static str>;
     fn topic_probe_origin() -> i32;
 }
 
@@ -270,6 +271,7 @@ pub trait TopicStatic {
 #[miniextendr(s7)]
 impl TopicStatic for TopicS7 {
     const CODE: i32 = 7;
+    const FAILED: Result<i32, &'static str> = Err("constant conversion failed");
 
     fn topic_probe_origin() -> i32 {
         77
@@ -279,6 +281,7 @@ impl TopicStatic for TopicS7 {
 #[miniextendr(vctrs)]
 impl TopicStatic for TopicVctrs {
     const CODE: i32 = 7;
+    const FAILED: Result<i32, &'static str> = Err("constant conversion failed");
 
     fn topic_probe_origin() -> i32 {
         42
