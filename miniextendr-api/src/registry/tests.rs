@@ -4540,3 +4540,47 @@ fn wrapper_names_attribute_definitions_to_their_member() {
         assert!(member_line(line).is_none(), "{line}");
     }
 }
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+fn package_calls_respect_lexical_and_author_boundaries() {
+    let file = HandWrittenFile {
+        name: "R/helpers.R".into(),
+        text: String::new(),
+        bindings: Some(vec!["match".into(), "length".into(), "environment".into()]),
+    };
+    let body = concat!(
+        "inherits <- function(x) x\n",
+        "f <- function(x) { # match(x)\n",
+        "  inherits(x, 'length(x)'); obj$match(x); base::match(x); \u{1f}match(x)\n",
+        "  length(x); match(x, y); environment()\n}"
+    );
+    assert_eq!(
+        qualify_package_calls(body.to_owned(), &[file]),
+        concat!(
+            "inherits <- function(x) x\n",
+            "f <- function(x) { # match(x)\n",
+            "  base::inherits(x, 'length(x)'); obj$match(x); base::match(x); match(x)\n",
+            "  base::length(x); base::match(x, y); base::environment()\n}"
+        )
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn package_bindings_cannot_replace_preamble_and_dots_calls() {
+    let file = HandWrittenFile {
+        name: "R/helpers.R".into(),
+        text: String::new(),
+        bindings: Some(
+            ["call", "sort", "sys.frames", "...length", "...names"]
+                .map(String::from)
+                .to_vec(),
+        ),
+    };
+    let body = "call(sort(sys.frames()), ...length(), ...names())";
+    assert_eq!(
+        qualify_package_calls(body.to_owned(), &[file]),
+        "base::call(base::sort(base::sys.frames()), base::...length(), base::...names())"
+    );
+}

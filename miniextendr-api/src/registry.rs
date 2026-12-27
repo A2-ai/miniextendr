@@ -1435,6 +1435,52 @@ fn reexport_conflicts(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod r_calls {
+    miniextendr_macros::__mx_r_calls!();
+}
+
+/// A package function masks base even when a wrapper has no such formal.
+/// Do this once at install time, not on the hot path in every R call.
+#[cfg(not(target_arch = "wasm32"))]
+fn qualify_package_calls(mut content: String, files: &[HandWrittenFile]) -> String {
+    let mut masked = std::collections::BTreeSet::new();
+    for file in files {
+        if let Some(names) = &file.bindings {
+            masked.extend(names.iter().map(String::as_str));
+        } else {
+            masked.extend(
+                file.text
+                    .lines()
+                    .filter_map(parse_top_level_assignment)
+                    .map(|(name, _)| name),
+            );
+        }
+    }
+    masked.extend(
+        wrapper_definitions(&content)
+            .names
+            .into_iter()
+            .filter(|name| name.kind != "export")
+            .map(|name| name.name),
+    );
+    masked.retain(|name| {
+        r_calls::BASE_CALLEES.contains(name) || r_calls::PACKAGE_ONLY.contains(name)
+    });
+    if !masked.is_empty() {
+        let qualified = r_calls::prefix_calls(&content, "base::", |name, call, author| {
+            call && !author && masked.contains(name)
+        });
+        if let std::borrow::Cow::Owned(text) = qualified {
+            content = text;
+        }
+    }
+    if content.contains(r_calls::AUTHOR) {
+        content = content.replace(r_calls::AUTHOR, "");
+    }
+    content
+}
+
 /// A hand-written R file of the package, as [`reexport_conflicts`] and the
 /// unresolved class-reference check of [`write_r_wrappers_to_file`] read it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -4578,20 +4624,11 @@ fn write_r_wrappers_with_bindings(
     }
 
     let hand_written = match r_dir {
-        Some(r_dir)
-            if !MX_REEXPORTS.is_empty()
-                || !unresolved_class_refs.is_empty()
-                || MX_CLASS_NAMES
-                    .iter()
-                    .any(|class| class.class_system == "s7")
-                || content.contains(r#".__MX_GENERIC_DOC__(kind="S3""#) =>
-        {
-            hand_written_r_files(
-                std::path::Path::new(r_dir),
-                std::path::Path::new(path),
-                parsed,
-            )
-        }
+        Some(r_dir) => hand_written_r_files(
+            std::path::Path::new(r_dir),
+            std::path::Path::new(path),
+            parsed,
+        ),
         _ => Vec::new(),
     };
 
@@ -4678,6 +4715,7 @@ fn write_r_wrappers_with_bindings(
         panic!("{msg}");
     }
 
+    let content = qualify_package_calls(content, &hand_written);
     let content = wrappers_file_content(&content);
 
     // Only write if content changed (avoids unnecessary NAMESPACE/man regeneration).

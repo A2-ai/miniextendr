@@ -3537,12 +3537,13 @@ impl ROnExit {
     /// - `add = TRUE, after = TRUE`: `on.exit(expr, add = TRUE)`
     /// - `add = TRUE, after = FALSE`: `on.exit(expr, add = TRUE, after = FALSE)`
     pub fn to_r_code(&self) -> String {
+        let expr = crate::r_shadowing::author_code(&self.expr);
         if !self.add {
-            format!("on.exit({})", self.expr)
+            format!("on.exit({})", expr)
         } else if !self.after {
-            format!("on.exit({}, add = TRUE, after = FALSE)", self.expr)
+            format!("on.exit({}, add = TRUE, after = FALSE)", expr)
         } else {
-            format!("on.exit({}, add = TRUE)", self.expr)
+            format!("on.exit({}, add = TRUE)", expr)
         }
     }
 }

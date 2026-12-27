@@ -1623,6 +1623,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // builder's. A `Missing<T>` default only writes the formal (#2161): the
     // call argument tests `missing()` first.
     let mut merged_defaults = formals.rekey(parsed.param_defaults());
+    for value in merged_defaults.values_mut() {
+        *value = crate::r_shadowing::author_code(value).into_owned();
+    }
     // For match_arg params, always use the choices placeholder as the formal
     // default — the write-time pass replaces it with `c("a", "b", ...)`.
     // If the user supplied `default = "\"X\""`, capture X as `preferred_default`
@@ -2233,6 +2236,8 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     // `build_call_args_vec` — because a prelude binding of the missing
     // sentinel errors on lookup. What the match.arg and choices parts bind
     // for it is a flag: `.mx_absent_<p>` of a single-choice parameter, #2182.)
+    let r_entry = r_entry.as_deref().map(r_shadowing::author_code);
+    let r_post_checks = r_post_checks.as_deref().map(r_shadowing::author_code);
     let on_exit_str = r_on_exit.as_ref().map(|oe| oe.to_r_code());
     let rng_seed_prelude = rng_seed_formal
         .as_deref()
@@ -2244,7 +2249,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             parts.push(attribution_prelude.as_str());
         }
         if let Some(ref entry) = r_entry {
-            parts.push(entry.as_str());
+            parts.push(entry.as_ref());
         }
         if let Some(ref s) = on_exit_str {
             parts.push(s.as_str());
@@ -2265,7 +2270,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             parts.push(&choices_prelude);
         }
         if let Some(ref post) = r_post_checks {
-            parts.push(post.as_str());
+            parts.push(post.as_ref());
         }
         if let Some(ref seed) = rng_seed_prelude {
             parts.push(seed.as_str());
@@ -4262,6 +4267,16 @@ pub fn r(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 #[proc_macro]
 pub fn reexport(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     reexport::expand(input.into()).into()
+}
+
+/// Share the R lexer and base callee table with the host wrapper writer.
+/// Proc-macro crates cannot export ordinary Rust functions.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __mx_r_calls(_: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    include_str!("r_shadowing/calls.rs")
+        .parse()
+        .expect("R call scanner")
 }
 
 /// Internal proc macro used by TPIE (Trait-Provided Impl Expansion).

@@ -124,7 +124,8 @@ mod choice_arm {
             // Intercept the R wrapper's .Call to see exactly what reaches
             // the decoder: the wrapper passes its frame, and the frame entry
             // reads `mode` from it. Direct entry is exercised separately below.
-            let wrapper = r_wrapper("marker_choice_table");
+            // The writer removes the marks on calls the author wrote.
+            let wrapper = r_wrapper("marker_choice_table").replace('\u{1f}', "");
             let args = eval(&format!(
                 r#"
                 local({{

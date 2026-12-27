@@ -12,3 +12,8 @@
 #' @export debug_consumer_tag_counter
 ## usethis namespace: end
 NULL
+
+# These package functions must not intercept framework calls. A user hook
+# deliberately calls the package's match() instead of base::match().
+match <- function(x) x + 1L
+environment <- function() "consumer"

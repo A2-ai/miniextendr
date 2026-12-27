@@ -108,9 +108,11 @@ $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 # the writer is a registered routine, so getNativeSymbolInfo finds it.
 # NAMESPACE is NOT generated here — use devtools::document() for that.
 # Mark wrappers current after success even when their content is unchanged (#1530).
-# Regenerate whenever $(SHLIB) was relinked. $(WRAPPERS_R) has a rule without a
+# Regenerate whenever $(SHLIB) was relinked or a hand-written R file changed: its
+# functions can mask a base function that the wrappers call. $(WRAPPERS_R) has a rule without a
 # recipe, so a missing wrappers file regenerates too.
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R)
+R_SOURCES = $(filter-out $(WRAPPERS_R),$(wildcard $(ABS_TOP_SRCDIR)/R/*.R))
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(R_SOURCES)
 	@echo "Generating R wrappers from $(SHLIB)"
 	@_shlib='$(ABS_RPKG_SRCDIR)/$(SHLIB)'; \
 	_wrappers='$(WRAPPERS_R)'; \
@@ -119,7 +121,7 @@ $(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R)
 	  _wrappers=$$(cygpath -m "$$_wrappers"); \
 	fi; \
 	MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" -e "lib <- dyn.load('$$_shlib')" \
-	  -e "changed <- .Call(getNativeSymbolInfo('miniextendr_write_wrappers', lib), '$$_wrappers')" \
+	  -e "changed <- .Call(getNativeSymbolInfo('miniextendr_write_wrappers', lib), c('$$_wrappers', dirname('$$_wrappers')))" \
 	  -e "if (isTRUE(changed)) message('NOTE: ', basename('$$_wrappers'), ' changed.')" \
 	  -e "dyn.unload('$$_shlib')"
 	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"

@@ -724,3 +724,15 @@ pub fn view_capture(
     let view = unsafe { shared_traits::CapturesView::from_sexp(obj) };
     view.capture(cond, tidy, environment)
 }
+
+/// Package binding colliding with the direct result guard.
+#[miniextendr(noexport)]
+pub fn inherits(x: i32) -> i32 {
+    x
+}
+
+/// The author's match() must still resolve in the package.
+#[miniextendr(noexport, r_entry = "x <- match(x)")]
+pub fn consumer_hook(#[miniextendr(default = "match(1L)")] x: i32) -> i32 {
+    x
+}

@@ -406,6 +406,9 @@ pub(crate) fn effective_r_defaults(
 ) -> std::collections::HashMap<String, String> {
     let formals = crate::r_wrapper_builder::Formals::from_param_attrs(per_param);
     let mut defaults = formals.rekey(param_defaults.clone());
+    for value in defaults.values_mut() {
+        *value = crate::r_shadowing::author_code(value).into_owned();
+    }
     // match_arg → unconditionally splice the placeholder (overriding any user
     // default, which is captured separately for write-time rotation).
     for (rust_name, attrs) in per_param {
@@ -747,7 +750,7 @@ impl<'a> MethodContext<'a> {
     ) {
         let m = self.method;
         if let Some(ref entry) = m.method_attrs.r_entry {
-            for line in entry.lines() {
+            for line in crate::r_shadowing::author_code(entry).lines() {
                 lines.push(format!("{}{}", indent, line));
             }
         }
@@ -772,7 +775,7 @@ impl<'a> MethodContext<'a> {
             lines.push(format!("{}{}", indent, line));
         }
         if let Some(ref post) = m.method_attrs.r_post_checks {
-            for line in post.lines() {
+            for line in crate::r_shadowing::author_code(post).lines() {
                 lines.push(format!("{}{}", indent, line));
             }
         }
