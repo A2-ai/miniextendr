@@ -177,7 +177,7 @@ test_that("cached feature switches relink libraries and regenerate wrappers", {
     writeLines(sub("^Description: ", "Description: Edited. ", readLines(description)), description)
     writeLines("unrelated notes", file.path(pkg, "NOTES.md"))
     untouched(install(FALSE, paste0(layout, "-r-only")), paste(layout, "R-only install"),
-              check_inputs = layout %in% c("standalone", "monorepo", "rpkg"))
+              check_inputs = layout != "model")
     settled_time <- file.info(stamp)$mtime
     compile <- file.path(root, "compile.R")
     writeLines(sprintf("pkgbuild::compile_dll(%s, quiet = FALSE)", deparse(pkg)), compile)
