@@ -4294,7 +4294,7 @@ const WRAPPER_RAISE_CONDITION_HELPER_FN: &str =
     raise_condition_helper_fn!(".miniextendr_frame_call");
 
 /// Both direct-return paths have checked the transport class. Match the
-/// VECSXP and exact scalar logical marker in `frame::is_condition_value`.
+/// VECSXP and exact scalar logical marker in `error_value::has_condition_marker`.
 #[cfg(not(target_arch = "wasm32"))]
 const MARKED_HELPER: &str = r#".miniextendr_marked <- function(.val) {
   typeof(.val) == "list" && isTRUE(attr(.val, "__rust_condition__", exact = TRUE))

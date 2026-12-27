@@ -550,22 +550,19 @@ pub unsafe fn __mx_call<const N: usize>(
         // the C wrapper left the protect stack as it found it.
         unsafe { sys::Rf_unprotect_unchecked(1) };
     }
-    if !is_condition_value(value) {
+    if !crate::error_value::is_condition_candidate(value) {
+        return value;
+    }
+    // SAFETY: main thread. A lazy marker can allocate or jump. As with the
+    // formals, use the R stack directly so a jump skips no destructor.
+    unsafe { sys::Rf_protect_unchecked(value) };
+    let marked = crate::error_value::has_condition_marker(value);
+    unsafe { sys::Rf_unprotect_unchecked(1) };
+    if !marked {
         return value;
     }
     // SAFETY: caller contract: nothing to drop here or in the caller.
     unsafe { raise(value, frame) }
-}
-
-/// Whether `value` is a tagged condition value: the transport class and its
-/// marker attribute. A value a function returns with that class and no
-/// marker is an ordinary value.
-fn is_condition_value(value: SEXP) -> bool {
-    if value.type_of() != SEXPTYPE::VECSXP || !value.inherits_class(c"rust_condition_value") {
-        return false;
-    }
-    let marker = value.get_attr(crate::cached_class::rust_condition_attr_symbol());
-    marker.is_logical() && marker.len() == 1 && marker.logical_elt(0) == 1
 }
 
 /// Raise the tagged condition `value` as the R function owning `frame` would:
