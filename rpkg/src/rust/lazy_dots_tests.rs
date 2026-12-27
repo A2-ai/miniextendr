@@ -26,7 +26,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use miniextendr_api::condition::RCondition;
 use miniextendr_api::expression::RCall;
-use miniextendr_api::prelude::{BuiltList, OwnedProtect, SEXP, SexpExt};
+use miniextendr_api::gc_protect::ProtectScope;
+use miniextendr_api::prelude::{BuiltList, NamedListBuilder, OwnedProtect, SEXP, SexpExt};
 use miniextendr_api::{
     IntoR, LazyDot, LazyDots, Missing, NArgs, Quoted, SEXPTYPE, TryFromSexp, miniextendr,
 };
@@ -252,6 +253,38 @@ pub fn lazy_dots_try_forward(fun: SEXP, rest: LazyDots) -> Vec<String> {
             out
         }
     }
+}
+
+/// `eval_tidy()` of each of `enquos(...)` with `data`, named by its name or
+/// its expression.
+/// @param data A list or data frame.
+/// @param ... Expressions.
+#[miniextendr(noexport)]
+pub fn lazy_dots_enquos(data: SEXP, rest: LazyDots) -> NamedListBuilder {
+    // SAFETY: R's main thread, inside a `#[miniextendr]` call.
+    let scope = unsafe { ProtectScope::new() };
+    let mut out = NamedListBuilder::new();
+    for (name, quosure) in rest.enquos(&scope) {
+        let name = name.or_else(|| quosure.as_name().ok().flatten());
+        out.push_sexp(name.unwrap_or(""), quosure.eval_tidy(data));
+    }
+    out
+}
+
+/// The number of `enquos(...)`, none of them evaluated.
+/// @param ... Expressions.
+#[miniextendr(noexport)]
+pub fn lazy_dots_enquos_len(rest: LazyDots) -> i32 {
+    // SAFETY: as in `lazy_dots_enquos`.
+    let scope = unsafe { ProtectScope::new() };
+    i32::try_from(rest.enquos(&scope).len()).unwrap_or(i32::MAX)
+}
+
+/// `rlang::list2(...)`.
+/// @param ... Values.
+#[miniextendr(noexport)]
+pub fn lazy_dots_list2(rest: LazyDots) -> BuiltList {
+    rest.list2()
 }
 
 /// `dplyr::group_by(data, ...)`, the grouping expressions evaluated by dplyr

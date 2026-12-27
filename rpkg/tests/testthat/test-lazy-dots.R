@@ -603,3 +603,38 @@ test_that("the LazyDots fixtures hold their values under gctorture", {
 })
 
 # endregion
+
+# region: tidy dots
+
+test_that("enquos() gives the expressions with rlang's syntax", {
+  data <- list(a = 1, b = 2)
+  k <- 10
+  more <- rlang::exprs(b, z = a + b)
+  name <- "made"
+  expect_identical(
+    miniextendr:::lazy_dots_enquos(data, a, x = a + k, !!!more, "{name}" := !!k),
+    list(a = 1, x = 11, b = 2, z = 3, made = 10)
+  )
+  outer <- function(...) {
+    k <- 100
+    miniextendr:::lazy_dots_enquos(data, k = k, ...)
+  }
+  expect_identical(outer(there = k), list(k = 100, there = 10))
+  embraced <- function(col) miniextendr:::lazy_dots_enquos(data, {{ col }})
+  expect_identical(embraced(b), list(b = 2))
+  expect_identical(miniextendr:::lazy_dots_enquos_len(stop("forced"), b = stop("forced")), 2L)
+  expect_identical(miniextendr:::lazy_dots_enquos_len(), 0L)
+  expect_error(miniextendr:::lazy_dots_enquos(data, missing_column), "missing_column")
+})
+
+test_that("list2() gives the values with rlang's syntax", {
+  name <- "made"
+  expect_identical(
+    miniextendr:::lazy_dots_list2(1, !!!list(b = 2, 3), "{name}" := 4, ),
+    list(1, b = 2, 3, made = 4)
+  )
+  expect_identical(miniextendr:::lazy_dots_list2(), rlang::list2())
+  expect_error(miniextendr:::lazy_dots_list2(stop("held")), "held")
+})
+
+# endregion

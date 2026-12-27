@@ -40,6 +40,8 @@
 //! | [`forward(call)`](LazyDots::forward) | `f(<args>, ...)`, evaluated in the frame | what `f` forces |
 //! | [`try_forward(call)`](LazyDots::try_forward) | the same, with an R error returned as `Err` | what `f` forces |
 //! | [`next_method()`](LazyDots::next_method) | `NextMethod()` | what the next method forces |
+//! | [`enquos(scope)`](LazyDots::enquos) | `rlang::enquos(...)` | only what `!!` and `!!!` inject |
+//! | [`list2()`](LazyDots::list2) | `rlang::list2(...)` | every element |
 //!
 //! Indices are 0-based, as in [`List::get_index`](crate::List::get_index):
 //! element `i` is R's `..k` with `k = i + 1`. An index past the end panics
@@ -229,9 +231,10 @@ use std::marker::PhantomData;
 
 use crate::expression::{RCall, REvalError, eval_with_handlers, try_eval_with_handlers};
 use crate::from_r::charsxp_to_str_or_panic;
-use crate::gc_protect::OwnedProtect;
+use crate::gc_protect::{OwnedProtect, ProtectScope};
+use crate::quoted::Quosure;
 use crate::sexp_ext::PairListExt;
-use crate::{SEXP, SEXPTYPE, SexpExt};
+use crate::{BuiltList, Preserved, SEXP, SEXPTYPE, SexpExt};
 
 mod element;
 pub use element::{LazyDot, LazyDotsIter};
@@ -734,6 +737,60 @@ impl<'a> LazyDots<'a> {
         unsafe { call.try_eval_with_handlers(self.env) }
     }
 
+    /// The dots as quosures, `rlang::enquos(...)`: each expression as the user
+    /// wrote it, with its environment and its name. rlang's syntax works
+    /// (`!!x`, `!!!xs`, `{{ x }}`, `"{name}" := x`), so there can be more
+    /// quosures than [`len()`](Self::len) says. Only what is injected is
+    /// evaluated.
+    ///
+    /// ```ignore
+    /// #[miniextendr]
+    /// pub fn my_filter(data: SEXP, rest: LazyDots) -> BuiltList {
+    ///     let scope = unsafe { ProtectScope::new() };
+    ///     rest.enquos(&scope)
+    ///         .iter()
+    ///         .map(|(_, condition)| condition.eval_tidy(data))
+    ///         .collect()
+    /// }
+    /// ```
+    ///
+    /// `scope` protects one list, which holds them all. The package lists
+    /// rlang in `Imports`, as for a [`Quosure`] parameter.
+    ///
+    /// # Panics
+    ///
+    /// When rlang cannot be loaded.
+    pub fn enquos<'s>(&self, scope: &'s ProtectScope) -> Vec<(Option<&'s str>, Quosure<'s>)> {
+        // SAFETY: as in `len`. `scope` roots the quosures and their names.
+        unsafe {
+            let quosures = scope.protect_raw(self.forward(rlang("enquos")));
+            let names = quosures.get_names();
+            (0..quosures.xlength())
+                .map(|i| {
+                    let name = names
+                        .is_character()
+                        .then(|| charsxp_to_str_or_panic(names.string_elt(i)))
+                        .filter(|name| !name.is_empty());
+                    (name, Quosure::read(quosures.vector_elt(i)))
+                })
+                .collect()
+        }
+    }
+
+    /// The values of the dots, `rlang::list2(...)`: like `list(...)`, with
+    /// `!!!xs` for several arguments at once, `"{name}" := x` for a computed
+    /// name, and a trailing comma allowed. Forces every element.
+    ///
+    /// The package lists rlang in `Imports`.
+    ///
+    /// # Panics
+    ///
+    /// When rlang cannot be loaded.
+    pub fn list2(&self) -> BuiltList {
+        // SAFETY: as in `len`; `list2()` returns a list.
+        unsafe { BuiltList::from_root(Preserved::new(self.forward(rlang("list2")))) }
+    }
+
     /// Call the next S3 method: `NextMethod()`, evaluated in the generated
     /// wrapper's frame. The frame is the S3 method's own, so R finds the
     /// dispatch it is in (`.Generic`, `.Class`) and calls the next method
@@ -893,6 +950,20 @@ impl std::fmt::Debug for LazyDots<'_> {
             .field("len", &self.len.get())
             .finish_non_exhaustive()
     }
+}
+
+/// A call of a function of rlang.
+///
+/// # Panics
+///
+/// When rlang cannot be loaded.
+///
+/// # Safety
+///
+/// R's main thread.
+unsafe fn rlang(function: &str) -> RCall {
+    unsafe { RCall::namespaced("rlang", function) }
+        .unwrap_or_else(|e| panic!("`LazyDots::{function}()` needs the rlang package: {e}"))
 }
 
 /// `call` with `...` added last, unless it already passes the dots.

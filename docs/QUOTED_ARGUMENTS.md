@@ -153,6 +153,9 @@ does not exist raises tidyselect's `vctrs_error_subscript_oob` with
 `select_cols(df, c(TIME, ID))` as its call (the `Call` marker,
 [CALL_ATTRIBUTION.md](CALL_ATTRIBUTION.md)).
 
+For any number of quosures, take the dots as `LazyDots` and call
+`rest.enquos(&scope)` ([Dots left unforced](DOTS_TYPED_LIST.md#dots-left-unforced-lazydots)).
+
 ### Quosures in a call
 
 An argument can hold several selections: a role map such as

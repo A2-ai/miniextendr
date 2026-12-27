@@ -6533,6 +6533,15 @@ pub fn gc_stress_lazy_dots() -> Vec<String> {
             })
             .collect(),
     ));
+    // The quosures and their names, while only the scope holds them.
+    let scope = unsafe { miniextendr_api::gc_protect::ProtectScope::new() };
+    let quosures = rest.enquos(&scope);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(quosures.len(), n);
+    for (i, (name, quosure)) in quosures.iter().enumerate() {
+        assert_eq!(*name, rest.names()[i]);
+        assert_eq!(quosure.expr().type_of(), rest.expr(i).type_of());
+    }
     for i in [0, 1] {
         out.push(rest.force(i).real_elt(0).to_string());
     }
