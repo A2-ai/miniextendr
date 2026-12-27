@@ -13275,3 +13275,43 @@ fn lifecycle_stages_keep_the_class_exports() {
         assert_eq!(tagged, plain, "{class_system:?}");
     }
 }
+
+/// The arguments of an R function are its interface, so clippy does not count
+/// them; an attribute of the author's comes later and wins.
+#[test]
+fn many_arguments_are_allowed() {
+    let allow = |attrs: &[syn::Attribute]| {
+        attrs.first().is_some_and(|attr| {
+            quote::quote!(#attr)
+                .to_string()
+                .contains("too_many_arguments")
+        })
+    };
+    let parsed = parse_impl(
+        ClassSystem::R6,
+        syn::parse_quote! {
+            impl Plan {
+                pub fn eight(&self, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32) {}
+                pub fn seven(&self, a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) {}
+            }
+        },
+    );
+    let methods: Vec<bool> = parsed
+        .original_impl
+        .items
+        .iter()
+        .map(|item| match item {
+            syn::ImplItem::Fn(method) => allow(&method.attrs),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(methods, [true, false]);
+
+    let mut item: syn::ItemFn = syn::parse_quote! {
+        #[warn(clippy::too_many_arguments)]
+        fn f(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32) {}
+    };
+    crate::miniextendr_fn::allow_many_arguments(&mut item.attrs, &item.sig);
+    assert!(allow(&item.attrs));
+    assert_eq!(item.attrs.len(), 2);
+}

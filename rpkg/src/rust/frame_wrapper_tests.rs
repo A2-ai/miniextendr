@@ -254,7 +254,6 @@ pub fn frame_check_stays_in_r(x: i32, #[miniextendr(no_na)] later: f64) -> f64 {
 
 /// Ten checked formals: for the timings, and for a refusal in the middle.
 #[miniextendr(noexport)]
-#[expect(clippy::too_many_arguments, reason = "one check per formal")]
 pub fn frame_check_ten(
     a: f64,
     b: f64,

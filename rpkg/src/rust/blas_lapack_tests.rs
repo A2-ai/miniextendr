@@ -357,7 +357,6 @@ pub fn blas_general_eigen(n: i32, a: &[f64], vectors: bool) -> Result<BlasEigen,
 /// @param c Double vector: `C`, `m x n` (leading dimension `m`).
 /// @return Double vector: the updated `C`.
 #[miniextendr]
-#[allow(clippy::too_many_arguments)]
 pub fn blas_dgemm_raw(
     transa: &str,
     transb: &str,
