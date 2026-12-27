@@ -16,7 +16,7 @@ test_that("field helpers are emitted only for classes with field syntax", {
     fields = types, get = types, error_class = types,
     set = setdiff(types, c(getters, frozen)),
     no_field = setdiff(types, c("SidecarS3Get", "FallbackList", "ListPoint")),
-    read_only = c(frozen, "SidecarComputed", "FallbackS3", "ReadOnlyS3", "ComputedResult", "ListRecord"),
+    read_only = c(frozen, "SidecarComputed", "FallbackS3", "ReadOnlyS3", "ComputedResult", "ListRecord", "NullS3"),
     live = c("SidecarBatch", "SidecarHandmade", "SidecarStrict", "FallbackS3", "ListPoint"),
     list = "SidecarBatch"
   )
