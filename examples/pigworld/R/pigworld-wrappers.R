@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: d68baaae2692da81
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 14cba69ac93006f1
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -112,8 +112,12 @@
   call("<-", call, quote(value))
 }
 
+.miniextendr_marked <- function(.val) {
+  typeof(.val) == "list" && isTRUE(attr(.val, "__rust_condition__", exact = TRUE))
+}
+
 .miniextendr_value <- function(.val, .call_default) {
-  if (isTRUE(attr(.val, "__rust_condition__"))) .miniextendr_raise_condition(.val, .call_default) else .val
+  if (.miniextendr_marked(.val)) .miniextendr_raise_condition(.val, .call_default) else .val
 }
 
 # Internal helper for binding a method to its receiver.
@@ -290,7 +294,7 @@ World$new <- function(n_initial, food_per_tick, move_cost, reproduction_threshol
   if (!isTRUE(length(seed) == 1L)) .miniextendr_arg_error("seed", "must have length 1")
   if (!isTRUE(is.raw(seed) || seed >= 0)) .miniextendr_arg_error("seed", "must be non-negative")
   .val <- .Call(C_pigworld_World__new, .call = sys.call(), n_initial, food_per_tick, move_cost, reproduction_threshold, max_age, interaction_radius, seed)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   class(.val) <- "World"
   .val
 }
@@ -302,7 +306,7 @@ World$new <- function(n_initial, food_per_tick, move_cost, reproduction_threshol
 #' @rdname World
 World$step <- function() {
   .val <- .Call(C_pigworld_World__step, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   invisible(.mx_self)
 }
 
@@ -319,7 +323,7 @@ World$run <- function(steps) {
   if (!isTRUE(length(steps) == 1L)) .miniextendr_arg_error("steps", "must have length 1")
   if (!isTRUE(is.raw(steps) || steps >= 0)) .miniextendr_arg_error("steps", "must be non-negative")
   .val <- .Call(C_pigworld_World__run, .call = sys.call(), .mx_self, steps)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   invisible(.mx_self)
 }
 
@@ -399,7 +403,7 @@ World$age_histogram <- function() {
 #' @rdname World
 World$snapshot <- function() {
   .val <- .Call(C_pigworld_World__snapshot, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   .val
 }
 
