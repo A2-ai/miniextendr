@@ -3107,6 +3107,8 @@ pub fn gc_stress_borrowed_rows() -> i32 {
 
 #[miniextendr(noexport)]
 pub fn gc_stress_dataframe_remote() -> miniextendr_api::DataFrame {
+    use miniextendr_api::IntoDataFrame;
+
     #[derive(miniextendr_api::DataFrameRow)]
     #[dataframe(remote = "std::ops::Range<String>")]
     struct Labels {
@@ -3117,7 +3119,11 @@ pub fn gc_stress_dataframe_remote() -> miniextendr_api::DataFrame {
 
     let rows = vec![String::from("a")..String::from("z")];
     let borrowed = Labels::from_remote_ref(&rows).unwrap();
-    let owned = Labels::from_remote(rows).unwrap();
+    let owned = rows
+        .into_iter()
+        .collect::<LabelsDataFrame>()
+        .into_dataframe()
+        .unwrap();
     assert_eq!(
         borrowed.column::<Vec<String>>("end").unwrap().unwrap(),
         owned.column::<Vec<String>>("end").unwrap().unwrap()

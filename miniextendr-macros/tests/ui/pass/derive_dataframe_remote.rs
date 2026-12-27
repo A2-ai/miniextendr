@@ -40,7 +40,7 @@ pub struct MessageDef {
 }
 
 pub fn write(rows: Vec<Message>) {
-    let _ = MessageDef::from_remote(rows);
+    let _ = rows.into_iter().collect::<MessageDefDataFrame>().into_dataframe();
 }
 
 // trybuild runs main without an R session. Exercise the types here and
@@ -49,9 +49,9 @@ pub fn write_examples() {
     let source = String::from("a");
     let rows = vec![source.as_str().."b"];
     let _ = RangeDef::from_remote_ref(&rows);
-    let _ = RangeDef::from_remote(rows);
+    let _ = rows.into_iter().collect::<Labels<'_>>().into_dataframe();
     let _ = vec![RangeDef { start: "a", end: "b" }].into_dataframe();
-    let _ = Wrapped::from_remote(vec![std::num::Wrapping(2)]);
+    let _ = WrappedDataFrame::from_iter([std::num::Wrapping(2)]).into_dataframe();
     let _ = Choice::from_remote_ref(&[Either::Left(3), Either::Right(source)]);
 }
 

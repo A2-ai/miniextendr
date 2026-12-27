@@ -3626,9 +3626,10 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 /// # Public surface (which verbs to call)
 ///
 /// - **Remote rows → R `data.frame`** with `remote` on a local definition `Def`
-///   use `Def::from_remote(rows)` for owned rows (`IntoIterator`) or `Def::from_remote_ref(&rows)`
-///   for a slice. Both return `Result<DataFrame, DataFrameError>`. The
-///   ordinary conversions below still use the local definition.
+///   collect owned rows into the local companion with
+///   `rows.into_iter().collect::<DefDataFrame>().into_dataframe()?`, or use
+///   `Def::from_remote_ref(&rows)?` to borrow a slice. Both paths write
+///   the local schema without building an intermediate `Vec<Def>`.
 /// - **Rows → R `data.frame`**: `rows.into_dataframe()?` produces a rooted
 ///   `DataFrame`. Use `rows.into_dataframe_par()?` for the parallel
 ///   variant (both from `IntoDataFrame`), or `AsDataFrame(rows)` to defer

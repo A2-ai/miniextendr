@@ -831,6 +831,19 @@ fn option_scalar_enum_variant_field_rejected() {
 }
 
 #[test]
+fn remote_rows_collect_without_an_owned_constructor() {
+    for input in [
+        syn::parse_quote! { #[dataframe(remote = "other::Point")] struct Point { id: i32 } },
+        syn::parse_quote! { #[dataframe(remote = "other::Event", tag = "kind")] enum Event { Id(i32), Empty } },
+    ] {
+        let code = expand(input);
+        assert!(code.contains("FromIterator < other ::"), "{code}");
+        assert!(!code.contains("fn from_remote ("), "{code}");
+        assert!(code.contains("fn from_remote_ref ("), "{code}");
+    }
+}
+
+#[test]
 fn readers_borrow_the_frame_without_inherent_sexp_methods() {
     for input in [
         syn::parse_quote! { struct Row { id: i32 } },

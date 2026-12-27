@@ -328,17 +328,16 @@ You can keep using the rows or drop them before returning the frames to R.
 ## Rows from another crate
 
 Put `#[dataframe(remote = "path::Type")]` on a local definition that
-describes the public fields of a dependency's row type. Call the two
-conversion methods on that definition. Rust's orphan rule prevents a
-downstream crate from implementing the framework's traits directly on a
-dependency's type.
+describes the public fields of a dependency's row type. The generated
+companion implements `FromIterator` for both local and remote rows. No
+trait implementation on the dependency's type is needed.
 
 For example, the `num-complex` crate's `Complex<f64>` exposes `re` and
 `im`. To return them as separate numeric columns, use this definition
 in a package that depends on `num-complex`.
 
 ```rust
-use miniextendr_api::{DataFrame, DataFrameRow, miniextendr};
+use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, miniextendr};
 use num_complex::Complex;
 
 #[derive(DataFrameRow)]
@@ -352,17 +351,20 @@ struct Coefficient {
 #[miniextendr]
 pub fn coefficients() -> DataFrame {
     let rows = vec![Complex::new(1.0, -2.0), Complex::new(3.0, 4.0)];
-    Coefficient::from_remote(rows).unwrap()
+    let columns: CoefficientDataFrame = rows.into_iter().collect();
+    columns.into_dataframe().unwrap()
 }
 ```
 
-`Coefficient::from_remote` accepts any `IntoIterator` of owned remote rows.
-Use `Coefficient::from_remote_ref(&rows)?` to keep the input.
-Both methods return `Result<DataFrame, DataFrameError>` and fill
-the columns directly, without allocating a vector of local rows. The
-borrowed method requires the same field bounds as the borrowed
-row conversions above. The resulting frame owns its R columns. A struct
-tag uses the local definition's name. Enum tags use variant names.
+Collecting owned rows fills the Rust columns directly. `into_dataframe()`
+then converts the companion into a rooted R frame. If the definition sets
+`#[dataframe(name = "Columns")]`, collect into `Columns` instead.
+
+To keep the input, use `Coefficient::from_remote_ref(&rows)?`. This path
+borrows strings and needs the same field bounds as the borrowed row
+conversions above. Neither path builds a vector of local rows. The resulting
+frame owns its R columns. A struct tag uses the local definition's name.
+Enum tags use variant names.
 
 The local definition can be a named or tuple struct or an enum. Include
 every field and variant, even a field marked `skip`. Named fields match

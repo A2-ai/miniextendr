@@ -16,13 +16,36 @@ struct LabelRange<'a> {
 struct Count(#[dataframe(rename = "value")] i32);
 
 #[test]
+fn local_and_remote_iterators_fill_the_same_companion_without_r() {
+    let local: LabelColumns<'_> = [LabelRange {
+        start: "a",
+        end: "b",
+    }]
+    .into_iter()
+    .collect();
+    let remote: LabelColumns<'_> = std::iter::once("a".."b").collect();
+    let fields = |row: LabelRange<'static>| (row.start, row.end);
+    assert!(
+        remote
+            .into_iter()
+            .map(fields)
+            .eq(local.into_iter().map(fields))
+    );
+}
+
+#[test]
 fn remote_frames_outlive_the_input_and_keep_the_local_schema() {
     r_test_utils::with_r_thread(|| {
         let frames = {
             let text = String::from("Δ");
             let rows = vec![text.as_str().."last"];
             let borrowed = LabelRange::from_remote_ref(&rows).unwrap();
-            let owned = LabelRange::from_remote(rows.into_iter().filter(|_| true)).unwrap();
+            let owned = rows
+                .into_iter()
+                .filter(|_| true)
+                .collect::<LabelColumns<'_>>()
+                .into_dataframe()
+                .unwrap();
             let local = vec![LabelRange {
                 start: &text,
                 end: "last",
@@ -31,7 +54,11 @@ fn remote_frames_outlive_the_input_and_keep_the_local_schema() {
             .unwrap();
             [borrowed, owned, local]
         };
-        let single = Count::from_remote(vec![std::num::Wrapping(12)]).unwrap();
+        let single = [std::num::Wrapping(12)]
+            .into_iter()
+            .collect::<CountDataFrame>()
+            .into_dataframe()
+            .unwrap();
         assert_eq!(single.column::<Vec<i32>>("value").unwrap().unwrap(), [12]);
         let empty = Count::from_remote_ref(&[]).unwrap();
         assert_eq!(empty.nrow(), 0);
@@ -65,7 +92,11 @@ fn dependency_struct_fields_are_selected_by_name() {
         let values = vec![num_complex::Complex::new(f64::NAN, 1.5)];
         for frame in [
             Coefficient::from_remote_ref(&values).unwrap(),
-            Coefficient::from_remote(values).unwrap(),
+            values
+                .into_iter()
+                .collect::<CoefficientDataFrame>()
+                .into_dataframe()
+                .unwrap(),
         ] {
             assert_eq!(frame.names().unwrap(), ["im", "real.part"]);
             assert_eq!(frame.column::<Vec<f64>>("im").unwrap().unwrap(), [1.5]);
@@ -97,7 +128,11 @@ fn dependency_enum_uses_aligned_columns_and_borrowed_strings() {
         ];
         for frame in [
             Choice::from_remote_ref(&values).unwrap(),
-            Choice::from_remote(values).unwrap(),
+            values
+                .into_iter()
+                .collect::<ChoiceDataFrame>()
+                .into_dataframe()
+                .unwrap(),
         ] {
             assert_eq!(
                 frame.column::<Vec<String>>("kind").unwrap().unwrap(),
