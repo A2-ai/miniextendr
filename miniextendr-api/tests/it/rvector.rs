@@ -3988,6 +3988,55 @@ fn selection_visits_requested_positions_and_keeps_native_storage() {
     });
 }
 
+/// The iterator reads ordinary storage directly: the values, missing and refused
+/// ones included, are those of `get`, and an edit between two steps is seen.
+#[test]
+fn iterating_ordinary_storage_agrees_with_get() {
+    fn agree<T: RVectorElement + Debug>(code: &str) {
+        let x = RVector::<T>::try_from_sexp(r(code).get()).unwrap();
+        let show = |v: Result<T, SexpError>| match v {
+            Ok(v) => format!("{v:?}"),
+            Err(e) => format!("error: {e}"),
+        };
+        let one_by_one: Vec<_> = (0..x.len()).map(|i| show(x.get(i))).collect();
+        assert_eq!(x.iter().map(show).collect::<Vec<_>>(), one_by_one, "{code}");
+        let mut back: Vec<_> = x.iter().rev().map(show).collect();
+        back.reverse();
+        assert_eq!(back, one_by_one, "{code}");
+        assert_eq!(
+            x.clone().into_iter().map(show).collect::<Vec<_>>(),
+            one_by_one
+        );
+        assert_eq!(x.iter().nth(1).map(show).as_ref(), one_by_one.get(1));
+    }
+    r_test_utils::with_r_thread(|| {
+        let (int, real) = ("c(1L, NA, -3L)", "c(1, NA, NaN, Inf)");
+        agree::<i32>(int);
+        agree::<Option<i32>>(int);
+        agree::<Option<i32>>("c(1, NA, 2.5, 3e9)");
+        agree::<i64>(int);
+        agree::<u16>("c(1L, NA, -3L, 70000L)");
+        agree::<f64>(real);
+        agree::<Option<f64>>(real);
+        agree::<f32>(real);
+        agree::<RLogical>("c(TRUE, NA, FALSE)");
+        agree::<bool>("c(TRUE, NA, FALSE)");
+        agree::<Option<bool>>("c(TRUE, NA, FALSE)");
+        agree::<u8>("as.raw(1:3)");
+        agree::<Option<String>>("c('a', NA, 'b')");
+        agree::<f64>("numeric()");
+        agree::<i32>("1:5");
+
+        let source = r("c(1, 2, 3)");
+        let x = RVector::<f64>::try_from_sexp(source.get()).unwrap();
+        let mut values = x.iter();
+        assert_eq!(values.next().unwrap().unwrap(), 1.0);
+        // SAFETY: ordinary double storage, with no Rust borrow of it.
+        unsafe { *f64::dataptr_mut(source.get()).add(1) = 20.0 };
+        assert_eq!(values.next().unwrap().unwrap(), 20.0);
+    });
+}
+
 #[test]
 fn selecting_from_a_time_series_gives_a_plain_vector() {
     r_test_utils::with_r_thread(|| unsafe {
