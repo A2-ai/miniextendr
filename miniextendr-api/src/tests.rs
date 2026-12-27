@@ -41,3 +41,5 @@ mod trait_native_borrow;
 mod trait_sidecar_receivers;
 #[cfg(not(miri))]
 mod typed_conditions;
+#[cfg(not(miri))]
+mod unwind_protect;
