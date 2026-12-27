@@ -5,7 +5,7 @@ use crate::r_test_utils;
 use miniextendr_api::dataframe::{
     DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
 };
-use miniextendr_api::markers::{DataFramePayloadFields, FrameColumn};
+use miniextendr_api::markers::FrameColumn;
 use miniextendr_api::{DataFrameRow, TryFromSexp};
 
 /// No payload column is available to infer the length.

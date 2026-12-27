@@ -70,9 +70,9 @@ changing the API or result type.
 
 The orphan rule forbids the derive from writing `impl IntoDataFrame for Vec<Row>`
 in your crate (`IntoDataFrame` and `Vec` are both foreign there). Instead the
-derive implements the trait `DataFrameRowConvert` on your local `Row` type, and
+derive implements the trait `DataFrameRow` on your local `Row` type, and
 `miniextendr_api` carries the blanket
-`impl<T: DataFrameRowConvert> IntoDataFrame for Vec<T>`. You still call the public
+`impl<T: DataFrameRow> IntoDataFrame for Vec<T>`. You still call the public
 verbs. The trait's associated type `Companion` is the generated column struct
 (`RowDataFrame`, or the name given with `#[dataframe(name = "...")]`), which
 `From<Vec<Row>>` builds.

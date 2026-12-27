@@ -265,11 +265,11 @@ pub(super) fn derive_enum_dataframe(
                 // When a Struct field `kind: Inner` is flattened, the inner enum's
                 // discriminant column (tag) is emitted under `<base>_<inner_tag>`.
                 // The inner tag is retrieved at runtime from
-                // `<Inner as DataFramePayloadFields>::TAG`; the B1 check here uses the
+                // `<Inner as DataFrameRow>::TAG`; the B1 check here uses the
                 // hardcoded default `"variant"` for compile-time sibling detection because
                 // we cannot inspect inner enum attributes from the outer macro parse phase.
                 // The per-inner-field payload collision is caught separately via the
-                // `const _:` assertions emitted below (using `DataFramePayloadFields`).
+                // `const _:` assertions emitted below (using `DataFrameRow`).
                 //
                 // We detect the following cases at compile time (both using "variant"):
                 //   1. Struct field `kind: Inner` + Single/Scalar sibling named `kind_variant`
@@ -979,22 +979,6 @@ pub(super) fn derive_enum_dataframe(
         }
     };
 
-    // Compile-time assertions: one per struct field, asserting the inner type
-    // implements DataFrameRow.
-    let struct_assertions: Vec<TokenStream> = struct_cols
-        .iter()
-        .map(|sc| {
-            let inner_ty = &sc.inner_ty;
-            quote! {
-                const _: () = {
-                    fn _assert_inner_is_dataframe_row<T: ::miniextendr_api::markers::DataFrameRow>() {}
-                    fn _do_assert #impl_generics () #where_clause {
-                        _assert_inner_is_dataframe_row::<#inner_ty>();
-                    }
-                };
-            }
-        })
-        .collect();
     // A datetime column without its miniextendr-api feature names the feature.
     let datetime_assertions = datetime_feature_assertions(variant_infos.iter().flat_map(|vi| {
         vi.fields.iter().filter_map(|erf| match erf {
@@ -1011,8 +995,8 @@ pub(super) fn derive_enum_dataframe(
     // Payload collision assertions (#486): one per nested-enum struct field.
     // For each `kind: Inner` field, emit:
     //   const _: () = ::miniextendr_api::markers::assert_no_payload_field_collision(
-    //       <Inner as DataFramePayloadFields>::FIELDS,
-    //       <Inner as DataFramePayloadFields>::TAG,
+    //       <Inner as DataFrameRow>::FIELDS,
+    //       <Inner as DataFrameRow>::TAG,
     //   );
     // This fires a compile-time panic if any inner payload field name equals the
     // inner enum's own tag suffix, which would (after outer prefix expansion) produce
@@ -1023,8 +1007,8 @@ pub(super) fn derive_enum_dataframe(
             let inner_ty = &sc.inner_ty;
             quote_spanned! {inner_ty.span()=>
                 const _: () = ::miniextendr_api::markers::assert_no_payload_field_collision(
-                    <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::FIELDS,
-                    <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::TAG,
+                    <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::FIELDS,
+                    <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::TAG,
                 );
             }
         })
@@ -1038,7 +1022,7 @@ pub(super) fn derive_enum_dataframe(
     //
     // This const assertion covers the non-default-tag case: when `Inner` uses
     // `#[dataframe(tag = "foo")]`, the discriminant column is `<base>_foo`, not
-    // `<base>_variant`. The const assertion uses `<Inner as DataFramePayloadFields>::TAG`
+    // `<base>_variant`. The const assertion uses `<Inner as DataFrameRow>::TAG`
     // so it resolves to the actual tag at compile time regardless of the value.
     //
     // We collect all Single col names across ALL variants (not just the variant that
@@ -1072,7 +1056,7 @@ pub(super) fn derive_enum_dataframe(
                 const _: () = ::miniextendr_api::markers::assert_no_sibling_field_collision(
                     &[#(#sibling_lits),*],
                     #base_str,
-                    <#inner_ty as ::miniextendr_api::markers::DataFramePayloadFields>::TAG,
+                    <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::TAG,
                 );
             }
         })
@@ -1934,18 +1918,11 @@ pub(super) fn derive_enum_dataframe(
     };
     // endregion
 
-    // Marker trait impl: row type implements DataFrameRow via IntoDataFrame chain.
-    // This is the impl the compile-time assertion checks for struct-typed variant fields.
-    let marker_impl = quote! {
-        impl #impl_generics ::miniextendr_api::markers::DataFrameRow
-            for #row_name #ty_generics #where_clause {}
-    };
-
-    // DataFramePayloadFields impl (#486): exposes FIELDS (all resolved column names,
+    // Row schema (#486): exposes FIELDS (all resolved column names,
     // deduplicated) and TAG for compile-time collision detection by outer enums.
     // FIELDS lists every single-column payload field name across all variants.
     // TAG is the inner enum's #[dataframe(tag = "...")] value (or "" if absent).
-    let payload_fields_impl = {
+    let row_impl = {
         // Collect unique field names from all variant payload fields (single columns only).
         // We skip expanded (fixed/vec) and struct fields — only direct column contributions.
         let mut field_names: Vec<String> = Vec::new();
@@ -1974,12 +1951,14 @@ pub(super) fn derive_enum_dataframe(
         );
         let tag_str = attrs.tag.as_deref().unwrap_or("");
         quote! {
-            impl #impl_generics ::miniextendr_api::markers::DataFramePayloadFields
+            impl #impl_generics ::miniextendr_api::dataframe::DataFrameRow
                 for #row_name #ty_generics #where_clause
             {
+                type Companion = #df_name #ty_generics;
                 const FIELDS: &'static [&'static str] = &[#(#field_names),*];
                 const TAG: &'static str = #tag_str;
                 #metadata
+                #reader_override
             }
             #assertion
         }
@@ -2127,20 +2106,6 @@ pub(super) fn derive_enum_dataframe(
     };
     // endregion
 
-    // region: DataFrameRowConvert on Row
-    // The blanket impls for Vec<Row> build the associated companion. Only the
-    // reader depends on the row shape; write-only rows keep the default error.
-    let datarow_convert_impl = quote! {
-        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
-            for #row_name #ty_generics #where_clause
-        {
-            type Companion = #df_name #ty_generics;
-
-            #reader_override
-        }
-    };
-    // endregion
-
     Ok(quote! {
         #dataframe_struct
         #into_dataframe_impl
@@ -2149,11 +2114,8 @@ pub(super) fn derive_enum_dataframe(
         #parallel_columns_item
         #row_methods
         #split_impls
-        #marker_impl
-        #datarow_convert_impl
+        #row_impl
         #borrow_impl
-        #(#struct_assertions)*
-        #payload_fields_impl
         #(#datetime_assertions)*
         #(#payload_collision_assertions)*
         #(#sibling_collision_assertions)*
@@ -2741,7 +2703,7 @@ fn enum_field_reader_capable(erf: &EnumResolvedField) -> bool {
         EnumResolvedField::Map(data) => {
             is_bare_reader_scalar_ty(&data.key_ty) && is_bare_reader_scalar_ty(&data.val_ty)
         }
-        EnumResolvedField::Struct(_) => true, // routes through inner DataFrameRowConvert
+        EnumResolvedField::Struct(_) => true, // routes through inner DataFrameRow
     }
 }
 
@@ -3105,7 +3067,7 @@ fn build_enum_reader(
     // For each Struct field, build a densified sub-Vec<Option<Inner>>.
     // Approach: for each struct field base_name, collect the present_in indices from
     // the variant_infos, build a presence mask, select+strip_prefix the sub-frame,
-    // densify it via select_rows, recurse via DataFrameRowConvert, scatter to
+    // densify it via select_rows, recurse via DataFrameRow, scatter to
     // Vec<Option<Inner>> of length __nrow.
     let mut seen_struct: std::collections::HashSet<String> = std::collections::HashSet::new();
     for vi in variant_infos {
@@ -3163,7 +3125,7 @@ fn build_enum_reader(
                                 ));
                             }
                             let __sub_dense = __view.select(&__sel) #strip.select_rows(&__present_indices);
-                            <#inner_ty as ::miniextendr_api::dataframe::DataFrameRowConvert>::rows_from_dataframe(&__sub_dense)
+                            <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(&__sub_dense)
                                 .map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?
                         };
 

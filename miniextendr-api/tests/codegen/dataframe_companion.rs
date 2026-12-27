@@ -4,7 +4,7 @@
 use crate::r_test_utils;
 
 use miniextendr_api::DataFrameRow;
-use miniextendr_api::dataframe::{DataFrame, DataFrameRowConvert, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, IntoDataFrame};
 
 #[derive(Clone, DataFrameRow)]
 #[dataframe(name = "Places")]
@@ -80,7 +80,7 @@ fn a_row_can_define_its_own_to_dataframe() {
 
     let places = Places::from(vec![row]);
     assert_eq!(places.value, [1.5]);
-    let states: <State as DataFrameRowConvert>::Companion =
+    let states: <State as DataFrameRow>::Companion =
         States::from(vec![State::On { level: 4 }, State::Off]);
     assert_eq!(states.level, [Some(4), None]);
 }

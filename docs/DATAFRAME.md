@@ -819,7 +819,7 @@ struct Row {
 
 **Type aliases** are not automatically unwrapped — `type Counts = HashMap<String, i32>; field: Counts` has `Counts` as the last segment, so map expansion is not triggered. Use the concrete type directly (`field: HashMap<String, i32>`), or annotate with `#[dataframe(as_list)]`. See [#604](https://github.com/A2-ai/miniextendr/issues/604).
 
-Multi-segment paths whose last segment does NOT implement `DataFrameRow` (e.g. `std::ffi::CString`) produce a clear compile-time error from the `_assert_inner_is_dataframe_row` assertion — this is intentional. `#[dataframe(as_list)]` does not help there unless the type implements `IntoList` (see [List-columns of struct or enum values](#list-columns-of-struct-or-enum-values)), which `CString` doesn't: store a `String` instead, or wrap the value in a newtype that implements `IntoList`.
+A nested type such as `std::ffi::CString` that does not implement `DataFrameRow` produces a compile-time error at the field. `#[dataframe(as_list)]` does not help there unless the type implements `IntoList` (see [List-columns of struct or enum values](#list-columns-of-struct-or-enum-values)), which `CString` doesn't: store a `String` instead, or wrap the value in a newtype that implements `IntoList`.
 
 ### Keeping a nested row's own names
 
