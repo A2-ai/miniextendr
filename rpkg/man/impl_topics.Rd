@@ -54,8 +54,10 @@
 \alias{TopicS7_TopicProbe_topic_probe_origin}
 \alias{TopicS7_TopicStatic_topic_probe_origin}
 \alias{TopicS7_TopicStatic_CODE}
+\alias{TopicS7_TopicStatic_FAILED}
 \alias{TopicVctrs$TopicStatic$topic_probe_origin}
 \alias{TopicVctrs$TopicStatic$CODE}
+\alias{TopicVctrs$TopicStatic$FAILED}
 \title{Classes sharing an author-defined topic}
 \usage{
 TopicENV
@@ -113,6 +115,8 @@ TopicS7_TopicProbe_topic_probe_origin()
 TopicS7_TopicStatic_topic_probe_origin()
 
 TopicS7_TopicStatic_CODE()
+
+TopicS7_TopicStatic_FAILED()
 }
 \arguments{
 \item{x, .mx_self, self}{An object, documented by the topic.}
