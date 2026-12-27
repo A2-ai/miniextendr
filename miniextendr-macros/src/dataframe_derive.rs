@@ -4281,39 +4281,9 @@ fn derive_struct_dataframe(
             ResolvedField::Struct(_) => None,
         }));
 
-    // region: DataFrameRowConvert on Row — orphan-rule bridge for the public verbs
-    //
-    // The derive cannot write `impl IntoDataFrame for Vec<Row>` directly: the orphan rule
-    // forbids it (both `IntoDataFrame` and `Vec` are foreign in the user crate, and `Row` is
-    // only *covered* inside `Vec<_>`). Instead it implements the local `DataFrameRowConvert`
-    // marker on the local `Row`; miniextendr_api's blanket
-    // `impl<T: DataFrameRowConvert> IntoDataFrame/FromDataFrame for Vec<T>` then gives users the
-    // public verbs `rows.into_dataframe()?` / `Vec::<Row>::from_dataframe(&df)?`. The impl
-    // names the companion, which the trait's default body builds with `From`, and adds the
-    // merged parallel builder (#777 `from_rows_par`) and reader (#765 `try_from_dataframe[_par]`),
-    // converting the reader's bare `String` error into the unified `DataFrameError`.
-
-    // The parallel build goes through `from_rows_par` when the derive overrides it for this
-    // shape; otherwise the trait's default runs the sequential transposition.
-    let par_override = (!from_rows_par_method.is_empty()).then(|| {
-        quote! {
-            ::miniextendr_api::__dataframe_row_when_rayon! {
-                fn rows_into_dataframe_par(
-                    rows: ::std::vec::Vec<Self>,
-                ) -> ::core::result::Result<
-                    ::miniextendr_api::dataframe::DataFrame,
-                    ::miniextendr_api::dataframe::DataFrameError,
-                > {
-                    ::miniextendr_api::convert::ColumnSource::into_dataframe(
-                        <#df_name #ty_generics as ::miniextendr_api::dataframe::ColumnarFrame<
-                            #row_name #ty_generics,
-                        >>::from_rows_par(rows),
-                    )
-                }
-            }
-        }
-    });
-
+    // region: DataFrameRowConvert on Row
+    // The blanket impls for Vec<Row> build the associated companion. Only the
+    // reader depends on the row shape; write-only rows keep the default error.
     // A selector borrows a stable field of the original owned row. Reuse
     // resolved names/ranges (including tuple positions, skips and renames).
     // Never approximate an unsupported schema or change its R representation.
@@ -4390,8 +4360,6 @@ fn derive_struct_dataframe(
             for #row_name #ty_generics #where_clause
         {
             type Companion = #df_name #ty_generics;
-
-            #par_override
 
             #reader_overrides
         }

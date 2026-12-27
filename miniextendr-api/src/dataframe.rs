@@ -1583,18 +1583,12 @@ pub trait DataFrameRowConvert: Sized {
     /// The companion struct that holds the rows as columns: `<Row>DataFrame`,
     /// unless `#[dataframe(name = "...")]` renames it. A row that nests this
     /// one builds the companion through this type, whatever its name.
+    #[cfg(not(feature = "rayon"))]
     type Companion: ColumnSource + From<Vec<Self>>;
 
-    /// Build a [`DataFrame`] from a row vector (sequential).
-    fn rows_into_dataframe(rows: Vec<Self>) -> Result<DataFrame, DataFrameError> {
-        Self::Companion::from(rows).into_dataframe()
-    }
-
-    /// Build a [`DataFrame`] from a row vector (parallel; defaults to sequential).
+    /// The same columnar companion with the parallel fill or its sequential fallback.
     #[cfg(feature = "rayon")]
-    fn rows_into_dataframe_par(rows: Vec<Self>) -> Result<DataFrame, DataFrameError> {
-        Self::rows_into_dataframe(rows)
-    }
+    type Companion: ColumnSource + ColumnarFrame<Self>;
 
     /// Read the columns of an already validated frame. Write-only shapes
     /// keep this default, including when nested in a readable row.
@@ -1679,12 +1673,12 @@ pub fn read_optional_rows<T: DataFrameRowConvert>(
 
 impl<T: DataFrameRowConvert> IntoDataFrame for Vec<T> {
     fn into_dataframe(self) -> Result<DataFrame, DataFrameError> {
-        T::rows_into_dataframe(self)
+        T::Companion::from(self).into_dataframe()
     }
 
     #[cfg(feature = "rayon")]
     fn into_dataframe_par(self) -> Result<DataFrame, DataFrameError> {
-        T::rows_into_dataframe_par(self)
+        T::Companion::from_rows_par(self).into_dataframe()
     }
 }
 

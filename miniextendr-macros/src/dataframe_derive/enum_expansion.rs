@@ -2127,42 +2127,14 @@ pub(super) fn derive_enum_dataframe(
     };
     // endregion
 
-    // region: DataFrameRowConvert on Row — orphan-rule bridge
-    //
-    // Same rationale as the struct path: `impl IntoDataFrame for Vec<Row>` is an orphan-rule
-    // violation in the user crate, so the derive implements the local `DataFrameRowConvert`
-    // marker on the local enum `Row`, and miniextendr_api's blanket provides the public
-    // `Vec<Row>: IntoDataFrame`. Tagged enum shapes with reader-capable fields get a
-    // `rows_from_dataframe` override; other shapes keep the trait default (`None`).
-    // The trait's default builds the sequential frame from `Companion`;
-    // the parallel path uses the #777 scatter-write builder when one was generated
-    // for this shape, else the sequential transposition.
-    let par_override = (!from_rows_par_method.is_empty()).then(|| {
-        quote! {
-            ::miniextendr_api::__dataframe_row_when_rayon! {
-                fn rows_into_dataframe_par(
-                    rows: ::std::vec::Vec<Self>,
-                ) -> ::core::result::Result<
-                    ::miniextendr_api::dataframe::DataFrame,
-                    ::miniextendr_api::dataframe::DataFrameError,
-                > {
-                    ::miniextendr_api::convert::ColumnSource::into_dataframe(
-                        <#df_name #ty_generics as ::miniextendr_api::dataframe::ColumnarFrame<
-                            #row_name #ty_generics,
-                        >>::from_rows_par(rows),
-                    )
-                }
-            }
-        }
-    });
-
+    // region: DataFrameRowConvert on Row
+    // The blanket impls for Vec<Row> build the associated companion. Only the
+    // reader depends on the row shape; write-only rows keep the default error.
     let datarow_convert_impl = quote! {
         impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
             for #row_name #ty_generics #where_clause
         {
             type Companion = #df_name #ty_generics;
-
-            #par_override
 
             #reader_override
         }
