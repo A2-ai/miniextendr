@@ -109,9 +109,11 @@ pub use crate::{
 // items (`GroupedDataFrame`, `GroupKey`, `RealKey`, `GroupDeclaration`,
 // `group_rows`) stay at the crate root
 // — `df.group_by(..)` returns them without the caller naming the types.
+#[cfg(feature = "rayon")]
+pub use crate::ColumnarFrame;
 pub use crate::{
-    ColumnarFrame, DataFrame, DataFrameError, DataFrameRow, DataFrameShape, FromDataFrame,
-    IntoDataFrame, IntoDataFrameSplit,
+    DataFrame, DataFrameError, DataFrameRow, DataFrameShape, FromDataFrame, IntoDataFrame,
+    IntoDataFrameSplit,
 };
 // endregion
 

@@ -682,10 +682,11 @@ pub use ffi_guard::{GuardMode, guarded_ffi_call, guarded_ffi_call_with_fallback}
 
 // The unified owned data.frame type + conversion trait family
 pub mod dataframe;
+#[cfg(feature = "rayon")]
+pub use dataframe::ColumnarFrame;
 pub use dataframe::{
-    ColumnarFrame, DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration,
-    GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults,
-    group_rows,
+    DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration, GroupKey,
+    GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults, group_rows,
 };
 
 // Closure-per-column DataFrame builder (parallel fill with `rayon`, serial

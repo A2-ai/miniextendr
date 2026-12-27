@@ -1175,7 +1175,7 @@ it, so it never adds a requirement:
 - The `{Row}DataFrame` companion is `Debug` / `Clone` when every column type
   is (for a `Vec<T>` column, when `T` is).
 - A named-field struct companion without expansion iterates its rows
-  (`IntoIterator`, `ColumnarFrame::into_rows`) when every `skip` field's type
+  (`companion.into_iter().collect::<Vec<_>>()`) when every `skip` field's type
   is `Default`: the skipped fields are rebuilt with `Default::default()`.
 - For owned rows with `rayon`, `from_rows_par` / `into_dataframe_par` fill the columns in
   parallel when the row type is `Send` and so are the column values, a struct's
@@ -1624,9 +1624,9 @@ The redundant public types below were **removed** (#781) — there is no backwar
 | four conversion error types | one `DataFrameError` |
 
 The companion type that `#[derive(DataFrameRow)]` generates (`{Name}DataFrame`,
-with `to_dataframe` / `from_rows` / `from_rows_par` / `from_dataframe` and
-`IntoIterator`) still exists as the engine the façade verbs delegate to. It takes
-the row type's visibility, so a private row struct gets a private companion. The
+with `From<Vec<Row>>`, `IntoIterator` and, with `rayon`,
+`ColumnarFrame::from_rows_par`) still exists as the engine the façade verbs
+delegate to. It takes the row type's visibility, so a private row struct gets a private companion. The
 serde columnar path (`serde::vec_to_dataframe` and friends) produces the same
 `DataFrame` handle — there is no separate `ColumnarDataFrame` type; the
 naming convergence was completed in #783.

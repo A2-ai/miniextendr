@@ -135,8 +135,8 @@ let rows = SerdeRows::<Row>::from_dataframe(&df)?.into_inner();
 | four conversion error types | one `DataFrameError` |
 
 The redundant public types above have been **removed** (#781) — there is no
-backwards-compat shim. The legacy companion methods (`to_dataframe`, `from_rows`,
-`try_from_dataframe`) remain as the internal engine the trait impls delegate to.
+backwards-compat shim. The row type's `to_dataframe` and
+`try_from_dataframe` remain as the internal engine the trait impls delegate to.
 The serde columnar assembler has been aligned with the façade (#783): there is
 no separate columnar frame type, and all serde column helpers return
 `DataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired
