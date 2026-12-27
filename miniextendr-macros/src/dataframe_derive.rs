@@ -1919,19 +1919,12 @@ pub(super) fn parallel_columns_impl(
 
 /// The `from_rows_par` override of a companion's `ColumnarFrame` impl: the
 /// companion's `ParallelColumns` impl where it applies, `From<Vec<Row>>`
-/// otherwise (`miniextendr_api::dataframe::FromRowsParProbe`).
+/// otherwise (`miniextendr_api::dataframe::FillColumns`).
 pub(super) fn from_rows_par_override(row_ty: TokenStream) -> TokenStream {
     quote! {
-        // The explicit borrow is what lets lookup fall back to the
-        // sequential arm; it is not needless.
-        #[allow(clippy::needless_borrow)]
         fn from_rows_par(rows: ::std::vec::Vec<#row_ty>) -> Self {
-            #[allow(unused_imports)]
-            use ::miniextendr_api::dataframe::{
-                FromRowsParParallel as _, FromRowsParSequential as _,
-            };
-            (&::miniextendr_api::dataframe::FromRowsParProbe::<Self, #row_ty>::new())
-                .fill_columns(rows)
+            use ::miniextendr_api::dataframe::FillColumns as _;
+            ::core::marker::PhantomData::<(Self, #row_ty)>.fill_columns(rows)
         }
     }
 }
@@ -2374,9 +2367,8 @@ impl BorrowedFill {
             select = quote! {
                 ::miniextendr_api::__dataframe_row_when_rayon! {
                     fn rows_ref_into_column_list_par(rows: &[Self]) -> ::miniextendr_api::List {
-                        #[allow(unused_imports)]
-                        use ::miniextendr_api::dataframe::BorrowedRowsSequential as _;
-                        ::miniextendr_api::dataframe::BorrowedRowsProbe(rows).fill()
+                        use ::miniextendr_api::dataframe::FillColumns as _;
+                        ::core::marker::PhantomData::<[Self]>.fill_columns(rows)
                     }
                 }
             };

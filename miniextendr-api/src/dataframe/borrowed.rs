@@ -50,8 +50,6 @@ pub trait DataFrameRowBorrow: Sized {
     }
 }
 
-// As in FromRowsParProbe, the derive selects this at the concrete row type.
-// A generic blanket impl of IntoDataFrame would always pick the fallback.
 #[cfg(feature = "rayon")]
 #[doc(hidden)]
 pub trait ParallelBorrowedRows: DataFrameRowBorrow {
@@ -59,28 +57,16 @@ pub trait ParallelBorrowedRows: DataFrameRowBorrow {
 }
 
 #[cfg(feature = "rayon")]
-#[doc(hidden)]
-pub struct BorrowedRowsProbe<'a, T>(pub &'a [T]);
-
-#[cfg(feature = "rayon")]
-impl<T: ParallelBorrowedRows> BorrowedRowsProbe<'_, T> {
-    pub fn fill(self) -> List {
-        T::fill_borrowed_parallel(self.0)
+impl<T: ParallelBorrowedRows> super::FillColumns<&[T], List> for std::marker::PhantomData<[T]> {
+    fn fill_columns(self, rows: &[T]) -> List {
+        T::fill_borrowed_parallel(rows)
     }
 }
 
-/// Autoref fallback for rows that cannot share their inputs or send their
-/// column values between threads, or lack a placeholder for a required cell.
 #[cfg(feature = "rayon")]
-#[doc(hidden)]
-pub trait BorrowedRowsSequential {
-    fn fill(&self) -> List;
-}
-
-#[cfg(feature = "rayon")]
-impl<T: DataFrameRowBorrow> BorrowedRowsSequential for BorrowedRowsProbe<'_, T> {
-    fn fill(&self) -> List {
-        T::rows_ref_into_column_list(self.0)
+impl<T: DataFrameRowBorrow> super::FillColumns<&[T], List> for &std::marker::PhantomData<[T]> {
+    fn fill_columns(self, rows: &[T]) -> List {
+        T::rows_ref_into_column_list(rows)
     }
 }
 
