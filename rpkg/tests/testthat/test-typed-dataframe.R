@@ -49,11 +49,11 @@ test_that("typed_df_theoph_flag_sum returns -1 when absent, sum when present", {
 test_that("typed_dataframe! rejects non-data.frame inputs", {
   expect_error(
     typed_df_theoph_nrow(list(subject = 1L, weight = 60)),
-    "expected a data frame"
+    "'df' must be a data frame: got list"
   )
   expect_error(
     typed_df_theoph_nrow(1:10),
-    "expected a data frame"
+    "'df' must be a data frame: got integer"
   )
 })
 
@@ -119,7 +119,6 @@ test_that("gc_stress_typed_dataframe runs without error", {
   # gctorture(TRUE).
   expect_null(miniextendr:::gc_stress_typed_dataframe())
 })
-
 
 test_that("typed projections keep column order, optional values and independent edits", {
   for (df in list(theoph_full(0L), theoph_full(), theoph_with_flag())) {
