@@ -740,9 +740,11 @@ fn named_list_builder() {
             for (name, value) in pairs {
                 builder.push(name, value);
             }
-            builder.into_list().len()
+            let mut copy = NamedListBuilder::from(*builder.into_list());
+            copy.set("one more", 1);
+            copy.into_list().len()
         });
-        assert_eq!(len, N as isize);
+        assert_eq!(len, N as isize + 1);
     });
 }
 
