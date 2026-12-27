@@ -820,6 +820,16 @@ fn parameter_options(attrs: &[syn::Attribute]) -> syn::Result<PerParamMiniextend
     Ok(options)
 }
 
+/// Allow a function of R as many arguments as it has: they are its R interface,
+/// which clippy's `too_many_arguments` asks to pack into a struct. In front of
+/// the author's attributes, so that one of theirs wins.
+pub(crate) fn allow_many_arguments(attrs: &mut Vec<syn::Attribute>, sig: &syn::Signature) {
+    // Clippy's limit unless a `clippy.toml` lowers it.
+    if sig.inputs.len() > 7 {
+        attrs.insert(0, syn::parse_quote!(#[allow(clippy::too_many_arguments)]));
+    }
+}
+
 pub(crate) fn strip_parameter_options(sig: &mut syn::Signature) {
     for input in &mut sig.inputs {
         if let syn::FnArg::Typed(pt) = input {
@@ -3078,6 +3088,7 @@ impl MiniextendrFunctionParsed {
     pub(crate) fn item_without_roxygen(&self) -> syn::ItemFn {
         let mut item = self.item.clone();
         item.attrs = crate::roxygen::strip_roxygen_from_attrs(&item.attrs);
+        allow_many_arguments(&mut item.attrs, &item.sig);
         item
     }
     // endregion

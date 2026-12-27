@@ -116,7 +116,6 @@ struct LbfgsbOutcome {
 /// @param maxit Integer scalar iteration limit.
 /// @param panic_on_fn_call Integer scalar: panic in this objective call (0 never).
 #[miniextendr]
-#[allow(clippy::too_many_arguments)]
 pub fn lbfgsb_quadratic(
     centre: Vec<f64>,
     weight: Vec<f64>,
