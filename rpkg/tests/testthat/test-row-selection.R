@@ -38,7 +38,13 @@ test_that("indexing preserves names, bytes, aliases, and independent replacement
                        items = list(1L, NULL, list(k = 3L))),
                   class = "data.frame", row.names = c(NA_integer_, -3L))
   out <- select(df, c(3L, 2L, 3L))
-  expect_error(miniextendr:::rvector_beside_slice(out$score, x), "independent vectors")
+  # A run is a view of the source, which cannot stand beside a borrow of it.
+  # A few irregular rows are a copy, which can.
+  beside <- miniextendr:::rvector_beside_slice
+  expect_error(beside(select(df, 2:3)$score, x), "independent vectors")
+  y <- c(3, 5, 7)
+  own <- structure(list(score = y), class = "data.frame", row.names = c(NA_integer_, -3L))
+  expect_identical(beside(select(own, c(3L, 1L, 3L))$score, y), 7)
   expect_identical(Encoding(out$label[[1]]), "bytes")
   before <- out
   out$score[1] <- 8
