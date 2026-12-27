@@ -414,6 +414,7 @@ mod rvector_tests;
 mod s3_call_tests;
 mod s3_methods_on_s7_tests;
 mod s3_nonsyntactic_tests;
+mod s3_print_tests;
 mod s3_replacement_tests;
 mod s3_subscript_tests;
 mod s3_tests;

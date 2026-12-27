@@ -941,6 +941,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         return_pref_span,
         s3_generic,
         s3_class,
+        s3_print,
         dots_spec,
         dots_policy,
         dots_span,
@@ -1370,6 +1371,13 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 String::new()
             };
         s3_method_comment = format!("{}#' @method {} {}\n", import_comment, generic, class);
+        if let Some(span) = s3_print
+            && (package.is_some() || generic != "format")
+        {
+            return syn::Error::new(span, r_wrapper_builder::PRINT_NEEDS_FORMAT)
+                .into_compile_error()
+                .into();
+        }
         s3_qualified_registration =
             package.map(|package| format!("#' @exportS3Method {package}::{generic} {class}\n"));
     } else if let Some(ref custom_name) = fn_r_name {
@@ -2286,6 +2294,22 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
             formals_joined,
             r_wrapper_return_str
         )
+    };
+    let r_wrapper_string = match (&s3_class, s3_print) {
+        (Some(class), Some(_)) => {
+            let page = if has_no_rd_tag || noexport {
+                "@noRd".to_string()
+            } else {
+                let page = crate::roxygen::method_page(&roxygen_tags, &r_wrapper_ident_str);
+                format!("@rdname {page}")
+            };
+            let registered = has_export_tag || export_comment.contains("@export\n");
+            format!(
+                "{r_wrapper_string}\n\n#' {page}\n{}",
+                r_wrapper_builder::print_method(class, registered)
+            )
+        }
+        _ => r_wrapper_string,
     };
     // Use a raw string literal for better readability in macro expansion
     let r_wrapper_str = r_wrapper_raw_literal(
