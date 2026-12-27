@@ -481,8 +481,8 @@ fn option_scalar_struct_field_is_single_nullable_column() {
         code.contains("Option < f64 >"),
         "companion stores Option<f64>, got:\n{code}"
     );
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(code.contains("fn rows_from_dataframe_par"));
 }
 
 #[test]
@@ -670,8 +670,8 @@ fn datetime_crate_paths_are_readable_columns() {
     assert_eq!(code.matches("DataFrameDateTime").count(), 10, "{code}");
     assert!(code.contains("_assert_datetime_column :: < jiff :: Timestamp >"));
     assert!(code.contains("_assert_datetime_column :: < :: jiff :: Timestamp >"));
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(code.contains("fn rows_from_dataframe_par"));
 }
 
 #[test]
@@ -689,13 +689,13 @@ fn datetime_containers_have_readers_and_feature_checks() {
             by_id: HashMap<i32, time::Date>,
         }
     });
-    assert!(code.contains("fn try_from_dataframe"), "{code}");
+    assert!(code.contains("fn rows_from_dataframe ("), "{code}");
     assert_eq!(code.matches("DataFrameDateTime").count(), 7, "{code}");
     let tagged = expand(syn::parse_quote! {
         #[dataframe(tag = "kind")]
         enum Event { One(Vec<time::Date>), Two { by_id: HashMap<i32, jiff::Timestamp> } }
     });
-    assert!(tagged.contains("fn try_from_dataframe"), "{tagged}");
+    assert!(tagged.contains("fn rows_from_dataframe ("), "{tagged}");
     assert_eq!(tagged.matches("DataFrameDateTime").count(), 2, "{tagged}");
 }
 
@@ -713,7 +713,7 @@ fn explicit_datetime_uses_readers_for_imported_names() {
         },
     ] {
         let code = expand(input);
-        assert!(code.contains("fn try_from_dataframe"), "{code}");
+        assert!(code.contains("fn rows_from_dataframe ("), "{code}");
         assert!(
             !code.contains("< Timestamp as :: miniextendr_api :: dataframe :: DataFrameRow >"),
             "{code}"
@@ -786,7 +786,7 @@ fn datetime_enum_variant_fields() {
         }
     });
     assert_eq!(code.matches("DataFrameDateTime").count(), 3, "{code}");
-    assert!(code.contains("fn try_from_dataframe"), "{code}");
+    assert!(code.contains("fn rows_from_dataframe ("), "{code}");
 
     let input: DeriveInput = syn::parse_quote! {
         #[dataframe(tag = "kind")]
@@ -830,6 +830,20 @@ fn option_scalar_enum_variant_field_rejected() {
     }
 }
 
+#[test]
+fn readers_borrow_the_frame_without_inherent_sexp_methods() {
+    for input in [
+        syn::parse_quote! { struct Row { id: i32 } },
+        syn::parse_quote! { #[dataframe(tag = "kind")] enum Row { Value { id: i32 }, Empty } },
+    ] {
+        let code = expand(input);
+        assert!(code.contains("fn rows_from_dataframe ("), "{code}");
+        assert!(code.contains("fn rows_from_dataframe_par ("), "{code}");
+        assert!(!code.contains("fn try_from_dataframe"), "{code}");
+        assert!(!code.contains("DataFrame :: from_sexp"), "{code}");
+    }
+}
+
 /// A qualified scalar classifies like its bare name (#2036): a leading `::`
 /// or a path prefix keeps the field a reader scalar and an `Option<…>`
 /// payload, so struct and enum rows keep both readers.
@@ -848,8 +862,11 @@ fn qualified_scalar_fields_keep_readers() {
             keyed: BTreeMap<::core::primitive::i32, ::std::string::String>,
         }
     });
-    assert!(code.contains("fn try_from_dataframe ("), "got:\n{code}");
-    assert!(code.contains("fn try_from_dataframe_par ("), "got:\n{code}");
+    assert!(code.contains("fn rows_from_dataframe ("), "got:\n{code}");
+    assert!(
+        code.contains("fn rows_from_dataframe_par ("),
+        "got:\n{code}"
+    );
 
     let code = expand(syn::parse_quote! {
         #[derive(DataFrameRow)]
@@ -860,8 +877,11 @@ fn qualified_scalar_fields_keep_readers() {
             Empty,
         }
     });
-    assert!(code.contains("fn try_from_dataframe ("), "got:\n{code}");
-    assert!(code.contains("fn try_from_dataframe_par ("), "got:\n{code}");
+    assert!(code.contains("fn rows_from_dataframe ("), "got:\n{code}");
+    assert!(
+        code.contains("fn rows_from_dataframe_par ("),
+        "got:\n{code}"
+    );
 }
 
 /// Borrowed expansions write columns, but owned R columns cannot recreate
@@ -884,13 +904,12 @@ fn borrowed_expansions_have_no_struct_or_enum_reader() {
             let tokens = derive_dataframe_row(input).unwrap();
             syn::parse2::<syn::File>(tokens.clone()).unwrap();
             let code = tokens.to_string();
-            assert!(!code.contains("fn try_from_dataframe"), "{code}");
-            assert!(!code.contains("fn from_dataframe_rows"), "{code}");
+            assert!(!code.contains("fn rows_from_dataframe"), "{code}");
         }
     }
 }
 
-/// Scalar named struct: the baseline `try_from_dataframe_par` shape (#765).
+/// Scalar named struct: the baseline `rows_from_dataframe_par` shape (#765).
 /// Both the sequential and parallel readers must be emitted, and the parallel
 /// one must drive a `into_par_iter()` row-assembly region.
 #[test]
@@ -902,8 +921,8 @@ fn scalar_struct_gets_parallel_reader() {
             value: f64,
         }
     });
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(code.contains("fn rows_from_dataframe_par"));
     assert!(code.contains("into_par_iter"));
 }
 
@@ -919,7 +938,7 @@ fn fixed_array_struct_gets_parallel_reader() {
             pos: [f64; 2],
         }
     });
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe_par"));
     assert!(code.contains("into_par_iter"));
     // Regrouped from the suffixed expansion columns.
     assert!(code.contains("pos_1"));
@@ -937,7 +956,7 @@ fn pinned_vec_struct_gets_parallel_reader() {
             scores: Vec<i32>,
         }
     });
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe_par"));
     assert!(code.contains("into_par_iter"));
     assert!(code.contains("scores_1"));
     assert!(code.contains("scores_2"));
@@ -955,7 +974,7 @@ fn auto_expand_struct_gets_parallel_reader() {
             tags: Vec<i32>,
         }
     });
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe_par"));
     assert!(code.contains("into_par_iter"));
 }
 
@@ -971,8 +990,6 @@ fn struct_flatten_par_delegates_to_sequential() {
             inner: Inner,
         }
     });
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
     // Inherit the sequential fallback, without a second SEXP conversion.
     assert!(code.contains("fn rows_from_dataframe ("));
     assert!(!code.contains("fn rows_from_dataframe_par ("));
@@ -991,8 +1008,8 @@ fn tagged_enum_gets_parallel_reader() {
             Key { code: i32 },
         }
     });
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(code.contains("fn rows_from_dataframe_par"));
     assert!(code.contains("into_par_iter"));
 }
 
@@ -1008,8 +1025,8 @@ fn struct_with_string_keyed_map_field_gets_parallel_reader() {
             opts: ::std::collections::HashMap<String, i32>,
         }
     });
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(code.contains("fn rows_from_dataframe_par"));
     assert!(code.contains("into_par_iter"));
 }
 
@@ -1024,8 +1041,8 @@ fn struct_with_btreemap_option_value_gets_reader() {
             opts: ::std::collections::BTreeMap<String, Option<f64>>,
         }
     });
-    assert!(code.contains("fn try_from_dataframe"));
-    assert!(code.contains("fn try_from_dataframe_par"));
+    assert!(code.contains("fn rows_from_dataframe ("));
+    assert!(code.contains("fn rows_from_dataframe_par"));
 }
 
 /// Non-`String` bare-scalar map keys (#919): the struct gets parallel `_keys`/`_values`
@@ -1040,11 +1057,11 @@ fn struct_with_non_string_keyed_map_gets_parallel_reader() {
         }
     });
     assert!(
-        code.contains("fn try_from_dataframe"),
+        code.contains("fn rows_from_dataframe ("),
         "non-String bare-scalar map keys should produce a reader via _keys/_values columns"
     );
     assert!(
-        code.contains("fn try_from_dataframe_par"),
+        code.contains("fn rows_from_dataframe_par"),
         "non-String bare-scalar map keys should produce a parallel reader"
     );
     assert!(
@@ -1073,7 +1090,7 @@ fn struct_with_btreemap_int_key_unqualified_path() {
         "unqualified std::collections::BTreeMap<i32, f64> must expand to tally_keys"
     );
     assert!(
-        code.contains("fn try_from_dataframe"),
+        code.contains("fn rows_from_dataframe ("),
         "unqualified BTreeMap<i32, f64> should produce a reader"
     );
 }
@@ -1102,7 +1119,7 @@ fn struct_with_custom_hasher_map_has_no_reader() {
         }
     });
     assert!(
-        !code.contains("fn try_from_dataframe"),
+        !code.contains("fn rows_from_dataframe"),
         "custom-hasher maps lack `Vec<map>: TryFromSexp`; the reader must stay gated out"
     );
 }

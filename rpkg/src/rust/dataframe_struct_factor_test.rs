@@ -1,7 +1,9 @@
 //! Struct `as_factor` columns: both assembly paths and readers (#2025).
 
 use crate::dataframe_bounds_test::{ReadInner, ReadLevel, ReadRow};
-use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, SEXP, miniextendr};
+use miniextendr_api::{
+    DataFrame, DataFrameError, DataFrameRow, FromDataFrame, IntoDataFrame, SEXP, miniextendr,
+};
 
 // ReadLevel is neither Clone, Copy nor Default.
 #[derive(DataFrameRow)]
@@ -125,31 +127,31 @@ pub fn df_struct_factor(shape: &str, empty: bool) -> DataFrame {
 
 /// Read struct factor columns back into owned, non-Clone enum values.
 #[miniextendr]
-pub fn df_struct_factor_roundtrip(df: SEXP, shape: &str) -> Result<DataFrame, String> {
+pub fn df_struct_factor_roundtrip(df: SEXP, shape: &str) -> Result<DataFrame, DataFrameError> {
+    let df = DataFrame::from_sexp(df)?;
     match shape {
-        "named" => FactorRow::try_from_dataframe(df)?.into_dataframe(),
-        "nested" => ReadRow::try_from_dataframe(df)?.into_dataframe(),
-        "expanded" => ExpandedFactorRow::try_from_dataframe(df)?.into_dataframe(),
-        "optional" => OptionalFactorRow::try_from_dataframe(df)?.into_dataframe(),
-        "enum" => FactorEvent::try_from_dataframe(df)?.into_dataframe(),
+        "named" => Vec::<FactorRow>::from_dataframe(&df)?.into_dataframe(),
+        "nested" => Vec::<ReadRow>::from_dataframe(&df)?.into_dataframe(),
+        "expanded" => Vec::<ExpandedFactorRow>::from_dataframe(&df)?.into_dataframe(),
+        "optional" => Vec::<OptionalFactorRow>::from_dataframe(&df)?.into_dataframe(),
+        "enum" => Vec::<FactorEvent>::from_dataframe(&df)?.into_dataframe(),
         _ => panic!("unknown readable fixture shape: {shape}"),
     }
-    .map_err(|e| e.to_string())
 }
 
 /// Parallel readers retain the same non-Clone factor semantics.
 #[cfg(feature = "rayon")]
 #[miniextendr]
-pub fn df_struct_factor_roundtrip_par(df: SEXP, shape: &str) -> Result<DataFrame, String> {
+pub fn df_struct_factor_roundtrip_par(df: SEXP, shape: &str) -> Result<DataFrame, DataFrameError> {
+    let df = DataFrame::from_sexp(df)?;
     match shape {
-        "named" => FactorRow::try_from_dataframe_par(df)?.into_dataframe_par(),
-        "nested" => ReadRow::try_from_dataframe_par(df)?.into_dataframe_par(),
-        "expanded" => ExpandedFactorRow::try_from_dataframe_par(df)?.into_dataframe_par(),
-        "optional" => OptionalFactorRow::try_from_dataframe_par(df)?.into_dataframe_par(),
-        "enum" => FactorEvent::try_from_dataframe_par(df)?.into_dataframe_par(),
+        "named" => Vec::<FactorRow>::from_dataframe_par(&df)?.into_dataframe_par(),
+        "nested" => Vec::<ReadRow>::from_dataframe_par(&df)?.into_dataframe_par(),
+        "expanded" => Vec::<ExpandedFactorRow>::from_dataframe_par(&df)?.into_dataframe_par(),
+        "optional" => Vec::<OptionalFactorRow>::from_dataframe_par(&df)?.into_dataframe_par(),
+        "enum" => Vec::<FactorEvent>::from_dataframe_par(&df)?.into_dataframe_par(),
         _ => panic!("unknown readable fixture shape: {shape}"),
     }
-    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

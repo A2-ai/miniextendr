@@ -1,6 +1,6 @@
 //! Round-trip fixtures for enum-path `FromDataFrame` readers (#807).
 //!
-//! `#[derive(DataFrameRow)]` now generates a `try_from_dataframe` / `_par` reader
+//! `#[derive(DataFrameRow)]` generates sequential and parallel readers
 //! for tagged enum shapes, surfaced as `Vec::<E>::from_dataframe(&df)`. This file
 //! exercises the following shapes:
 //!

@@ -861,7 +861,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
 
 /// Scalar element types whose `Vec<T>` (and `Vec<Option<T>>`) round-trips through
 /// `TryFromSexp` — the supported field types for the parallel from-R reader
-/// (`try_from_dataframe_par`). This is intentionally narrower than
+/// (`rows_from_dataframe_par`). This is intentionally narrower than
 /// `FieldTypeKind::Scalar`: set/opaque collection types (`HashSet<…>`,
 /// `BTreeSet<…>`) also classify as `Scalar` but do NOT implement `Vec<_>:
 /// TryFromSexp`, so they must be excluded from the reader path.
@@ -1097,7 +1097,7 @@ fn generic_type_arg_count(ty: &syn::Type) -> usize {
 
 /// True if a resolved struct field can be read back out of an R `data.frame`.
 ///
-/// Determines whether the struct gets a generated `try_from_dataframe` reader.
+/// Determines whether the struct gets a generated `rows_from_dataframe` reader.
 /// Each shape's reader is the inverse of its column-expansion write rule:
 /// - `Single` scalar: one column read as `Vec<ty>` (excludes `as_list` and
 ///   opaque set/collection columns — those classify as `Single` but lack
@@ -1637,7 +1637,7 @@ fn resolve_struct_field(
 /// - Rows → R `data.frame`: `rows.into_dataframe()?` (`/_par`) or
 ///   `AsDataFrame(rows)` for deferred conversion.
 /// - R `data.frame` → rows: `Vec::<Row>::from_dataframe(&df)?` (`/_par`) from
-///   `FromDataFrame`, or the one-call `Row::try_from_dataframe(sexp)` reader.
+///   `FromDataFrame`.
 /// - Rows ↔ the pure-Rust columnar companion: the `std` traits
 ///   (`<Row>DataFrame::from(rows)`, `companion.into_iter().collect()`), and
 ///   `ColumnarFrame::from_rows_par` for the parallel fill.
@@ -2516,7 +2516,6 @@ fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStr
 /// - `impl IntoIterator` (for named structs without expansion)
 /// - `impl DataFrameRow` on the row, which names the companion, and, with
 ///   `rayon`, `impl ColumnarFrame` (`from_rows_par`)
-/// - Associated readers (`try_from_dataframe`), for a shape that has one
 ///
 /// Handles fixed-array expansion (`[T; N]`), pinned-width Vec expansion
 /// (`Vec<T>` + `width`), and auto-expand Vec (`Vec<T>` + `expand`).
@@ -3691,9 +3690,9 @@ fn derive_struct_dataframe(
     // The companion→rows path (`from_dataframe`) is not an inherent method: it is the
     // companion's `IntoIterator` impl (row-iterable companions only).
 
-    // region: from-R readers (try_from_dataframe / try_from_dataframe_par, #738/#782)
+    // region: from-R readers (rows_from_dataframe / rows_from_dataframe_par, #738/#782)
     //
-    // Read an R `data.frame` SEXP directly into `Vec<Self>` without first
+    // Read a borrowed `DataFrame` directly into `Vec<Self>` without first
     // materialising a companion `#df_name`. A reader is generated for every
     // *named* struct whose fields are all reader-capable (see
     // `field_reader_capable`): scalar `Single` fields, column-expansion fields
@@ -3733,7 +3732,7 @@ fn derive_struct_dataframe(
         _ => false,
     });
 
-    let (reader_methods, reader_overrides) = if struct_reader {
+    let reader_overrides = if struct_reader {
         // Per-field fragments:
         //   extracts   — prelude statements (R-thread): pull/convert columns, run
         //                length checks, materialise nested sub-frames.
@@ -3990,10 +3989,8 @@ fn derive_struct_dataframe(
                 // Nested `DataFrameRow` (#485): select the inner columns by
                 // prefix or, for `flatten`, by their own names. Strip any
                 // outer prefix from a fresh sub-frame and recurse through the
-                // inner type's `DataFrameRow` reader. Routing through the
-                // trait (rather than `Inner::try_from_dataframe`) keeps this
-                // compiling even when the inner shape has no reader — it degrades
-                // to a clear runtime error instead.
+                // inner type's `DataFrameRow` reader. Write-only shapes inherit
+                // the trait's unsupported-reader diagnostic.
                 ResolvedField::Struct(data) => {
                     let rust_name = &data.rust_name;
                     let ty = &data.inner_ty;
@@ -4153,9 +4150,7 @@ fn derive_struct_dataframe(
 
         // Flattened and factor values need not be `Clone`. Move them through
         // the sequential reader, as the enum reader does for the same shapes.
-        let par_body = if has_moved_reader_field {
-            TokenStream::new()
-        } else {
+        let par_body = (!has_moved_reader_field).then(|| {
             quote! {
                 use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
                 ::miniextendr_api::optionals::parallel::ensure_pool();
@@ -4165,7 +4160,7 @@ fn derive_struct_dataframe(
                 let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| Self { #(#par_builds),* });
                 ::core::result::Result::Ok(__mx_rayon::ParallelIterator::collect(__mx_rows))
             }
-        };
+        });
 
         let seq_body = quote! {
             let __nrow = __view.nrow();
@@ -4194,14 +4189,6 @@ fn derive_struct_dataframe(
             {
                 #from_rows_par_method
             }
-        }
-    };
-
-    // The row type carries the one-call SEXP readers (when reader-capable). The
-    // rows↔companion verbs are `From`, `IntoIterator` and `ColumnarFrame::from_rows_par`.
-    let row_methods = quote! {
-        impl #impl_generics #row_name #ty_generics #where_clause {
-            #reader_methods
         }
     };
 
@@ -4342,7 +4329,6 @@ fn derive_struct_dataframe(
         #df_methods
         #parallel_columns_item
         #into_iterator_impl
-        #row_methods
         #row_impl
         #lazy_writer
         #borrow_impl
@@ -4793,60 +4779,30 @@ pub(super) struct VariantInfo {
 
 // region: Shared frame readers and enum expansion
 
-/// Generate the raw SEXP entry points and the borrowed reader implementations
-/// for both structs and enums. An empty parallel body uses the trait default.
-fn row_readers(seq: TokenStream, par: TokenStream) -> (TokenStream, TokenStream) {
-    let mut methods = TokenStream::new();
-    let mut readers = TokenStream::new();
-    for (raw, typed, body, parallel) in [
-        (
-            quote!(try_from_dataframe),
-            quote!(rows_from_dataframe),
-            seq,
-            false,
-        ),
-        (
-            quote!(try_from_dataframe_par),
-            quote!(rows_from_dataframe_par),
-            par,
-            true,
-        ),
-    ] {
-        let method = quote! {
-            /// Validate a raw frame and read its rows. For an existing `DataFrame`,
-            /// borrow it through `FromDataFrame` instead. Parallel assembly, when
-            /// supported, runs only after column extraction on R's thread.
-            pub fn #raw(sexp: ::miniextendr_api::SEXP)
-                -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
-            {
-                let frame = ::miniextendr_api::DataFrame::from_sexp(sexp)
-                    .map_err(|e| ::std::string::ToString::to_string(&e))?;
-                <Self as ::miniextendr_api::dataframe::DataFrameRow>::#typed(&frame)
-            }
-        };
-        let reader = (!body.is_empty()).then(|| {
-            quote! {
+/// Override only the row readers this shape supports. Without a parallel
+/// body the trait default moves values through the sequential reader.
+fn row_readers(seq: TokenStream, par: Option<TokenStream>) -> TokenStream {
+    let parallel = par.map(|body| {
+        quote! {
+            ::miniextendr_api::__dataframe_row_when_rayon! {
                 #[allow(unused_mut)]
-                fn #typed(__view: &::miniextendr_api::DataFrame)
+                fn rows_from_dataframe_par(__view: &::miniextendr_api::DataFrame)
                     -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
                 {
                     #body
                 }
             }
-        });
-        if parallel {
-            methods.extend(quote!(
-                ::miniextendr_api::__dataframe_row_when_rayon! { #method }
-            ));
-            readers.extend(quote!(
-                ::miniextendr_api::__dataframe_row_when_rayon! { #reader }
-            ));
-        } else {
-            methods.extend(method);
-            readers.extend(reader);
         }
+    });
+    quote! {
+        #[allow(unused_mut)]
+        fn rows_from_dataframe(__view: &::miniextendr_api::DataFrame)
+            -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
+        {
+            #seq
+        }
+        #parallel
     }
-    (methods, readers)
 }
 
 pub(crate) mod columns;

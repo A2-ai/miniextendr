@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use miniextendr_api::{DataFrameRow, IntoList, IntoR};
+use miniextendr_api::{DataFrame, DataFrameRow, FromDataFrame, IntoList, IntoR};
 
 /// Implements nothing.
 struct Opaque(Rc<i32>);
@@ -137,11 +137,11 @@ struct ManualRow {
     value: ManualFactor,
 }
 
-fn read(df: miniextendr_api::SEXP) {
-    let _ = FactorRow::try_from_dataframe(df);
-    let _ = ManualRow::try_from_dataframe(df);
-    let _ = Readable::try_from_dataframe(df);
-    let _ = ReadableEvent::try_from_dataframe(df);
+fn read(df: &DataFrame) {
+    let _ = Vec::<FactorRow>::from_dataframe(df);
+    let _ = Vec::<ManualRow>::from_dataframe(df);
+    let _ = Vec::<Readable>::from_dataframe(df);
+    let _ = Vec::<ReadableEvent>::from_dataframe(df);
 }
 
 fn main() {}

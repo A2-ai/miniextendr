@@ -497,14 +497,14 @@ pub enum Reading {
 }
 
 #[miniextendr]
-pub fn samples(frame: SEXP) -> SampleDataFrame {
-    let rows = Sample::try_from_dataframe(frame).unwrap_or_default();
+pub fn samples(frame: DataFrame) -> SampleDataFrame {
+    let rows = Vec::<Sample>::from_dataframe(&frame).unwrap_or_default();
     SampleDataFrame::from(rows)
 }
 
 #[miniextendr]
-pub fn readings(frame: SEXP) -> i32 {
-    match Reading::try_from_dataframe(frame) {
+pub fn readings(frame: DataFrame) -> i32 {
+    match Vec::<Reading>::from_dataframe(&frame) {
         ::core::result::Result::Ok(rows) => i32::try_from(rows.len()).unwrap_or(i32::MAX),
         ::core::result::Result::Err(_) => -1,
     }

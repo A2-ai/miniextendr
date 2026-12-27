@@ -10,9 +10,9 @@ par_read_points_checksum(df)
 \item{df}{A data.frame with numeric \code{x}, \code{y} and character \code{label} columns.}
 }
 \description{
-Read a \code{ParPoint} data.frame in parallel and return the row count.
+Read a \code{ParPoint} data.frame in parallel and return a checksum.
 
-Exercises the parallel from-R reader \code{ParPoint::try_from_dataframe_par}:
+Exercises the parallel from-R reader \verb{Vec::<ParPoint>::from_dataframe_par}:
 columns are pulled out of R on the R thread, rows are assembled off-thread
 via rayon, then we recompute a checksum to prove the rows materialised
 correctly.

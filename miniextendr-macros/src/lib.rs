@@ -3634,8 +3634,8 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///   variant (both from `IntoDataFrame`), or `AsDataFrame(rows)` to defer
 ///   conversion until the return to R.
 /// - **R `data.frame` → rows**: `Vec::<Row>::from_dataframe(&df)?` (parallel:
-///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait — or
-///   the one-call `Row::try_from_dataframe(sexp)` reader on the row type.
+///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait.
+///   For a raw `SEXP`, first validate it with `DataFrame::from_sexp(sexp)?`.
 /// - **Rows ↔ the pure-Rust columnar companion** (`<Row>DataFrame`, `Vec`-columns,
 ///   no R involved): `<Row>DataFrame::from(rows)` and, for row-iterable
 ///   companions, `companion.into_iter().collect::<Vec<_>>()`. With `rayon`,

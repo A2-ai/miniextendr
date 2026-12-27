@@ -10,8 +10,8 @@
 //! - Elements of an owned `[T; N]` / `width` / `expand` field are moved into
 //!   their columns, so `Moved` needs neither `Clone` nor `Default`.
 //! - Flattened and factor values are moved out of their columns when a frame
-//!   is read back, so `ReadRow` / `ReadEvent` have `try_from_dataframe` and
-//!   `try_from_dataframe_par` readers although `ReadInner` and `ReadLevel` are
+//!   is read back, so `ReadRow` / `ReadEvent` have `from_dataframe` and
+//!   `from_dataframe_par` readers although `ReadInner` and `ReadLevel` are
 //!   not `Clone`.
 //! - `from_rows_par` (`rayon`) fills the columns in parallel where the rows
 //!   are `Send` and the columns allow it, and is the sequential `From`
@@ -276,9 +276,10 @@ const _: () = {
 
     // The parallel readers exist for rows whose flattened and factor types
     // are not `Clone`.
-    fn read_par(df: miniextendr_api::SEXP) {
-        let _ = ReadRow::try_from_dataframe_par(df);
-        let _ = ReadEvent::try_from_dataframe_par(df);
+    fn read_par(df: &DataFrame) {
+        use miniextendr_api::FromDataFrame;
+        let _ = Vec::<ReadRow>::from_dataframe_par(df);
+        let _ = Vec::<ReadEvent>::from_dataframe_par(df);
     }
 };
 
