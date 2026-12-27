@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 933e69cb47d7f637
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 90683d6681ef4c51
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -802,7 +802,7 @@ inherits <- function(x) {
 # Generated from Rust fn `consumer_hook` (lib.rs:736:8)
 #' @description The author's match() must still resolve in the package.
 #' @noRd
-consumer_hook <- function(x) {
+consumer_hook <- function(x = match(1L)) {
   x <- match(x)
   .Call(C_consumer_pkg__mx_frame_consumer_hook, base::environment())
 }
