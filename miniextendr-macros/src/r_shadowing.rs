@@ -52,7 +52,7 @@ use calls::*;
 /// namesake. Mark only those calls, not the surrounding generated checks.
 pub(crate) fn author_code(text: &str) -> Cow<'_, str> {
     prefix_calls(text, AUTHOR, |name, call, _| {
-        call && BASE_CALLEES.contains(&name)
+        call && (BASE_CALLEES.contains(&name) || PACKAGE_ONLY.contains(&name))
     })
 }
 

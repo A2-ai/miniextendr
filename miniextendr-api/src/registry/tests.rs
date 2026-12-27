@@ -4560,3 +4560,22 @@ fn package_calls_respect_lexical_and_author_boundaries() {
         )
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn package_bindings_cannot_replace_preamble_and_dots_calls() {
+    let file = HandWrittenFile {
+        name: "R/helpers.R".into(),
+        text: String::new(),
+        bindings: Some(
+            ["call", "sort", "sys.frames", "...length", "...names"]
+                .map(String::from)
+                .to_vec(),
+        ),
+    };
+    let body = "call(sort(sys.frames()), ...length(), ...names())";
+    assert_eq!(
+        qualify_package_calls(body.to_owned(), &[file]),
+        "base::call(base::sort(base::sys.frames()), base::...length(), base::...names())"
+    );
+}

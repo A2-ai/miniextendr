@@ -1464,7 +1464,9 @@ fn qualify_package_calls(mut content: String, files: &[HandWrittenFile]) -> Stri
             .filter(|name| name.kind != "export")
             .map(|name| name.name),
     );
-    masked.retain(|name| r_calls::BASE_CALLEES.contains(name));
+    masked.retain(|name| {
+        r_calls::BASE_CALLEES.contains(name) || r_calls::PACKAGE_ONLY.contains(name)
+    });
     if !masked.is_empty() {
         let qualified = r_calls::prefix_calls(&content, "base::", |name, call, author| {
             call && !author && masked.contains(name)
