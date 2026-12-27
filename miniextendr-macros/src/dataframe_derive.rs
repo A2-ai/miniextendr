@@ -2080,7 +2080,8 @@ fn assemble_frame(columns: Vec<FrameColumn>, rows: TokenStream) -> TokenStream {
             *__mx_columns.into_list()
         }}
     } else {
-        crate::list_macro::fixed_list(TokenStream::new(), &values, Some(&names), None)
+        let list = crate::list_macro::fixed_list(TokenStream::new(), &values, Some(&names), None);
+        quote! { (*#list) }
     };
     quote! { #list.set_data_frame_class().set_row_names_int(#rows) }
 }

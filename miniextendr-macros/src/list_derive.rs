@@ -263,7 +263,7 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 true #(&& <#types as ::miniextendr_api::into_r::IntoR>::OUTLIVES_CALL)*;
 
             fn into_list(self) -> ::miniextendr_api::list::List {
-                #list
+                *#list
             }
         }
         #payload

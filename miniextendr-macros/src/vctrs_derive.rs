@@ -1227,7 +1227,7 @@ pub fn derive_vctrs(input: DeriveInput) -> syn::Result<TokenStream> {
             quote! {
                 // new_rcrd roots the list on entry. Only the literal class
                 // slice and the borrowed attributes follow the fill.
-                ::miniextendr_api::vctrs::new_rcrd(#fields, #class_slice_expr, &attrs)
+                ::miniextendr_api::vctrs::new_rcrd(*#fields, #class_slice_expr, &attrs)
             }
         } else {
             let list = quote! {{

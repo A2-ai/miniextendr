@@ -34,7 +34,7 @@ mod with_list_macro {
     #[derive(TryFromList)]
     pub struct Reader(#[list(skip_read)] pub i32, pub i32);
 
-    pub fn macro_call() -> list::List {
+    pub fn macro_call() -> miniextendr_api::BuiltList {
         list!(a = 1i32)
     }
 }
