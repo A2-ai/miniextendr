@@ -993,6 +993,55 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
 }
 
 #[test]
+fn wide_nested_columns_stream_under_constant_headroom() {
+    #[derive(DataFrameRow)]
+    struct Parent {
+        dense: Wide,
+        #[dataframe(flatten)]
+        sparse: Option<Wide>,
+    }
+
+    with_r(|| {
+        let values = ints();
+        let wide = Wide {
+            id: 7,
+            values: values.clone(),
+        };
+        let rows = vec![
+            Parent {
+                dense: wide.clone(),
+                sparse: None,
+            },
+            Parent {
+                dense: wide.clone(),
+                sparse: Some(wide),
+            },
+        ];
+        for frame in [
+            under_headroom(|| rows.as_slice().into_dataframe().unwrap()),
+            under_headroom(|| rows.into_dataframe().unwrap()),
+        ] {
+            assert_eq!(frame.ncol(), 2 * (N + 1));
+            assert_eq!(frame.nrow(), 2);
+            for i in [0, N - 1] {
+                let name = format!("values_{}", i + 1);
+                assert_eq!(
+                    frame
+                        .column::<Vec<i32>>(&format!("dense_{name}"))
+                        .unwrap()
+                        .unwrap(),
+                    [values[i], values[i]]
+                );
+                assert_eq!(
+                    frame.column::<Vec<Option<i32>>>(&name).unwrap().unwrap(),
+                    [None, Some(values[i])]
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn dataframe_row_derive_auto_expand() {
     with_r(|| {
         // One row whose vector expands into N columns.

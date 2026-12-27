@@ -70,8 +70,8 @@ impl<T: DataFrameRowBorrow> super::FillColumns<&[T], List> for &std::marker::Pha
     }
 }
 
-// Let flattened borrowed rows use ColumnSource::into_named_columns. It
-// protects the inner list before reading names or scattering optional rows.
+// A flattened borrowed child feeds the same column list into the parent
+// as an owned companion, without constructing owned rows.
 impl<T: DataFrameRowBorrow> ColumnSource for Vec<&T> {
     fn into_column_list(self) -> List {
         T::rows_ref_into_column_list(&self)

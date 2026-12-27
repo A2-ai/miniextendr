@@ -418,67 +418,12 @@ fn frame_columns<'a>(
     (metadata, assertion)
 }
 
-fn nested_column_name(base: &str, bare: bool) -> TokenStream {
+fn nested_prefix(base: &str, bare: bool) -> String {
     if bare {
-        quote! { __inner_col_name }
+        String::new()
     } else {
-        quote! { ::std::format!("{}_{}", #base, __inner_col_name) }
+        format!("{base}_")
     }
-}
-
-/// Both companions and reference batches are ColumnSources. The latter
-/// run the child's borrowed fill and never construct owned child rows.
-fn nested_source(rows: TokenStream, inner_ty: &syn::Type, borrowed: bool) -> TokenStream {
-    if borrowed {
-        rows
-    } else {
-        // `#[dataframe(name = "...")]` can rename the child's companion.
-        quote! {
-            <<#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::Companion
-                as ::core::convert::From<::std::vec::Vec<#inner_ty>>>::from(#rows)
-        }
-    }
-}
-
-/// Optional struct fields and aligned enum payloads hold optional child rows
-/// or references. Even an empty dense input must produce typed columns.
-fn optional_row_columns(
-    column: TokenStream,
-    name: TokenStream,
-    inner_ty: &syn::Type,
-    borrowed: bool,
-) -> FrameColumn {
-    let source = nested_source(quote! { __inner_rows }, inner_ty, borrowed);
-    FrameColumn::Expand(quote! {{
-        let mut __present_idx: ::std::vec::Vec<usize> = ::std::vec::Vec::new();
-        let mut __inner_rows = ::std::vec::Vec::new();
-        for (__row_i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
-            if let ::core::option::Option::Some(__inner) = __opt {
-                ::std::vec::Vec::push(&mut __present_idx, __row_i);
-                ::std::vec::Vec::push(&mut __inner_rows, __inner);
-            }
-        }
-        let __inner_df = #source;
-        // SAFETY: R's main thread. The innermost scope roots the source
-        // columns throughout scatter and accumulator growth.
-        unsafe {
-            let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-            let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
-                __inner_df,
-                &__scope,
-            );
-            // Scatter each column back to full _n_rows with NA/NULL-fill,
-            // preserving the source column's SEXPTYPE and attributes (a factor
-            // stays a factor).
-            for (__inner_col_name, __sexp) in __inner_cols {
-                ::miniextendr_api::ListAccumulator::push_named(
-                    &mut __mx_columns,
-                    &#name,
-                    ::miniextendr_api::convert::scatter_column(__sexp, &__present_idx, _n_rows),
-                );
-            }
-        }
-    }})
 }
 
 /// Only a prefixed sub-frame needs a name edit before the inner reader runs.
@@ -1273,7 +1218,7 @@ struct ExpandedVecData {
 ///
 /// A struct field whose inner type implements `DataFrameRow`. The companion
 /// struct holds the field values, including any Option wrapper. Present rows are
-/// converted via Inner's companion → `into_named_columns()`, prefixed with
+/// converted via Inner's companion and appended directly, prefixed with
 /// `<base_name>_`, and pushed into the parent data.frame.
 struct StructFieldData {
     bare: bool,
@@ -2106,29 +2051,53 @@ fn expand_sequence(
     }})
 }
 
-/// Flatten a dense inner frame. Only the inner list needs a temporary
-/// root while its columns are copied to the parent. Borrowed children are
-/// already a column source (`Vec<&Inner>`).
+/// Flatten a child into a struct, aligned enum or split partition. Only
+/// optional children need a dense batch and a scatter back to parent rows.
 fn expand_struct(
     column: TokenStream,
-    name: TokenStream,
+    prefix: String,
     ty: &syn::Type,
     borrowed: bool,
+    optional: bool,
 ) -> FrameColumn {
-    let source = nested_source(column, ty, borrowed);
+    let (rows, scatter) = if optional {
+        (
+            quote! {
+                let mut __present_idx = ::std::vec::Vec::new();
+                let mut __inner_rows = ::std::vec::Vec::new();
+                for (__i, __opt) in ::core::iter::Iterator::enumerate(::core::iter::IntoIterator::into_iter(#column)) {
+                    if let ::core::option::Option::Some(__inner) = __opt {
+                        ::std::vec::Vec::push(&mut __present_idx, __i);
+                        ::std::vec::Vec::push(&mut __inner_rows, __inner);
+                    }
+                }
+            },
+            quote! { ::core::option::Option::Some((&__present_idx, _n_rows)) },
+        )
+    } else {
+        (
+            quote! { let __inner_rows = #column; },
+            quote! { ::core::option::Option::None },
+        )
+    };
+    let source = if borrowed {
+        quote! { __inner_rows }
+    } else {
+        // A child can rename its companion with `#[dataframe(name = "...")]`.
+        quote! {
+            <<#ty as ::miniextendr_api::dataframe::DataFrameRow>::Companion
+                as ::core::convert::From<::std::vec::Vec<#ty>>>::from(__inner_rows)
+        }
+    };
     FrameColumn::Expand(quote! {{
-        let __inner_df = #source;
-        // SAFETY: R's main thread. The innermost scope roots the inner
-        // frame until the parent owns every column.
+        #rows
+        let __inner = ::miniextendr_api::convert::ColumnSource::into_column_list(#source);
+        // SAFETY: R's main thread. Each dense row has exactly one position
+        // in the parent, collected from its own column in the same pass.
         unsafe {
-            let __scope = ::miniextendr_api::gc_protect::ProtectScope::new();
-            let __inner_cols = ::miniextendr_api::convert::ColumnSource::into_named_columns(
-                __inner_df,
-                &__scope,
+            ::miniextendr_api::dataframe::append_frame_columns(
+                &mut __mx_columns, __inner, #prefix, #scatter,
             );
-            for (__inner_col_name, __sexp) in __inner_cols {
-                ::miniextendr_api::ListAccumulator::push_named(&mut __mx_columns, &#name, __sexp);
-            }
         }
     }})
 }
@@ -2882,14 +2851,14 @@ fn derive_struct_dataframe(
                 )),
                 ResolvedField::Struct(data) => {
                     let column = col(names.ident(&data.col_name_str));
-                    let name = nested_column_name(&data.col_name_str, data.bare);
-                    // Both fills flatten the same named columns (#485).
-                    output.push(match option_payload(&data.inner_ty) {
-                        Some(inner_ty) => {
-                            optional_row_columns(column, name, inner_ty, borrowed_rows)
-                        }
-                        None => expand_struct(column, name, &data.inner_ty, borrowed_rows),
-                    });
+                    let optional = option_payload(&data.inner_ty);
+                    output.push(expand_struct(
+                        column,
+                        nested_prefix(&data.col_name_str, data.bare),
+                        optional.unwrap_or(&data.inner_ty),
+                        borrowed_rows,
+                        optional.is_some(),
+                    ));
                 }
                 _ => output.extend(flat_cols[range.clone()].iter().map(fixed)),
             }
