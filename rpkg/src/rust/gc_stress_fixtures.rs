@@ -8025,12 +8025,20 @@ pub fn gc_stress_row_selection() {
     let frame = columns.into_data_frame().unwrap();
     let selected = frame.filter_rows("id", |v: &i32| v % 2 == 1).unwrap();
     drop(frame);
+    // The copies are made while only the view roots the source columns.
+    let plain = selected.detach().unwrap();
+    assert_eq!(plain.nrow(), selected.nrow());
+    let plain_labels: RVector<String> = plain.column("label").unwrap().unwrap();
     let ids: RVector<i32> = selected.column("id").unwrap().unwrap();
     let labels: RVector<String> = selected.column("label").unwrap().unwrap();
     let items: RVector<RObject> = selected.column("items").unwrap().unwrap();
     drop(selected);
     unsafe { miniextendr_api::sys::R_gc() };
     assert_eq!(Vec::try_from(&ids).unwrap(), [1, 3, 5, 7]);
+    assert_eq!(
+        Vec::try_from(&plain_labels).unwrap(),
+        Vec::try_from(&labels).unwrap()
+    );
     assert_eq!(
         Vec::try_from(&labels).unwrap(),
         ["row1", "row3", "row5", "row7"]

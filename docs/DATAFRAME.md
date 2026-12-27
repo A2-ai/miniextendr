@@ -444,8 +444,10 @@ and all slices of an array column share the same selection. Row names and
 axis labels use the same positions and can stay lazy. Reading a value later can
 run its provider again, including on the key column. R assignments copy the
 source first, but a later Rust write through `&mut [T]` changes the source in
-place and shows in the selected rows. To release the source of a native
-column, take an independent `try_copy_to_r(..)` instead.
+place and shows in the selected rows. Before storing a small table cut from a
+large one, call `selected.detach()?`: it copies the lazy columns, character,
+factor and list columns included, so that R can free the large ones.
+`RVector::detach()` does the same for one vector.
 
 `select_rows(&[usize])` (0-based row indices, in output order; also what
 `group_by` sub-frames are cut with) takes a row of every column, as

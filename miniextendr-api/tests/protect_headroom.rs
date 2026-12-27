@@ -256,6 +256,8 @@ fn projected_fields_share_row_ownership_without_protecting_every_column() {
         });
         assert_eq!((frame.nrow(), frame.ncol()), (1, 5_000));
         assert_eq!(frame.column::<Vec<i32>>("x4999").unwrap().unwrap(), [42]);
+        let plain = with_protect_headroom(1_000, || frame.detach().unwrap());
+        assert_eq!((plain.nrow(), plain.ncol()), (1, 5_000));
     });
 }
 

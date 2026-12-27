@@ -846,6 +846,31 @@ impl DataFrame {
             Self::from_built_sexp(*out)
         }
     }
+
+    /// The same frame with every column in ordinary R storage.
+    ///
+    /// The columns of [`select_rows`](Self::select_rows),
+    /// [`filter_rows`](Self::filter_rows) and [`project_rows`](Self::project_rows)
+    /// are views, which keep the whole source column alive. Detach a small table
+    /// cut from a large one before storing it, so that R can free the large one:
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{DataFrame, SexpError};
+    /// fn first_of_each(frame: &DataFrame, rows: &[usize]) -> Result<DataFrame, SexpError> {
+    ///     frame.select_rows(rows).detach()
+    /// }
+    /// ```
+    ///
+    /// Copies every lazy column with its attributes, character, factor, list and
+    /// nested data-frame columns included, and lazy row names. An ordinary column
+    /// is shared, not copied. An element that cannot be computed is an error.
+    pub fn detach(&self) -> Result<Self, crate::SexpError> {
+        // SAFETY: the handle roots the frame; the copy has the same shape.
+        unsafe {
+            let out = crate::rvector::detached(self.as_sexp())?;
+            Ok(Self::from_built_sexp(out.as_sexp()))
+        }
+    }
     // endregion
 
     // region: builder (ex-RDataFrameBuilder, #768)
