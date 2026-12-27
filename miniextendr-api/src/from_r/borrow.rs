@@ -381,9 +381,17 @@ pub fn needs_check(borrows: &[Option<NativeBorrow>]) -> bool {
     false
 }
 
-/// A borrowed list can require retention even without a competing argument.
+/// Keep the all-owned decision visible in the wrapper crate. With constant
+/// converter metadata the array has a known length and all `None` entries
+/// fold away. Inferred metadata goes through exactly the same predicate.
 #[doc(hidden)]
-pub fn needs_guard(borrows: &[Option<NativeBorrow>]) -> bool {
+#[inline]
+pub fn needs_guard<const N: usize>(borrows: &[Option<NativeBorrow>; N]) -> bool {
+    borrows.iter().any(Option::is_some) && check_borrows(borrows)
+}
+
+/// A borrowed list can require retention even without a competing argument.
+fn check_borrows(borrows: &[Option<NativeBorrow>]) -> bool {
     borrows.iter().copied().any(NativeBorrow::reads_list) || needs_check(borrows)
 }
 
