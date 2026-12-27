@@ -1,7 +1,7 @@
 //! Borrowed expansions retain erased lifetimes without inventing from-R borrows (#2028).
 #![allow(dead_code)]
 
-use miniextendr_api::{ColumnarFrame, DataFrameRow};
+use miniextendr_api::DataFrameRow;
 
 // Equal column types can borrow from unrelated inputs. Conditional
 // bounds must not tie one source lifetime to the other.
@@ -25,7 +25,7 @@ pub enum PairEvent<'__mx_cond, '__mx_cond_1> {
 
 fn independent<'a, 'b>(left: &'a str, right: &'b str) -> &'a str {
     let rows = vec![Pair { left, right, first: vec![left], second: vec![right] }];
-    let columns = PairDataFrame::from_rows(rows);
+    let columns = PairDataFrame::from(rows);
     let cloned = columns.clone();
     let _ = format!("{cloned:?}");
     cloned.left[0]
@@ -90,6 +90,7 @@ pub enum ExpandEvent<'a> {
 // Compile the feature-gated parallel constructors without starting an R pool.
 fn parallel<'a>(strings: &'a [String; 2], numbers: &'a [f64; 2]) {
     miniextendr_api::__dataframe_row_when_rayon! {
+        use miniextendr_api::ColumnarFrame;
         let _ = ArrayDataFrame::from_rows_par(vec![Array { id: 1, values: strings }]);
         let _ = WidthDataFrame::from_rows_par(vec![Width { id: 1, values: strings }]);
         let _ = TupleDataFrame::from_rows_par(vec![Tuple(numbers, numbers)]);
@@ -106,23 +107,23 @@ fn parallel<'a>(strings: &'a [String; 2], numbers: &'a [f64; 2]) {
 
 fn main() {
     let strings = [String::from("first"), String::from("second")];
-    let array = ArrayDataFrame::from_rows(vec![Array { id: 1, values: &strings }]);
+    let array = ArrayDataFrame::from(vec![Array { id: 1, values: &strings }]);
     assert_eq!(array.clone().values_1, ["first"]);
-    let width = WidthDataFrame::from_rows(vec![Width { id: 2, values: &strings[..1] }]);
+    let width = WidthDataFrame::from(vec![Width { id: 2, values: &strings[..1] }]);
     assert_eq!(width.clone().values_1, [Some(String::from("first"))]);
     assert_eq!(width.values_2, [None]);
     let numbers = [3.0, 5.0];
-    let _ = TupleDataFrame::from_rows(vec![Tuple(&numbers, &numbers)]).clone();
-    let mixed = MixedDataFrame::from_rows(vec![Mixed {
+    let _ = TupleDataFrame::from(vec![Tuple(&numbers, &numbers)]).clone();
+    let mixed = MixedDataFrame::from(vec![Mixed {
         __mx_lifetimes: 8, pair: &numbers, rest: &numbers,
     }]);
     assert_eq!(mixed.clone().__mx_lifetimes, [8]);
-    let mut rows = SkippedDataFrame::from_rows(vec![Skipped { id: 13, label: "ignored" }])
+    let mut rows = SkippedDataFrame::from(vec![Skipped { id: 13, label: "ignored" }])
         .clone().into_iter();
     let row = rows.next().unwrap();
     assert_eq!((row.id, row.label), (13, ""));
     assert!(rows.next().is_none());
-    let _ = ArrayEventDataFrame::from_rows(vec![ArrayEvent::Named { values: &numbers }]).clone();
-    let _ = WidthEventDataFrame::from_rows(vec![WidthEvent::Named { values: &numbers }]).clone();
-    let _ = ExpandEventDataFrame::from_rows(vec![ExpandEvent::Named { values: &numbers }]).clone();
+    let _ = ArrayEventDataFrame::from(vec![ArrayEvent::Named { values: &numbers }]).clone();
+    let _ = WidthEventDataFrame::from(vec![WidthEvent::Named { values: &numbers }]).clone();
+    let _ = ExpandEventDataFrame::from(vec![ExpandEvent::Named { values: &numbers }]).clone();
 }

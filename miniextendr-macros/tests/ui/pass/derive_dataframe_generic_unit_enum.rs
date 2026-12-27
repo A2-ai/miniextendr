@@ -19,7 +19,6 @@
 //! propagates correctly. Const parameters need no companion marker; unused
 //! type or lifetime parameters on a unit-only enum are already rejected by Rust.
 
-use miniextendr_api::ColumnarFrame;
 use miniextendr_macros::DataFrameRow;
 
 /// Three-variant const-generic unit-only enum — the same shape as the
@@ -32,9 +31,9 @@ enum Tag<const V: usize> {
     C,
 }
 
-/// Verify the companion struct and `from_rows` method compile.
+/// Verify the companion struct and its `From<Vec<Row>>` compile.
 fn _use_companion() {
-    let _df = TagDataFrame::<0>::from_rows(vec![Tag::<0>::A, Tag::<0>::B]);
+    let _df = TagDataFrame::<0>::from(vec![Tag::<0>::A, Tag::<0>::B]);
 }
 
 fn main() {}

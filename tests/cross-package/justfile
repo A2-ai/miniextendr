@@ -94,8 +94,22 @@ test-producer: _r-lib configure-producer
 test-consumer: _r-lib configure-consumer
     @bash scripts/test-report.sh consumer.pkg Rscript scripts/r-test.R tests/cross-package/consumer.pkg "" "{{r_lib}}"
 
+# Refresh the fixture copies of the public C header
+sync-headers:
+    for pkg in producer.pkg consumer.pkg; do cp ../../rpkg/inst/include/mx_abi.h "$pkg/inst/include/"; done
+
+# Check source and installed headers before compiling an independent C consumer
+[group("r")]
+[working-directory("../..")]
+test-abi: _r-lib
+    for pkg in producer.pkg consumer.pkg; do \
+        cmp rpkg/inst/include/mx_abi.h "tests/cross-package/$pkg/inst/include/mx_abi.h"; \
+        cmp rpkg/inst/include/mx_abi.h "{{r_lib}}/$pkg/include/mx_abi.h"; \
+    done
+    Rscript -e '{{use_r_lib}}; source("tests/cross-package/test-mx-abi.R")'
+
 # Run all tests
-test-all: test-producer test-consumer
+test-all: test-producer test-consumer test-abi
 
 # Clean build artifacts from both packages
 clean:

@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use miniextendr_api::{ColumnarFrame, DataFrameRow, IntoR, TryFromList, miniextendr};
+use miniextendr_api::{DataFrameRow, IntoR, TryFromList, miniextendr};
 
 #[miniextendr(list)]
 #[derive(Clone)]
@@ -103,7 +103,7 @@ fn main() {
         cache: RefCell::default(),
     };
     let _ = row.clone();
-    let _: ObsFrame = ObsFrame::from_rows(vec![row]);
-    let _: PreferredFrame = PreferredFrame::from_rows(vec![Preferred { value: 1.0 }]);
-    let _: DualFrame = DualFrame::from_rows(vec![Dual { value: 2.0 }]);
+    let _: ObsFrame = ObsFrame::from(vec![row]);
+    let _: PreferredFrame = PreferredFrame::from(vec![Preferred { value: 1.0 }]);
+    let _: DualFrame = DualFrame::from(vec![Dual { value: 2.0 }]);
 }

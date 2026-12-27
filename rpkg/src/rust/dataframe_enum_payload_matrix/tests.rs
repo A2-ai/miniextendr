@@ -1,5 +1,4 @@
 use super::*;
-use miniextendr_api::dataframe::ColumnarFrame;
 
 #[test]
 fn vec_width_align_pinned_columns() {
@@ -73,8 +72,8 @@ fn boxed_slice_expand_companion_shape() {
 #[test]
 fn singleton_split_returns_bare_dataframe_shape() {
     // Single-variant split returns DataFrameShape::Bare (a data.frame in R),
-    // not a list-of-lists. Companion check: from_rows lays out as expected.
-    let df = SingletonRowDataFrame::from_rows(vec![
+    // not a list-of-lists. Companion check: `From` lays out as expected.
+    let df = SingletonRowDataFrame::from(vec![
         SingletonRow::Only {
             id: 1,
             label: "alpha".into(),

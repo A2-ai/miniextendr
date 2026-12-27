@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use miniextendr_api::{ColumnarFrame, DataFrameRow, IntoList, IntoR};
+use miniextendr_api::{DataFrameRow, IntoList, IntoR};
 
 /// Implements nothing.
 struct Opaque(Rc<i32>);
@@ -107,8 +107,8 @@ enum ReadableEvent {
 }
 
 fn build(rows: Vec<Row<'_>>, events: Vec<Event>) {
-    let _ = RowDataFrame::from_rows(rows);
-    let _ = EventDataFrame::from_rows(events);
+    let _ = RowDataFrame::from(rows);
+    let _ = EventDataFrame::from(events);
 }
 
 // A factor-only struct must not accidentally demand Clone through the

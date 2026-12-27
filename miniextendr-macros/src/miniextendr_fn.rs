@@ -559,11 +559,11 @@ fn validate_per_param_attr_conflicts(
             ),
         ));
     }
-    if is_dots && !attr.checks.is_empty() {
+    if is_dots && (!attr.checks.is_empty() || attr.limits.is_set()) {
         return Err(syn::Error::new(
             span,
             format!(
-                "`inherits` / `not_inherits` / `no_na` cannot apply to the variadic (...) \
+                "`inherits` / `not_inherits` / `no_na` / `range` / `finite` cannot apply to the variadic (...) \
                  parameter `{}`; use `dots = typed_list!(...)` to check the entries",
                 param_name
             ),
@@ -729,6 +729,8 @@ pub(crate) struct PerParamMiniextendrAttr {
     /// checks named by the author (see
     /// [`crate::r_preconditions::ExplicitChecks`]).
     pub checks: crate::r_preconditions::ExplicitChecks,
+    /// `range = 1..=24` and `finite`.
+    pub limits: Limits,
     /// `preconditions` / `no_preconditions` on the parameter (#1566):
     /// `Some(true)` keeps its type-derived R-side checks, `Some(false)` drops
     /// them. The last one written wins.
@@ -770,6 +772,7 @@ impl PerParamMiniextendrAttr {
             self.choices = other.choices;
         }
         self.aliases.extend(other.aliases);
+        self.limits.merge(other.limits)?;
         self.checks.merge(other.checks)
     }
 
@@ -786,6 +789,7 @@ impl PerParamMiniextendrAttr {
             || !self.aliases.is_empty()
             || self.default_value.is_some()
             || !self.checks.is_empty()
+            || self.limits.is_set()
             || self.preconditions.is_some()
             || self.formal.is_some()
     }
@@ -801,11 +805,75 @@ impl PerParamMiniextendrAttr {
             aliases: self.aliases,
             default: self.default_value.map(|(value, _)| value),
             checks: self.checks,
+            limits: self.limits,
             preconditions: self.preconditions,
             formal: self.formal,
             ..Default::default()
         }
     }
+}
+
+/// The limits of a number parameter, checked in the C wrapper after the
+/// conversion (`miniextendr_api::limits`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Limits {
+    /// `range = 1..=24`: any expression that is a range of the parameter's
+    /// number type.
+    pub range: Option<syn::Expr>,
+    /// `finite`: no infinite number and no `NaN`.
+    pub finite: bool,
+}
+
+const RANGE_SYNTAX: &str =
+    "`range` needs the numbers the parameter takes: `range = 1..=24` or `range = 0.0..`";
+
+impl Limits {
+    fn range(range: syn::Expr) -> Self {
+        Self {
+            range: Some(range),
+            finite: false,
+        }
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
+        self.range.is_some() || self.finite
+    }
+
+    fn merge(&mut self, other: Limits) -> Result<(), String> {
+        self.finite |= other.finite;
+        if let Some(range) = other.range
+            && self.range.replace(range).is_some()
+        {
+            return Err("a parameter has one `range`".to_string());
+        }
+        Ok(())
+    }
+}
+
+/// Method-level `range(p = 1..=24, q = 0.0..)` and `finite(p, q)`, shared by
+/// the inherent-impl and trait-impl method parsers.
+pub(crate) fn parse_method_limits(
+    meta: &syn::meta::ParseNestedMeta,
+    per_param: &mut std::collections::HashMap<String, ParamAttrs>,
+) -> syn::Result<()> {
+    let finite = meta.path.is_ident("finite");
+    meta.parse_nested_meta(|entry| {
+        let name = method_check_param(&entry)?;
+        let limits = if finite {
+            Limits {
+                range: None,
+                finite,
+            }
+        } else {
+            Limits::range(entry.value()?.parse()?)
+        };
+        per_param
+            .entry(name)
+            .or_default()
+            .limits
+            .merge(limits)
+            .map_err(|msg| entry.error(msg))
+    })
 }
 
 /// Read all attributes on one function or method parameter. Keep attributes
@@ -984,6 +1052,10 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                     result.has_no_default = true;
                 } else if path.is_ident("no_na") {
                     result.checks.no_na = true;
+                } else if path.is_ident("finite") {
+                    result.limits.finite = true;
+                } else if path.is_ident("range") {
+                    return Err(syn::Error::new_spanned(path, RANGE_SYNTAX));
                 } else if path.is_ident("preconditions") {
                     result.preconditions = Some(true);
                 } else if path.is_ident("no_preconditions") {
@@ -1012,6 +1084,11 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                     if result.formal.replace(lit_str.clone()).is_some() {
                         return Err(syn::Error::new_spanned(nv, FORMAL_TWICE));
                     }
+                } else if nv.path.is_ident("range") {
+                    result
+                        .limits
+                        .merge(Limits::range(nv.value.clone()))
+                        .map_err(|msg| syn::Error::new_spanned(nv, msg))?;
                 } else if let Some(check) = ClassCheck::of(&nv.path)
                     && let syn::Expr::Lit(syn::ExprLit {
                         lit: syn::Lit::Str(lit_str),
@@ -1710,6 +1787,21 @@ impl ParamAttrs {
     ) -> syn::Result<()> {
         self.conversion.merge_markers(markers, ty)?;
         self.checks.no_na |= markers.contains(&crate::type_inspect::ParamMarker::NonNa);
+        if self.limits.is_set()
+            && let Some(marker) = crate::type_inspect::marker_in_family(
+                markers,
+                crate::type_inspect::ParamMarkerFamily::Limits,
+            )
+        {
+            return Err(syn::Error::new_spanned(
+                ty,
+                format!(
+                    "`{}` already limits the parameter `{param}`: write its limits in the type \
+                     or with `range` / `finite`, not both",
+                    marker.name()
+                ),
+            ));
+        }
         let marker = crate::type_inspect::marker_in_family(
             markers,
             crate::type_inspect::ParamMarkerFamily::Preconditions,
@@ -1879,6 +1971,8 @@ pub(crate) struct ParamAttrs {
     /// R-side checks named by the author: `inherits` / `not_inherits` /
     /// `no_na`.
     pub checks: crate::r_preconditions::ExplicitChecks,
+    /// `range` and `finite`, checked in Rust after the conversion.
+    pub limits: Limits,
     /// This parameter's own decision on its type-derived R-side checks
     /// (#1566), rank 1 of [`crate::r_preconditions::resolve_type_checks`]:
     /// a `Checked<T>` / `Unchecked<T>` marker, the per-parameter
@@ -1924,6 +2018,7 @@ impl ParamAttrs {
             option,
             either_noun,
             checks,
+            limits,
             preconditions,
             formal: _,
         } = self;
@@ -1940,6 +2035,7 @@ impl ParamAttrs {
             && option.is_none()
             && either_noun.is_none()
             && checks.is_empty()
+            && !limits.is_set()
             && preconditions.is_none()
     }
 
@@ -2427,7 +2523,8 @@ pub(crate) fn check_unevaluated_param(
             pt,
             format!(
                 "per-parameter options (`coerce`, `match_arg`, `choices`, `several_ok`, \
-                 `default`, `no_na`, `inherits`, `not_inherits`, `preconditions`) do not \
+                 `default`, `no_na`, `inherits`, `not_inherits`, `range`, `finite`, \
+                 `preconditions`) do not \
                  apply to a `{marker}` parameter: the wrapper passes the argument \
                  unevaluated, and each of them would force it (`r_name`, which only \
                  names it, does apply). {hint}"
@@ -2484,6 +2581,7 @@ pub(crate) fn finalize_method_param_attrs(
                 || a.option.is_some()
                 || !a.aliases.is_empty()
                 || !a.checks.is_empty()
+                || a.limits.is_set()
                 || a.preconditions.is_some())
                 && !sig_names.contains(name.as_str())
         })
@@ -2512,7 +2610,7 @@ pub(crate) fn finalize_method_param_attrs(
         return Err(syn::Error::new(
             span,
             format!(
-                "match_arg/choices/no_default/inherits/not_inherits/no_na/(no_)preconditions \
+                "match_arg/choices/no_default/inherits/not_inherits/no_na/range/finite/(no_)preconditions \
                  references non-existent parameter `{first}`"
             ),
         ));
@@ -2699,6 +2797,12 @@ impl MiniextendrFunctionParsed {
                 return Err(syn::Error::new_spanned(
                     &pat_type.ty,
                     "`option` requires a generated R wrapper",
+                ));
+            }
+            if is_extern && options.limits.is_set() {
+                return Err(syn::Error::new_spanned(
+                    &pat_type.ty,
+                    "`range` and `finite` require a generated wrapper",
                 ));
             }
             // Parameter markers (`Checked<T>` / `Unchecked<T>`, #1566): the
@@ -3344,6 +3448,9 @@ pub(crate) struct MiniextendrFnAttrs {
     pub(crate) s3_generic: Option<String>,
     /// S3 class suffix for the method (e.g., "my_vctr" or "my_vctr.my_vctr" for double-dispatch).
     pub(crate) s3_class: Option<String>,
+    /// `s3(generic = "format", class = "...", print)`: the wrapper of the
+    /// `format` method also writes the class's `print` method.
+    pub(crate) s3_print: Option<proc_macro2::Span>,
     /// Typed list validation spec for dots parameter.
     ///
     /// Use `#[miniextendr(dots = typed_list!(...))]` to automatically validate dots
@@ -4440,6 +4547,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
         let mut return_pref_span: Option<proc_macro2::Span> = None;
         let mut s3_generic = None;
         let mut s3_class = None;
+        let mut s3_print = None;
         let mut dots_spec = None;
         let mut dots_policy = None;
         let mut dots_span = None;
@@ -4719,10 +4827,12 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                                 let _: syn::Token![=] = meta.input.parse()?;
                                 let value: syn::LitStr = meta.input.parse()?;
                                 s3_class = Some(value.value());
+                            } else if meta.path.is_ident("print") {
+                                s3_print = Some(meta.path.span());
                             } else {
-                                return Err(
-                                    meta.error("unknown s3 option; expected `generic` or `class`")
-                                );
+                                return Err(meta.error(
+                                    "unknown s3 option; expected `generic`, `class` or `print`",
+                                ));
                             }
                             Ok(())
                         })?;
@@ -4910,6 +5020,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
             return_pref_span,
             s3_generic,
             s3_class,
+            s3_print,
             dots_spec,
             dots_policy,
             dots_span,

@@ -1,4 +1,4 @@
-error: match_arg/choices/no_default/inherits/not_inherits/no_na/(no_)preconditions references non-existent parameter `mod`
+error: match_arg/choices/no_default/inherits/not_inherits/no_na/range/finite/(no_)preconditions references non-existent parameter `mod`
   --> tests/ui/trait_impl_unknown_param_choices.rs:16:19
    |
 16 |     #[miniextendr(choices(mod = "fast, slow"))]

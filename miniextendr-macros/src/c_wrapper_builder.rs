@@ -322,6 +322,9 @@ pub struct CWrapperContext {
     /// after the conversion (`RustConversionBuilder::with_no_na`), after the R
     /// guard `!anyNA(x)` already ran (for an `Either`, in place of the guard).
     pub no_na_params: Vec<(String, Option<String>)>,
+    /// Parameters (Rust name) with `range` or `finite`, whose converted value
+    /// is checked (`RustConversionBuilder::with_limits`).
+    pub limits: Vec<(String, crate::miniextendr_fn::Limits)>,
     /// Parameters whose declared type carries parameter markers
     /// (`Checked<T>` / `Unchecked<T>`, #1566), with the markers, outermost
     /// first. `inputs` holds the inner type, which is what converts; the
@@ -383,6 +386,7 @@ impl CWrapperContext {
             match_arg_several_ok_params: Vec::new(),
             layered_choice_params: Vec::new(),
             no_na_params: Vec::new(),
+            limits: Vec::new(),
             param_markers: Vec::new(),
             formals: crate::r_wrapper_builder::Formals::default(),
             preserve_param_names: false,
@@ -528,6 +532,9 @@ impl CWrapperContext {
         }
         for (param, message) in &self.no_na_params {
             builder = builder.with_no_na(param.clone(), message.clone());
+        }
+        for (param, limits) in &self.limits {
+            builder = builder.with_limits(param.clone(), limits.clone());
         }
         for (param, markers) in &self.param_markers {
             builder = builder.with_param_markers(param.clone(), markers.clone());
@@ -1137,6 +1144,8 @@ pub struct CWrapperContextBuilder {
     layered_choice_params: Vec<(String, crate::rust_conversion_builder::ChoiceLeaf)>,
     /// `no_na` parameters, forwarded to `RustConversionBuilder::with_no_na`.
     no_na_params: Vec<(String, Option<String>)>,
+    /// `range` and `finite`, forwarded to `RustConversionBuilder::with_limits`.
+    limits: Vec<(String, crate::miniextendr_fn::Limits)>,
     /// Marked parameters, forwarded to
     /// `RustConversionBuilder::with_param_markers`.
     param_markers: Vec<(String, Vec<crate::type_inspect::ParamMarker>)>,
@@ -1331,6 +1340,15 @@ impl CWrapperContextBuilder {
         self
     }
 
+    /// Record the `range` and `finite` of a parameter (its Rust name), if it
+    /// has any.
+    pub fn limits(mut self, param_name: &str, limits: &crate::miniextendr_fn::Limits) -> Self {
+        if limits.is_set() {
+            self.limits.push((param_name.to_string(), limits.clone()));
+        }
+        self
+    }
+
     /// Record a parameter (its Rust name) whose declared type carries the
     /// parameter `markers` (`Checked<T>` / `Unchecked<T>`, #1566, outermost
     /// first). The inputs hold the inner type; the converted value is wrapped
@@ -1448,6 +1466,7 @@ impl CWrapperContextBuilder {
             match_arg_several_ok_params: self.match_arg_several_ok_params,
             layered_choice_params: self.layered_choice_params,
             no_na_params: self.no_na_params,
+            limits: self.limits,
             param_markers: self.param_markers,
             formals: self.formals,
             preserve_param_names: self.preserve_param_names,

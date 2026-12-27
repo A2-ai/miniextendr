@@ -36,6 +36,50 @@ fn make_points(df: DataFrame) -> DataFrame {
 }
 ```
 
+## Typed columns without decoding rows
+
+Use `#[miniextendr(dataframe(columns))]` for a known set of columns. Unlike a `Vec<Row>`, this
+projection can read one element of a lazy column without decoding the rest.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{SexpError, miniextendr, RVector};
+
+#[miniextendr(dataframe(columns))]
+pub struct Measurements {
+    pub id: RVector<i32>,
+    pub value: RVector<Option<f64>>,
+    pub group: RVector<String>,
+    pub flag: Option<RVector<Option<bool>>>,
+}
+
+#[miniextendr]
+fn total(data: Measurements) -> Result<f64, SexpError> {
+    data.value.try_fold(0.0, |sum, x| Ok(sum + x.unwrap_or_default()))
+}
+
+#[miniextendr]
+fn project(data: Measurements) -> Measurements { data }
+```
+
+`value` is a required `RVector<Option<f64>>`. The outer `Option` on `flag` makes the
+column itself optional; when present it can also contain missing cells.
+`Measurements::try_from(&frame)?` checks the schema and roots each selected
+column independently. Reading a field still uses the normal `RVector` cell
+rules. `#[miniextendr(dataframe(columns, exact))]` rejects undeclared columns.
+Use `#[dataframe(rename = "dose.mg")]` on a field to read and return the same
+R column name. Other field options apply only to row mode.
+
+`nrow()` counts rows and `ncol()` counts present columns. If every field is
+optional, the macro adds a private row count so a projection with no columns
+can still represent a nonempty frame. Put `#[derive(Default)]` below the
+attribute to construct an empty projection in Rust and then set its fields.
+
+Returning the struct or calling `data.into_dataframe()?` reuses the present
+columns in declaration order. It builds a plain data frame with automatic row
+names, not a copy of the input's class, custom row names or extra columns.
+Use `DataFrame` when you need to keep those.
+
 ## Parallel fast paths (`feature = "rayon"`)
 
 Explicit `_par` variants produce the **same** rooted `DataFrame` /
@@ -135,8 +179,8 @@ let rows = SerdeRows::<Row>::from_dataframe(&df)?.into_inner();
 | four conversion error types | one `DataFrameError` |
 
 The redundant public types above have been **removed** (#781) — there is no
-backwards-compat shim. The legacy companion methods (`to_dataframe`, `from_rows`,
-`try_from_dataframe`) remain as the internal engine the trait impls delegate to.
+backwards-compat shim. The row type's `to_dataframe` and
+`try_from_dataframe` remain as the internal engine the trait impls delegate to.
 The serde columnar assembler has been aligned with the façade (#783): there is
 no separate columnar frame type, and all serde column helpers return
 `DataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired

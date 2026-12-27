@@ -61,7 +61,6 @@ pub use crate::{
     list,
     miniextendr,
     reexport,
-    typed_dataframe,
     typed_list,
 };
 // endregion
@@ -94,11 +93,11 @@ pub use crate::DotState;
 pub use crate::coerce::Coerced;
 pub use crate::{
     AsResult, BuiltList, Call, CallerCall, Checked, Defunct, Experimental, ExternalPtrMut,
-    ExternalPtrRef, IntoLazy, IntoList, Invisible, Lax, Lazy, LazyDots, List, ListBuilder, ListMut,
-    Missing, NArgs, NamedList, NamedListBuilder, NamedVec, NamedVector, NonNa, Nullable,
-    OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope, Protected, ProtectedStrVec,
-    Quosure, Quoted, RCow, RFunction, SliceView, SoftDeprecated, StrVec, StrVecBuilder, Strict,
-    Superseded, Unchecked, Visible,
+    ExternalPtrRef, Finite, InRange, IntoLazy, IntoList, Invisible, Lax, Lazy, LazyDots, List,
+    ListBuilder, ListMut, Missing, NArgs, NamedList, NamedListBuilder, NamedVec, NamedVector,
+    NonNa, Nullable, OwnedProtect, Preserved, Projection, ProtectPool, ProtectScope, Protected,
+    ProtectedStrVec, Quosure, Quoted, RCow, RFunction, SliceView, SoftDeprecated, StrVec,
+    StrVecBuilder, Strict, Superseded, Unchecked, Visible,
 };
 // endregion
 
@@ -109,9 +108,11 @@ pub use crate::{
 // items (`GroupedDataFrame`, `GroupKey`, `RealKey`, `GroupDeclaration`,
 // `group_rows`) stay at the crate root
 // — `df.group_by(..)` returns them without the caller naming the types.
+#[cfg(feature = "rayon")]
+pub use crate::ColumnarFrame;
 pub use crate::{
-    ColumnarFrame, DataFrame, DataFrameError, DataFrameRow, DataFrameShape, FromDataFrame,
-    IntoDataFrame, IntoDataFrameSplit,
+    DataFrame, DataFrameError, DataFrameRow, DataFrameShape, FromDataFrame, IntoDataFrame,
+    IntoDataFrameSplit,
 };
 // endregion
 

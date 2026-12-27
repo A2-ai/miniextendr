@@ -18,7 +18,7 @@ use super::{
     column_sexp, companion_debug_clone, companion_lifetime_marker, datetime_column_ty,
     datetime_feature_assertions, expand_sequence, expand_struct, expanded_elem_idents,
     field_is_borrowed_ref, fixed_array_elems, from_rows_par_override, is_bare_reader_scalar_ty,
-    is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn, option_payload, parallel_columns_impl,
+    is_raw_scalar_ty, is_reader_scalar_ty, list_column, option_payload, parallel_columns_impl,
     parse_field_attrs, raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
@@ -35,9 +35,9 @@ use std::collections::HashMap;
 ///
 /// - Companion struct `{Name}DataFrame` with `Vec<Option<T>>` columns (field-name union)
 /// - Optional `_tag: Vec<&'static str>` column for variant discrimination
-/// - `impl IntoDataFrame` (companion → R data.frame) and `impl ColumnarFrame`
-///   (rows ↔ the pure-Rust companion: `from_rows` / `from_rows_par`)
-/// - `impl From<Vec<Enum>>` (sequential row->column transposition)
+/// - `impl IntoDataFrame` (companion → R data.frame)
+/// - `impl From<Vec<Enum>>` (sequential row->column transposition) and, with
+///   `rayon`, `impl ColumnarFrame` (`from_rows_par`, the parallel one)
 /// - `impl DataFrameRowSplit` on the enum — the split
 ///   (one-`data.frame`-per-variant) representation, surfaced as
 ///   `rows.into_dataframe_split()` via `IntoDataFrameSplit`'s blanket impl
@@ -46,7 +46,7 @@ use std::collections::HashMap;
 /// (`IntoDataFrame`), `rows.into_dataframe_split()`
 /// (`IntoDataFrameSplit`), `Vec::<Row>::from_dataframe(&df)?`
 /// (`FromDataFrame`) or the one-call `Row::try_from_dataframe(sexp)` reader, and the
-/// pure-Rust `ColumnarFrame` companion verbs. The row type keeps two `#[doc(hidden)]`
+/// companion's `From<Vec<Enum>>` / `from_rows_par`. The row type keeps two `#[doc(hidden)]`
 /// helpers: `to_dataframe(rows) -> companion` for the nested-companion write path
 /// (`Inner::to_dataframe(..)` without naming the inner companion type) and
 /// `to_dataframe_split(rows)`, the body holder behind the `DataFrameRowSplit` bridge.
@@ -896,8 +896,7 @@ pub(super) fn derive_enum_dataframe(
             let column = col(names.ident(&c.col_name));
             let ty = &c.ty;
             if as_list_struct_col_names.contains(&name) {
-                let into_list = list_column_fn(ty, true);
-                lists.push(FrameColumn::Fixed(name, quote! { #into_list(#column) }));
+                lists.push(FrameColumn::Fixed(name, list_column(&column, ty, true)));
             } else if factor_col_names.contains(&name) {
                 factors.push(FrameColumn::Fixed(
                     name,
@@ -1433,27 +1432,29 @@ pub(super) fn derive_enum_dataframe(
         col_struct_fields.push(quote! { #name: #local });
     }
 
-    let from_vec_impl = super::remote::from_vec(input, df_name, attrs.remote.as_ref(), |source| {
-        let match_arms = fill_arms(source, false, &|name| {
-            let local = column_local(name);
-            quote! { &mut #local }
-        });
-        quote! {
-            let __mx_len = rows.len();
-            #tag_init
-            #(#col_vec_inits)*
-            for __mx_row in rows {
-                match __mx_row {
-                    #(#match_arms)*
+    let from_rows_impl =
+        super::remote::from_rows(input, df_name, attrs.remote.as_ref(), |source| {
+            let match_arms = fill_arms(source, false, &|name| {
+                let local = column_local(name);
+                quote! { &mut #local }
+            });
+            quote! {
+                let rows = ::core::iter::IntoIterator::into_iter(rows);
+                let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
+                #tag_init
+                #(#col_vec_inits)*
+                for __mx_row in rows {
+                    match __mx_row {
+                        #(#match_arms)*
+                    }
+                }
+                #df_name {
+                    #tag_struct_field
+                    #phantom_init
+                    #(#col_struct_fields),*
                 }
             }
-            #df_name {
-                #tag_struct_field
-                #phantom_init
-                #(#col_struct_fields),*
-            }
-        }
-    });
+        });
     // endregion
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
@@ -1530,7 +1531,7 @@ pub(super) fn derive_enum_dataframe(
     // which writes the row's values into `None`-filled columns. It needs the
     // rows and the column values to be `Send`; that is its conditional `where`
     // clause, so a row shape without it is not an error: `from_rows_par` falls
-    // back to `from_rows` (`from_rows_par_override`).
+    // back to `From<Vec<Row>>` (`from_rows_par_override`).
     let has_par_impl = !columns.is_empty() || !auto_expand_cols.is_empty() || has_tag;
     let (parallel_columns_item, from_rows_par_method) = if has_par_impl {
         let mut par_bounds: Vec<(TokenStream, TokenStream)> = vec![(
@@ -1843,21 +1844,18 @@ pub(super) fn derive_enum_dataframe(
     };
     // endregion
 
-    // region: ColumnarFrame impl on the enum companion (from_rows / from_rows_par)
+    // region: ColumnarFrame impl on the enum companion (from_rows_par, with `rayon`)
     //
-    // The pure-Rust columnar verbs live on the `ColumnarFrame` trait. `into_rows` (the
-    // provided, `IntoIterator`-bounded default) is not callable on enum companions — they
-    // have no `IntoIterator` and are read back across the R boundary via `FromDataFrame` /
-    // the one-call `try_from_dataframe`.
+    // The sequential fill is `From<Vec<Enum>>`. Enum companions have no `IntoIterator`:
+    // they are read back across the R boundary via `FromDataFrame` / the one-call
+    // `try_from_dataframe`.
     let df_methods = quote! {
-        impl #impl_generics ::miniextendr_api::dataframe::ColumnarFrame<#row_name #ty_generics>
-            for #df_name #ty_generics #where_clause
-        {
-            fn from_rows(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
-                ::core::convert::Into::into(rows)
+        ::miniextendr_api::__dataframe_row_when_rayon! {
+            impl #impl_generics ::miniextendr_api::dataframe::ColumnarFrame<#row_name #ty_generics>
+                for #df_name #ty_generics #where_clause
+            {
+                #from_rows_par_method
             }
-
-            #from_rows_par_method
         }
     };
     // endregion
@@ -1865,7 +1863,7 @@ pub(super) fn derive_enum_dataframe(
     // region: Generate associated methods
     let (enum_reader_methods, reader_override) =
         build_enum_reader(row_name, &variant_infos, &columns, attrs, &names).unwrap_or_default();
-    // The documented rows→companion verb is `ColumnarFrame::from_rows` / `Vec<Row>: Into`.
+    // The documented rows→companion verb is `From<Vec<Row>>`.
     // `to_dataframe` is retained `#[doc(hidden)]` because the struct-flatten / nested-enum
     // write paths build a nested companion via `Inner::to_dataframe(..)` without naming the
     // inner companion type. The enum readers ride here too (when reader-capable).
@@ -2135,7 +2133,7 @@ pub(super) fn derive_enum_dataframe(
     Ok(quote! {
         #dataframe_struct
         #into_dataframe_impl
-        #from_vec_impl
+        #from_rows_impl
         #df_methods
         #parallel_columns_item
         #row_methods

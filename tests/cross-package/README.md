@@ -19,7 +19,9 @@ Common helpers from `tests/cross-package/justfile`:
 - `just configure-all` - run `autoconf` when available and generate build files
 - `just document-all` - regenerate wrapper files and roxygen output
 - `just build-all` - install both packages in dependency order
-- `just test-all` - run both test suites
+- `just test-all` - run both test suites and the C ABI regression
+- `just test-abi` - compare the source and installed headers, then compile and run the C caller
+- `just sync-headers` - copy `rpkg/inst/include/mx_abi.h` to both fixtures; run `just build-all` afterward
 - `just clean` - remove build artifacts and the package library
 - `just bench-interop` - run `bench-interop.R` against the installed packages
 
@@ -81,6 +83,15 @@ producer.pkg/
 │       └── build.rs
 └── tests/testthat/
 ```
+
+## Testing the installed C interface
+
+`just test-abi` builds [a C caller](counter_probe.c) with the installed
+producer header. It resolves `mx_get` and `mx_query` through each package's
+registered C-callables and calls the first three slots of the shared `Counter`
+trait on objects from both packages. The receiver determines whether
+`increment` adds one or two. The caller treats the data pointer as opaque and
+returns the raw result to R, including the tagged error from an invalid `add`.
 
 ## How dispatch works
 

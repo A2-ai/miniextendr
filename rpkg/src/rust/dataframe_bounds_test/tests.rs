@@ -1,8 +1,10 @@
 use super::*;
+#[cfg(feature = "rayon")]
+use miniextendr_api::dataframe::ColumnarFrame;
 
 #[test]
 fn skip_without_default_builds_columns() {
-    let df = SkipNoDefaultDataFrame::from_rows(skip_no_default_rows());
+    let df = SkipNoDefaultDataFrame::from(skip_no_default_rows());
     assert_eq!(df.id, vec![1, 2]);
     assert_eq!(df.label, vec!["a".to_string(), "b".to_string()]);
 }
@@ -17,7 +19,7 @@ fn skip_without_send_falls_back_to_sequential() {
 
 #[test]
 fn expanded_elements_are_moved() {
-    let df = MovedElemsDataFrame::from_rows(moved_elems_rows());
+    let df = MovedElemsDataFrame::from(moved_elems_rows());
     assert_eq!(
         df.pair_1.iter().map(|m| m.0).collect::<Vec<_>>(),
         [1.0, 3.0]
@@ -38,7 +40,7 @@ fn expanded_elements_are_moved() {
 #[cfg(feature = "rayon")]
 #[test]
 fn expanded_elements_par_matches_sequential() {
-    let seq = MovedElemsDataFrame::from_rows(moved_elems_rows());
+    let seq = MovedElemsDataFrame::from(moved_elems_rows());
     let par = MovedElemsDataFrame::from_rows_par(moved_elems_rows());
     let values = |col: &[Option<Moved>]| {
         col.iter()

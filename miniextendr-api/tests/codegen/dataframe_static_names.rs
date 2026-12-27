@@ -118,3 +118,75 @@ fn varying_widths_keep_literal_positions_and_values() {
         }
     });
 }
+
+#[test]
+fn collecting_columns_releases_each_skipped_field_before_requesting_the_next_row() {
+    use std::rc::Rc;
+
+    #[derive(DataFrameRow)]
+    #[dataframe(name = "Observations")]
+    struct Observation {
+        id: i32,
+        #[dataframe(skip)]
+        owner: Rc<()>,
+    }
+
+    let owner = Rc::new(());
+    for staged in [true, false] {
+        let mut peak = 0;
+        let rows = (0..10_000).filter(|i| i % 2 == 0).map(|id| {
+            let row = Observation {
+                id,
+                owner: Rc::clone(&owner),
+            };
+            peak = peak.max(Rc::strong_count(&owner) - 1);
+            row
+        });
+        let columns: Observations = if staged {
+            Observations::from(rows.collect::<Vec<_>>())
+        } else {
+            rows.collect()
+        };
+        assert_eq!(peak, if staged { 5_000 } else { 1 });
+        assert_eq!(Rc::strong_count(&owner), 1);
+        assert_eq!(columns.id.len(), 5_000);
+        assert_eq!(columns.id[4_999], 9_998);
+    }
+}
+
+#[test]
+fn collected_frames_keep_expansion_alignment_and_actual_lengths() {
+    #[derive(DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    struct OnlyTag {
+        #[dataframe(skip)]
+        ignored: i32,
+    }
+
+    let fixed: FixedDataFrame<'_> = std::iter::once(Fixed {
+        r#type: 3,
+        samples: &[11, 13],
+        text: "sample".into(),
+    })
+    .collect();
+    assert_eq!(fixed.samples_2, [Some(13)]);
+    let events: EventDataFrame = [
+        Event::Empty,
+        Event::Seen {
+            id: 7,
+            points: [8, 9],
+        },
+    ]
+    .into_iter()
+    .filter(|_| true)
+    .collect();
+    assert_eq!(events.id, [None, Some(7)]);
+    assert_eq!(events.points_1, [None, Some(8)]);
+    let tags: OnlyTagDataFrame = (0..10)
+        .filter(|i| i % 2 == 0)
+        .map(|ignored| OnlyTag { ignored })
+        .collect();
+    assert_eq!(tags._len, 5);
+    let empty: EventDataFrame = std::iter::empty::<Event>().collect();
+    assert!(empty.id.is_empty());
+}

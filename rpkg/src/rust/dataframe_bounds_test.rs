@@ -5,7 +5,7 @@
 //! struct (#2006, #2013). Everything else it generates is conditional:
 //!
 //! - A `#[dataframe(skip)]` field needs `Default` only for the companion's rows
-//!   iterator (`into_rows`); `SkipNoDefault` builds a frame without it.
+//!   iterator (`IntoIterator`); `SkipNoDefault` builds a frame without it.
 //! - The companion is `Debug` / `Clone` exactly when its columns are.
 //! - Elements of an owned `[T; N]` / `width` / `expand` field are moved into
 //!   their columns, so `Moved` needs neither `Clone` nor `Default`.
@@ -14,7 +14,7 @@
 //!   `try_from_dataframe_par` readers although `ReadInner` and `ReadLevel` are
 //!   not `Clone`.
 //! - `from_rows_par` (`rayon`) fills the columns in parallel where the rows
-//!   are `Send` and the columns allow it, and is the sequential `from_rows`
+//!   are `Send` and the columns allow it, and is the sequential `From`
 //!   otherwise: `SkipNoDefault` is not `Send`, and `MovedElems`'s `pair`
 //!   columns have no `Default` placeholder. The compile-time check at the end
 //!   asserts that ordinary shapes do get the parallel fill.
@@ -23,7 +23,6 @@
 
 use std::rc::Rc;
 
-use miniextendr_api::dataframe::ColumnarFrame;
 use miniextendr_api::{DataFrame, DataFrameRow, IntoDataFrame, IntoR, miniextendr};
 
 // region: Field types
@@ -227,7 +226,7 @@ pub fn bounds_moved_event_par() -> DataFrame {
 /// `Debug` of a clone of a `DebugPoint` companion.
 #[miniextendr]
 pub fn bounds_companion_debug_clone() -> String {
-    let df = DebugPointDataFrame::from_rows(vec![
+    let df = DebugPointDataFrame::from(vec![
         DebugPoint {
             x: 1.5,
             label: "a".to_string(),
@@ -243,7 +242,7 @@ pub fn bounds_companion_debug_clone() -> String {
 /// `Debug` of a clone of a `DebugEvent` companion.
 #[miniextendr]
 pub fn bounds_enum_companion_debug_clone() -> String {
-    let df = DebugEventDataFrame::from_rows(vec![
+    let df = DebugEventDataFrame::from(vec![
         DebugEvent::A { x: 1 },
         DebugEvent::B { y: "b".to_string() },
     ]);
@@ -254,7 +253,7 @@ pub fn bounds_enum_companion_debug_clone() -> String {
 
 // region: The parallel fill applies to ordinary shapes
 
-// `from_rows_par` falls back to `from_rows` silently when the parallel fill
+// `from_rows_par` falls back to `From` silently when the parallel fill
 // does not apply, so assert at compile time that it applies where it should.
 #[cfg(feature = "rayon")]
 const _: () = {
