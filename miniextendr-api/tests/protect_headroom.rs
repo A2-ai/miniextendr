@@ -1232,3 +1232,19 @@ fn lazy_pipeline_pointer_caches_use_constant_headroom() {
         })
     });
 }
+
+#[test]
+fn lazy_parse_constant_headroom() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        let labels = RVector::indexed_fn(N, |i| i.to_string()).unwrap();
+        let source = RObject::from(labels);
+        let parsed = source.parse_integer().unwrap();
+        drop(source);
+        let values = under_headroom(|| parsed.try_copy(..).unwrap());
+        assert_eq!(values[N - 1], Some(4_999));
+        let native = RVector::<i32>::try_from(&parsed).unwrap();
+        let copy = under_headroom(|| native.try_copy_to_r(..).unwrap());
+        assert_eq!(copy.get(N - 1).unwrap(), 4_999);
+    });
+}

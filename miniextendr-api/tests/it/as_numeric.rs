@@ -455,3 +455,178 @@ fn markers_round_trip() {
     let (ty, back) = round_trip(AsFromStrVec::<IpAddr>(vec![]));
     assert_eq!((ty, back.0), (SEXPTYPE::STRSXP, vec![]));
 }
+
+#[test]
+fn lazy_parse_matches_eager_values_and_storage() {
+    use miniextendr_api::{AsIntegerVec, RObject};
+    r_test_utils::with_r_thread(|| {
+        for expr in [
+            "character()",
+            "1:4",
+            "c(NA_integer_, 0L)",
+            "c(TRUE, NA, FALSE)",
+            "c(NA_real_, NaN, -0, 7)",
+            "c(' 1 ', '', 'NA', '0x10', '2e2', 'NaN', NA_character_)",
+            "factor(c('10', '2', 'NA', NA), levels=c('2', '10', 'NA', 'oops'))",
+            "structure(c(1,2), names=c('a','b'))",
+            "matrix(c(1L,NA), nrow=2)",
+        ] {
+            let x = RObject::try_from_sexp(r_str!(expr).unwrap()).unwrap();
+            let numeric = x.parse_numeric().unwrap();
+            let integer = x.parse_integer().unwrap();
+            assert_eq!(numeric.as_sexp().type_of(), SEXPTYPE::REALSXP);
+            assert_eq!(integer.as_sexp().type_of(), SEXPTYPE::INTSXP);
+            assert!(!numeric.as_sexp().has_attributes());
+            assert!(!integer.as_sexp().has_attributes());
+            let expected = AsNumericVec::try_from_sexp(x.as_sexp()).unwrap().0;
+            let bits = |v: Vec<Option<f64>>| {
+                v.into_iter()
+                    .map(|x| x.map(f64::to_bits))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                bits(numeric.try_copy(..).unwrap()),
+                bits(expected),
+                "{expr}"
+            );
+            assert_eq!(
+                integer.try_copy(..).unwrap(),
+                AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap().0,
+                "{expr}"
+            );
+        }
+        for expr in ["as.raw(1)", "list(1)", "NULL"] {
+            let x = RObject::try_from_sexp(r_str!(expr).unwrap()).unwrap();
+            assert!(x.parse_numeric().is_err());
+            assert!(x.parse_integer().is_err());
+        }
+        for expr in [
+            "c(1, -2147483648, NaN, 2.5)",
+            "c('1','-2147483648','NaN','2.5')",
+        ] {
+            let x = RObject::try_from_sexp(r_str!(expr).unwrap()).unwrap();
+            let integer = x.parse_integer().unwrap();
+            assert_eq!(integer.get(2).unwrap(), None);
+            let err = integer.try_copy(..).unwrap_err().to_string();
+            assert!(
+                err.contains("element 2")
+                    && err.contains("element 4")
+                    && err.contains("non-integer"),
+                "{err}"
+            );
+            assert_eq!(integer.get(0).unwrap(), Some(1));
+            assert_eq!(
+                x.parse_numeric().unwrap().get(1).unwrap(),
+                Some(-2147483648.)
+            );
+        }
+    });
+}
+
+#[test]
+fn lazy_parse_sparse_text_and_factor_reads() {
+    use miniextendr_api::{RObject, RVector, sys};
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let source = || {
+            let counter = reads.clone();
+            let text = RVector::<String>::try_indexed_fn(1_000_000, move |i| {
+                counter.set(counter.get() + 1);
+                match i {
+                    5 => Err("unavailable"),
+                    256 => Ok("oops".into()),
+                    _ => Ok("0x10".into()),
+                }
+            })
+            .unwrap();
+            RObject::from(text)
+        };
+        let text = source();
+        let parsed = text.parse_numeric().unwrap();
+        assert_eq!(reads.get(), 0);
+        assert_eq!(parsed.get(999_999).unwrap(), Some(16.));
+        assert_eq!(reads.get(), 1);
+        let msg = parsed.try_copy(0..520).unwrap_err().to_string();
+        for expected in ["unavailable", "element 6", "oops", "element 257"] {
+            assert!(msg.contains(expected), "{msg}");
+        }
+        assert_eq!(parsed.get(0).unwrap(), Some(16.));
+        let text = source();
+        let codes = RVector::indexed_fn(1_000_000, |i| match i {
+            0 => i32::MIN,
+            1 => 6,
+            2 => 257,
+            3 => -1,
+            _ => 1_000_000,
+        })
+        .unwrap();
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        codes.as_sexp().set_levels(text.as_sexp());
+        codes.as_sexp().set_class(class.get());
+        let factor = RObject::from(codes);
+        reads.set(0);
+        let parsed = factor.parse_integer().unwrap();
+        factor.as_sexp().set_levels(SEXP::nil());
+        drop(factor);
+        drop(text);
+        unsafe { sys::R_gc() };
+        assert_eq!(parsed.get(0).unwrap(), None);
+        assert_eq!(reads.get(), 0);
+        assert_eq!(parsed.get(999_999).unwrap(), Some(16));
+        assert_eq!(reads.get(), 1);
+        let msg = parsed.try_copy(1..5).unwrap_err().to_string();
+        for expected in [
+            "unavailable",
+            "element 2",
+            "oops",
+            "element 3",
+            "malformed factor",
+            "element 4",
+        ] {
+            assert!(msg.contains(expected), "{msg}");
+        }
+        assert_eq!(parsed.get(4).unwrap(), Some(16));
+        assert!(unsafe { sys::DATAPTR_OR_NULL(parsed.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn lazy_parse_under_gc() {
+    use miniextendr_api::{RObject, sys};
+    r_test_utils::with_r_thread(|| {
+        let source = RObject::try_from_sexp(
+            r_str!("structure(c(3L, NA_integer_, 1L), levels=as.character(41:44), class='factor')")
+                .unwrap(),
+        )
+        .unwrap();
+        let doubles = source.parse_numeric().unwrap();
+        let integers = source.parse_integer().unwrap();
+        drop(source);
+        unsafe { sys::R_gc() };
+        r_str!("gctorture(TRUE)").unwrap();
+        let a = doubles.try_copy(..);
+        let b = integers.try_copy(..);
+        r_str!("gctorture(FALSE)").unwrap();
+        assert_eq!(a.unwrap(), [Some(43.0), None, Some(41.0)]);
+        assert_eq!(b.unwrap(), [Some(43), None, Some(41)]);
+    });
+}
+
+#[test]
+fn lazy_parse_does_not_cache_levels_across_reads() {
+    use miniextendr_api::{RObject, sys};
+    r_test_utils::with_r_thread(|| {
+        let source = RObject::try_from_sexp(r_str!("factor(rep('42', 520))").unwrap()).unwrap();
+        let parsed = source.parse_integer().unwrap();
+        assert_eq!(parsed.try_copy(..).unwrap(), vec![Some(42); 520]);
+        let levels = source.as_sexp().get_levels();
+        // Simulate a provider changing the contents of the same levels object.
+        unsafe { sys::SET_STRING_ELT(levels, 0, SEXP::charsxp("73")) };
+        assert_eq!(parsed.get(519).unwrap(), Some(73));
+        let replacement = unsafe { OwnedProtect::new("bad".into_sexp()) };
+        source.as_sexp().set_levels(replacement.get());
+        assert_eq!(parsed.get(0).unwrap(), Some(73));
+        assert!(source.parse_integer().unwrap().get(0).is_err());
+    });
+}

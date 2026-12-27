@@ -640,7 +640,7 @@ pub enum Report<'a> {
 }
 
 impl Report<'_> {
-    pub(super) fn push(&mut self, i: usize, e: SexpError) {
+    pub(crate) fn push(&mut self, i: usize, e: SexpError) {
         match self {
             Self::Batch(emit) | Self::Slots(emit) => emit(i, e),
         }

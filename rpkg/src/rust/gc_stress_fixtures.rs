@@ -7786,6 +7786,18 @@ pub fn gc_stress_owner_projection() -> SEXP {
 #[miniextendr(noexport)]
 pub fn gc_stress_rvector_map() {
     use miniextendr_api::{RNativeType, RObject, RString, RVector, TryFromSexp};
+    let factor = RObject::try_from_sexp(
+        miniextendr_api::r_str!(
+            "structure(c(2L, NA_integer_), levels=as.character(41:44), class='factor')"
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let labels = factor.parse_integer().unwrap();
+    drop(factor);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(labels.try_copy(..).unwrap(), [Some(42), None]);
+
     // Neither provider retains the child. Collect inside the closure, after
     // both the source handle and the element callback are gone.
     let numbers = RVector::<RObject>::try_from_sexp(GcTransientBorrowList.into_sexp())
