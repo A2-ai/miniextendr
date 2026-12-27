@@ -1628,7 +1628,7 @@ pub fn derive_dataframe_row(input: DeriveInput) -> syn::Result<TokenStream> {
         .clone()
         .unwrap_or_else(|| format_ident!("{}DataFrame", row_name));
 
-    let base = match &input.data {
+    match &input.data {
         Data::Struct(data) => {
             // `align` is a no-op on structs (only semantically meaningful for enums)
             derive_struct_dataframe(row_name, &input, data, &df_name, &attrs)
@@ -1641,35 +1641,7 @@ pub fn derive_dataframe_row(input: DeriveInput) -> syn::Result<TokenStream> {
             data.union_token.span,
             "DataFrameRow does not support unions",
         )),
-    }?;
-
-    // Generate IntoR for the companion DataFrame type so it can be returned
-    // directly from #[miniextendr] functions. This ensures both the standalone
-    // #[derive(DataFrameRow)] path and the #[miniextendr(dataframe)] path
-    // produce identical output.
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    Ok(quote::quote! {
-        #base
-
-        impl #impl_generics ::miniextendr_api::into_r::IntoR for #df_name #ty_generics #where_clause {
-            type Error = ::core::convert::Infallible;
-
-            #[inline]
-            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
-                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
-            }
-
-            #[inline]
-            fn into_sexp(self) -> ::miniextendr_api::SEXP {
-                ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::convert::ColumnSource::into_column_list(self))
-            }
-
-            #[inline]
-            unsafe fn into_sexp_unchecked(self) -> ::miniextendr_api::SEXP {
-                ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::convert::ColumnSource::into_column_list(self))
-            }
-        }
-    })
+    }
 }
 // endregion
 
