@@ -291,7 +291,7 @@ JSON string serialization via `serde_json`. Implies `serde`.
 
 **Provides:**
 - `RSerialize` / `RDeserialize` traits (JSON-based)
-- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling`, `DataFrameHandling` configuration ([below](#json-options))
+- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling`, `DataFrameHandling`, `ArrayHandling` configuration ([below](#json-options))
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
 - `serde_json::Map<String, JsonValue>` as an argument and a return type for a
@@ -316,6 +316,11 @@ use the defaults.
 | `factor` | factors | `FactorHandling::Label` | `Index` (the 1-based code), `Error` |
 | `whole_number` | whole doubles such as `5` | `WholeNumberHandling::Float` (`5.0`) | `Integer` (`5`) |
 | `data_frame` | data frames | `DataFrameHandling::Columns` (`{"id":["a","b"]}`) | `Rows` (`[{"id":"a"},{"id":"b"}]`) |
+| `array` | JSON arrays, on the way to R | `ArrayHandling::Vector` (`[1, 2]` is `c(1L, 2L)`, `[1, "a"]` a list) | `List` (every array is a list) |
+
+`array` is for `json_into_sexp_with(&value, &opts)`, the way back to R, which
+reads no other option. Without it, `[1, 2]` gives a vector and `[1, "a"]` a
+list, so the type in R depends on the values.
 
 `JsonOptions::strict()` makes `NA` an error too, and `permissive()` makes `NaN`
 and the infinities `null`. Both keep the other defaults.

@@ -359,11 +359,11 @@ fn json_number_fits_i32_excludes_na_integer() {
 fn string_runs_stay_character_and_mixed_arrays_stay_lists() {
     crate::tests::with_r_thread(|| unsafe {
         let values = ["é", "é", "", "λ"].map(|s| JsonValue::String(s.into()));
-        let text = OwnedProtect::new(json_array_to_sexp(&values));
-        let mixed = OwnedProtect::new(json_array_to_sexp(&[
-            values[0].clone(),
-            JsonValue::Bool(true),
-        ]));
+        let text = OwnedProtect::new(json_array_to_sexp(&values, &JsonOptions::default()));
+        let mixed = OwnedProtect::new(json_array_to_sexp(
+            &[values[0].clone(), JsonValue::Bool(true)],
+            &JsonOptions::default(),
+        ));
         crate::sys::R_gc();
         assert_eq!(text.get().type_of(), SEXPTYPE::STRSXP);
         assert_eq!(text.get().string_elt(0), text.get().string_elt(1));
@@ -372,6 +372,36 @@ fn string_runs_stay_character_and_mixed_arrays_stay_lists() {
         assert_eq!(mixed.get().type_of(), SEXPTYPE::VECSXP);
         assert_eq!(mixed.get().vector_elt(0).string_elt_str(0), Some("é"));
         assert_eq!(mixed.get().vector_elt(1).logical_elt(0), 1);
+    });
+}
+
+/// With `ArrayHandling::List` an array is a list at every depth, whatever its
+/// elements, and a value outside an array is as before.
+#[cfg(not(miri))]
+#[test]
+fn arrays_stay_lists_when_asked() {
+    crate::tests::with_r_thread(|| unsafe {
+        let value = serde_json::json!({"a": [1, 2], "b": ["x"], "c": [[true, false], []], "d": 5});
+        let opts = JsonOptions::new().array(ArrayHandling::List);
+        for (opts, expected) in [
+            (
+                opts,
+                "list(a = list(1L, 2L), b = list('x'), c = list(list(TRUE, FALSE), list()), d = 5L)",
+            ),
+            (
+                JsonOptions::default(),
+                "list(a = 1:2, b = 'x', c = list(c(TRUE, FALSE), list()), d = 5L)",
+            ),
+        ] {
+            let got = OwnedProtect::new(json_into_sexp_with(&value, &opts));
+            let expected = crate::expression::r_eval_str_global(expected).unwrap();
+            let expected = OwnedProtect::new(expected);
+            assert!(bool::from(crate::sys::R_compute_identical(
+                got.get(),
+                expected.get(),
+                0
+            )));
+        }
     });
 }
 
