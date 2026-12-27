@@ -2444,7 +2444,7 @@ impl ParsedMethod {
             &mut method_attrs.defaults,
         )?;
         crate::miniextendr_fn::strip_parameter_options(&mut item.sig);
-        crate::miniextendr_fn::allow_many_arguments(&mut item.attrs, &item.sig);
+        crate::miniextendr_fn::allow_interface_lints(&mut item.attrs, &item.sig);
         let dots_ident = match crate::miniextendr_fn::find_dots_param(&item.sig.inputs) {
             Err(_) if skip => None,
             found => found?,

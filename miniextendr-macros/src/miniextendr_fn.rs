@@ -888,13 +888,50 @@ fn parameter_options(attrs: &[syn::Attribute]) -> syn::Result<PerParamMiniextend
     Ok(options)
 }
 
-/// Allow a function of R as many arguments as it has: they are its R interface,
-/// which clippy's `too_many_arguments` asks to pack into a struct. In front of
-/// the author's attributes, so that one of theirs wins.
-pub(crate) fn allow_many_arguments(attrs: &mut Vec<syn::Attribute>, sig: &syn::Signature) {
+/// Types R's values arrive in that a parameter takes by value only: the
+/// wrapper converts the argument into a new handle, and a `&` of one is no
+/// parameter type.
+const HANDLES: &[&str] = &[
+    "DataFrame",
+    "GroupedDataFrame",
+    "LazyDots",
+    "NamedList",
+    "Quosure",
+    "RArray",
+    "RMatrix",
+    "RObject",
+    "RString",
+    "RVector",
+];
+
+/// Whether `ty` is a handle, or an `Option`, `Missing` or marker of one.
+fn takes_handle(ty: &syn::Type) -> bool {
+    let syn::Type::Path(path) = ty else {
+        return false;
+    };
+    path.path.segments.last().is_some_and(|seg| {
+        HANDLES.iter().any(|name| seg.ident == name)
+            || crate::type_inspect::first_type_argument(seg).is_some_and(takes_handle)
+    })
+}
+
+/// Allow what a function has because R calls it, and clippy asks to change:
+/// as many arguments as its R interface has (`too_many_arguments` wants a
+/// struct), and a handle taken by value (`needless_pass_by_value` wants a
+/// reference). In front of the author's attributes, so that one of theirs
+/// wins.
+pub(crate) fn allow_interface_lints(attrs: &mut Vec<syn::Attribute>, sig: &syn::Signature) {
     // Clippy's limit unless a `clippy.toml` lowers it.
     if sig.inputs.len() > 7 {
         attrs.insert(0, syn::parse_quote!(#[allow(clippy::too_many_arguments)]));
+    }
+    let handle =
+        |arg: &syn::FnArg| matches!(arg, syn::FnArg::Typed(param) if takes_handle(&param.ty));
+    if sig.inputs.iter().any(handle) {
+        attrs.insert(
+            0,
+            syn::parse_quote!(#[allow(clippy::needless_pass_by_value)]),
+        );
     }
 }
 
@@ -3192,7 +3229,7 @@ impl MiniextendrFunctionParsed {
     pub(crate) fn item_without_roxygen(&self) -> syn::ItemFn {
         let mut item = self.item.clone();
         item.attrs = crate::roxygen::strip_roxygen_from_attrs(&item.attrs);
-        allow_many_arguments(&mut item.attrs, &item.sig);
+        allow_interface_lints(&mut item.attrs, &item.sig);
         item
     }
     // endregion
