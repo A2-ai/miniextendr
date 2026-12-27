@@ -2888,6 +2888,14 @@ pub fn derive_rnative_type(input: proc_macro::TokenStream) -> proc_macro::TokenS
                 let val = unsafe { <#inner_ty as ::miniextendr_api::RVectorElement>::read(x, i, batch)? };
                 ::core::result::Result::Ok(#elt_ctor)
             }
+            unsafe fn __mx_slots(x: ::miniextendr_api::SEXP) -> *const ::core::ffi::c_void {
+                unsafe { <#inner_ty as ::miniextendr_api::RVectorElement>::__mx_slots(x) }
+            }
+            #[inline]
+            unsafe fn __mx_read_slot(slots: *const ::core::ffi::c_void, i: usize) -> ::core::result::Result<Self, ::miniextendr_api::SexpError> {
+                let val = unsafe { <#inner_ty as ::miniextendr_api::RVectorElement>::__mx_read_slot(slots, i)? };
+                ::core::result::Result::Ok(#elt_ctor)
+            }
             unsafe fn copy(v: &::miniextendr_api::RVector<Self>, range: ::core::ops::Range<usize>, stride: usize) -> ::core::result::Result<::std::vec::Vec<Self>, ::miniextendr_api::SexpError> {
                 unsafe { v.copy_native_range(range, stride) }
             }

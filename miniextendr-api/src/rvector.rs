@@ -483,7 +483,7 @@ pub trait IndexedSource {
 /// copies the remaining range and shares the vector, not its elements.
 /// `nth`, `nth_back` and `last` request only the chosen index; `count` uses
 /// the length. A one-pass provider may still have to generate a prefix.
-pub type Iter<'a, T, I = Range<usize>> = Cursor<std::borrow::Cow<'a, RVector<T>>, I>;
+pub type Iter<'a, T, I = Range<usize>> = Cursor<Elements<'a, T>, I>;
 
 /// Positional iterator shared by indexed Rust sources and R vector readers.
 /// Only library-chosen lookups may skip evaluation; ordinary iterator adapters
@@ -506,16 +506,54 @@ impl<T, F: Fn(usize) -> T> Lookup for F {
     }
 }
 
-impl<T: RVectorElement> Lookup for std::borrow::Cow<'_, RVector<T>> {
+/// The elements of an [`RVector`], borrowed or owned, as an [`Iter`] reads them.
+pub struct Elements<'a, T> {
+    vector: std::borrow::Cow<'a, RVector<T>>,
+    /// The storage of an ordinary vector, or null. R neither moves nor frees it
+    /// while `vector` roots it, and an ordinary vector never becomes ALTREP, so
+    /// asking once is enough. Each slot is still read when its turn comes, so an
+    /// edit made in between is seen.
+    slots: *const std::ffi::c_void,
+}
+
+impl<T> Clone for Elements<'_, T> {
+    fn clone(&self) -> Self {
+        Self {
+            vector: self.vector.clone(),
+            slots: self.slots,
+        }
+    }
+}
+
+impl<'a, T: RVectorElement> From<std::borrow::Cow<'a, RVector<T>>> for Elements<'a, T> {
+    fn from(vector: std::borrow::Cow<'a, RVector<T>>) -> Self {
+        let x = vector.as_sexp();
+        let slots = if x.is_altrep() {
+            std::ptr::null()
+        } else {
+            // SAFETY: the handle roots an ordinary vector that passed `check`.
+            unsafe { T::__mx_slots(x) }
+        };
+        Self { vector, slots }
+    }
+}
+
+impl<T: RVectorElement> Lookup for Elements<'_, T> {
     type Item = Result<T, SexpError>;
+    #[inline]
     fn at(&self, index: usize) -> Self::Item {
-        self.get(index)
+        if self.slots.is_null() || index >= self.vector.len {
+            return self.vector.get(index);
+        }
+        // SAFETY: the storage of the rooted vector, and an index inside it.
+        unsafe { T::__mx_read_slot(self.slots, index) }
     }
 }
 
 impl<T, S: Lookup<Item = T>, I: IndexRange> Iterator for Cursor<S, I> {
     type Item = T;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.remaining.next().map(|i| self.source.at(i))
     }
@@ -538,6 +576,7 @@ impl<T, S: Lookup<Item = T>, I: IndexRange> Iterator for Cursor<S, I> {
 }
 
 impl<T, S: Lookup<Item = T>, I: IndexRange> DoubleEndedIterator for Cursor<S, I> {
+    #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         self.remaining.next_back().map(|i| self.source.at(i))
     }
@@ -560,7 +599,7 @@ impl<T: RVectorElement> IntoIterator for RVector<T> {
     fn into_iter(self) -> Self::IntoIter {
         Iter {
             remaining: 0..self.len,
-            source: std::borrow::Cow::Owned(self),
+            source: std::borrow::Cow::<RVector<T>>::Owned(self).into(),
         }
     }
 }
@@ -625,7 +664,7 @@ impl<T: RVectorElement> RVector<T> {
     /// ```
     pub fn iter(&self) -> Iter<'_, T> {
         Iter {
-            source: std::borrow::Cow::Borrowed(self),
+            source: std::borrow::Cow::Borrowed(self).into(),
             remaining: 0..self.len,
         }
     }
@@ -1286,6 +1325,27 @@ pub unsafe trait RVectorElement: Sized + 'static {
     /// In a batch the caller supplies the position for child read failures.
     #[doc(hidden)]
     unsafe fn read(x: SEXP, i: isize, batch: bool) -> Result<Self, SexpError>;
+    /// The storage of the ordinary vector `x` for [`Self::__mx_read_slot`], or
+    /// null when its elements must be read through R.
+    ///
+    /// # Safety
+    /// `x` passed `check`, is no ALTREP object and is rooted on R's thread.
+    #[doc(hidden)]
+    unsafe fn __mx_slots(_x: SEXP) -> *const std::ffi::c_void {
+        std::ptr::null()
+    }
+    /// The element at `i`, without calling R.
+    ///
+    /// # Safety
+    /// `slots` came from [`Self::__mx_slots`], is not null, and its vector is
+    /// still rooted and longer than `i`.
+    #[doc(hidden)]
+    unsafe fn __mx_read_slot(
+        _slots: *const std::ffi::c_void,
+        _i: usize,
+    ) -> Result<Self, SexpError> {
+        unreachable!("`__mx_slots` gave no storage")
+    }
     /// # Safety
     /// `range` is ordered and within the length checked at admission.
     /// `stride` is nonzero and selects `range.step_by(stride)`.
@@ -1360,6 +1420,13 @@ macro_rules! native {
                 }
                 Ok(Self::elt(x,i))
             }
+            unsafe fn __mx_slots(x: SEXP) -> *const std::ffi::c_void {
+                unsafe { <Self as RNativeType>::dataptr_or_null(x) }.cast()
+            }
+            #[inline]
+            unsafe fn __mx_read_slot(slots: *const std::ffi::c_void, i: usize) -> Result<Self, SexpError> {
+                Ok(unsafe { *slots.cast::<Self>().add(i) })
+            }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
                 unsafe { v.copy_native_range(range, stride) }
             }
@@ -1389,6 +1456,13 @@ macro_rules! optional_native {
             const MAY_CALL_R: bool = false;
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$t>(x) }
             unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self,SexpError> { Ok($decode(unsafe { <$t>::read(x, i, false)? })) }
+            unsafe fn __mx_slots(x: SEXP) -> *const std::ffi::c_void {
+                unsafe { <$t>::__mx_slots(x) }
+            }
+            #[inline]
+            unsafe fn __mx_read_slot(slots: *const std::ffi::c_void, i: usize) -> Result<Self, SexpError> {
+                Ok($decode(unsafe { <$t>::__mx_read_slot(slots, i)? }))
+            }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>,SexpError> {
                 decode_blocks(v.object.as_sexp(), range, stride, |x: $t| Ok($decode(x)))
             }
@@ -1481,6 +1555,20 @@ unsafe impl RVectorElement for Option<i32> {
             return Ok((!n.is_na()).then_some(n));
         }
         optional_i32_from_real(unsafe { f64::read(x, i, false)? })
+    }
+    // Doubles read as integers keep the checked path: a slot alone doesn't say
+    // which of the two storages it belongs to.
+    unsafe fn __mx_slots(x: SEXP) -> *const std::ffi::c_void {
+        if x.type_of() == SEXPTYPE::INTSXP {
+            unsafe { i32::__mx_slots(x) }
+        } else {
+            std::ptr::null()
+        }
+    }
+    #[inline]
+    unsafe fn __mx_read_slot(slots: *const std::ffi::c_void, i: usize) -> Result<Self, SexpError> {
+        let n = unsafe { i32::__mx_read_slot(slots, i)? };
+        Ok((!n.is_na()).then_some(n))
     }
     unsafe fn copy(
         v: &RVector<Self>,
@@ -1587,6 +1675,18 @@ macro_rules! present {
                     .into()
                 })
             }
+            unsafe fn __mx_slots(x: SEXP) -> *const std::ffi::c_void {
+                unsafe { Option::<Self>::__mx_slots(x) }
+            }
+            #[inline]
+            unsafe fn __mx_read_slot(slots: *const std::ffi::c_void, i: usize) -> Result<Self, SexpError> {
+                unsafe { Option::<Self>::__mx_read_slot(slots, i)? }.ok_or_else(|| {
+                    SexpNaError {
+                        sexp_type: SEXPTYPE::$kind,
+                    }
+                    .into()
+                })
+            }
             $($($extra)*)?
         }
     };
@@ -1645,6 +1745,13 @@ macro_rules! coerced {
             fn check(x: SEXP) -> Result<(), SexpError> { native_slice_type::<$source>(x) }
             unsafe fn read(x: SEXP, i: isize, _: bool) -> Result<Self, SexpError> {
                 crate::from_r::$decode(unsafe { <$source>::read(x, i, false)? })
+            }
+            unsafe fn __mx_slots(x: SEXP) -> *const std::ffi::c_void {
+                unsafe { <$source>::__mx_slots(x) }
+            }
+            #[inline]
+            unsafe fn __mx_read_slot(slots: *const std::ffi::c_void, i: usize) -> Result<Self, SexpError> {
+                crate::from_r::$decode(unsafe { <$source>::__mx_read_slot(slots, i)? })
             }
             unsafe fn copy(v: &RVector<Self>, range: Range<usize>, stride: usize) -> Result<Vec<Self>, SexpError> {
                 decode_blocks(v.as_sexp(), range, stride, crate::from_r::$decode)
