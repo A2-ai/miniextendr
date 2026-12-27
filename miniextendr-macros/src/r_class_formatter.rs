@@ -406,6 +406,9 @@ pub(crate) fn effective_r_defaults(
 ) -> std::collections::HashMap<String, String> {
     let formals = crate::r_wrapper_builder::Formals::from_param_attrs(per_param);
     let mut defaults = formals.rekey(param_defaults.clone());
+    for value in defaults.values_mut() {
+        *value = crate::r_shadowing::author_code(value).into_owned();
+    }
     // match_arg → unconditionally splice the placeholder (overriding any user
     // default, which is captured separately for write-time rotation).
     for (rust_name, attrs) in per_param {

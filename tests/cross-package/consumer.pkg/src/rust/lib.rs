@@ -732,7 +732,7 @@ pub fn inherits(x: i32) -> i32 {
 }
 
 /// The author's match() must still resolve in the package.
-#[miniextendr(noexport, r_entry = "x <- match(x)")]
+#[miniextendr(noexport, defaults(x = "match(1L)"), r_entry = "x <- match(x)")]
 pub fn consumer_hook(x: i32) -> i32 {
     x
 }

@@ -3,6 +3,7 @@ test_that("package functions do not intercept checks, frames or errors", {
   expect_identical(consumer.pkg:::match(1L), 2L)
   expect_identical(consumer.pkg:::inherits(3L), 3L)
   expect_identical(consumer.pkg:::consumer_hook(1L), 2L)
+  expect_identical(consumer.pkg:::consumer_hook(), 3L)
   err <- tryCatch(consumer.pkg:::inherits("bad"), rust_error = identity)
   expect_s3_class(err, "rust_error")
   expect_identical(err$kind, "conversion")
