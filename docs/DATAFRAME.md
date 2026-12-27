@@ -36,6 +36,21 @@ code and read back first:
 let out = columns.into_list().set_class(&["my_result", "list"]);
 ```
 
+To change a list that R gave you, start from a copy of it. The copy keeps the
+class and the other attributes, `set` replaces an entry or appends one, and the
+list itself stays as it was, as with `x$name <- value` in R:
+
+```rust
+#[miniextendr]
+pub fn with_label(model: List, label: &str) -> NamedListBuilder {
+    let mut model = NamedListBuilder::from(model);
+    model.set("label", label);
+    model
+}
+```
+
+`set_class(&[..])` works on the builder too.
+
 There is no bare-`List` finish. `into_data_frame()` validates column row
 counts against the first, reports every mismatch in one error, and sets
 compact row names. As with R's `NROW`, a 3 × 2 matrix contributes three

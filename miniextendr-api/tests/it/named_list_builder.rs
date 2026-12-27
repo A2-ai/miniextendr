@@ -6,7 +6,7 @@ use crate::r_test_utils;
 
 use miniextendr_api::expression::{RCall, r_eval_str_global};
 use miniextendr_api::{
-    BuiltList, DataFrame, DataFrameError, IntoList, IntoR, NamedListBuilder, OwnedProtect,
+    BuiltList, DataFrame, DataFrameError, IntoList, IntoR, List, NamedListBuilder, OwnedProtect,
     Preserved, SEXP, SEXPTYPE, SexpExt, TryFromSexp, sys,
 };
 
@@ -488,6 +488,43 @@ fn empty_lists_and_frames_keep_empty_names() {
             assert_r_identical(
                 frame.as_sexp(),
                 "data.frame(id = integer(), label = character())",
+            );
+        });
+    });
+}
+
+/// A copy of a list has its class and other attributes, and `set` replaces an
+/// entry in place or appends it, as `$<-` does.
+#[test]
+fn a_list_is_edited_as_a_copy() {
+    r_test_utils::with_r_thread(|| {
+        with_gctorture(|| {
+            let source = "structure(list(a = 1L, 2, b = 'x'), class = c('m', 'list'), note = 'n')";
+            let given = Preserved::new(unsafe { r_eval_str_global(source).unwrap() });
+            let mut edited = NamedListBuilder::from(List::try_from_sexp(*given).unwrap());
+            assert_eq!(edited.names(), ["a", "", "b"]);
+            edited.set("b", vec![1.5, 2.5]);
+            for name in ["c", "d", "e", "f"] {
+                edited.set(name, name);
+            }
+            edited.set("c", SEXP::nil());
+            allocation_burst();
+            let edited = Preserved::new(edited);
+            assert_r_identical(
+                *edited,
+                "structure(list(a = 1L, 2, b = c(1.5, 2.5), c = NULL, d = 'd', e = 'e', f = 'f'), \
+                 class = c('m', 'list'), note = 'n')",
+            );
+            assert_r_identical(*given, source);
+
+            let plain = unsafe { r_eval_str_global("list(1, 2)").unwrap() };
+            let plain = Preserved::new(plain);
+            let mut classed =
+                NamedListBuilder::from(List::try_from_sexp(*plain).unwrap()).set_class(&["point"]);
+            classed.set("z", 3.0);
+            assert_r_identical(
+                *Preserved::new(classed),
+                "structure(list(1, 2, z = 3), names = c('', '', 'z'), class = 'point')",
             );
         });
     });

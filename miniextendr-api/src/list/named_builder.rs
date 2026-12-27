@@ -25,6 +25,21 @@ use crate::{IntoR, Preserved, SEXP, SexpExt};
 /// columns.rename(1, "estimate");
 /// let frame = columns.into_data_frame()?;
 /// ```
+///
+/// # Editing a list
+///
+/// `NamedListBuilder::from(list)` starts with the entries of an R list, and
+/// keeps its class and its other attributes, as R's `x$name <- value` does.
+/// The list itself does not change:
+///
+/// ```ignore
+/// #[miniextendr]
+/// pub fn with_label(model: List, label: &str) -> NamedListBuilder {
+///     let mut model = NamedListBuilder::from(model);
+///     model.set("label", label);
+///     model
+/// }
+/// ```
 pub struct NamedListBuilder {
     values: Preserved,
     names: Vec<String>,
@@ -74,6 +89,25 @@ impl NamedListBuilder {
         // Even a user-defined name conversion may allocate in R. Store the
         // value first so it stays rooted throughout that conversion too.
         self.names.push(name.into());
+    }
+
+    /// Replace the value of the first entry called `name`, or append one.
+    pub fn set(&mut self, name: &str, value: impl IntoR) {
+        match self.names.iter().position(|other| other == name) {
+            // Storing it does not allocate, so it needs no root before.
+            Some(index) => self
+                .values
+                .set_vector_elt(super::list_length(index), value.into_sexp()),
+            None => self.push(name, value),
+        }
+    }
+
+    /// Set the `class` attribute of the finished list. A data frame has its
+    /// own class, whatever is set here.
+    pub fn set_class(self, classes: &[&str]) -> Self {
+        let class = Preserved::new(classes);
+        self.values.set_class(class.as_sexp());
+        self
     }
 
     /// Rename the entry at the zero-based `index`.
@@ -133,6 +167,8 @@ impl NamedListBuilder {
                 .values
                 .set_vector_elt(i, self.values.vector_elt(i));
         }
+        // The class, and what else was copied from a list.
+        replacement.values.copy_most_attrib(self.values.as_sexp());
         std::mem::swap(&mut self.values, &mut replacement.values);
         // replacement drops the old container's root, after the new one
         // owns every child. Its names Vec is empty.
@@ -144,6 +180,23 @@ impl NamedListBuilder {
         }
         let names = Preserved::new(self.names.as_slice());
         self.values.set_names(names.as_sexp());
+    }
+}
+
+/// A copy of `list` to edit: its entries, and its attributes except `dim` and
+/// `dimnames`, which hold only for the old length. An entry without a name is
+/// called `""`.
+impl From<super::List> for NamedListBuilder {
+    fn from(list: super::List) -> Self {
+        let from = list.as_sexp();
+        let names = list.names();
+        let mut out = Self::with_capacity(from.len());
+        for i in 0..from.xlength() {
+            let name = names.as_ref().and_then(|names| names.string_elt_str(i));
+            out.push_sexp(name.unwrap_or(""), from.vector_elt(i));
+        }
+        out.values.copy_most_attrib(from);
+        out
     }
 }
 
