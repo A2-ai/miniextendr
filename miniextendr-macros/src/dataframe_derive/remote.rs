@@ -75,8 +75,9 @@ fn check_fields(input: &DeriveInput, remote: &Path) -> TokenStream {
     }
 }
 
-/// Both owned inputs move fields straight into the local companion.
-pub(super) fn from_vec(
+/// Transpose an iterator directly into the companion. Both owned row sources
+/// use the same fill; only the remote constructor names a different type.
+pub(super) fn from_rows(
     input: &DeriveInput,
     df_name: &syn::Ident,
     remote: Option<&Path>,
@@ -85,6 +86,12 @@ pub(super) fn from_vec(
     let row = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let local_body = body(&quote! { #row });
+    let mut iter = format_ident!("__MxRows");
+    while input.generics.type_params().any(|p| p.ident == iter)
+        || input.generics.const_params().any(|p| p.ident == iter)
+    {
+        iter = format_ident!("{iter}_");
+    }
     let remote_impl = remote.map(|path| {
         let checks = check_fields(input, path);
         let remote_body = body(&quote! { #path });
@@ -92,7 +99,7 @@ pub(super) fn from_vec(
             #checks
             impl #impl_generics #row #ty_generics #where_clause {
                 /// Move the remote rows into an owned R data frame.
-                pub fn from_remote(rows: ::std::vec::Vec<#path>) -> ::core::result::Result<
+                pub fn from_remote(rows: impl ::core::iter::IntoIterator<Item = #path>) -> ::core::result::Result<
                     ::miniextendr_api::DataFrame, ::miniextendr_api::dataframe::DataFrameError,
                 > {
                     let columns: #df_name #ty_generics = { #remote_body };
@@ -108,6 +115,13 @@ pub(super) fn from_vec(
             for #df_name #ty_generics #where_clause
         {
             fn from(rows: ::std::vec::Vec<#row #ty_generics>) -> Self {
+                ::core::iter::FromIterator::from_iter(rows)
+            }
+        }
+        impl #impl_generics ::core::iter::FromIterator<#row #ty_generics>
+            for #df_name #ty_generics #where_clause
+        {
+            fn from_iter<#iter: ::core::iter::IntoIterator<Item = #row #ty_generics>>(rows: #iter) -> Self {
                 #local_body
             }
         }
