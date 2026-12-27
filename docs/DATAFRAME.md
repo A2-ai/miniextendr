@@ -406,7 +406,10 @@ fn above(df: &DataFrame, cutoff: f64) -> Result<DataFrame, SexpError> {
 ```
 
 Both row operations fix the output order and length up front. Nonempty
-columns are ALTREP views, not detached copies. Each keeps its source column
+columns are ALTREP views, not detached copies, so a filter of a wide table costs
+nothing for columns that are never read. The exception is a small piece, such as
+one group: up to 1024 cells of an ordinary column are copied at once, unless the
+rows are equally spaced. Each view keeps its source column
 alive, which for a projected field can retain the underlying Rust rows.
 A selection of equally spaced distinct rows stores a range or stride, even
 when supplied as indices or discovered by a filter. For irregular matches,
@@ -479,7 +482,8 @@ Every new-frame producer keeps the attributes of the frame itself, not only
 those of its columns. That is everything except `names` and `row.names`: the
 `class`, a `units` map that describes some columns, a package's metadata. This
 is the rule of `dplyr_reconstruct()`, `vctrs::vec_slice()` and tibble's `[`.
-Filtering keeps character row names lazy, including for sparse matches.
+Character row names are selected like a column, so they stay lazy in a large
+result, including for sparse matches.
 With character row names, `select_rows` keeps the selected labels in order and
 repairs duplicates with base R's `make.unique()`, matching `[.data.frame`.
 For example, selecting the first row twice from a frame with row names `"A"`

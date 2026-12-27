@@ -703,10 +703,11 @@ impl DataFrame {
     ///
     /// # PROTECT discipline
     ///
-    /// Nonempty columns are ALTREP views sharing one immutable selection.
-    /// Each view retains its own source, not the frame. Contiguous selections
-    /// project names lazily; arbitrary row lists gather names and repair repeats.
-    /// Use `RVector::try_copy_to_r` to detach a
+    /// Nonempty columns are ALTREP views that share one immutable selection, and
+    /// each retains its own source, not the frame. Only irregular rows of an
+    /// ordinary column are copied, up to 1024 cells per column. Contiguous
+    /// selections project names lazily; arbitrary row lists gather names and
+    /// repair repeats. Use `RVector::try_copy_to_r` to detach a
     /// native result that should not retain the source.
     ///
     /// # Rooting
@@ -752,8 +753,8 @@ impl DataFrame {
 
     /// Scan one native or nullable column once, keeping the rows for which
     /// `keep` returns true. The predicate need not be `'static`. Selected
-    /// columns share their positions and read values on demand, as in
-    /// [`Self::select_rows`]. A missing column or a non-rowwise key is an error.
+    /// columns are views or copies, as in [`Self::select_rows`]. A missing column
+    /// or a non-rowwise key is an error.
     ///
     /// ```no_run
     /// # use miniextendr_api::{DataFrame, SexpError};

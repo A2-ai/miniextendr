@@ -114,6 +114,8 @@ impl<T: RVectorElement> RVector<T> {
     /// vector keeps its storage type, class, levels and selected names; like
     /// `get`, positions in a matrix refer to its flat column-major sequence.
     /// The result has no dimensions. Bounds are checked before reading values.
+    /// The result reads the source on demand, except that up to 1024 irregular
+    /// positions of an ordinary vector are copied at once.
     pub fn select(&self, indices: &[usize]) -> Result<Self, SexpError> {
         let rows = Rows::checked(indices, self.len())?;
         // SAFETY: the handle roots the source and selection preserves T's storage.
@@ -125,8 +127,8 @@ impl<T: RVectorElement> RVector<T> {
 }
 
 impl<T: MapElement> RVector<T> {
-    /// Scan once in bounded blocks to determine the length. Retain positions,
-    /// not the predicate or the decoded values. Subsequent reads use the source.
+    /// Scan once in bounded blocks to determine the length. The predicate is
+    /// not retained. The matches are a view or a copy, as in [`Self::select`].
     ///
     /// ```no_run
     /// # use miniextendr_api::{RVector, SexpError};
@@ -502,6 +504,9 @@ impl Rows {
 
     /// As for `gather`, but without attributes. Names and dimnames are
     /// plain character data, even when the source has attributes of its own.
+    ///
+    /// Up to [`COPY_UP_TO`] irregular slots of an ordinary vector are copied;
+    /// everything else is a view.
     /// SAFETY: the source is rooted and the selected positions fit it.
     pub(crate) unsafe fn values(&self, x: SEXP, stride: usize, trailing: usize) -> OwnedProtect {
         let len = self
@@ -510,6 +515,22 @@ impl Rows {
             .expect("selection too large");
         let n = crate::into_r_error::r_length(len).expect("selection exceeds R vector limit");
         let kind = x.type_of();
+        if (1..=COPY_UP_TO).contains(&len) && !x.is_altrep() {
+            let starts = (0..trailing).map(|axis| axis * stride);
+            // SAFETY: caller contract.
+            match self {
+                Self::Indexed(rows) => {
+                    let slots = starts.flat_map(|start| rows.iter().map(move |row| start + row));
+                    return unsafe { copied(x, n, slots) };
+                }
+                Self::Bitmap(bits) => {
+                    let slots =
+                        starts.flat_map(|start| bits.positions(0).map(move |row| start + row));
+                    return unsafe { copied(x, n, slots) };
+                }
+                Self::Run(_) | Self::Stride { .. } => (),
+            }
+        }
         let mut selection = Gather {
             rows: self.clone(),
             stride,
@@ -544,6 +565,50 @@ impl Rows {
             _ => panic!("unsupported column storage: {kind:?}"),
         };
         unsafe { OwnedProtect::new(result) }
+    }
+}
+
+/// A larger irregular selection is a view, so that filtering a wide table takes
+/// neither time nor memory for columns nobody reads. For a small piece, such as
+/// one group, a copy is cheaper than the view itself.
+const COPY_UP_TO: usize = 1024;
+
+/// The `n` slots of an ordinary `x` that `slots` names, in a fresh ordinary
+/// vector.
+/// SAFETY: `x` is rooted, on R's thread, and `slots` yields `n` positions.
+unsafe fn copied(x: SEXP, n: R_xlen_t, slots: impl Iterator<Item = usize>) -> OwnedProtect {
+    let len = x.len();
+    let slots = slots.inspect(|&slot| assert!(slot < len, "column shortened after selection"));
+    let count = usize::try_from(n).unwrap();
+    macro_rules! native {
+        ($t:ty) => {{
+            let (out, cells) = unsafe { crate::into_r::alloc_r_vector_unchecked::<$t>(count) };
+            // SAFETY: an ordinary vector's storage; nothing below allocates.
+            let source = unsafe { <$t>::dataptr_or_null(x) };
+            for (cell, slot) in cells.iter_mut().zip(slots) {
+                cell.write(unsafe { *source.add(slot) });
+            }
+            unsafe { OwnedProtect::new(out) }
+        }};
+    }
+    macro_rules! pointers {
+        ($alloc:ident, $get:ident, $set:ident) => {{
+            let out = unsafe { OwnedProtect::new(SEXP::$alloc(n)) };
+            for (i, slot) in (0..n).zip(slots) {
+                out.$set(i, x.$get(R_xlen_t::try_from(slot).unwrap()));
+            }
+            out
+        }};
+    }
+    match x.type_of() {
+        SEXPTYPE::INTSXP => native!(i32),
+        SEXPTYPE::REALSXP => native!(f64),
+        SEXPTYPE::LGLSXP => native!(RLogical),
+        SEXPTYPE::RAWSXP => native!(u8),
+        SEXPTYPE::CPLXSXP => native!(Rcomplex),
+        SEXPTYPE::STRSXP => pointers!(alloc_strsxp, string_elt, set_string_elt),
+        SEXPTYPE::VECSXP => pointers!(alloc_list, vector_elt, set_vector_elt),
+        kind => panic!("unsupported column storage: {kind:?}"),
     }
 }
 

@@ -3916,6 +3916,100 @@ fn selection_visits_requested_positions_and_keeps_native_storage() {
     });
 }
 
+/// A few irregular rows of an ordinary column are copied, whatever its type. A
+/// run or stride, and any rows of an ALTREP column, stay a view of the source.
+#[test]
+fn irregular_rows_copy_ordinary_columns_and_view_the_rest() {
+    r_test_utils::with_r_thread(|| {
+        let frame = DataFrame::try_from_sexp(
+            r("local({
+                 x <- data.frame(i = c(5L, NA, 7L, 8L, 9L, 10L), d = c(.5, NA, NaN, 3, 4, 5),
+                   l = c(TRUE, NA, FALSE, TRUE, NA, TRUE), s = c('a', NA, '\u{e5}', 'd', 'e', 'f'),
+                   f = factor(c('u', 'v', NA, 'u', 'v', 'u')), row.names = LETTERS[1:6])
+                 x$z <- complex(real = 1:6, imaginary = 6:1)
+                 x$r <- as.raw(1:6)
+                 x$v <- list(1L, NULL, 'x', 2, 3, 4)
+                 x$m <- matrix(1:12, 6)
+                 x$n <- c(a = 1, b = 2, c = 3, d = 4, e = 5, f = 6)
+                 x$lazy <- 1:6
+                 x
+               })")
+            .get(),
+        )
+        .unwrap();
+        let input = frame.as_sexp();
+        let expected = |rows: &str| {
+            let subset = r("function(x, i) x[i, , drop = FALSE]");
+            let rows = r(rows);
+            // SAFETY: evaluated on R's thread, and rooted at once.
+            unsafe {
+                OwnedProtect::new(
+                    RCall::from_sexp(subset.get())
+                        .arg(input)
+                        .arg(rows.get())
+                        .eval_base()
+                        .unwrap(),
+                )
+            }
+        };
+        let identical = |a: SEXP, b: SEXP| unsafe {
+            RCall::new("identical").arg(a).arg(b).eval_base().unwrap()
+        };
+        for (idx, rows, view) in [
+            (vec![0, 1, 4], "c(1L, 2L, 5L)", false),
+            (vec![4, 0, 4], "c(5L, 1L, 5L)", false),
+            (vec![1, 2, 3], "2:4", true),
+            (vec![0, 2, 4], "c(1L, 3L, 5L)", true),
+        ] {
+            let out = frame.select_rows(&idx);
+            for name in ["i", "d", "l", "s", "f", "z", "r", "v", "m", "n", "lazy"] {
+                let column: RObject = out.column(name).unwrap().unwrap();
+                assert_eq!(
+                    column.as_sexp().is_altrep(),
+                    view || name == "lazy",
+                    "{name} at {rows}"
+                );
+            }
+            let expected = expected(rows);
+            assert_eq!(
+                identical(out.as_sexp(), expected.get()).as_logical(),
+                Some(true),
+                "{rows}"
+            );
+        }
+    });
+}
+
+/// The limit is the same for a frame's columns and for a single vector.
+#[test]
+fn large_irregular_selections_stay_views() {
+    r_test_utils::with_r_thread(|| {
+        let frame =
+            DataFrame::try_from_sexp(r("data.frame(x = as.numeric(sample(5000)))").get()).unwrap();
+        let x: RVector<f64> = frame.column("x").unwrap().unwrap();
+        let sparse = |v: &f64| *v <= 1025.0;
+        let dense = |v: &f64| *v <= 4000.0;
+        for (rows, small) in [
+            (
+                frame.filter_rows("x", |v: &f64| *v <= 1024.0).unwrap(),
+                true,
+            ),
+            (frame.filter_rows("x", sparse).unwrap(), false),
+            (frame.filter_rows("x", dense).unwrap(), false),
+        ] {
+            let column: RVector<f64> = rows.column("x").unwrap().unwrap();
+            assert_eq!(column.is_altrep(), !small, "{} rows", rows.nrow());
+            let limit = f64::from(u16::try_from(rows.nrow()).unwrap());
+            let vector = x.filter(|v| *v <= limit).unwrap();
+            assert_eq!(vector.is_altrep(), !small);
+            assert_eq!(
+                Vec::try_from(&vector).unwrap(),
+                Vec::try_from(&column).unwrap()
+            );
+        }
+    });
+}
+
 #[test]
 fn selecting_from_a_time_series_gives_a_plain_vector() {
     r_test_utils::with_r_thread(|| unsafe {
