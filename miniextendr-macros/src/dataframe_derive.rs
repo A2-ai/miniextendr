@@ -1652,9 +1652,7 @@ fn resolve_struct_field(
 ///   `IntoDataFrameSplit`, implemented via the hidden `DataFrameRowSplit` bridge
 ///   on the enum type.
 ///
-/// All the traits above are re-exported from `miniextendr_api::prelude`. An enum
-/// also carries the `#[doc(hidden)]` helper `to_dataframe_split(rows)`, the body
-/// holder behind the `DataFrameRowSplit` bridge.
+/// The public conversion traits are re-exported from `miniextendr_api::prelude`.
 ///
 /// # Attributes
 ///

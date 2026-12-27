@@ -118,6 +118,13 @@ pub enum Event {
     Output { text: String },
 }
 
+// The split implementation lives on the trait, leaving this name to the user.
+impl Event {
+    pub fn to_dataframe_split(&self) -> bool {
+        matches!(self, Self::Value { .. })
+    }
+}
+
 #[miniextendr]
 pub fn unit_status() -> UnitStatus {
     UnitStatus::Error
