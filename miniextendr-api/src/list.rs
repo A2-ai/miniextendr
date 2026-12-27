@@ -1321,51 +1321,12 @@ impl IntoR for Option<ListMut> {
     }
 }
 
-/// Build an R list-column (VECSXP) from values converted one at a time through
-/// [`IntoList`].
-///
-/// The column is allocated and protected first; each value's list is stored in
-/// it as soon as it is built, so no list is ever unrooted while the next one
-/// allocates. Collecting a `Vec<List>` first and converting that would leave
-/// every earlier list unrooted across the later allocations (#1748).
-///
-/// Used by `#[derive(DataFrameRow)]` for `#[dataframe(as_list)]` struct-typed
-/// fields.
-#[doc(hidden)]
-pub fn into_list_column<T: IntoList>(values: Vec<T>) -> SEXP {
-    let n = list_length(values.len());
-    unsafe {
-        let out = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-        for (idx, value) in (0..n).zip(values) {
-            // No allocation between building the list and storing it.
-            out.get().set_vector_elt(idx, value.into_list().0);
-        }
-        out.get()
-    }
-}
-
-/// [`into_list_column`] for optional cells: `None` becomes `NULL`.
-#[doc(hidden)]
-pub fn into_option_list_column<T: IntoList>(values: Vec<Option<T>>) -> SEXP {
-    let n = list_length(values.len());
-    unsafe {
-        // VECSXP slots start as R_NilValue, so `None` cells need no write.
-        let out = OwnedProtect::new(sys::Rf_allocVector(VECSXP, n));
-        for (idx, value) in (0..n).zip(values) {
-            if let Some(value) = value {
-                out.get().set_vector_elt(idx, value.into_list().0);
-            }
-        }
-        out.get()
-    }
-}
-
 /// Convert a `Vec<List>` to an R list-column (VECSXP).
 ///
 /// Each element becomes an R list in the output VECSXP. The elements must be
 /// rooted by the caller (for example, elements of an argument list): this
 /// allocates the column first. To build the lists as you go, use
-/// [`into_list_column`].
+/// `values.into_iter().map(IntoList::into_list).collect::<BuiltList>()`.
 impl IntoR for Vec<List> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
@@ -1396,7 +1357,8 @@ impl IntoR for Vec<List> {
 ///
 /// `Some(list)` elements are placed directly as list elements; `None` elements
 /// become `R_NilValue`. As with `Vec<List>`, the elements must be rooted by
-/// the caller; [`into_option_list_column`] builds them as it goes.
+/// the caller. Collect an iterator of `Option<List>` into [`BuiltList`] instead
+/// to store each freshly built child before the next allocation.
 impl IntoR for Vec<Option<List>> {
     type Error = std::convert::Infallible;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {

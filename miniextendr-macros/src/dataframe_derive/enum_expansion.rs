@@ -18,7 +18,7 @@ use super::{
     column_sexp, companion_debug_clone, companion_lifetime_marker, datetime_column_ty,
     datetime_feature_assertions, expand_sequence, expand_struct, expanded_elem_idents,
     field_is_borrowed_ref, fixed_array_elems, from_rows_par_override, is_bare_reader_scalar_ty,
-    is_raw_scalar_ty, is_reader_scalar_ty, list_column_fn, option_payload, parallel_columns_impl,
+    is_raw_scalar_ty, is_reader_scalar_ty, list_column, option_payload, parallel_columns_impl,
     parse_field_attrs, raw_na_column_error, same_column_type, width_elems,
 };
 use crate::naming;
@@ -896,8 +896,7 @@ pub(super) fn derive_enum_dataframe(
             let column = col(names.ident(&c.col_name));
             let ty = &c.ty;
             if as_list_struct_col_names.contains(&name) {
-                let into_list = list_column_fn(ty, true);
-                lists.push(FrameColumn::Fixed(name, quote! { #into_list(#column) }));
+                lists.push(FrameColumn::Fixed(name, list_column(&column, ty, true)));
             } else if factor_col_names.contains(&name) {
                 factors.push(FrameColumn::Fixed(
                     name,
