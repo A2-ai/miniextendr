@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 7105
 expression: generate_r6_r_wrapper(&parsed)
 ---
 #' @title Secure R6 Class
@@ -17,7 +18,7 @@ Secure <- R6::R6Class("Secure",
         private$.ptr <- .ptr
       } else {
         .val <- .Call(C_miniextendr_macros_Secure__new, .call = sys.call())
-        if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+        if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
         private$.ptr <- .val
       }
     }

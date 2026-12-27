@@ -3413,7 +3413,7 @@ fn r6_finalizer_raises_a_rust_condition() {
         wrapper.contains(
             "Counter$set(\"private\", \"finalize\", function() { .val <- \
              .Call(C_miniextendr_macros_Counter__close, .call = NULL, private$.ptr); \
-             if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) \
+             if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) \
              return(.miniextendr_raise_condition(.val, NULL)); invisible(NULL) })"
         ),
         "{wrapper}"
@@ -6777,7 +6777,7 @@ fn method_no_default_errors() {
         }
     });
     assert!(
-        err.contains("no_default/inherits/not_inherits/no_na/(no_)preconditions references non-existent parameter `mdoe`"),
+        err.contains("no_default/inherits/not_inherits/no_na/range/finite/(no_)preconditions references non-existent parameter `mdoe`"),
         "{err}"
     );
 }
@@ -10890,7 +10890,7 @@ fn fallback_read(receiver: &str, name: &str, indent: &str) -> String {
     let entry = crate::naming::sidecar_fallback_c_name("Engine");
     format!(
         "{indent}.val <- .Call({entry}, {receiver}, {name}, environment())\n\
-         {indent}if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n\
+         {indent}if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n\
          {indent}if (!identical(.val, environment())) return(.val)\n"
     )
 }
@@ -11023,7 +11023,7 @@ fn s3_field_methods_with_a_fallback() {
     let names_entry = crate::naming::sidecar_fallback_names_c_name("Engine");
     assert!(
         wrapper.contains(&format!(
-            ".DollarNames.Engine <- function(x, pattern = \"\") {{\n.__MX_IF_LIVE__\n  if (!.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n.__MX_END__\n  .val <- if (typeof(x) == \"externalptr\") .Call({names_entry}, x) else names(x)\n  if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, .val)), value = TRUE)\n}}\n"
+            ".DollarNames.Engine <- function(x, pattern = \"\") {{\n.__MX_IF_LIVE__\n  if (!.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n.__MX_END__\n  .val <- if (typeof(x) == \"externalptr\") .Call({names_entry}, x) else names(x)\n  if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, .val)), value = TRUE)\n}}\n"
         )),
         "{wrapper}"
     );
@@ -11094,7 +11094,7 @@ fn s4_field_methods_with_a_fallback() {
         "s4(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
     let dollar = format!(
-        "  if (is.na(match(name, .rdata_fields_Engine))) {{\n.__MX_IF_LIVE__\n    .val <- .rdata_live_Engine(x@ptr, TRUE)\n    if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n.__MX_END__\n{}    .rdata_no_field_Engine(name, environment(), \"Engine\")\n  }}\n",
+        "  if (is.na(match(name, .rdata_fields_Engine))) {{\n.__MX_IF_LIVE__\n    .val <- .rdata_live_Engine(x@ptr, TRUE)\n    if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n.__MX_END__\n{}    .rdata_no_field_Engine(name, environment(), \"Engine\")\n  }}\n",
         fallback_read("x@ptr", "name", "    ")
     );
     assert!(wrapper.contains(&dollar), "{wrapper}");
@@ -11105,7 +11105,7 @@ fn s4_field_methods_with_a_fallback() {
     let names_entry = crate::naming::sidecar_fallback_names_c_name("Engine");
     assert!(
         wrapper.contains(&format!(
-            "  .val <- .Call({names_entry}, x@ptr)\n  if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, .val)), value = TRUE)\n}}\n"
+            "  .val <- .Call({names_entry}, x@ptr)\n  if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, .val)), value = TRUE)\n}}\n"
         )),
         "{wrapper}"
     );
@@ -11124,14 +11124,14 @@ fn env_field_methods_with_a_fallback() {
         "env(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
     let lookup = format!(
-        "  .mx_member <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(.mx_member)) {{\n.__MX_IF_LIVE__\n    .val <- .rdata_live_Engine(self, TRUE)\n    if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n.__MX_END__\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  .mx_member\n}}\n",
+        "  .mx_member <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(.mx_member)) {{\n.__MX_IF_LIVE__\n    .val <- .rdata_live_Engine(self, TRUE)\n    if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n.__MX_END__\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  .mx_member\n}}\n",
         fallback_read("self", "name", "      ")
     );
     assert!(wrapper.contains(&lookup), "{wrapper}");
     let names_entry = crate::naming::sidecar_fallback_names_c_name("Engine");
     assert!(
         wrapper.contains(&format!(
-            "  .val <- if (typeof(x) == \"externalptr\") .Call({names_entry}, x)\n  if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, ls(Engine), .val)), value = TRUE)\n}}"
+            "  .val <- if (typeof(x) == \"externalptr\") .Call({names_entry}, x)\n  if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, ls(Engine), .val)), value = TRUE)\n}}"
         )),
         "{wrapper}"
     );

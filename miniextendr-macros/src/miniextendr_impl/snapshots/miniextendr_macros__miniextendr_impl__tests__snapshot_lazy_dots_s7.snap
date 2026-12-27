@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 11443
 expression: wrapper
 ---
 #' @title Bag S7 Class
@@ -21,7 +22,7 @@ Bag <- S7::new_class("Bag",
       S7::new_object(S7::S7_object(), .ptr = .ptr)
     } else {
       .val <- .Call(C_miniextendr_macros_Bag__new, .call = sys.call(), values)
-      if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
       S7::new_object(S7::S7_object(), .ptr = .val)
     }
   }

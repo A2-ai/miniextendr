@@ -256,8 +256,6 @@ pub use miniextendr_macros::reexport;
 #[doc(inline)]
 pub use miniextendr_macros::register_external_snapshot;
 #[doc(inline)]
-pub use miniextendr_macros::typed_dataframe;
-#[doc(inline)]
 pub use miniextendr_macros::typed_list;
 #[doc(hidden)]
 pub use miniextendr_macros::{__mx_coercion_impl_expand, __mx_trait_impl_expand};
@@ -682,10 +680,11 @@ pub use ffi_guard::{GuardMode, guarded_ffi_call, guarded_ffi_call_with_fallback}
 
 // The unified owned data.frame type + conversion trait family
 pub mod dataframe;
+#[cfg(feature = "rayon")]
+pub use dataframe::ColumnarFrame;
 pub use dataframe::{
-    ColumnarFrame, DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration,
-    GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults,
-    group_rows,
+    DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration, GroupKey,
+    GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults, group_rows,
 };
 
 // Closure-per-column DataFrame builder (parallel fill with `rayon`, serial
@@ -828,6 +827,10 @@ pub use precondition_marker::{Checked, Unchecked};
 /// `NonNa<T>`: a value that holds no R `NA`, a `#[miniextendr]` parameter marker.
 pub mod non_na;
 pub use non_na::{MaybeNa, NonNa};
+
+/// Limits on number arguments: `range`, `finite`, `InRange` and `Finite`.
+pub mod limits;
+pub use limits::{Finite, InRange};
 
 /// Explicit R class-system return markers.
 pub mod wrap_as;

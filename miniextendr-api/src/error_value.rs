@@ -98,6 +98,17 @@ use crate::condition::{
 use crate::sys::{self};
 use crate::{IntoR, SEXP, SEXPTYPE, SexpExt};
 
+/// Fast rejection before rooting a possible tagged return.
+pub(crate) fn is_condition_candidate(value: SEXP) -> bool {
+    value.type_of() == SEXPTYPE::VECSXP && value.inherits_class(c"rust_condition_value")
+}
+
+/// The caller roots the candidate while reading its possibly lazy attribute.
+pub(crate) fn has_condition_marker(value: SEXP) -> bool {
+    let marker = value.get_attr(rust_condition_attr_symbol());
+    marker.is_logical() && marker.len() == 1 && marker.logical_elt(0) == 1
+}
+
 /// Canonical kind strings for tagged condition values.
 ///
 /// These constants are emitted into the `kind` slot of

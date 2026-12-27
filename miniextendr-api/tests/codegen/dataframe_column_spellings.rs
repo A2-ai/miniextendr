@@ -3,7 +3,7 @@ extern crate alloc;
 use crate::r_test_utils;
 
 use miniextendr_api::dataframe::{
-    ColumnarFrame, DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
+    DataFrameShape, FromDataFrame, IntoDataFrame, IntoDataFrameSplit,
 };
 use miniextendr_api::markers::{DataFramePayloadFields, FrameColumn};
 use miniextendr_api::{DataFrameRow, TryFromSexp};
@@ -73,11 +73,11 @@ fn r_labels_do_not_capture_real_companion_fields() {
             "__mx_column_0",
         ];
         assert_eq!(Reading::FIELDS, labels);
-        let columns = Readings::from_rows(rows.clone());
+        let columns = Readings::from(rows.clone());
         assert_eq!(columns.a_b, [2]);
         assert_eq!(columns.r#gen, [3]);
         assert_eq!(columns.__mx_column_0, [6]);
-        assert_eq!(columns.into_rows(), rows);
+        assert_eq!(columns.into_iter().collect::<Vec<_>>(), rows);
         for frame in [
             rows.clone().into_dataframe().unwrap(),
             rows.as_slice().into_dataframe().unwrap(),

@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 7146
 expression: generate_s7_r_wrapper(&parsed)
 ---
 #' @title Counter S7 Class
@@ -22,7 +23,7 @@ Counter <- S7::new_class("Counter",
       S7::new_object(S7::S7_object(), .ptr = .ptr)
     } else {
       .val <- .Call(C_miniextendr_macros_Counter__new, .call = sys.call(), value)
-      if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
       S7::new_object(S7::S7_object(), .ptr = .val)
     }
   }
@@ -98,7 +99,7 @@ if (!base::exists("increment", mode = "function")) {
 # else: existing usable generic (S7/primitive/S3/S4) — reuse as-is.
 S7::`method<-`(increment, Counter, value = function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__increment, .call = sys.call(), x@.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   x
 })
 
@@ -116,7 +117,7 @@ S7::`method<-`(increment, Counter, value = function(x, ...) {
 #' @export Counter_increment
 Counter_increment <- function(.mx_self, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__increment, .call = sys.call(), .mx_self@.ptr)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 
@@ -133,7 +134,7 @@ Counter_from_parts <- function(a, b) {
   if (!isTRUE(length(b) == 1L)) .miniextendr_arg_error("b", "must have length 1")
   {
     .val <- .Call(C_miniextendr_macros_Counter__from_parts, .call = sys.call(), a, b)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
     .miniextendr_namespace$Counter(.ptr = .val)
   }
 }

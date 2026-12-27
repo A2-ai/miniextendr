@@ -19,7 +19,7 @@ Engine <- function(n) {
   if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Engine__new, .call = sys.call(), n)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   methods::new("Engine", ptr = .val)
 }
 
@@ -34,7 +34,7 @@ methods::setMethod("$", "Engine", function(x, name) {
   if (is.na(match(name, .rdata_fields_Engine))) {
 .__MX_IF_LIVE__
     .val <- .rdata_live_Engine(x@ptr, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
 .__MX_END__
     .rdata_no_field_Engine(name, environment(), "Engine")
   }
@@ -51,7 +51,7 @@ methods::setMethod("$", "Engine", function(x, name) {
 methods::setMethod("[[", "Engine", function(x, i, j, ...) {
 .__MX_IF_LIVE__
   .val <- .rdata_live_Engine(x@ptr, TRUE)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
 .__MX_END__
   if (...length() || !missing(j) || nargs() > 2L) {
     .extra <- ...names()
@@ -84,7 +84,7 @@ methods::setMethod("[[", "Engine", function(x, i, j, ...) {
 methods::setMethod("$<-", "Engine", function(x, name, value) {
   if (is.na(match(name, .rdata_fields_Engine))) .rdata_no_field_Engine(name, environment(), "Engine")
   .val <- .rdata_set_Engine(x@ptr, name, value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 })
 
@@ -105,7 +105,7 @@ methods::setMethod("[[<-", "Engine", function(x, i, j, ..., value) {
   if (missing(i) || !is.character(i) || length(i) != 1L || is.na(i)) stop(base::errorCondition(sprintf("Expected one field name for `%s`", "Engine"), class = c(.rdata_error_class_Engine, "miniextendr_no_field"), call = .miniextendr_frame_call(environment())))
   if (is.na(match(i, .rdata_fields_Engine))) .rdata_no_field_Engine(i, environment(), "Engine")
   .val <- .rdata_set_Engine(x@ptr, i, value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 })
 

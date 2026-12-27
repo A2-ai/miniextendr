@@ -1,4 +1,4 @@
-error: match_arg/choices/no_default/inherits/not_inherits/no_na/(no_)preconditions references non-existent parameter `modl`
+error: match_arg/choices/no_default/inherits/not_inherits/no_na/range/finite/(no_)preconditions references non-existent parameter `modl`
   --> tests/ui/trait_impl_unknown_param_inherits.rs:16:19
    |
 16 |     #[miniextendr(inherits(modl = "pkg_model"))]

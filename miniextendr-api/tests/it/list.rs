@@ -1027,3 +1027,173 @@ fn try_from_list_ignores_the_class() {
 }
 
 // endregion
+
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct Measurements {
+    pub id: ::miniextendr_api::RVector<i32>,
+    pub value: ::miniextendr_api::RVector<Option<f64>>,
+    pub group: ::miniextendr_api::RVector<String>,
+    pub flag: ::core::option::Option<::miniextendr_api::RVector<Option<bool>>>,
+}
+
+#[::miniextendr_api::miniextendr(dataframe(columns, exact))]
+struct ExactColumns {
+    pub id: ::miniextendr_api::RVector<i32>,
+    pub group: ::core::option::Option<::miniextendr_api::RVector<String>>,
+}
+
+#[test]
+fn typed_columns_keep_lazy_fields_across_gc_and_return_them_in_order() {
+    use miniextendr_api::{IntoDataFrame, NamedListBuilder, RVector, sys};
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new([const { Cell::new(0) }; 3]);
+        let mut columns = NamedListBuilder::with_capacity(3);
+        let count = reads.clone();
+        columns.push(
+            "group",
+            RVector::indexed_fn(1_000_000, move |i| {
+                count[2].set(count[2].get() + 1);
+                i.to_string()
+            })
+            .unwrap(),
+        );
+        let count = reads.clone();
+        columns.push(
+            "id",
+            RVector::indexed_fn(1_000_000, move |i| {
+                count[0].set(count[0].get() + 1);
+                i32::try_from(i).unwrap()
+            })
+            .unwrap(),
+        );
+        let count = reads.clone();
+        columns.push(
+            "value",
+            RVector::indexed_fn(1_000_000, move |i| {
+                count[1].set(count[1].get() + 1);
+                (i % 2 == 0).then_some(2.0)
+            })
+            .unwrap(),
+        );
+        let frame = columns.into_data_frame().unwrap();
+        let data = Measurements::try_from(&frame).unwrap();
+        let original = [1, 2, 0].map(|i| frame.as_sexp().vector_elt(i));
+        assert!(data.flag.is_none());
+        drop(frame);
+        unsafe { sys::R_gc() };
+        assert_eq!(reads.each_ref().map(Cell::get), [0, 0, 0]);
+        assert_eq!(data.value.get(999_999).unwrap(), None);
+        assert_eq!(reads.each_ref().map(Cell::get), [0, 1, 0]);
+        let output = data.into_dataframe().unwrap();
+        assert_eq!(output.names().unwrap(), ["id", "value", "group"]);
+        assert_eq!(output.nrow(), 1_000_000);
+        assert_eq!(original, [0, 1, 2].map(|i| output.as_sexp().vector_elt(i)));
+        assert_eq!(reads.each_ref().map(Cell::get), [0, 1, 0]);
+    });
+}
+
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+#[derive(Default)]
+struct OptionalColumns {
+    pub __mx_empty_rows: ::core::option::Option<::miniextendr_api::RVector<i32>>,
+    pub label: ::core::option::Option<::miniextendr_api::RVector<String>>,
+}
+
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct RequiredColumns {
+    pub r#type: ::miniextendr_api::RVector<String>,
+    pub valid: ::miniextendr_api::RVector<Option<bool>>,
+}
+
+#[test]
+fn typed_columns_check_shape_and_preserve_missing_cells_and_empty_projections() {
+    use miniextendr_api::{DataFrame, FromDataFrame, IntoDataFrame, expression::r_eval_str_global};
+    r_test_utils::with_r_thread(|| {
+        let frame = |r| DataFrame::try_from_sexp(unsafe { r_eval_str_global(r).unwrap() }).unwrap();
+        let source = frame("data.frame(id=1:3, extra=4:6)");
+        assert_eq!(OptionalColumns::default().nrow(), 0);
+        let empty = OptionalColumns::from_dataframe(&source).unwrap();
+        assert_eq!((empty.nrow(), empty.ncol()), (3, 0));
+        let projected = empty.into_dataframe().unwrap();
+        assert_eq!((projected.nrow(), projected.ncol()), (3, 0));
+        let mut edited = OptionalColumns::try_from(&projected).unwrap();
+        edited.label = Some([String::from("one")].try_into().unwrap());
+        assert_eq!((edited.nrow(), edited.ncol()), (1, 1));
+        assert_eq!(edited.into_dataframe().unwrap().nrow(), 1);
+        let err = ExactColumns::try_from(&source).err().unwrap().to_string();
+        assert!(err.contains("extra columns"), "{err}");
+        let exact = ExactColumns::try_from(&frame("data.frame(id=1:3)")).unwrap();
+        assert!(exact.group.is_none());
+        assert_eq!(exact.ncol(), 1);
+        let duplicate = frame("data.frame(id=1L, id=2L, check.names=FALSE)");
+        assert!(ExactColumns::try_from(&duplicate).is_err());
+        let bad = frame(
+            "structure(list(id=1:2, group=1:3, other=1:3), class='data.frame', row.names=1:3)",
+        );
+        let err = ExactColumns::try_from(&bad).err().unwrap().to_string();
+        for part in ["`id`: expected 3 rows, got 2", "column `group`", "other"] {
+            assert!(err.contains(part), "{err}");
+        }
+        let original = frame("data.frame(valid=c(TRUE, NA), type=c('a', 'b'))");
+        let data = RequiredColumns::try_from(&original).unwrap();
+        assert_eq!(data.valid.get(1).unwrap(), None);
+        assert_eq!(data.r#type.get(1).unwrap(), "b");
+        let result = DataFrame::try_from_sexp(data.try_into_sexp().unwrap()).unwrap();
+        assert_eq!(result.names().unwrap(), ["type", "valid"]);
+        assert_eq!(
+            result.as_sexp().vector_elt(1),
+            original.as_sexp().vector_elt(0)
+        );
+    });
+}
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct SingleDose {
+    #[dataframe(rename = "dose")]
+    pub amount: ::miniextendr_api::RVector<f64>,
+}
+#[test]
+fn typed_columns_read_last_numeric_slot() {
+    use miniextendr_api::{NamedListBuilder, RVector};
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0usize));
+        let count = reads.clone();
+        let mut cols = NamedListBuilder::with_capacity(1);
+        cols.push(
+            "dose",
+            RVector::indexed_fn(1_000_000, move |i| {
+                count.set(count.get() + 1);
+                f64::from(u32::try_from(i).unwrap())
+            })
+            .unwrap(),
+        );
+        let df = cols.into_data_frame().unwrap();
+        let data = SingleDose::try_from_sexp(df.as_sexp()).unwrap();
+        assert_eq!(reads.get(), 0);
+        let last = data.amount.get(999_999).unwrap();
+        assert_eq!(last, 999_999.0);
+        let output = miniextendr_api::IntoDataFrame::into_dataframe(data).unwrap();
+        assert_eq!(output.names().unwrap(), ["dose"]);
+        assert_eq!(reads.get(), 1);
+    });
+}
+
+#[test]
+fn typed_columns_construct_from_rust_and_validate_output_lengths() {
+    use miniextendr_api::{DataFrameError, IntoDataFrame};
+    r_test_utils::with_r_thread(|| {
+        let data = RequiredColumns {
+            r#type: [String::from("a"), String::from("b")].try_into().unwrap(),
+            valid: [None, Some(true)].try_into().unwrap(),
+        };
+        let frame = data.into_dataframe().unwrap();
+        let mut data = RequiredColumns::try_from(&frame).unwrap();
+        assert_eq!(data.valid.get(0).unwrap(), None);
+        assert_eq!(data.valid.get(1).unwrap(), Some(true));
+        data.valid = [Some(false)].try_into().unwrap();
+        assert!(
+            matches!(data.into_dataframe(), Err(DataFrameError::UnequalLengths { expected: 2, columns }) if columns == [(String::from("valid"), 1)])
+        );
+    });
+}

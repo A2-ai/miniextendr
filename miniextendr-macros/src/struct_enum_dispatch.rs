@@ -14,16 +14,23 @@
 //! | `#[miniextendr]` / `#[miniextendr(externalptr)]` on struct | ExternalPtr |
 //! | `#[miniextendr(list)]` on struct | IntoList + TryFromList + PreferList + TryFromSexp |
 //! | `#[miniextendr(dataframe)]` on struct | DataFrameRow (companion has IntoR) |
+//! | `#[miniextendr(dataframe(columns))]` on struct | Rooted RVector columns, direct frame input and output |
 //! | `#[miniextendr(prefer = "list" / "dataframe" / "externalptr")]` on struct | Same as the explicit mode |
 //! | `#[miniextendr(prefer = "native")]` on struct | ExternalPtr without its IntoR + PreferRNativeType |
 //! | `#[miniextendr(class = "...", base = "...")]` on struct | Error: use an ALTREP derive |
 //! | `#[miniextendr]` on fieldless enum | RFactor |
 //! | `#[miniextendr(match_arg)]` on fieldless enum | MatchArg |
 
+enum FrameMode {
+    Rows,
+    Columns { exact: bool },
+}
+
 /// Parsed attributes for `#[miniextendr]` on structs/enums.
 ///
 /// These attributes control which derive path is taken when `#[miniextendr]`
 /// is applied to a struct or enum.
+#[derive(Default)]
 struct StructEnumAttrs {
     /// Removed ALTREP class option; parsed only to reject it with migration guidance.
     class: Option<String>,
@@ -31,8 +38,8 @@ struct StructEnumAttrs {
     base: Option<String>,
     /// Derive `IntoList` + `TryFromList` + `PreferList` for struct-to-list round-tripping.
     list: bool,
-    /// Derive `DataFrameRow` for struct-to-data-frame conversion.
-    dataframe: bool,
+    /// One row (the default for `dataframe`) or a whole frame of rooted columns.
+    dataframe: Option<FrameMode>,
     /// Explicitly select the `ExternalPtr` derive.
     externalptr: bool,
     /// Derive `MatchArg` for enum (single-selection from R character scalar).
@@ -53,22 +60,16 @@ struct StructEnumAttrs {
 fn parse_attrs(attr: proc_macro::TokenStream) -> syn::Result<StructEnumAttrs> {
     use syn::parse::Parser;
 
-    let mut attrs = StructEnumAttrs {
-        class: None,
-        base: None,
-        list: false,
-        dataframe: false,
-        externalptr: false,
-        match_arg: false,
-        factor: false,
-        prefer: None,
-    };
+    let mut attrs = StructEnumAttrs::default();
 
     // Parse as comma-separated meta items
     let parser = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
     let metas = parser.parse(attr)?;
 
     for meta in &metas {
+        if meta.path().is_ident("dataframe") && attrs.dataframe.is_some() {
+            return Err(syn::Error::new_spanned(meta, "choose one `dataframe` mode"));
+        }
         match meta {
             syn::Meta::Path(path) => {
                 let ident = path
@@ -76,7 +77,7 @@ fn parse_attrs(attr: proc_macro::TokenStream) -> syn::Result<StructEnumAttrs> {
                     .ok_or_else(|| syn::Error::new_spanned(path, "expected identifier"))?;
                 match ident.to_string().as_str() {
                     "list" => attrs.list = true,
-                    "dataframe" => attrs.dataframe = true,
+                    "dataframe" => attrs.dataframe = Some(FrameMode::Rows),
                     "externalptr" => attrs.externalptr = true,
                     "match_arg" => attrs.match_arg = true,
                     "factor" => attrs.factor = true,
@@ -120,6 +121,28 @@ fn parse_attrs(attr: proc_macro::TokenStream) -> syn::Result<StructEnumAttrs> {
                     }
                 }
             }
+            syn::Meta::List(list) if list.path.is_ident("dataframe") => {
+                let (mut columns, mut exact) = (false, false);
+                list.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("columns") && !columns {
+                        columns = true;
+                    } else if meta.path.is_ident("exact") && !exact {
+                        exact = true;
+                    } else {
+                        return Err(
+                            meta.error("expected `columns` and optionally `exact`, each once")
+                        );
+                    }
+                    Ok(())
+                })?;
+                if !columns {
+                    return Err(syn::Error::new_spanned(
+                        list,
+                        "use `dataframe(columns, exact)` to reject extra columns",
+                    ));
+                }
+                attrs.dataframe = Some(FrameMode::Columns { exact });
+            }
             syn::Meta::List(list) => {
                 return Err(syn::Error::new_spanned(
                     list,
@@ -152,7 +175,7 @@ pub fn expand_struct_or_enum(
 ) -> proc_macro::TokenStream {
     // Try parsing as struct first, then enum
     if let Ok(item_struct) = syn::parse::<syn::ItemStruct>(item.clone()) {
-        return expand_struct(attr, &item_struct);
+        return expand_struct(attr, item_struct);
     }
 
     if let Ok(item_enum) = syn::parse::<syn::ItemEnum>(item.clone()) {
@@ -192,7 +215,7 @@ pub fn expand_struct_or_enum(
 ///   #1283) + `PreferRNativeType` marker
 fn expand_struct(
     attr: proc_macro::TokenStream,
-    item_struct: &syn::ItemStruct,
+    item_struct: syn::ItemStruct,
 ) -> proc_macro::TokenStream {
     let attrs = match parse_attrs(attr) {
         Ok(a) => a,
@@ -200,12 +223,12 @@ fn expand_struct(
     };
 
     let has_altrep_attrs = attrs.class.is_some() || attrs.base.is_some();
-    let has_mode_attr = attrs.list || attrs.dataframe || attrs.externalptr;
+    let has_mode_attr = attrs.list || attrs.dataframe.is_some() || attrs.externalptr;
 
     // Resolve prefer into a mode if no explicit mode attr is set
     let effective_list = attrs.list || (!has_mode_attr && attrs.prefer.as_deref() == Some("list"));
-    let effective_dataframe =
-        attrs.dataframe || (!has_mode_attr && attrs.prefer.as_deref() == Some("dataframe"));
+    let effective_dataframe = attrs.dataframe.is_some()
+        || (!has_mode_attr && attrs.prefer.as_deref() == Some("dataframe"));
     let effective_externalptr =
         attrs.externalptr || (!has_mode_attr && attrs.prefer.as_deref() == Some("externalptr"));
     let effective_mode = effective_list || effective_dataframe || effective_externalptr;
@@ -308,6 +331,12 @@ fn expand_struct(
         .into();
     }
 
+    if let Some(FrameMode::Columns { exact }) = attrs.dataframe {
+        return crate::dataframe_derive::columns::expand(item_struct, exact)
+            .unwrap_or_else(syn::Error::into_compile_error)
+            .into();
+    }
+
     if effective_dataframe {
         // Row columns do not need an IntoList implementation on the row.
         return quote::quote! {
@@ -349,6 +378,14 @@ fn expand_enum(
         Err(e) => return e.into_compile_error().into(),
     };
 
+    if matches!(attrs.dataframe, Some(FrameMode::Columns { .. })) {
+        return syn::Error::new_spanned(
+            &item_enum.ident,
+            "dataframe(columns) requires a named-field struct",
+        )
+        .into_compile_error()
+        .into();
+    }
     if !is_fieldless_enum(item_enum) {
         return syn::Error::new(
             item_enum.ident.span(),

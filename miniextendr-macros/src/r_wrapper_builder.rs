@@ -1542,6 +1542,30 @@ impl RngSeedContract<'_> {
 }
 // endregion
 
+// region: the print method of a class with a format method
+
+/// Where `s3(print)` can stand.
+pub(crate) const PRINT_NEEDS_FORMAT: &str = "`print` writes a `print` method that shows what the class's `format` method returns: use it \
+     as `s3(generic = \"format\", print)`";
+
+/// The `print` method of `class`, which shows the lines of its `format` method
+/// (`s3(generic = "format", print)`). Its help page goes in front.
+pub(crate) fn print_method(class: &str, registered: bool) -> String {
+    // roxygen2 reports an unregistered S3 method as forgotten.
+    let export = if registered {
+        "@export"
+    } else {
+        "@exportS3Method NULL"
+    };
+    let name = crate::naming::r_def_name(&format!("print.{class}"));
+    format!(
+        "#' @method print {class}\n#' {export}\n\
+         {name} <- function(x, ...) {{\n  writeLines(format(x, ...))\n  invisible(x)\n}}"
+    )
+}
+
+// endregion
+
 // region: Tests
 
 #[cfg(test)]

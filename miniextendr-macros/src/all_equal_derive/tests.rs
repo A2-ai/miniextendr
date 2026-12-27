@@ -13,7 +13,7 @@ fn error(tokens: proc_macro2::TokenStream) -> String {
 
 /// The guard after each `.Call()`: the method's frame resolves to its call.
 const GUARD: &str = "  if (inherits(.val, \"rust_condition_value\") && \
-                     isTRUE(attr(.val, \"__rust_condition__\"))) \
+                     .miniextendr_marked(.val)) \
                      return(.miniextendr_raise_condition(.val, environment()))";
 
 #[test]

@@ -52,6 +52,12 @@ pub fn quoted_eval(expr: Quoted) -> SEXP {
     expr.eval()
 }
 
+/// Exercise the early condition exit before a visibility adjustment.
+#[miniextendr(invisible, noexport)]
+pub fn quoted_eval_invisible(expr: Quoted) -> SEXP {
+    expr.eval()
+}
+
 /// The environment `expr` was captured in.
 #[miniextendr(noexport)]
 pub fn quoted_env(expr: Quoted) -> SEXP {

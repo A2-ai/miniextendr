@@ -22,7 +22,7 @@ fn remote_frames_outlive_the_input_and_keep_the_local_schema() {
             let text = String::from("Δ");
             let rows = vec![text.as_str().."last"];
             let borrowed = LabelRange::from_remote_ref(&rows).unwrap();
-            let owned = LabelRange::from_remote(rows).unwrap();
+            let owned = LabelRange::from_remote(rows.into_iter().filter(|_| true)).unwrap();
             let local = vec![LabelRange {
                 start: &text,
                 end: "last",

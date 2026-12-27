@@ -785,6 +785,9 @@ pub struct MethodAttrs {
     pub generic: Option<String>,
     /// The package defines this explicit S4 generic in its own namespace.
     pub owns_s4_generic: bool,
+    /// `s3(generic = "format", print)`: the class's `print` method shows what
+    /// this `format` method returns.
+    pub s3_print: Option<proc_macro2::Span>,
     /// First formal of an existing S3/S4 generic (for example `object` for show).
     pub receiver: Option<String>,
     /// Omit the automatic dispatch dots for an existing S3/S4 generic.
@@ -1872,6 +1875,8 @@ impl ParsedMethod {
                                 return Err(inner.error("use `own` once inside `s4(generic = \"...\", own)`"));
                             }
                             method_attrs.owns_s4_generic = true;
+                        } else if inner.path.is_ident("print") && meta.path.is_ident("s3") {
+                            method_attrs.s3_print = Some(inner.path.span());
                         } else if inner.path.is_ident("generic") {
                             let _: syn::Token![=] = inner.input.parse()?;
                             let value: syn::LitStr = inner.input.parse()?;
@@ -2043,6 +2048,10 @@ impl ParsedMethod {
                     // `no_na(p, q(message = "..."))` — R-side `!anyNA(p)` checks.
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
                     crate::miniextendr_fn::parse_method_no_na(&meta, &mut method_attrs.per_param)?;
+                } else if meta.path.is_ident("range") || meta.path.is_ident("finite") {
+                    // `range(p = 1..=24)` / `finite(p, q)`: limits on numbers.
+                    method_attrs.match_arg_span.get_or_insert(meta.path.span());
+                    crate::miniextendr_fn::parse_method_limits(&meta, &mut method_attrs.per_param)?;
                 } else if let Some(check) = crate::miniextendr_fn::ClassCheck::of(&meta.path) {
                     // `inherits(p = "cls_a, cls_b", q(class = "cls", message = "..."))` —
                     // R-side `inherits(p, c(...))` checks; `not_inherits(...)` the
@@ -2299,7 +2308,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: skip, constructor, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: skip, constructor, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, range, finite, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -4174,6 +4183,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         if attrs.checks.no_na {
             builder = builder.no_na(rust_name.clone(), attrs.checks.no_na_message.clone());
         }
+        builder = builder.limits(rust_name, &attrs.limits);
     }
     // `Checked<T>` / `Unchecked<T>` parameters (#1566) convert as `T` and are
     // wrapped back before the call.
@@ -5002,6 +5012,29 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                 m.method_attrs.generic.as_deref(),
                 &m.ident,
             )?;
+        }
+        if let Some(span) = m.method_attrs.s3_print {
+            let name = m.r_method_name();
+            let generic = m.method_attrs.generic.as_deref().unwrap_or(&name);
+            if parsed.class_system != ClassSystem::S3 || !instance || generic != "format" {
+                return Err(syn::Error::new(
+                    span,
+                    crate::r_wrapper_builder::PRINT_NEEDS_FORMAT,
+                ));
+            }
+            if let Some(own) = parsed.included_methods().find(|other| {
+                let name = other.r_method_name();
+                other.method_attrs.generic.as_deref().unwrap_or(&name) == "print"
+                    && other.method_attrs.class == m.method_attrs.class
+            }) {
+                return Err(syn::Error::new(
+                    span,
+                    format!(
+                        "the class has a `print` method, `{}`: remove it, or `print` here",
+                        own.ident
+                    ),
+                ));
+            }
         }
         if (m.method_attrs.receiver.is_some() || m.method_attrs.no_dispatch_dots) && !instance {
             return Err(syn::Error::new_spanned(

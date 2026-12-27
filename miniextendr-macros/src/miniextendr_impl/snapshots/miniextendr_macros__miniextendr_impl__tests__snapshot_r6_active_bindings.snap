@@ -1,6 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 6370
+assertion_line: 7092
 expression: generate_r6_r_wrapper(&parsed)
 ---
 #' @title Temperature R6 Class
@@ -25,7 +25,7 @@ Temperature <- R6::R6Class("Temperature",
         private$.ptr <- .ptr
       } else {
         .val <- .Call(C_miniextendr_macros_Temperature__new, .call = sys.call(), celsius)
-        if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+        if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
         private$.ptr <- .val
       }
     }
@@ -45,7 +45,7 @@ Temperature$set("public", "set_celsius", function(value) {
   if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Temperature__set_celsius, .call = sys.call(), private$.ptr, value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   self
 })
 
@@ -57,7 +57,7 @@ Temperature$set("active", "celsius", function(value) {
     if (!is.double(value)) .miniextendr_arg_error("value", "must be double")
     if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
     .val <- .Call(C_miniextendr_macros_Temperature__set_celsius, .call = sys.call(), private$.ptr, value)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
     invisible(self)
   }
 })

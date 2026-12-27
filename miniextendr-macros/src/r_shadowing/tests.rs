@@ -211,7 +211,7 @@ fn condition_check_after_call_uses_the_base_functions() {
     assert_eq!(
         qualify(&check, &["attr", "inherits", "isTRUE", "return"]),
         "if (base::inherits(.val, \"rust_condition_value\") && \
-         base::isTRUE(base::attr(.val, \"__rust_condition__\"))) \
+         .miniextendr_marked(.val)) \
          base::return(.miniextendr_raise_condition(.val, sys.call()))"
     );
 }
