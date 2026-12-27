@@ -2357,6 +2357,36 @@ fn trait_wrappers_name_the_class_through_the_registry() {
     );
 }
 
+#[test]
+fn trait_constants_check_the_native_result_in_every_class_system() {
+    let constant = TraitConst {
+        ident: format_ident!("LIMIT"),
+        ty: syn::parse_quote!(i32),
+    };
+    for system in [
+        ClassSystem::Env,
+        ClassSystem::R6,
+        ClassSystem::S3,
+        ClassSystem::Vctrs,
+        ClassSystem::S4,
+        ClassSystem::S7,
+    ] {
+        let wrapper = generate_trait_r_wrapper(
+            &format_ident!("Foo"),
+            &format_ident!("Bar"),
+            &[],
+            ::std::slice::from_ref(&constant),
+            opts(system, false, false, false),
+        )
+        .unwrap();
+        assert_eq!(wrapper.matches(".val <- .Call(").count(), 1, "{wrapper}");
+        assert!(
+            wrapper.contains(".miniextendr_value(.val, sys.call()) else .val"),
+            "{wrapper}"
+        );
+    }
+}
+
 /// The R names a trait impl builds from its class take the class's R name
 /// through the quiet placeholder, which the wrapper writer resolves through
 /// `MX_CLASS_NAMES` (the Rust name on a miss), so a `class = "..."` rename

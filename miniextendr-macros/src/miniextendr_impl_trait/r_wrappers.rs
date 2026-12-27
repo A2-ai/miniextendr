@@ -649,7 +649,8 @@ fn generate_trait_env_r_wrapper(
 
         // Generate const wrapper
         lines.push(format!("{target} <- function() {{"));
-        lines.push(format!("  {}", call));
+        let body = crate::method_return_builder::standalone_body(&call, ".val", "  ");
+        lines.push(format!("  {body}"));
         lines.push("}".to_string());
         lines.push(String::new());
     }
@@ -909,7 +910,8 @@ fn generate_trait_s3_r_wrapper(
         let call = DotCallBuilder::new(&c_ident).build();
 
         lines.push(format!("{target} <- function() {{"));
-        lines.push(format!("  {}", call));
+        let body = crate::method_return_builder::standalone_body(&call, ".val", "  ");
+        lines.push(format!("  {body}"));
         lines.push("}".to_string());
         lines.push(String::new());
     }
@@ -1151,7 +1153,8 @@ fn push_flat_trait_members(
         let call = DotCallBuilder::new(&c_ident).build();
 
         lines.push(format!("{} <- function() {{", fn_name));
-        lines.push(format!("  {}", call));
+        let body = crate::method_return_builder::standalone_body(&call, ".val", "  ");
+        lines.push(format!("  {body}"));
         lines.push("}".to_string());
         lines.push(String::new());
     }
@@ -1524,7 +1527,8 @@ fn generate_trait_r6_r_wrapper(
         let call = DotCallBuilder::new(&c_ident).build();
 
         lines.push(format!("{target} <- function() {{"));
-        lines.push(format!("  {}", call));
+        let body = crate::method_return_builder::standalone_body(&call, ".val", "  ");
+        lines.push(format!("  {body}"));
         lines.push("}".to_string());
         lines.push(String::new());
     }
