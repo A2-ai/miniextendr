@@ -23,6 +23,7 @@ fn test_return_self() {
     assert_eq!(lines.len(), 4);
     assert!(lines[0].contains(".val <- .Call(C_Counter__new)"));
     assert!(lines[1].contains("inherits(.val, \"rust_condition_value\")"));
+    assert!(lines[1].contains("&& .miniextendr_marked(.val)"));
     assert!(lines[2].contains("class(.val) <- \"Counter\""));
     assert_eq!(lines[3], "  .val");
 }

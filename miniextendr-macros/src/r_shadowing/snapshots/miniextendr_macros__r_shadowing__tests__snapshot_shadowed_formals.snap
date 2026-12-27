@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/r_shadowing/tests.rs
+assertion_line: 276
 expression: "qualify_shadowed_calls(&wrapper, &names)"
 ---
 #' @param length Length, `length(x)` in the docs is left alone.
@@ -10,6 +11,6 @@ shadowed <- function(overwrite = FALSE, length, mode = base::.__MX_MATCH_ARG_CHO
   if (!isTRUE(base::length(length) == 1L)) .miniextendr_arg_error("length", "must have length 1")
   mode <- .miniextendr_match_arg(mode, base::.__MX_MATCH_ARG_CHOICES_C_shadowed.mode., "mode", .__MX_MATCH_ARG_ALIASES_C_shadowed.mode.)
   .val <- .Call(C_shadowed, .call = sys.call(), overwrite, length, mode, if (missing(c)) quote(expr=) else c)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   .val
 }
