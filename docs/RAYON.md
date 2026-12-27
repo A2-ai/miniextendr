@@ -611,7 +611,7 @@ Every framework parallel entry point — the `rayon_bridge` functions
 (`with_r_vec`, `par_map*`, `.collect_r()`, `RParallelIterator`'s default
 methods), `RDataFrameBuilder::build()`, the `serde` columnar par path, and
 the `#[derive(DataFrameRow)]`-generated `from_rows_par` /
-`try_from_dataframe_par` bodies — calls
+`rows_from_dataframe_par` bodies — calls
 `miniextendr_api::parallel::ensure_pool()` before doing any parallel work.
 This builds rayon's global thread pool **once**, sized by the first matching
 rule:

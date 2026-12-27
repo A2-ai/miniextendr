@@ -45,7 +45,7 @@ use std::collections::HashMap;
 /// The write/read verbs are the trait surface — `rows.into_dataframe()?`
 /// (`IntoDataFrame`), `rows.into_dataframe_split()`
 /// (`IntoDataFrameSplit`), `Vec::<Row>::from_dataframe(&df)?`
-/// (`FromDataFrame`) or the one-call `Row::try_from_dataframe(sexp)` reader, and the
+/// (`FromDataFrame`), and the
 /// companion's `From<Vec<Enum>>` / `from_rows_par`.
 ///
 /// # Variant support
@@ -1828,8 +1828,7 @@ pub(super) fn derive_enum_dataframe(
     // region: ColumnarFrame impl on the enum companion (from_rows_par, with `rayon`)
     //
     // The sequential fill is `From<Vec<Enum>>`. Enum companions have no `IntoIterator`:
-    // they are read back across the R boundary via `FromDataFrame` / the one-call
-    // `try_from_dataframe`.
+    // they are read back across the R boundary via `FromDataFrame`.
     let df_methods = quote! {
         ::miniextendr_api::__dataframe_row_when_rayon! {
             impl #impl_generics ::miniextendr_api::dataframe::ColumnarFrame<#row_name #ty_generics>
@@ -1840,17 +1839,6 @@ pub(super) fn derive_enum_dataframe(
         }
     };
     // endregion
-
-    // region: Generate associated methods
-    let (enum_reader_methods, reader_override) =
-        build_enum_reader(row_name, &variant_infos, &columns, attrs, &names).unwrap_or_default();
-    // The row type carries the one-call readers (when reader-capable). The
-    // rows→companion verb is `From<Vec<Row>>`.
-    let row_methods = quote! {
-        impl #impl_generics #row_name #ty_generics #where_clause {
-            #enum_reader_methods
-        }
-    };
 
     // region: Split each variant into its own frame, without NA padding.
     let split_impls = {
@@ -1924,6 +1912,7 @@ pub(super) fn derive_enum_dataframe(
     // FIELDS lists every single-column payload field name across all variants.
     // TAG is the inner enum's #[dataframe(tag = "...")] value (or "" if absent).
     let row_impl = {
+        let reader_override = build_enum_reader(row_name, &variant_infos, &columns, attrs, &names);
         // Collect unique field names from all variant payload fields (single columns only).
         // We skip expanded (fixed/vec) and struct fields — only direct column contributions.
         let mut field_names: Vec<String> = Vec::new();
@@ -2113,7 +2102,6 @@ pub(super) fn derive_enum_dataframe(
         #from_rows_impl
         #df_methods
         #parallel_columns_item
-        #row_methods
         #split_impls
         #row_impl
         #borrow_impl
@@ -2852,7 +2840,7 @@ fn enum_reader_field_value(
     }
 }
 
-/// Build the `try_from_dataframe` / `try_from_dataframe_par` methods for a tagged enum.
+/// Build the `DataFrameRow` reader overrides for a tagged enum.
 ///
 /// Returns `None` if the enum is not reader-capable (tagless, has skipped fields,
 /// has `conflicts = "string"`, or has a field type that can't be read back from R).
@@ -2863,7 +2851,7 @@ fn build_enum_reader(
     columns: &[ResolvedColumn],
     attrs: &DataFrameAttrs,
     names: &ColumnNames<'_>,
-) -> Option<(TokenStream, TokenStream)> {
+) -> Option<TokenStream> {
     // Gate 1: must have a tag column.
     let tag_col_name = attrs.tag.as_deref()?;
 
@@ -3277,10 +3265,7 @@ fn build_enum_reader(
     // For shapes with Struct or factor fields, delegate to sequential (see
     // `par_delegates`). For pure-scalar/expansion shapes, extract all columns on
     // the R thread then parallelize per-row dispatch over pre-extracted owned Vecs.
-    let par_body = if par_delegates {
-        TokenStream::new()
-    } else {
-        // Extract all columns on the R thread, then parallelize per-row dispatch.
+    let par_body = (!par_delegates).then(|| {
         quote! {
             use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
             ::miniextendr_api::optionals::parallel::ensure_pool();
@@ -3300,7 +3285,7 @@ fn build_enum_reader(
             });
             __mx_rayon::ParallelIterator::collect(__mx_rows)
         }
-    };
+    });
     // endregion
 
     Some(super::row_readers(seq_body, par_body))

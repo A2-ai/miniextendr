@@ -106,35 +106,28 @@ fn glob_nested() -> Vec<GlobNested> {
 /// that's missing (without `rayon`) reports -1.
 #[miniextendr(noexport)]
 pub fn glob_import_roundtrip() -> Vec<i32> {
-    use miniextendr_api::into_r::IntoR as _;
-
-    fn count<T>(rows: Result<Vec<T>, String>) -> i32 {
+    fn count<T>(rows: Result<Vec<T>, DataFrameError>) -> i32 {
         rows.map_or(-2, |rows| i32::try_from(rows.len()).unwrap_or(i32::MAX))
     }
 
-    let rows = GlobRowDataFrame::from(glob_rows()).into_sexp();
-    // SAFETY: on the R thread; each frame is fresh and stays protected while
-    // the readers allocate.
-    let rows = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(rows) };
-    let events = GlobEventDataFrame::from(glob_events()).into_sexp();
-    let events = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(events) };
-    let nested = GlobNestedDataFrame::from(glob_nested()).into_sexp();
-    let nested = unsafe { miniextendr_api::gc_protect::OwnedProtect::new(nested) };
+    let rows = glob_rows().into_dataframe().unwrap();
+    let events = glob_events().into_dataframe().unwrap();
+    let nested = glob_nested().into_dataframe().unwrap();
 
     #[cfg(feature = "rayon")]
     let par = [
-        count(GlobRow::try_from_dataframe_par(rows.get())),
-        count(GlobEvent::try_from_dataframe_par(events.get())),
-        count(GlobNested::try_from_dataframe_par(nested.get())),
+        count(Vec::<GlobRow>::from_dataframe_par(&rows)),
+        count(Vec::<GlobEvent>::from_dataframe_par(&events)),
+        count(Vec::<GlobNested>::from_dataframe_par(&nested)),
     ];
     #[cfg(not(feature = "rayon"))]
     let par = [-1; 3];
     vec![
-        count(GlobRow::try_from_dataframe(rows.get())),
+        count(Vec::<GlobRow>::from_dataframe(&rows)),
         par[0],
-        count(GlobEvent::try_from_dataframe(events.get())),
+        count(Vec::<GlobEvent>::from_dataframe(&events)),
         par[1],
-        count(GlobNested::try_from_dataframe(nested.get())),
+        count(Vec::<GlobNested>::from_dataframe(&nested)),
         par[2],
     ]
 }

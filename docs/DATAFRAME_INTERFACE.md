@@ -181,8 +181,10 @@ let rows = SerdeRows::<Row>::from_dataframe(&df)?.into_inner();
 | four conversion error types | one `DataFrameError` |
 
 The redundant public types above have been **removed** (#781) — there is no
-backwards-compat shim. The row type's `try_from_dataframe` remains as the reader
-the trait impls delegate to.
+backwards-compat shim. For a raw `SEXP`, validate it once with
+`let df = DataFrame::from_sexp(sexp)?;`. Both `Vec::<Row>::from_dataframe(&df)?`
+and, with `rayon`, `Vec::<Row>::from_dataframe_par(&df)?` borrow that rooted frame.
+
 The serde columnar assembler has been aligned with the façade (#783): there is
 no separate columnar frame type, and all serde column helpers return
 `DataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired

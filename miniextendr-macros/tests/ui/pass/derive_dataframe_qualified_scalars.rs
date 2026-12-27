@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use miniextendr_api::{DataFrameRow, SEXP};
+use miniextendr_api::{DataFrame, DataFrameError, DataFrameRow, FromDataFrame};
 
 #[derive(DataFrameRow)]
 struct Qualified {
@@ -36,14 +36,14 @@ enum QualifiedEvent {
     Empty,
 }
 
-// Calling the inherent reader is deliberate: DataFrameRow's default
-// exists even when the derive silently omits an unsupported shape's reader.
-fn read(df: SEXP) {
-    let _: Result<Vec<Qualified>, String> = Qualified::try_from_dataframe(df);
-    let _: Result<Vec<QualifiedEvent>, String> = QualifiedEvent::try_from_dataframe(df);
+// Expansion tests also check that both overrides are present, since
+// write-only rows inherit a reader that returns an error.
+fn read(df: &DataFrame) {
+    let _: Result<Vec<Qualified>, DataFrameError> = Vec::<Qualified>::from_dataframe(df);
+    let _: Result<Vec<QualifiedEvent>, DataFrameError> = Vec::<QualifiedEvent>::from_dataframe(df);
     miniextendr_api::__dataframe_row_when_rayon! {
-        let _: Result<Vec<Qualified>, String> = Qualified::try_from_dataframe_par(df);
-        let _: Result<Vec<QualifiedEvent>, String> = QualifiedEvent::try_from_dataframe_par(df);
+        let _: Result<Vec<Qualified>, DataFrameError> = Vec::<Qualified>::from_dataframe_par(df);
+        let _: Result<Vec<QualifiedEvent>, DataFrameError> = Vec::<QualifiedEvent>::from_dataframe_par(df);
     }
 }
 

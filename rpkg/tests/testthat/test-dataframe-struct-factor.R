@@ -69,6 +69,18 @@ test_that("parallel struct factor readers need neither Clone nor Default", {
   }
 })
 
+test_that("row readers validate raw frame metadata before reading columns", {
+  readers <- list(df_struct_factor_roundtrip)
+  if (exists("df_struct_factor_roundtrip_par", mode = "function")) {
+    readers <- c(readers, list(df_struct_factor_roundtrip_par))
+  }
+  for (read in readers) {
+    expect_error(read(1L, "named"), "expected a data frame, got integer")
+    expect_error(read(list(), "named"), "object does not inherit from data.frame", fixed = TRUE)
+    expect_error(read(unname(data.frame(x = 1L)), "named"), "data.frame has no column names", fixed = TRUE)
+  }
+})
+
 test_that("struct factor readers validate levels, type, length and all invalid codes", {
   df <- df_struct_factor("named", FALSE)
   bad <- df

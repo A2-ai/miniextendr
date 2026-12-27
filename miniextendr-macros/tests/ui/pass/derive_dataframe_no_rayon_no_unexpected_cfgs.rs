@@ -19,7 +19,7 @@
 use miniextendr_macros::DataFrameRow;
 
 /// Scalar struct — emits `From<Vec<Point>>`/`from_rows_par` (builder) and
-/// `try_from_dataframe`/`try_from_dataframe_par` (reader). No `IntoList`:
+/// `rows_from_dataframe`/`rows_from_dataframe_par` (reader). No `IntoList`:
 /// nothing the derive generates converts a row to a list.
 #[derive(DataFrameRow)]
 pub struct Point {

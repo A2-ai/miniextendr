@@ -925,7 +925,7 @@ pub enum Nested {
     Without { id: i32 },
 }
 
-// Rows with `try_from_dataframe` readers: every field reads back, including
+// Rows with `FromDataFrame` readers: every field reads back, including
 // qualified strings (#2036). Without a nested struct the `rayon` reader
 // assembles rows by index; with one it hands off to the sequential reader.
 #[derive(miniextendr_api::DataFrameRow)]
@@ -966,11 +966,11 @@ pub enum TaggedNested {
 }
 
 #[miniextendr]
-pub fn read_rows(frame: SEXP) -> i32 {
-    let rows = Readable::try_from_dataframe(frame).map_or(0, |r| r.len());
-    let events = ReadableEvent::try_from_dataframe(frame).map_or(0, |r| r.len());
-    let nested = TaggedNested::try_from_dataframe(frame).map_or(0, |r| r.len());
-    let outer = Outer::try_from_dataframe(frame).map_or(0, |r| r.len());
+pub fn read_rows(frame: DataFrame) -> i32 {
+    let rows = <::std::vec::Vec<Readable> as ::miniextendr_api::FromDataFrame>::from_dataframe(&frame).map_or(0, |r| r.len());
+    let events = <::std::vec::Vec<ReadableEvent> as ::miniextendr_api::FromDataFrame>::from_dataframe(&frame).map_or(0, |r| r.len());
+    let nested = <::std::vec::Vec<TaggedNested> as ::miniextendr_api::FromDataFrame>::from_dataframe(&frame).map_or(0, |r| r.len());
+    let outer = <::std::vec::Vec<Outer> as ::miniextendr_api::FromDataFrame>::from_dataframe(&frame).map_or(0, |r| r.len());
     i32::try_from(rows + events + nested + outer).unwrap_or(i32::MAX)
 }
 

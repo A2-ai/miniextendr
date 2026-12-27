@@ -1,4 +1,4 @@
-//! Borrowed rows should use Rayon only for the Rust fill.
+//! Owned and borrowed rows should use Rayon only for the Rust fill.
 #![cfg(feature = "rayon")]
 
 use crate::r_test_utils;
@@ -7,6 +7,56 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use miniextendr_api::{DataFrameRow, IntoDataFrame, IntoList};
+
+// A skipped field drops wherever the row is consumed. Equal columns alone
+// would not tell us if the derive always selected the sequential fallback.
+#[derive(Default)]
+struct WorkerDrop;
+
+static WORKER_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+impl Drop for WorkerDrop {
+    fn drop(&mut self) {
+        if miniextendr_api::rayon_bridge::rayon::current_thread_index().is_some() {
+            WORKER_DROPS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+#[derive(DataFrameRow)]
+struct Owned {
+    id: i32,
+    #[dataframe(skip)]
+    probe: WorkerDrop,
+}
+
+#[derive(DataFrameRow)]
+struct Local {
+    id: i32,
+    #[dataframe(skip)]
+    probe: std::rc::Rc<WorkerDrop>,
+}
+
+#[test]
+fn owned_rows_use_workers_only_when_send() {
+    use miniextendr_api::dataframe::ColumnarFrame;
+    let rows = (0..256)
+        .map(|id| Owned {
+            id,
+            probe: WorkerDrop,
+        })
+        .collect();
+    let columns = OwnedDataFrame::from_rows_par(rows);
+    assert_eq!(columns.id, (0..256).collect::<Vec<_>>());
+    assert_eq!(WORKER_DROPS.swap(0, Ordering::Relaxed), 256);
+
+    let columns = LocalDataFrame::from_rows_par(vec![Local {
+        id: 42,
+        probe: std::rc::Rc::new(WorkerDrop),
+    }]);
+    assert_eq!(columns.id, [42]);
+    assert_eq!(WORKER_DROPS.load(Ordering::Relaxed), 0);
+}
 
 static WORKER_CLONES: AtomicUsize = AtomicUsize::new(0);
 

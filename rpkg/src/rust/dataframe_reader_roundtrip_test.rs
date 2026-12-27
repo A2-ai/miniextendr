@@ -1,7 +1,7 @@
 //! Round-trip fixtures for the non-scalar `FromDataFrame` readers (#782, #809).
 //!
 //! `#[derive(DataFrameRow)]` now generates an R→Rust reader
-//! (`try_from_dataframe` / `_par`, surfaced as `Vec::<Row>::from_dataframe(&df)`)
+//! (`Vec::<Row>::from_dataframe(&df)` or its `_par` counterpart)
 //! for the struct-path shapes that previously had only a *writer*:
 //!
 //!   - column expansion: `[T; N]`, `Vec<T>` + `width`, `Vec<T>`/`Box<[T]>` + `expand`
@@ -432,11 +432,19 @@ pub fn with_int_map_roundtrip_par(df: SEXP) -> SEXP {
 // endregion (map-column round-trips)
 
 // region: gctorture fixtures (no-arg, self-contained)
-//
-// The struct-flatten reader allocates a fresh sub-frame (`select` + `strip_prefix`)
-// per nested field and holds it (protected) across the recursive read, so it must
-// survive a `gctorture(TRUE)` sweep. These build a frame with the writer, then read
-// it straight back with the reader while the assembled frame SEXP is held live.
+
+/// The writer's frame stays rooted through column extraction and nested reads.
+/// Compare each reader with the original rows, including moved and NA cells.
+pub(crate) fn assert_reader_roundtrip<R>(rows: Vec<R>)
+where
+    R: Clone + PartialEq + std::fmt::Debug,
+    Vec<R>: IntoDataFrame + FromDataFrame,
+{
+    let frame = rows.clone().into_dataframe().unwrap();
+    assert_eq!(Vec::<R>::from_dataframe(&frame).unwrap(), rows);
+    #[cfg(feature = "rayon")]
+    assert_eq!(Vec::<R>::from_dataframe_par(&frame).unwrap(), rows);
+}
 
 /// Drives the basic struct-flatten reader under gctorture.
 #[miniextendr(noexport)]
@@ -450,9 +458,7 @@ pub fn gc_stress_reader_struct_flatten() {
             },
         })
         .collect();
-    let df = rows.clone().into_dataframe().unwrap();
-    let _back: Vec<ROuter> = <Vec<ROuter>>::from_dataframe(&df).unwrap();
-    let _ = df;
+    assert_reader_roundtrip(rows);
 }
 
 /// Drives the recursive (three-level) struct-flatten reader under gctorture.
@@ -469,9 +475,7 @@ pub fn gc_stress_reader_nested_flatten() {
             },
         })
         .collect();
-    let df = rows.clone().into_dataframe().unwrap();
-    let _back: Vec<RNestOuter> = <Vec<RNestOuter>>::from_dataframe(&df).unwrap();
-    let _ = df;
+    assert_reader_roundtrip(rows);
 }
 
 /// Drives the list-column reader under gctorture. The reader does per-row R access in
@@ -484,9 +488,7 @@ pub fn gc_stress_reader_list_column() {
             data: vec![i as f64, (i as f64) * 2.0],
         })
         .collect();
-    let df = rows.clone().into_dataframe().unwrap();
-    let _back: Vec<RListVecRow> = <Vec<RListVecRow>>::from_dataframe(&df).unwrap();
-    let _ = df;
+    assert_reader_roundtrip(rows);
 }
 
 /// Drives the map-column reader (#764) under gctorture. `Vec<map>: TryFromSexp`
@@ -503,9 +505,7 @@ pub fn gc_stress_reader_map_column() {
             ]),
         })
         .collect();
-    let df = rows.clone().into_dataframe().unwrap();
-    let _back: Vec<RMapRow> = <Vec<RMapRow>>::from_dataframe(&df).unwrap();
-    let _ = df;
+    assert_reader_roundtrip(rows);
 }
 
 /// Drives the non-String-keyed map reader (#919) under gctorture. The reader
@@ -524,11 +524,10 @@ pub fn gc_stress_reader_int_map() {
             },
         })
         .collect();
-    let df = rows.clone().into_dataframe().unwrap();
-    let _back: Vec<WithIntMap> = <Vec<WithIntMap>>::from_dataframe(&df).unwrap();
-    assert_eq!(rows, _back);
-    let _ = df;
+    assert_reader_roundtrip(rows);
 }
+
+// endregion
 
 // region: column-expansion reader fixtures (#1026)
 //
@@ -538,34 +537,11 @@ pub fn gc_stress_reader_int_map() {
 // expanded columns. Both halves store SEXPs across allocations, so each shape
 // needs a no-arg fixture for the fast `gctorture(TRUE)` sweep — the arg-taking
 // `reader_*_roundtrip(df)` entrypoints are skipped by it (#1026).
-//
-// All fixtures route through `roundtrip_rooted` / `roundtrip_rooted_par`, which
-// root the writer-produced frame SEXP for the whole read. A Rust `DataFrame`
-// binding is `Copy` and does NOT protect its SEXP, so under `gctorture(TRUE)`
-// the reader's intermediate sub-frame / typed-vector allocations would reclaim
-// the parent frame mid-read. In production the frame is an R-rooted call
-// argument (`reader_*_roundtrip(df)`); the explicit root stands in for that —
-// the same pattern the #807 enum-reader fixtures use.
-
-/// Write `rows` to a frame, root the frame SEXP, read it straight back with the
-/// sequential reader, and assert the round-trip is value-exact.
-fn roundtrip_rooted<R>(rows: Vec<R>)
-where
-    R: Clone + PartialEq + std::fmt::Debug,
-    Vec<R>: IntoDataFrame + FromDataFrame,
-{
-    let sexp = rows.clone().into_dataframe().unwrap().into_sexp();
-    // Root the frame for the whole read — see region header.
-    let _guard = unsafe { miniextendr_api::OwnedProtect::new(sexp) };
-    let frame = DataFrame::from_sexp(sexp).unwrap();
-    let back: Vec<R> = <Vec<R>>::from_dataframe(&frame).unwrap();
-    assert_eq!(rows, back);
-}
 
 /// Drives the fixed-array (`[f64; 3]`) expansion reader under gctorture.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_fixed() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RFixedRow {
                 id: i,
@@ -578,7 +554,7 @@ pub fn gc_stress_reader_fixed() {
 /// Drives the pinned-width `Vec<f64>` expansion reader under gctorture.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_pinned() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RPinnedRow {
                 name: format!("r{i}"),
@@ -593,7 +569,7 @@ pub fn gc_stress_reader_pinned() {
 /// the boxed slice.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_box_pinned() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RBoxPinnedRow {
                 k: i,
@@ -609,7 +585,7 @@ pub fn gc_stress_reader_box_pinned() {
 pub fn gc_stress_reader_auto() {
     // Uniform width so `into_dataframe` can re-expand (auto-expand requires a
     // consistent per-row length across the batch).
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RAutoRow {
                 name: format!("a{i}"),
@@ -628,7 +604,7 @@ pub fn gc_stress_reader_auto() {
 /// `.into()` conversion on the boxed-slice container.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_auto_box() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RAutoBoxRow {
                 tag: format!("t{i}"),
@@ -648,7 +624,7 @@ pub fn gc_stress_reader_auto_box() {
 /// exercises the STRSXP sub-column select + densify path.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_flatten_mixed() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RTaggedOuter {
                 id: i,
@@ -671,7 +647,7 @@ pub fn gc_stress_reader_flatten_mixed() {
 /// conversion.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_list_box() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RListBoxRow {
                 tag: format!("g{i}"),
@@ -686,7 +662,7 @@ pub fn gc_stress_reader_list_box() {
 /// each element SEXP must stay protected across the next allocation.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_list_multi() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RListMultiRow {
                 ids: vec![i, i * 10],
@@ -704,11 +680,11 @@ pub fn gc_stress_reader_list_multi() {
 /// existing `gc_stress_reader_map_column` covers the `BTreeMap` variant; this
 /// exercises the non-deterministic-key HashMap path through the same
 /// list-of-named-lists read machinery. The per-row maps round-trip exactly
-/// (`HashMap` equality is order-insensitive), so `roundtrip_rooted`'s value
+/// (`HashMap` equality is order-insensitive), so `assert_reader_roundtrip`'s value
 /// comparison holds despite HashMap's non-deterministic iteration order.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_hashmap() {
-    roundtrip_rooted(
+    assert_reader_roundtrip(
         (0..16)
             .map(|i| RHashMapRow {
                 label: format!("w{i}"),
@@ -725,9 +701,8 @@ pub fn gc_stress_reader_hashmap() {
 
 // region: parallel reader entrypoints (feature = "rayon")
 //
-// `from_dataframe_par` exercises `try_from_dataframe_par`. Column-expansion shapes
-// take the genuine off-thread index-assembly path; struct-flatten shapes delegate
-// to the sequential reader (to avoid imposing `Inner: Clone`) — both are covered.
+// Column expansions assemble rows off-thread. Flattened structs delegate
+// to the sequential reader to avoid imposing `Inner: Clone`.
 
 /// Parallel fixed-array round-trip (real off-thread assembly). Columns `id`, `coords_1..3`.
 /// @param df data.frame with `id` and `coords_1`/`coords_2`/`coords_3`.
@@ -749,117 +724,6 @@ pub fn reader_flatten_roundtrip_par(df: SEXP) -> SEXP {
     let frame = DataFrame::from_sexp(df).unwrap();
     let rows: Vec<ROuter> = <Vec<ROuter>>::from_dataframe_par(&frame).unwrap();
     rows.into_dataframe().unwrap().into_sexp()
-}
-
-// endregion
-
-// region: parallel reader gctorture fixtures (#1026)
-//
-// `from_dataframe_par` (the `try_from_dataframe_par` path) reads column SEXPs on
-// the R main thread, then assembles rows off-thread. The arg-taking
-// `reader_*_roundtrip_par(df)` entrypoints are skipped by the fast no-arg
-// `gctorture(TRUE)` sweep, so each parallel reader shape needs its own no-arg
-// fixture. `roundtrip_rooted_par` builds the frame with the writer, roots the
-// frame SEXP (see the sequential region header), and reads it back through the
-// parallel reader — driving the genuine off-thread index-assembly path under GC
-// pressure.
-
-/// Parallel sibling of [`roundtrip_rooted`]: roots the frame SEXP, then reads
-/// it back with `from_dataframe_par`.
-#[cfg(feature = "rayon")]
-fn roundtrip_rooted_par<R>(rows: Vec<R>)
-where
-    R: Clone + PartialEq + std::fmt::Debug,
-    Vec<R>: IntoDataFrame + FromDataFrame,
-{
-    let sexp = rows.clone().into_dataframe().unwrap().into_sexp();
-    let _guard = unsafe { miniextendr_api::OwnedProtect::new(sexp) };
-    let frame = DataFrame::from_sexp(sexp).unwrap();
-    let back: Vec<R> = <Vec<R>>::from_dataframe_par(&frame).unwrap();
-    assert_eq!(rows, back);
-}
-
-/// Drives the parallel fixed-array (`[f64; 3]`) reader under gctorture.
-#[cfg(feature = "rayon")]
-#[miniextendr(noexport)]
-pub fn gc_stress_reader_fixed_par() {
-    roundtrip_rooted_par(
-        (0..16)
-            .map(|i| RFixedRow {
-                id: i,
-                coords: [i as f64, (i as f64) * 2.0, (i as f64) * 3.0],
-            })
-            .collect(),
-    );
-}
-
-/// Drives the parallel struct-flatten reader under gctorture.
-#[cfg(feature = "rayon")]
-#[miniextendr(noexport)]
-pub fn gc_stress_reader_flatten_par() {
-    roundtrip_rooted_par(
-        (0..16)
-            .map(|i| ROuter {
-                id: i,
-                origin: RInner {
-                    x: i as f64,
-                    y: (i as f64) * 2.0,
-                },
-            })
-            .collect(),
-    );
-}
-
-/// Drives the parallel opaque list-column (`Vec<f64>`) reader under gctorture.
-/// The off-thread index assembly walks the VECSXP list-column per row.
-#[cfg(feature = "rayon")]
-#[miniextendr(noexport)]
-pub fn gc_stress_reader_list_vec_par() {
-    roundtrip_rooted_par(
-        (0..16)
-            .map(|i| RListVecRow {
-                id: i,
-                data: vec![i as f64, (i as f64) * 2.0],
-            })
-            .collect(),
-    );
-}
-
-/// Drives the parallel String-keyed map-column reader under gctorture.
-#[cfg(feature = "rayon")]
-#[miniextendr(noexport)]
-pub fn gc_stress_reader_map_par() {
-    roundtrip_rooted_par(
-        (0..16)
-            .map(|i| RMapRow {
-                id: i,
-                opts: std::collections::BTreeMap::from([
-                    (format!("k{i}"), i),
-                    ("shared".to_string(), i * 2),
-                ]),
-            })
-            .collect(),
-    );
-}
-
-/// Drives the parallel non-String-keyed map-column reader (#919) under
-/// gctorture. Walks the two `tally_keys` / `tally_values` VECSXP list-columns
-/// per row off-thread. Includes an empty-map row to exercise the empty-Vec path.
-#[cfg(feature = "rayon")]
-#[miniextendr(noexport)]
-pub fn gc_stress_reader_int_map_par() {
-    roundtrip_rooted_par(
-        (0..16)
-            .map(|i| WithIntMap {
-                id: i,
-                tally: if i == 0 {
-                    std::collections::BTreeMap::new()
-                } else {
-                    std::collections::BTreeMap::from([(i, i as f64), (i * 2, (i * 3) as f64)])
-                },
-            })
-            .collect(),
-    );
 }
 
 // endregion
