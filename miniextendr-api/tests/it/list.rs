@@ -1107,6 +1107,27 @@ struct RequiredColumns {
 }
 
 #[test]
+fn handwritten_try_from_reads_a_frame_without_a_derive() {
+    use miniextendr_api::{DataFrame, DataFrameError, FromDataFrame};
+
+    struct RowCount(usize);
+    impl TryFrom<&DataFrame> for RowCount {
+        type Error = DataFrameError;
+
+        fn try_from(frame: &DataFrame) -> Result<Self, Self::Error> {
+            Ok(Self(frame.nrow()))
+        }
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let frame = DataFrame::builder(7).build();
+        assert_eq!(RowCount::from_dataframe(&frame).unwrap().0, 7);
+        #[cfg(feature = "rayon")]
+        assert_eq!(RowCount::from_dataframe_par(&frame).unwrap().0, 7);
+    });
+}
+
+#[test]
 fn typed_columns_check_shape_and_preserve_missing_cells_and_empty_projections() {
     use miniextendr_api::{DataFrame, FromDataFrame, IntoDataFrame, expression::r_eval_str_global};
     r_test_utils::with_r_thread(|| {
@@ -1132,6 +1153,13 @@ fn typed_columns_check_shape_and_preserve_missing_cells_and_empty_projections() 
             "structure(list(id=1:2, group=1:3, other=1:3), class='data.frame', row.names=1:3)",
         );
         let err = ExactColumns::try_from(&bad).err().unwrap().to_string();
+        assert_eq!(
+            ExactColumns::from_dataframe(&bad)
+                .err()
+                .unwrap()
+                .to_string(),
+            err
+        );
         for part in ["`id`: expected 3 rows, got 2", "column `group`", "other"] {
             assert!(err.contains(part), "{err}");
         }

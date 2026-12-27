@@ -1247,7 +1247,9 @@ pub trait IntoDataFrame: Sized {
 /// R `data.frame` → Rust data. The data-frame analogue of
 /// [`TryFromSexp`].
 ///
-/// Implemented by `#[derive(DataFrameRow)]` for `Vec<Row>` and by the serde row path.
+/// A projection implementing `TryFrom<&DataFrame, Error = DataFrameError>`
+/// automatically gets this trait. `Vec<Row>` and `SerdeRows`
+/// use their own row readers.
 ///
 /// # Parallel fast path
 ///
@@ -1262,6 +1264,15 @@ pub trait FromDataFrame: Sized {
     #[cfg(feature = "rayon")]
     fn from_dataframe_par(df: &DataFrame) -> Result<Self, DataFrameError> {
         Self::from_dataframe(df)
+    }
+}
+
+impl<T> FromDataFrame for T
+where
+    T: for<'a> TryFrom<&'a DataFrame, Error = DataFrameError>,
+{
+    fn from_dataframe(df: &DataFrame) -> Result<Self, DataFrameError> {
+        Self::try_from(df)
     }
 }
 

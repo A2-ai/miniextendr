@@ -189,12 +189,6 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
             }
         }
 
-        impl #impl_generics ::miniextendr_api::FromDataFrame for #name #ty_generics #where_clause {
-            fn from_dataframe(__mx_df: &::miniextendr_api::DataFrame) -> ::core::result::Result<Self, ::miniextendr_api::DataFrameError> {
-                <Self as ::core::convert::TryFrom<_>>::try_from(__mx_df)
-            }
-        }
-
         impl #impl_generics ::miniextendr_api::TryFromSexp for #name #ty_generics #where_clause {
             type Error = ::miniextendr_api::from_r::SexpError;
             const NATIVE_BORROW: ::core::option::Option<::miniextendr_api::from_r::NativeBorrow> =
