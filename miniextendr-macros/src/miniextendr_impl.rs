@@ -5016,6 +5016,19 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                     crate::r_wrapper_builder::PRINT_NEEDS_FORMAT,
                 ));
             }
+            if let Some(own) = parsed.included_methods().find(|other| {
+                let name = other.r_method_name();
+                other.method_attrs.generic.as_deref().unwrap_or(&name) == "print"
+                    && other.method_attrs.class == m.method_attrs.class
+            }) {
+                return Err(syn::Error::new(
+                    span,
+                    format!(
+                        "the class has a `print` method, `{}`: remove it, or `print` here",
+                        own.ident
+                    ),
+                ));
+            }
         }
         if (m.method_attrs.receiver.is_some() || m.method_attrs.no_dispatch_dots) && !instance {
             return Err(syn::Error::new_spanned(
