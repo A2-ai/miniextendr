@@ -4293,11 +4293,19 @@ pub(crate) const RAISE_CONDITION_HELPER_FN: &str =
 const WRAPPER_RAISE_CONDITION_HELPER_FN: &str =
     raise_condition_helper_fn!(".miniextendr_frame_call");
 
+/// Both direct-return paths have checked the transport class. Match the
+/// VECSXP and exact scalar logical marker in `error_value::has_condition_marker`.
+#[cfg(not(target_arch = "wasm32"))]
+const MARKED_HELPER: &str = r#".miniextendr_marked <- function(.val) {
+  typeof(.val) == "list" && isTRUE(attr(.val, "__rust_condition__", exact = TRUE))
+}
+"#;
+
 /// The fast path in a plain-return wrapper has already checked the class.
 /// An unmarked value with that class is an ordinary R return value.
 #[cfg(not(target_arch = "wasm32"))]
 const VALUE_HELPER: &str = r#".miniextendr_value <- function(.val, .call_default) {
-  if (isTRUE(attr(.val, "__rust_condition__"))) .miniextendr_raise_condition(.val, .call_default) else .val
+  if (.miniextendr_marked(.val)) .miniextendr_raise_condition(.val, .call_default) else .val
 }
 "#;
 
@@ -4408,7 +4416,8 @@ const WRAPPERS_PREAMBLE_HEADER: &str = "# Rebuild the package to regenerate thes
 /// Emit an optional preamble helper only when a collected fragment names it.
 ///
 /// A name in a roxygen comment also keeps its helper, which is harmless.
-/// The one dependency between optional helpers is explicit:
+/// Keep dependencies between optional helpers explicit: the plain return
+/// uses the same marker predicate as early returns, and
 /// `.miniextendr_caller_call` raises through `.miniextendr_arg_error`. The
 /// helpers every preamble has (condition transport, the frame resolver, the
 /// conversion-error class) are written unconditionally.
@@ -4420,8 +4429,10 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
     // the scalar matcher from the several-choice matcher's name.
     let scalar = uses(".miniextendr_match_arg(");
     let several = uses(".miniextendr_match_arg_several(");
+    let plain = uses(".miniextendr_value(");
     for (needed, helper) in [
-        (uses(".miniextendr_value("), VALUE_HELPER),
+        (plain || uses(".miniextendr_marked("), MARKED_HELPER),
+        (plain, VALUE_HELPER),
         (caller, CALLER_CALL_HELPER),
         (
             uses(".miniextendr_field_at") || uses(".miniextendr_field_index_error"),

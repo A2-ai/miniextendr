@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 11410
 expression: wrapper
 ---
 #' @title Bag Class
@@ -14,7 +15,7 @@ Bag <- new.env(parent = emptyenv())
 Bag$new <- function(values) {
   if (!is.double(values)) .miniextendr_arg_error("values", "must be double")
   .val <- .Call(C_miniextendr_macros_Bag__new, .call = sys.call(), values)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   class(.val) <- "Bag"
   .val
 }

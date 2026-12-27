@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 10426
 expression: wrapper
 ---
 #' @title Engine S3 Class
@@ -19,7 +20,7 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
       !(typeof(x) == "externalptr" && is.character(substitute(name)) && !is.object(name) && length(name) == 1L && !is.na(match(name, .rdata_fields_Engine)))) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (is.na(match(name, .rdata_fields_Engine))) {
     if (typeof(x) == "externalptr") return(NULL)
@@ -41,7 +42,7 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
       !(typeof(x) == "externalptr" && !...length() && is.character(substitute(i)) && !is.object(i) && length(i) == 1L && !is.na(match(i, .rdata_fields_Engine)))) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (typeof(x) == "externalptr") {
     if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i", "exact"), class = .rdata_error_class_Engine, call = environment())
@@ -65,7 +66,7 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 names.Engine <- function(x) {
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (typeof(x) != "externalptr") return(NextMethod())
   .rdata_fields_Engine
@@ -80,7 +81,7 @@ as.list.Engine <- function(x, ...) {
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment") &&
       !(typeof(x) == "externalptr" && !...length())) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (is.environment(x)) return(as.list.environment(x, ...))
   if (typeof(x) != "externalptr") return(NextMethod())
@@ -88,7 +89,7 @@ as.list.Engine <- function(x, ...) {
   .bulk <- .rdata_list_Engine
   if (!is.null(.bulk)) {
     .val <- .bulk(x)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
     names(.val) <- .rdata_fields_Engine
     return(.val)
   }
@@ -96,7 +97,7 @@ as.list.Engine <- function(x, ...) {
   names(.out) <- .rdata_fields_Engine
   for (.k in seq_along(.rdata_fields_Engine)) {
     .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
     .out[.k] <- list(.val)
   }
   .out
@@ -118,7 +119,7 @@ as.list.Engine <- function(x, ...) {
 length.Engine <- function(x) {
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (typeof(x) != "externalptr") return(NextMethod())
   length(.rdata_fields_Engine)
@@ -133,7 +134,7 @@ length.Engine <- function(x) {
 `[.Engine` <- function(x, i, ...) {
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (typeof(x) != "externalptr") return(NextMethod())
   if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i"), class = .rdata_error_class_Engine, call = environment())
@@ -149,7 +150,7 @@ length.Engine <- function(x) {
 c.Engine <- function(..., recursive = FALSE, use.names = TRUE) {
   if (.rdata_every_read_Engine && typeof(..1) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(..1, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (typeof(..1) != "externalptr") return(NextMethod())
   .args <- list(...)
@@ -167,7 +168,7 @@ c.Engine <- function(..., recursive = FALSE, use.names = TRUE) {
 unlist.Engine <- function(x, recursive = TRUE, use.names = TRUE) {
   if (.rdata_every_read_Engine && typeof(x) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(x, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   if (typeof(x) != "externalptr") return(NextMethod())
   unlist(as.list(x), recursive = recursive, use.names = use.names)
@@ -182,7 +183,7 @@ unlist.Engine <- function(x, recursive = TRUE, use.names = TRUE) {
 with.Engine <- function(data, expr, ...) {
   if (.rdata_every_read_Engine && typeof(data) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(data, TRUE)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
   eval(substitute(expr), if (typeof(data) == "externalptr") as.list(data) else data, enclos = parent.frame())
 }
@@ -199,7 +200,7 @@ with.Engine <- function(data, expr, ...) {
     return(NextMethod())
   }
   .val <- .rdata_set_Engine(x, name, value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 }
 
@@ -219,6 +220,6 @@ with.Engine <- function(data, expr, ...) {
     return(NextMethod())
   }
   .val <- .rdata_set_Engine(x, i, value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 }

@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 10022
 expression: wrapper
 ---
 # Bag::new (<unspecified>:1:1)
@@ -11,7 +12,7 @@ expression: wrapper
 new_bag <- function(values) {
   if (!is.double(values)) .miniextendr_arg_error("values", "must be double")
   .val <- .Call(C_miniextendr_macros_Bag__new, .call = sys.call(), values)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   structure(.val, class = "Bag")
 }
 
@@ -47,7 +48,7 @@ new_bag <- function(values) {
   if (!is.double(value)) .miniextendr_arg_error("value", "must be double", environment())
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1", environment())
   .val <- .Call(C_miniextendr_macros_Bag__set_at, .call = environment(), x, i, value, nargs())
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 }
 

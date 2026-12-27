@@ -39,7 +39,7 @@ pub fn condition_check_lines(indent: &str) -> Vec<String> {
 /// `environment()` for S3 dispatch (#1851).
 pub fn condition_check_lines_with_default(indent: &str, raise_default: &str) -> Vec<String> {
     vec![format!(
-        "{indent}if (inherits(.val, \"rust_condition_value\") && isTRUE(attr(.val, \"__rust_condition__\"))) return(.miniextendr_raise_condition(.val, {raise_default}))"
+        "{indent}if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, {raise_default}))"
     )]
 }
 

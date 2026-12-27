@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 6289
 expression: generate_env_r_wrapper(&parsed)
 ---
 #' @title Widget Class
@@ -13,7 +14,7 @@ Widget <- new.env(parent = emptyenv())
 #' @rdname Widget
 Widget$new <- function() {
   .val <- .Call(C_miniextendr_macros_Widget__new, .call = sys.call())
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   class(.val) <- "Widget"
   .val
 }
@@ -27,7 +28,7 @@ Widget$update <- function(step = 1L, verbose = FALSE) {
   if (!is.logical(verbose)) .miniextendr_arg_error("verbose", "must be logical")
   if (!isTRUE(length(verbose) == 1L)) .miniextendr_arg_error("verbose", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Widget__update, .call = sys.call(), .mx_self, step, verbose)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 

@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 7119
 expression: generate_s3_r_wrapper(&parsed)
 ---
 # Counter::new (<unspecified>:1:1)
@@ -12,7 +13,7 @@ new_counter <- function(value) {
   if (!is.integer(value)) .miniextendr_arg_error("value", "must be integer")
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Counter__new, .call = sys.call(), value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   structure(.val, class = "Counter")
 }
 
@@ -93,7 +94,7 @@ if (!base::exists("increment", mode = "function")) {
 #' @export
 increment.Counter <- function(x, ...) {
   .val <- .Call(C_miniextendr_macros_Counter__increment, .call = environment(), x)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 }
 
@@ -103,7 +104,7 @@ increment.Counter <- function(x, ...) {
 #' @export
 counter_zero <- function() {
   .val <- .Call(C_miniextendr_macros_Counter__zero, .call = sys.call())
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   structure(.val, class = "Counter")
 }
 

@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 7166
 expression: generate_s7_r_wrapper(&parsed)
 ---
 #' @title Range S7 Class
@@ -16,7 +17,7 @@ Range <- S7::new_class("Range",
   properties = list(
     .ptr = S7::class_any,
     length = S7::new_property(class = S7::class_double, getter = function(self) { .val <- .Call(C_miniextendr_macros_Range__length, .call = NULL, self@.ptr); if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, NULL) else .val }),
-    midpoint = S7::new_property(class = S7::class_double, getter = function(self) { .val <- .Call(C_miniextendr_macros_Range__get_midpoint, .call = NULL, self@.ptr); if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, NULL) else .val }, setter = function(self, value) { .val <- .Call(C_miniextendr_macros_Range__set_midpoint, .call = NULL, self@.ptr, value); if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, NULL)); self })
+    midpoint = S7::new_property(class = S7::class_double, getter = function(self) { .val <- .Call(C_miniextendr_macros_Range__get_midpoint, .call = NULL, self@.ptr); if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, NULL) else .val }, setter = function(self, value) { .val <- .Call(C_miniextendr_macros_Range__set_midpoint, .call = NULL, self@.ptr, value); if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, NULL)); self })
   ),
   constructor = function(start, end, .ptr = NULL) {
     if (is.null(.ptr)) {
@@ -29,7 +30,7 @@ Range <- S7::new_class("Range",
       S7::new_object(S7::S7_object(), .ptr = .ptr)
     } else {
       .val <- .Call(C_miniextendr_macros_Range__new, .call = sys.call(), start, end)
-      if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
       S7::new_object(S7::S7_object(), .ptr = .val)
     }
   }
