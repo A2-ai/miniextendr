@@ -61,7 +61,6 @@ pub use crate::{
     list,
     miniextendr,
     reexport,
-    typed_dataframe,
     typed_list,
 };
 // endregion

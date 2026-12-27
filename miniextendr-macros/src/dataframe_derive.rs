@@ -212,7 +212,7 @@ fn parse_dataframe_attrs(input: &DeriveInput) -> syn::Result<DataFrameAttrs> {
 /// Mutually exclusive combinations (`as_list` + `expand`, `as_list` + `width`,
 /// `as_factor` + `as_list`, `as_factor` + `expand`, `as_factor` + `width`) are
 /// rejected during parsing.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(super) struct FieldAttrs {
     /// `#[dataframe(skip)]` -- omit this field from the DataFrame entirely.
     pub(super) skip: bool,
@@ -4941,6 +4941,7 @@ fn row_readers(seq: TokenStream, par: TokenStream) -> (TokenStream, TokenStream)
     (methods, readers)
 }
 
+pub(crate) mod columns;
 mod enum_expansion;
 mod remote;
 use enum_expansion::derive_enum_dataframe;
