@@ -70,6 +70,11 @@ rules. `#[miniextendr(dataframe(columns, exact))]` rejects undeclared columns.
 Use `#[dataframe(rename = "dose.mg")]` on a field to read and return the same
 R column name. Other field options apply only to row mode.
 
+`Measurements::from_dataframe(&frame)?` uses the same checks as `try_from`.
+Handwritten projections get `FromDataFrame` too: implement
+`TryFrom<&DataFrame, Error = DataFrameError>` for the projection, not both
+traits. A parallel read uses the same conversion for projections.
+
 `nrow()` counts rows and `ncol()` counts present columns. If every field is
 optional, the macro adds a private row count so a projection with no columns
 can still represent a nonempty frame. Put `#[derive(Default)]` below the

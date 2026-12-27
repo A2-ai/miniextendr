@@ -1,4 +1,4 @@
-//! A remote definition owns the conversion methods. The foreign type
+//! The local companion collects local and remote rows. The foreign type
 //! needs no trait impl and its layout need not match the definition's.
 
 use proc_macro2::TokenStream;
@@ -75,42 +75,51 @@ fn check_fields(input: &DeriveInput, remote: &Path) -> TokenStream {
     }
 }
 
-/// Transpose an iterator directly into the companion. Both owned row sources
-/// use the same fill; only the remote constructor names a different type.
-pub(super) fn from_rows(
+/// Use the same transposition for both iterator item types. Enum patterns
+/// name the source constructor, not the companion or its type arguments.
+pub(super) fn companion_impls(
     input: &DeriveInput,
     df_name: &syn::Ident,
     remote: Option<&Path>,
+    column_list: TokenStream,
     body: impl Fn(&TokenStream) -> TokenStream,
 ) -> TokenStream {
     let row = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let local_body = body(&quote! { #row });
     let mut iter = format_ident!("__MxRows");
     while input.generics.type_params().any(|p| p.ident == iter)
         || input.generics.const_params().any(|p| p.ident == iter)
     {
         iter = format_ident!("{iter}_");
     }
-    let remote_impl = remote.map(|path| {
-        let checks = check_fields(input, path);
-        let remote_body = body(&quote! { #path });
+    let from_iter = |item: TokenStream, fill: TokenStream| {
         quote! {
-            #checks
-            impl #impl_generics #row #ty_generics #where_clause {
-                /// Move the remote rows into an owned R data frame.
-                pub fn from_remote(rows: impl ::core::iter::IntoIterator<Item = #path>) -> ::core::result::Result<
-                    ::miniextendr_api::DataFrame, ::miniextendr_api::dataframe::DataFrameError,
-                > {
-                    let columns: #df_name #ty_generics = { #remote_body };
-                    ::miniextendr_api::dataframe::adopt_column_list(
-                        ::miniextendr_api::dataframe::ColumnSource::into_column_list(columns)
-                    )
+            impl #impl_generics ::core::iter::FromIterator<#item> for #df_name #ty_generics #where_clause {
+                fn from_iter<#iter: ::core::iter::IntoIterator<Item = #item>>(rows: #iter) -> Self {
+                    #fill
                 }
             }
         }
+    };
+    let local = from_iter(quote!(#row #ty_generics), body(&quote!(#row)));
+    let remote = remote.map(|path| {
+        let checks = check_fields(input, path);
+        let collect = from_iter(quote!(#path), body(&quote!(#path)));
+        quote!(#checks #collect)
     });
     quote! {
+        impl #impl_generics ::miniextendr_api::dataframe::ColumnSource for #df_name #ty_generics #where_clause {
+            fn into_column_list(self) -> ::miniextendr_api::List {
+                #column_list
+            }
+        }
+        impl #impl_generics ::miniextendr_api::IntoDataFrame for #df_name #ty_generics #where_clause {
+            fn into_dataframe(self) -> ::core::result::Result<::miniextendr_api::DataFrame, ::miniextendr_api::DataFrameError> {
+                ::miniextendr_api::dataframe::adopt_column_list(
+                    ::miniextendr_api::dataframe::ColumnSource::into_column_list(self)
+                )
+            }
+        }
         impl #impl_generics ::core::convert::From<::std::vec::Vec<#row #ty_generics>>
             for #df_name #ty_generics #where_clause
         {
@@ -118,13 +127,7 @@ pub(super) fn from_rows(
                 ::core::iter::FromIterator::from_iter(rows)
             }
         }
-        impl #impl_generics ::core::iter::FromIterator<#row #ty_generics>
-            for #df_name #ty_generics #where_clause
-        {
-            fn from_iter<#iter: ::core::iter::IntoIterator<Item = #row #ty_generics>>(rows: #iter) -> Self {
-                #local_body
-            }
-        }
-        #remote_impl
+        #local
+        #remote
     }
 }

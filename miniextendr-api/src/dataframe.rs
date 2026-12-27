@@ -1236,8 +1236,9 @@ impl IntoR for DataFrame {
 
 /// Rust data → R `data.frame`. The data-frame analogue of [`IntoR`].
 ///
-/// Implemented for `Vec<Row>` when `Row` derives `DataFrameRow` (struct or enum), and by the
-/// serde column path. Call it on your data: `rows.into_dataframe()?`.
+/// Implemented for `Vec<Row>` and its columnar companion when `Row` derives
+/// `DataFrameRow`, and by the serde column path. Use `rows.into_dataframe()?`
+/// or collect an iterator into the companion and call `columns.into_dataframe()?`.
 ///
 /// Borrowed rows convert too: `rows.as_slice().into_dataframe()?` or
 /// `(&rows).into_dataframe()?` (`&[Row]` / `&Vec<Row>`) build the same frame without
@@ -1271,7 +1272,9 @@ pub trait IntoDataFrame: Sized {
 /// R `data.frame` → Rust data. The data-frame analogue of
 /// [`TryFromSexp`].
 ///
-/// Implemented by `#[derive(DataFrameRow)]` for `Vec<Row>` and by the serde row path.
+/// A projection implementing `TryFrom<&DataFrame, Error = DataFrameError>`
+/// automatically gets this trait. `Vec<Row>` and `SerdeRows`
+/// use their own row readers.
 ///
 /// # Parallel fast path
 ///
@@ -1286,6 +1289,15 @@ pub trait FromDataFrame: Sized {
     #[cfg(feature = "rayon")]
     fn from_dataframe_par(df: &DataFrame) -> Result<Self, DataFrameError> {
         Self::from_dataframe(df)
+    }
+}
+
+impl<T> FromDataFrame for T
+where
+    T: for<'a> TryFrom<&'a DataFrame, Error = DataFrameError>,
+{
+    fn from_dataframe(df: &DataFrame) -> Result<Self, DataFrameError> {
+        Self::try_from(df)
     }
 }
 
@@ -1504,26 +1516,6 @@ pub trait ColumnSource {
         }
         out
     }
-
-    /// Assemble this source into a validated [`DataFrame`].
-    ///
-    /// The column engine always sets the `data.frame` class (even for an empty frame); the one
-    /// exception is the unnamed-row degradation, which returns a bare unclassed empty list — the
-    /// old `panic!("unnamed list elements")` case, now a clean `Err(UnnamedColumns)`.
-    ///
-    /// The `Vec<Row>` implementation of [`IntoDataFrame`] calls this on the
-    /// row's companion after transposing the rows into columns.
-    fn into_dataframe(self) -> Result<DataFrame, DataFrameError>
-    where
-        Self: Sized,
-    {
-        use crate::SexpExt as _;
-        let sexp = self.into_column_list().as_sexp();
-        if !sexp.is_data_frame() {
-            return Err(DataFrameError::UnnamedColumns);
-        }
-        Ok(unsafe { DataFrame::from_built_sexp(sexp) })
-    }
 }
 // endregion
 
@@ -1597,11 +1589,11 @@ pub trait DataFrameRow: Sized {
     /// unless `#[dataframe(name = "...")]` renames it. A row that nests this
     /// one builds the companion through this type, whatever its name.
     #[cfg(not(feature = "rayon"))]
-    type Companion: ColumnSource + From<Vec<Self>>;
+    type Companion: ColumnSource + IntoDataFrame + From<Vec<Self>>;
 
     /// The same columnar companion with the parallel fill or its sequential fallback.
     #[cfg(feature = "rayon")]
-    type Companion: ColumnSource + ColumnarFrame<Self>;
+    type Companion: ColumnSource + IntoDataFrame + ColumnarFrame<Self>;
 
     /// Read the columns of an already validated frame. Write-only shapes
     /// keep this default, including when nested in a readable row.

@@ -2903,13 +2903,7 @@ fn derive_struct_dataframe(
     };
 
     let companion_column_list = column_list_body(&|name| quote! { self.#name }, length_ref, false);
-    let into_dataframe_impl = quote! {
-        impl #impl_generics ::miniextendr_api::convert::ColumnSource for #df_name #ty_generics #where_clause {
-            fn into_column_list(self) -> ::miniextendr_api::List {
-                #companion_column_list
-            }
-        }
-    };
+
     // endregion
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
@@ -3229,32 +3223,38 @@ fn derive_struct_dataframe(
         .map(|(name, _)| quote! { let _ = __mx_row.#name; })
         .collect();
 
-    let from_rows_impl = remote::from_rows(input, df_name, attrs.remote.as_ref(), |_| {
-        if has_len_field {
-            // With no columns to carry the length, count actual rows, not a hint.
-            return quote! {
-                let mut __mx_len = 0usize;
+    let companion_impls = remote::companion_impls(
+        input,
+        df_name,
+        attrs.remote.as_ref(),
+        companion_column_list,
+        |_| {
+            if has_len_field {
+                // With no columns to carry the length, count actual rows, not a hint.
+                return quote! {
+                    let mut __mx_len = 0usize;
+                    for __mx_row in rows {
+                        #(#skip_bindings)*
+                        __mx_len += 1;
+                    }
+                    #df_name { _len: __mx_len, #phantom_init }
+                };
+            }
+            quote! {
+                let rows = ::core::iter::IntoIterator::into_iter(rows);
+                let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
+                #(#col_vec_inits)*
                 for __mx_row in rows {
                     #(#skip_bindings)*
-                    __mx_len += 1;
+                    #(#col_pushes)*
                 }
-                #df_name { _len: __mx_len, #phantom_init }
-            };
-        }
-        quote! {
-            let rows = ::core::iter::IntoIterator::into_iter(rows);
-            let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
-            #(#col_vec_inits)*
-            for __mx_row in rows {
-                #(#skip_bindings)*
-                #(#col_pushes)*
+                #df_name {
+                    #phantom_init
+                    #(#col_struct_fields),*
+                }
             }
-            #df_name {
-                #phantom_init
-                #(#col_struct_fields),*
-            }
-        }
-    });
+        },
+    );
     // endregion
 
     // region: Generate from_rows_par (parallel scatter-write via ColumnWriter)
@@ -4316,8 +4316,7 @@ fn derive_struct_dataframe(
 
     Ok(quote! {
         #dataframe_struct
-        #into_dataframe_impl
-        #from_rows_impl
+        #companion_impls
         #df_methods
         #parallel_columns_item
         #into_iterator_impl

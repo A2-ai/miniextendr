@@ -928,7 +928,12 @@ fn remote_rows_use_constant_headroom() {
             .map(|id| id.to_string()..(id + 1).to_string())
             .collect();
         let borrowed = under_headroom(|| Labels::from_remote_ref(&rows).unwrap());
-        let owned = under_headroom(|| Labels::from_remote(rows).unwrap());
+        let owned = under_headroom(|| {
+            rows.into_iter()
+                .collect::<LabelsDataFrame>()
+                .into_dataframe()
+                .unwrap()
+        });
         for frame in [borrowed, owned] {
             assert_eq!(frame.nrow(), N);
             assert_eq!(

@@ -970,13 +970,6 @@ pub(super) fn derive_enum_dataframe(
     };
 
     let companion_column_list = column_list_body(&|name| quote! { self.#name }, length_ref, false);
-    let into_dataframe_impl = quote! {
-        impl #impl_generics ::miniextendr_api::convert::ColumnSource for #df_name #ty_generics #where_clause {
-            fn into_column_list(self) -> ::miniextendr_api::List {
-                #companion_column_list
-            }
-        }
-    };
 
     // A datetime column without its miniextendr-api feature names the feature.
     let datetime_assertions = datetime_feature_assertions(variant_infos.iter().flat_map(|vi| {
@@ -1413,8 +1406,12 @@ pub(super) fn derive_enum_dataframe(
         col_struct_fields.push(quote! { #name: #local });
     }
 
-    let from_rows_impl =
-        super::remote::from_rows(input, df_name, attrs.remote.as_ref(), |source| {
+    let companion_impls = super::remote::companion_impls(
+        input,
+        df_name,
+        attrs.remote.as_ref(),
+        companion_column_list,
+        |source| {
             let match_arms = fill_arms(source, false, &|name| {
                 let local = column_local(name);
                 quote! { &mut #local }
@@ -1435,7 +1432,8 @@ pub(super) fn derive_enum_dataframe(
                     #(#col_struct_fields),*
                 }
             }
-        });
+        },
+    );
     // endregion
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
@@ -2098,8 +2096,7 @@ pub(super) fn derive_enum_dataframe(
 
     Ok(quote! {
         #dataframe_struct
-        #into_dataframe_impl
-        #from_rows_impl
+        #companion_impls
         #df_methods
         #parallel_columns_item
         #split_impls

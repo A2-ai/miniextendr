@@ -166,7 +166,9 @@ fn a_refused_number_is_named_with_its_position() {
         refuses::<u64>("-1", "-1 is out of range for u64");
         refuses::<i32>("2^31", "2147483648 is out of range for i32");
         refuses::<i64>("2^63", "9.223372036854776e18 is out of range for i64");
-        refuses::<u64>("1e300", "1e300 is out of range for u64");
+        // R's decimal parser can round 1e300 differently across platforms.
+        // Supply the exact binary64 value whose shortest spelling is 1e300.
+        refuses::<u64>("0x1.7e43c8800759cp+996", "1e300 is out of range for u64");
         refuses::<i16>("2.5", "2.5 is not a whole number");
         refuses::<i64>("NaN", "NaN is not a whole number");
         refuses::<u32>("Inf", "Inf is not a whole number");
