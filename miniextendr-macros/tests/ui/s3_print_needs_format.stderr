@@ -1,0 +1,19 @@
+error: `print` writes a `print` method that shows what the class's `format` method returns: use it as `s3(generic = "format", print)`
+ --> tests/ui/s3_print_needs_format.rs:5:58
+  |
+5 | #[miniextendr(s3(generic = "summary", class = "receipt", print))]
+  |                                                          ^^^^^
+
+error: `print` writes a `print` method that shows what the class's `format` method returns: use it as `s3(generic = "format", print)`
+  --> tests/ui/s3_print_needs_format.rs:19:44
+   |
+19 |     #[miniextendr(s3(generic = "toString", print))]
+   |                                            ^^^^^
+
+warning: unused import: `SEXP`
+ --> tests/ui/s3_print_needs_format.rs:3:36
+  |
+3 | use miniextendr_api::{ExternalPtr, SEXP, miniextendr};
+  |                                    ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

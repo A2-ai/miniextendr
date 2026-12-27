@@ -334,8 +334,30 @@ The string is returned directly (visible), which is correct for `format()`.
 
 ## Implementing Both `print` and `format`
 
-A complete type should implement both. The standard R pattern is for `print` to call
-`format` internally, but with miniextendr each method dispatches to separate Rust code:
+A complete type should implement both. When `print` only shows what `format`
+returns, add `print` to the `format` method:
+
+```rust
+#[miniextendr(s3(generic = "format", class = "receipt", print))]
+pub fn format_receipt(x: List, _dots: ...) -> Vec<String> {
+    vec!["A receipt".to_string(), format!("{} entries", x.len())]
+}
+```
+
+This also writes and registers the `print` method, on the same help page:
+
+```r
+print.receipt <- function(x, ...) {
+  writeLines(format(x, ...))
+  invisible(x)
+}
+```
+
+It works on a method of an `#[miniextendr(s3)]` impl block too:
+`#[miniextendr(s3(generic = "format", print))]`. An R6 class needs neither: R6
+prints an object with its `format` method.
+
+To print something else, write both methods:
 
 ```rust
 #[derive(ExternalPtr)]

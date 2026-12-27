@@ -276,6 +276,18 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
         lines.push("}".to_string());
         lines.push(String::new());
+        if ctx.method.method_attrs.s3_print.is_some() {
+            if class_has_no_rd {
+                lines.push("#' @noRd".to_string());
+            } else {
+                super::push_member_rdname(&mut lines, &ctx.method.doc_tags, &class_name);
+            }
+            lines.push(crate::r_wrapper_builder::print_method(
+                &method_class_suffix,
+                should_register_s3method,
+            ));
+            lines.push(String::new());
+        }
     }
 
     // Static methods as regular functions

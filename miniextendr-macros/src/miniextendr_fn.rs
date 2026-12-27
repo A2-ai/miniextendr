@@ -3333,6 +3333,9 @@ pub(crate) struct MiniextendrFnAttrs {
     pub(crate) s3_generic: Option<String>,
     /// S3 class suffix for the method (e.g., "my_vctr" or "my_vctr.my_vctr" for double-dispatch).
     pub(crate) s3_class: Option<String>,
+    /// `s3(generic = "format", class = "...", print)`: the wrapper of the
+    /// `format` method also writes the class's `print` method.
+    pub(crate) s3_print: Option<proc_macro2::Span>,
     /// Typed list validation spec for dots parameter.
     ///
     /// Use `#[miniextendr(dots = typed_list!(...))]` to automatically validate dots
@@ -4428,6 +4431,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
         let mut return_pref_span: Option<proc_macro2::Span> = None;
         let mut s3_generic = None;
         let mut s3_class = None;
+        let mut s3_print = None;
         let mut dots_spec = None;
         let mut dots_policy = None;
         let mut dots_span = None;
@@ -4707,10 +4711,12 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
                                 let _: syn::Token![=] = meta.input.parse()?;
                                 let value: syn::LitStr = meta.input.parse()?;
                                 s3_class = Some(value.value());
+                            } else if meta.path.is_ident("print") {
+                                s3_print = Some(meta.path.span());
                             } else {
-                                return Err(
-                                    meta.error("unknown s3 option; expected `generic` or `class`")
-                                );
+                                return Err(meta.error(
+                                    "unknown s3 option; expected `generic`, `class` or `print`",
+                                ));
                             }
                             Ok(())
                         })?;
@@ -4898,6 +4904,7 @@ impl syn::parse::Parse for MiniextendrFnAttrs {
             return_pref_span,
             s3_generic,
             s3_class,
+            s3_print,
             dots_spec,
             dots_policy,
             dots_span,

@@ -785,6 +785,9 @@ pub struct MethodAttrs {
     pub generic: Option<String>,
     /// The package defines this explicit S4 generic in its own namespace.
     pub owns_s4_generic: bool,
+    /// `s3(generic = "format", print)`: the class's `print` method shows what
+    /// this `format` method returns.
+    pub s3_print: Option<proc_macro2::Span>,
     /// First formal of an existing S3/S4 generic (for example `object` for show).
     pub receiver: Option<String>,
     /// Omit the automatic dispatch dots for an existing S3/S4 generic.
@@ -1872,6 +1875,8 @@ impl ParsedMethod {
                                 return Err(inner.error("use `own` once inside `s4(generic = \"...\", own)`"));
                             }
                             method_attrs.owns_s4_generic = true;
+                        } else if inner.path.is_ident("print") && meta.path.is_ident("s3") {
+                            method_attrs.s3_print = Some(inner.path.span());
                         } else if inner.path.is_ident("generic") {
                             let _: syn::Token![=] = inner.input.parse()?;
                             let value: syn::LitStr = inner.input.parse()?;
@@ -5001,6 +5006,16 @@ fn check_method_formals(parsed: &ParsedImpl) -> syn::Result<()> {
                 m.method_attrs.generic.as_deref(),
                 &m.ident,
             )?;
+        }
+        if let Some(span) = m.method_attrs.s3_print {
+            let name = m.r_method_name();
+            let generic = m.method_attrs.generic.as_deref().unwrap_or(&name);
+            if parsed.class_system != ClassSystem::S3 || !instance || generic != "format" {
+                return Err(syn::Error::new(
+                    span,
+                    crate::r_wrapper_builder::PRINT_NEEDS_FORMAT,
+                ));
+            }
         }
         if (m.method_attrs.receiver.is_some() || m.method_attrs.no_dispatch_dots) && !instance {
             return Err(syn::Error::new_spanned(
