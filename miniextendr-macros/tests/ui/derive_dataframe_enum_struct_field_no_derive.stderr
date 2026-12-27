@@ -1,21 +1,3 @@
-error[E0277]: the trait bound `Point: DataFrameRowConvert` is not satisfied
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:14:32
-   |
-14 |     Located { id: i32, origin: Point },
-   |                                ^^^^^ unsatisfied trait bound
-   |
-help: the trait `DataFrameRowConvert` is not implemented for `Point`
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:6:1
-   |
- 6 | struct Point {
-   | ^^^^^^^^^^^^
-help: the trait `DataFrameRowConvert` is implemented for `Event`
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:11:10
-   |
-11 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^
-   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
-
 error[E0277]: the trait `DataFrameRow` is not implemented for `Point`
   --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:14:32
    |
@@ -30,29 +12,6 @@ help: the trait `DataFrameRow` is not implemented for `Point`
    = note: struct- and enum-typed variant fields are flattened by default into prefixed columns; the inner type must implement `DataFrameRow` for this to work
    = note: a `jiff` or `time` datetime field is one column when its type is spelled by its crate path (`jiff::Timestamp`, `time::Date`, …); a bare imported name is flattened like a struct
 help: the trait `DataFrameRow` is implemented for `Event`
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:11:10
-   |
-11 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^
-note: required by a bound in `_assert_inner_is_dataframe_row`
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:11:10
-   |
-11 | #[derive(DataFrameRow)]
-   |          ^^^^^^^^^^^^ required by this bound in `_assert_inner_is_dataframe_row`
-   = note: this error originates in the derive macro `DataFrameRow` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0277]: the trait bound `Point: DataFramePayloadFields` is not satisfied
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:14:32
-   |
-14 |     Located { id: i32, origin: Point },
-   |                                ^^^^^ unsatisfied trait bound
-   |
-help: the trait `DataFramePayloadFields` is not implemented for `Point`
-  --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:6:1
-   |
- 6 | struct Point {
-   | ^^^^^^^^^^^^
-help: the trait `DataFramePayloadFields` is implemented for `Event`
   --> tests/ui/derive_dataframe_enum_struct_field_no_derive.rs:11:10
    |
 11 | #[derive(DataFrameRow)]
