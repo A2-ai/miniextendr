@@ -39,6 +39,8 @@ pub struct RustConversionBuilder {
     /// if any: their converted value is checked right after the conversion
     /// (see [`Self::with_no_na`]).
     no_na_params: Vec<(String, Option<String>)>,
+    /// `range` and `finite` parameters (Rust name), see [`Self::limits_check`].
+    limits: Vec<(String, crate::miniextendr_fn::Limits)>,
     /// Parameters (Rust name) declared with parameter markers
     /// (`Checked<T>` / `Unchecked<T>`, #1566), outermost first: the inner
     /// type converts, then the value is wrapped (see
@@ -67,6 +69,7 @@ impl RustConversionBuilder {
             match_arg_several_ok_params: Vec::new(),
             layered_choice_params: Vec::new(),
             no_na_params: Vec::new(),
+            limits: Vec::new(),
             param_markers: Vec::new(),
             formals: crate::r_wrapper_builder::Formals::default(),
             self_type: None,
@@ -259,6 +262,105 @@ impl RustConversionBuilder {
         self
     }
 
+    /// Check the converted value of a parameter (its Rust name) against its
+    /// `range` and `finite`.
+    pub fn with_limits(
+        mut self,
+        param_name: String,
+        limits: crate::miniextendr_fn::Limits,
+    ) -> Self {
+        self.limits.push((param_name, limits));
+        self
+    }
+
+    /// The check of a parameter's `range` and `finite`, after its conversion.
+    fn limits_check(&self, pat_type: &syn::PatType) -> Option<TokenStream> {
+        let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() else {
+            return None;
+        };
+        let ident = &pat_ident.ident;
+        let name = crate::naming::ident_name(ident);
+        let (_, limits) = self.limits.iter().find(|(n, _)| *n == name)?;
+        let finite = limits.finite;
+        let expected = self.limited_expectation(pat_type, ident);
+        let range = match &limits.range {
+            Some(range) => quote!(#range),
+            None => quote!(..),
+        };
+        // An error about the range's type points at the range.
+        let span = limits
+            .range
+            .as_ref()
+            .map_or_else(|| pat_type.ty.span(), Spanned::span);
+        let refusal = self.limits_refusal(
+            pat_type,
+            &quote_spanned! {span=>
+                ::miniextendr_api::limits::__mx_outside(&#ident, &__mx_range, #finite)
+            },
+            &quote_spanned! {span=>
+                ::miniextendr_api::limits::__mx_expected(&#ident, #expected, &__mx_range, #finite)
+            },
+        );
+        Some(quote_spanned! {span=> {
+            let __mx_range = #range;
+            #refusal
+        } })
+    }
+
+    /// What the parameter's type takes, which its limits narrow; empty when
+    /// the macro has no wording for the type.
+    fn limited_expectation(&self, pat_type: &syn::PatType, ident: &syn::Ident) -> String {
+        let name = crate::naming::ident_name(ident);
+        let ty = pat_type.ty.as_ref();
+        if self
+            .conversion(&name)
+            .strict_input(self.strict, ty, ident)
+            .is_some()
+        {
+            crate::r_preconditions::strict_conversion_expectation(ty)
+        } else {
+            crate::r_preconditions::conversion_expectation(ty, self.should_coerce(&name))
+        }
+        .unwrap_or_default()
+    }
+
+    /// `if let Some(e) = <outside> { return <the conversion condition>; }`,
+    /// worded `'<p>' must be <expected>: <what was got>`.
+    fn limits_refusal(
+        &self,
+        pat_type: &syn::PatType,
+        outside: &TokenStream,
+        expected: &TokenStream,
+    ) -> TokenStream {
+        let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() else {
+            return TokenStream::new();
+        };
+        let span = pat_type.ty.span();
+        let r_name = self.formals.of_ident(&pat_ident.ident);
+        let rust_type = crate::type_inspect::type_display(&pat_type.ty);
+        let call = crate::naming::call_slot_ident();
+        let value = conversion_value_tokens(
+            &ConversionSubject {
+                expected: Expected::RunTime(expected),
+                quoted: &r_name,
+                param: &r_name,
+                nullable: false,
+                rust_type: &rust_type,
+            },
+            &quote! { ::core::option::Option::Some(#call) },
+            span,
+        );
+        let err = crate::naming::conversion_error_ident();
+        // SAFETY (of the emitted `unsafe`): as for a conversion's `Err` arm, the
+        // check runs inside the wrapper's with_r_unwind_protect closure, on the
+        // R main thread.
+        quote_spanned! {span=>
+            if let ::core::option::Option::Some(#err) = #outside {
+                return unsafe { #value };
+            }
+        }
+    }
+
     /// Name each argument by its R formal (#1842) in its conversion
     /// condition: the message's `'<p>'` and `e$param`. Without a declared
     /// formal, the Rust name without leading underscores.
@@ -296,7 +398,16 @@ impl RustConversionBuilder {
         let span = pat_type.ty.span();
         let rebinds = markers.iter().rev().map(|marker| {
             let wrapped = marker.wrap(ident);
-            quote_spanned! {span=> let #ident = #wrapped; }
+            let check =
+                (marker.family() == crate::type_inspect::ParamMarkerFamily::Limits).then(|| {
+                    let expected = self.limited_expectation(pat_type, ident);
+                    self.limits_refusal(
+                        pat_type,
+                        &quote_spanned! {span=> #ident.__mx_outside() },
+                        &quote_spanned! {span=> #ident.__mx_expected(#expected) },
+                    )
+                });
+            quote_spanned! {span=> let #ident = #wrapped; #check }
         });
         Some(quote! { #(#rebinds)* })
     }
@@ -591,6 +702,7 @@ impl RustConversionBuilder {
             .into_iter()
             .chain(self.conversion_stmts(pat_type, sexp_ident))
             .chain(bind)
+            .chain(self.limits_check(pat_type))
             .chain(self.marker_rebind(pat_type))
             .collect()
     }

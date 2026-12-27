@@ -303,6 +303,7 @@ mod lazy_tests;
 mod lbfgsb_tests;
 #[allow(deprecated)] // Intentional: tests #[deprecated] integration
 mod lifecycle_tests;
+mod limits_tests;
 mod list_newtype_vec_tests;
 mod list_pairlist_tests;
 #[cfg(feature = "log")]

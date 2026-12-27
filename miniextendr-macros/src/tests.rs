@@ -1527,6 +1527,31 @@ fn parsed_fn_non_na_marker_errors() {
     }
 }
 
+/// `range` and `finite` come from the parameter, `InRange` and `Finite` from
+/// its type, which may name a constant as a limit.
+#[test]
+fn parsed_fn_limits() {
+    use crate::type_inspect::ParamMarker;
+    let parsed = parsed_fn(quote::quote! {
+        fn f(
+            #[miniextendr(range = 1.0.., finite)] a: f64,
+            b: InRange<Option<u32>, 0, MAX>,
+            c: Finite<f64>,
+        ) {}
+    });
+    assert_eq!(arg_types(parsed.inputs()), ["f64", "Option<u32>", "f64"]);
+    let limits = &parsed.param_attrs("a").unwrap().limits;
+    assert!(limits.finite);
+    assert!(matches!(limits.range, Some(syn::Expr::Range(_))));
+    assert_eq!(
+        parsed.param_markers(),
+        [
+            ("b".to_string(), vec![ParamMarker::InRange]),
+            ("c".to_string(), vec![ParamMarker::Finite]),
+        ]
+    );
+}
+
 /// The C wrapper checks a `NonNa` argument before converting it and
 /// rebuilds the value unchecked after the conversion; the message is
 /// `no_na`'s, the author's when given.
@@ -1789,7 +1814,7 @@ fn parsed_fn_param_not_inherits_errors() {
         ),
         (
             quote::quote! { fn f(#[miniextendr(not_inherits = "a")] d: &Dots) {} },
-            "`inherits` / `not_inherits` / `no_na` cannot apply to the variadic (...) parameter",
+            "`inherits` / `not_inherits` / `no_na` / `range` / `finite` cannot apply to the variadic (...) parameter",
         ),
         (
             quote::quote! { fn f(#[miniextendr(inherits = "a", not_inherits = "a")] x: List) {} },

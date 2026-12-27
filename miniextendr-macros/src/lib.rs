@@ -1421,6 +1421,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     let mut layered_choice_params_list: Vec<(String, rust_conversion_builder::ChoiceLeaf)> =
         Vec::new();
     let mut no_na_params_list: Vec<(String, Option<String>)> = Vec::new();
+    let mut limits_list: Vec<(String, miniextendr_fn::Limits)> = Vec::new();
     for input in inputs.iter() {
         if let syn::FnArg::Typed(pt) = input
             && let syn::Pat::Ident(pat_ident) = pt.pat.as_ref()
@@ -1448,6 +1449,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
                 && attrs.checks.no_na
             {
                 no_na_params_list.push((param_name.clone(), attrs.checks.no_na_message.clone()));
+            }
+            if let Some(attrs) = parsed.param_attrs(&param_name) {
+                limits_list.push((param_name.clone(), attrs.limits.clone()));
             }
             if let Some(leaf) = parsed
                 .param_attrs(&param_name)
@@ -1578,6 +1582,9 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
     }
     for (param, message) in no_na_params_list {
         c_wrapper_builder = c_wrapper_builder.no_na(param, message);
+    }
+    for (param, limits) in &limits_list {
+        c_wrapper_builder = c_wrapper_builder.limits(param, limits);
     }
     let mut has_convert = false;
     for input in inputs.iter() {

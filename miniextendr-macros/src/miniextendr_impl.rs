@@ -2048,6 +2048,10 @@ impl ParsedMethod {
                     // `no_na(p, q(message = "..."))` — R-side `!anyNA(p)` checks.
                     method_attrs.match_arg_span.get_or_insert(meta.path.span());
                     crate::miniextendr_fn::parse_method_no_na(&meta, &mut method_attrs.per_param)?;
+                } else if meta.path.is_ident("range") || meta.path.is_ident("finite") {
+                    // `range(p = 1..=24)` / `finite(p, q)`: limits on numbers.
+                    method_attrs.match_arg_span.get_or_insert(meta.path.span());
+                    crate::miniextendr_fn::parse_method_limits(&meta, &mut method_attrs.per_param)?;
                 } else if let Some(check) = crate::miniextendr_fn::ClassCheck::of(&meta.path) {
                     // `inherits(p = "cls_a, cls_b", q(class = "cls", message = "..."))` —
                     // R-side `inherits(p, c(...))` checks; `not_inherits(...)` the
@@ -2304,7 +2308,7 @@ impl ParsedMethod {
                     }
                 } else {
                     return Err(meta.error(
-                        "unknown attribute; expected one of: skip, constructor, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
+                        "unknown attribute; expected one of: skip, constructor, env, r6, s3, s4, s7, vctrs, defaults, check_interrupt, coerce, no_coerce, strict, no_strict, preconditions, no_preconditions, call = none, rng, unwrap_in_r, wrap, prefer, serialize, serde_error, as, lifecycle, r_name, postfix, r_entry, r_post_checks, r_on_exit, noexport, internal, invisible, visible, match_arg, match_arg_several_ok, choices, choices_several_ok, aliases, option, no_default, inherits, not_inherits, no_na, range, finite, dots = typed_list!(...) | empty | forward(allow = [...]) | data"
                     ));
                 }
                 Ok(())
@@ -4179,6 +4183,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         if attrs.checks.no_na {
             builder = builder.no_na(rust_name.clone(), attrs.checks.no_na_message.clone());
         }
+        builder = builder.limits(rust_name, &attrs.limits);
     }
     // `Checked<T>` / `Unchecked<T>` parameters (#1566) convert as `T` and are
     // wrapped back before the call.

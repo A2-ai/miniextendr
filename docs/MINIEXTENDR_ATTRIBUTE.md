@@ -997,6 +997,9 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `no_na` | R check `!anyNA(x)`: the argument must not be (or contain) `NA`; `NaN` is refused too. On a type that reads more values as missing than `anyNA()` sees (`AsNumeric*`, `AsInteger*`, `AsCharacter*`, and aliases or derived newtypes of them), the converted value is checked too. On an `Either` written out in the signature (not behind an alias), the check runs only after the conversion, for the arm taken (see below) |
 | `no_na(message = "...")` | The same check, failing with your message |
 | `NonNa<T>` (a type, not an attribute) | `no_na` written in the parameter type: the body receives a `NonNa<T>`, which holds no `NA` (see [Refusing NA in the type](#refusing-na-in-the-type-nonna)) |
+| `range = 1..=24` | The number, or every number of a vector, lies in this range (see [Limits on numbers](#limits-on-numbers)) |
+| `finite` | No infinite number and no `NaN` |
+| `InRange<T, MIN, MAX>` / `Finite<T>` (types, not attributes) | `range` and `finite` written in the parameter type |
 | `preconditions` / `no_preconditions` | Keep or drop this argument's type-derived R guards, where the wrapper has them, whatever the function, impl or crate says (the `Checked<T>` / `Unchecked<T>` spelling; see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `r_name = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals)) |
 
@@ -1109,6 +1112,60 @@ themselves can be wrapped. A `#[derive(TryFromSexp)]` newtype arm or a
 `Result<T, ()>` arm is checked as the `T` it wraps: with
 `struct Table(DataFrame)`, `Either<AsNumeric, Table>` lets a data frame with
 `NA` cells through, and a `Result<AsNumeric, ()>` arm still refuses `NA`.
+
+##### Limits on numbers
+
+`range` and `finite` say which numbers an argument takes. The wrapper refuses
+the others before the body runs:
+
+```rust
+#[miniextendr]
+pub fn run(
+    #[miniextendr(range = 1..=24)] workers: u32,
+    #[miniextendr(range = 0.0..=1.0, r_name = "conf.level")] level: f64,
+    #[miniextendr(finite, default = "NULL")] lower: Option<f64>,
+) -> f64 { /* ... */ }
+```
+
+```r
+run(25, 0.95)
+#> Error: 'workers' must be a single non-negative number, from 1 to 24: got 25
+run(4, 0.95, Inf)
+#> Error: 'lower' must be NULL or a single double, finite: got Inf
+```
+
+This is the argument error of a failed conversion, with `e$param` and
+`e$rust_type`. On a method, name the parameters:
+`#[miniextendr(range(workers = 1..=24, by = 0.0..), finite(lower))]`.
+
+- `range` takes any Rust range of the parameter's number type, with constants
+  if you like: `1..=MAX_WORKERS`, `0.0..1.0`, `0.0..`. A double needs double
+  limits (`0.0..=1.0`, not `0..=1`). For an open lower end, give a pair of
+  `std::ops::Bound`s.
+- For a whole number, take an integer type: it refuses a fraction.
+- `NA` and `NaN` are outside every range. `None` (a `NULL`, or an `NA` that
+  the type reads as `None`) and an omitted `Missing` are not checked.
+- In a vector every element is checked. The error lists those outside, and
+  `e$index` has their positions.
+- Integers and floats work, with `Option`, `Nullable`, `Missing`, `Vec` and
+  slices of them, and `AsNumeric` / `AsInteger` with their vectors. For a type
+  of your own, implement `miniextendr_api::limits::Numbers`. An `RVector` is
+  refused at compile time, since a check would read every element.
+
+The type forms are `InRange<T, MIN, MAX>`, with both limits included, and
+`Finite<T>`. The body receives a value that says what was checked, and reads
+it with `*` or `into_inner()`:
+
+```rust
+#[miniextendr]
+pub fn run(workers: InRange<u32, 1, 24>, level: InRange<f64, 0, 1>) -> f64 {
+    f64::from(*workers) * *level
+}
+```
+
+Rust allows only whole numbers as limits in a type. For other limits use
+`range`. Like `NonNa` these types go outermost (`InRange<Option<f64>, 0, 1>`),
+and in Rust code `InRange::new(value)` returns `None` for a value outside.
 
 ##### Refusing NA in the type: `NonNa`
 
