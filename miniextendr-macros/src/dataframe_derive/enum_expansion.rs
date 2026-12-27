@@ -1433,27 +1433,29 @@ pub(super) fn derive_enum_dataframe(
         col_struct_fields.push(quote! { #name: #local });
     }
 
-    let from_vec_impl = super::remote::from_vec(input, df_name, attrs.remote.as_ref(), |source| {
-        let match_arms = fill_arms(source, false, &|name| {
-            let local = column_local(name);
-            quote! { &mut #local }
-        });
-        quote! {
-            let __mx_len = rows.len();
-            #tag_init
-            #(#col_vec_inits)*
-            for __mx_row in rows {
-                match __mx_row {
-                    #(#match_arms)*
+    let from_rows_impl =
+        super::remote::from_rows(input, df_name, attrs.remote.as_ref(), |source| {
+            let match_arms = fill_arms(source, false, &|name| {
+                let local = column_local(name);
+                quote! { &mut #local }
+            });
+            quote! {
+                let rows = ::core::iter::IntoIterator::into_iter(rows);
+                let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
+                #tag_init
+                #(#col_vec_inits)*
+                for __mx_row in rows {
+                    match __mx_row {
+                        #(#match_arms)*
+                    }
+                }
+                #df_name {
+                    #tag_struct_field
+                    #phantom_init
+                    #(#col_struct_fields),*
                 }
             }
-            #df_name {
-                #tag_struct_field
-                #phantom_init
-                #(#col_struct_fields),*
-            }
-        }
-    });
+        });
     // endregion
 
     // region: DataFrameRowBorrow — the borrowed fill (#2307)
@@ -2135,7 +2137,7 @@ pub(super) fn derive_enum_dataframe(
     Ok(quote! {
         #dataframe_struct
         #into_dataframe_impl
-        #from_vec_impl
+        #from_rows_impl
         #df_methods
         #parallel_columns_item
         #row_methods

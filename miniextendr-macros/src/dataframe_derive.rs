@@ -3215,12 +3215,6 @@ fn derive_struct_dataframe(
         })
         .collect();
 
-    let len_struct_field = if has_len_field {
-        quote! { _len: __mx_len, }
-    } else {
-        TokenStream::new()
-    };
-
     let mut col_struct_fields: Vec<TokenStream> = flat_cols
         .iter()
         .map(|fc| {
@@ -3246,16 +3240,27 @@ fn derive_struct_dataframe(
         .map(|(name, _)| quote! { let _ = __mx_row.#name; })
         .collect();
 
-    let from_vec_impl = remote::from_vec(input, df_name, attrs.remote.as_ref(), |_| {
+    let from_rows_impl = remote::from_rows(input, df_name, attrs.remote.as_ref(), |_| {
+        if has_len_field {
+            // With no columns to carry the length, count actual rows, not a hint.
+            return quote! {
+                let mut __mx_len = 0usize;
+                for __mx_row in rows {
+                    #(#skip_bindings)*
+                    __mx_len += 1;
+                }
+                #df_name { _len: __mx_len, #phantom_init }
+            };
+        }
         quote! {
-            let __mx_len = rows.len();
+            let rows = ::core::iter::IntoIterator::into_iter(rows);
+            let __mx_len = ::core::iter::Iterator::size_hint(&rows).0;
             #(#col_vec_inits)*
             for __mx_row in rows {
                 #(#skip_bindings)*
                 #(#col_pushes)*
             }
             #df_name {
-                #len_struct_field
                 #phantom_init
                 #(#col_struct_fields),*
             }
@@ -4427,7 +4432,7 @@ fn derive_struct_dataframe(
     Ok(quote! {
         #dataframe_struct
         #into_dataframe_impl
-        #from_vec_impl
+        #from_rows_impl
         #df_methods
         #parallel_columns_item
         #into_iterator_impl
