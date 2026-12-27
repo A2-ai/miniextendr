@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use miniextendr_api::r_coerce::RCoerceError;
-use miniextendr_api::{ExternalPtr, List, MatchArg, SEXP, miniextendr};
+use miniextendr_api::{BuiltList, ExternalPtr, MatchArg, SEXP, miniextendr};
 
 #[derive(Copy, Clone, Debug, MatchArg)]
 pub enum Mode {
@@ -57,7 +57,7 @@ impl SplitEnv {
     }
 
     #[miniextendr(as = "list")]
-    pub fn as_list(&self) -> Result<List, RCoerceError> {
+    pub fn as_list(&self) -> Result<BuiltList, RCoerceError> {
         Ok(miniextendr_api::list!(self.value))
     }
 

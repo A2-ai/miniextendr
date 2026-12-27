@@ -4163,8 +4163,12 @@ pub fn typed_dataframe(input: proc_macro::TokenStream) -> proc_macro::TokenStrea
 /// using R-like syntax. Values are converted to R objects via the [`IntoR`] trait.
 ///
 /// Entries are evaluated and converted once, from left to right. Each list
-/// owns its names vector, including explicit empty or repeated names. Root
-/// the returned view before the next allocation in R.
+/// owns its names vector, including explicit empty or repeated names.
+///
+/// The result is a `BuiltList`, which keeps the list alive for as long as you
+/// hold it. Return it from a `#[miniextendr]` function as it is (`-> BuiltList`).
+/// It reads like a `List`, and `*list` is one, for a function that takes a
+/// `List`: hold the `BuiltList` while that copy is in use.
 ///
 /// # Syntax
 ///

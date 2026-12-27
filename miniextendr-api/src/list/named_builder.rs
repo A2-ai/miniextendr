@@ -341,22 +341,21 @@ impl BuiltList {
         unsafe { Self::from_root(root) }
     }
 
-    /// Install fresh attribute vectors while the parent is rooted. The
-    /// caller takes the unrooted view on return, as with `IntoList`.
+    /// Install fresh attribute vectors.
     #[doc(hidden)]
     #[inline]
     pub fn finish_generated(
         self,
         names: Option<&'static StaticStrings>,
         class: Option<&'static StaticStrings>,
-    ) -> super::List {
+    ) -> Self {
         if let Some(names) = names {
             self.root.set_names(names.copy());
         }
         if let Some(class) = class {
             self.root.set_class(class.copy());
         }
-        self.view
+        self
     }
 }
 

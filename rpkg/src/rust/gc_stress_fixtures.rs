@@ -2099,7 +2099,7 @@ pub fn gc_stress_static_dataframe() -> SEXP {
     }]
     .into_dataframe()
     .unwrap();
-    miniextendr_api::list!(fixed = fixed, expanded = expanded).as_sexp()
+    miniextendr_api::list!(fixed = fixed, expanded = expanded).into_sexp()
 }
 
 /// Keep fresh inputs and both levels of list metadata alive on first use.
@@ -2124,7 +2124,7 @@ pub fn gc_stress_static_lists() -> SEXP {
         .into_list(),
         "α" = vec![11, 13],
     )
-    .as_sexp()
+    .into_sexp()
 }
 
 /// Exercise owned named-list construction and all three finishes under GC pressure.

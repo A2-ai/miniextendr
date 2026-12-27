@@ -156,6 +156,23 @@ fn generated_lists_preserve_empty_names_and_skipped_field_semantics() {
 
 // endregion
 
+/// The result of `list!` stays alive while it is held, also inside another.
+#[test]
+fn list_macro_keeps_its_list_alive() {
+    use miniextendr_api::{Preserved, expression::r_eval_str_global};
+
+    r_test_utils::with_r_thread(|| {
+        let inner = miniextendr_api::list!(x = vec![1, 2], y = "kept");
+        let held = miniextendr_api::list!(inner = inner, 3.5).set_class(&["held"]);
+        unsafe { r_eval_str_global("for (i in 1:50) list(i, character(100)); gc()").unwrap() };
+        let expected = "structure(list(inner = list(x = 1:2, y = 'kept'), 3.5), class = 'held')";
+        let expected = Preserved::new(unsafe { r_eval_str_global(expected).unwrap() });
+        assert!(bool::from(unsafe {
+            miniextendr_api::sys::R_compute_identical(held.as_sexp(), expected.as_sexp(), 0)
+        }));
+    });
+}
+
 #[derive(Debug, PartialEq)]
 struct Foo {
     a: i32,
@@ -164,7 +181,7 @@ struct Foo {
 
 impl miniextendr_api::list::IntoList for Foo {
     fn into_list(self) -> List {
-        miniextendr_api::list!(a = self.a, b = self.b)
+        *miniextendr_api::list!(a = self.a, b = self.b)
     }
 }
 

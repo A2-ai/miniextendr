@@ -412,7 +412,7 @@ impl List {
     ///
     /// ```ignore
     /// let list = crate::list!(x = vec![1, 2, 3]);
-    /// let df = list.set_class_str(&["data.frame"]);
+    /// list.set_class_str(&["data.frame"]);
     /// ```
     #[inline]
     pub fn set_class_str(self, classes: &[&str]) -> Self {
@@ -483,9 +483,9 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = crate::list!(x = vec![1, 2, 3], y = vec![4, 5, 6])
-    /// .set_class_str(&["data.frame"])
-    /// .set_row_names_int(3);  // Row names: "1", "2", "3"
+    /// let list = crate::list!(x = vec![1, 2, 3], y = vec![4, 5, 6]);
+    /// list.set_class_str(&["data.frame"])
+    ///     .set_row_names_int(3); // Row names: "1", "2", "3"
     /// ```
     #[inline]
     pub fn set_row_names_int(self, n: usize) -> Self {
@@ -513,9 +513,9 @@ impl List {
     /// # Example
     ///
     /// ```ignore
-    /// let list = crate::list!(x = vec![1, 2, 3])
-    /// .set_class_str(&["data.frame"])
-    /// .set_row_names_str(&["row_a", "row_b", "row_c"]);
+    /// let list = crate::list!(x = vec![1, 2, 3]);
+    /// list.set_class_str(&["data.frame"])
+    ///     .set_row_names_str(&["row_a", "row_b", "row_c"]);
     /// ```
     #[inline]
     pub fn set_row_names_str(self, row_names: &[&str]) -> Self {

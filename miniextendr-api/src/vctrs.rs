@@ -376,7 +376,7 @@ pub fn new_vctr(
 /// ```ignore
 /// // Create a "rational" record with numerator and denominator
 /// let fields = list!(n = vec![1, 2, 3], d = vec![2, 3, 4]);
-/// let obj = new_rcrd(fields, &["vctrs_rational"], &[])?;
+/// let obj = new_rcrd(*fields, &["vctrs_rational"], &[])?;
 /// // class(obj) == c("vctrs_rational", "vctrs_rcrd", "vctrs_vctr")
 /// ```
 pub fn new_rcrd(
@@ -488,7 +488,7 @@ pub fn new_rcrd(
 /// let scope = unsafe { ProtectScope::new() };
 /// let ptype = unsafe { scope.protect(Vec::<i32>::new().into_sexp()) };
 /// let x = list!(vec![1, 2], vec![3, 4, 5]);
-/// let obj = new_list_of(x, Some(ptype.get()), None, &[], &[])?;
+/// let obj = new_list_of(*x, Some(ptype.get()), None, &[], &[])?;
 /// // class(obj) == c("vctrs_list_of", "vctrs_vctr", "list")
 /// ```
 pub fn new_list_of(

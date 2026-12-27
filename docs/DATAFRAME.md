@@ -58,6 +58,9 @@ rows, not six; a nested data frame contributes its row count, not the
 number of its columns. Plain arrays need no cell reads. An empty builder produces `names = character(0)` for every
 finish; its zero-column frame is identical to `data.frame()`.
 
+For entries that are known in the source, `list!(id = 1, label = "a")` gives the
+same `BuiltList`.
+
 ### Lazy fields from one row allocation
 
 Return a plain `Vec<Row>` with `prefer = "lazy"` to use the schema from
