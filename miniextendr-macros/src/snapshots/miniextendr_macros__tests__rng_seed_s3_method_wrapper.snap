@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/tests.rs
+assertion_line: 748
 expression: wrapper
 ---
 
@@ -24,7 +25,7 @@ simulate.mx_fit <- function(object, nsim = 1, seed = NULL, ...) {
     .mx_rng_state <- structure(seed, kind = as.list(RNGkind()))
   }
   .val <- .Call(C_miniextendr_macros_simulate_mx_fit, .call = environment(), object, nsim, seed, list(...))
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   if (!is.null(.val) && (is.atomic(.val) || is.list(.val))) attr(.val, "seed") <- .mx_rng_state
   .val
 }

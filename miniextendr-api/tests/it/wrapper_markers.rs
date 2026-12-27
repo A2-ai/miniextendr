@@ -63,6 +63,22 @@ fn eval(src: &str) -> OwnedProtect {
     unsafe { OwnedProtect::new(r_eval_str_global(src).expect("R source should evaluate")) }
 }
 
+#[test]
+fn trait_returns_require_a_list_and_a_scalar_true_marker() {
+    r_test_utils::with_r_thread(|| unsafe {
+        for (data, marker) in [
+            ("list('message', 'error')", "logical()"),
+            ("list('message', 'error')", "c(TRUE, TRUE)"),
+            ("c('message', 'error')", "TRUE"),
+        ] {
+            let input = eval(&format!(
+                "structure({data}, class = 'rust_condition_value', `__rust_condition__` = {marker})"
+            ));
+            assert!(RCondition::from_tagged_sexp(input.get()).is_none());
+        }
+    });
+}
+
 fn identical(value: SEXP, expected: &str) -> bool {
     let expected = Preserved::new(unsafe { r_eval_str_global(expected).unwrap() });
     bool::from(unsafe { sys::R_compute_identical(value, expected.as_sexp(), 0) })

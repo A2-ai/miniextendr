@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 12116
 expression: "generate_s7_r_wrapper(&inferred_reading(ClassSystem::S7))"
 ---
 #' @title Reading S7 Class
@@ -22,7 +23,7 @@ Reading <- S7::new_class("Reading",
       S7::new_object(S7::S7_object(), .ptr = .ptr)
     } else {
       .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)
-      if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
       S7::new_object(S7::S7_object(), .ptr = .val)
     }
   }
@@ -84,7 +85,7 @@ Reading_from_value <- function(value) {
   if (!isTRUE(length(value) == 1L)) .miniextendr_arg_error("value", "must have length 1")
   {
     .val <- .Call(C_miniextendr_macros_Reading__from_value, .call = sys.call(), value)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
     .miniextendr_namespace$Reading(.ptr = .val)
   }
 }

@@ -3938,8 +3938,7 @@ impl RCondition {
         use crate::SexpExt;
         use crate::from_r::TryFromSexp;
 
-        // Use SexpExt::inherits_class — wraps Rf_inherits, already main-thread.
-        if !sexp.inherits_class(c"rust_condition_value") {
+        if !crate::error_value::is_condition_candidate(sexp) {
             return None;
         }
 
@@ -3950,12 +3949,7 @@ impl RCondition {
         // must stay reachable from the guarded `sexp`.
         let _guard = unsafe { crate::gc_protect::OwnedProtect::new(sexp) };
 
-        // Verify the __rust_condition__ marker attribute is TRUE (a length-1 LGLSXP
-        // with value 1). This guards against coincidental class attribute collisions.
-        let attr_sym = crate::cached_class::rust_condition_attr_symbol();
-        let marker = sexp.get_attr(attr_sym);
-        // marker should be a scalar logical TRUE: is_logical() and logical_elt(0) == 1
-        if !marker.is_logical() || marker.logical_elt(0) != 1 {
+        if !crate::error_value::has_condition_marker(sexp) {
             return None;
         }
 

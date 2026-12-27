@@ -1,5 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
+assertion_line: 10858
 expression: wrapper
 ---
 #' @title Engine Class
@@ -15,7 +16,7 @@ Engine$new <- function(n) {
   if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_miniextendr_macros_Engine__new, .call = sys.call(), n)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, sys.call()))
   class(.val) <- "Engine"
   .val
 }
@@ -38,14 +39,14 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 `$.Engine` <- function(self, name) {
   if (!(!is.character(name) || length(name) != 1L || is.na(match(name, .rdata_fields_Engine)))) {
     .val <- .rdata_get_Engine(self, name)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
     return(.val)
   }
   .mx_member <- .miniextendr_env_method(self, name, Engine)
   if (is.null(.mx_member)) {
     if (.rdata_every_read_Engine) {
       .val <- .rdata_live_Engine(self, TRUE)
-      if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
     }
   }
   .mx_member
@@ -58,14 +59,14 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
   if (...length()) .miniextendr_check_dots(...names(), ...length(), c("self", "name", "exact"), class = .rdata_error_class_Engine, call = environment())
   if (!(!is.character(name) || length(name) != 1L || is.na(match(name, .rdata_fields_Engine)))) {
     .val <- .rdata_get_Engine(self, name)
-    if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
     return(.val)
   }
   .mx_member <- .miniextendr_env_method(self, name, Engine)
   if (is.null(.mx_member)) {
     if (.rdata_every_read_Engine) {
       .val <- .rdata_live_Engine(self, TRUE)
-      if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
     }
   }
   .mx_member
@@ -88,7 +89,7 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
     return(NextMethod())
   }
   .val <- .rdata_set_Engine(x, name, value)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, environment()))
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   x
 }
 #' @rdname Engine

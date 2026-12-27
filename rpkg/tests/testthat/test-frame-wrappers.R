@@ -209,3 +209,29 @@ test_that("a default that rebinds an earlier formal leaves its forced value aliv
     expect_identical(with_gc_torture(rebinds()), 12)
   }
 })
+
+test_that("frame, plain and early returns require the same exact condition marker", {
+  old <- options(warnPartialMatchAttr = TRUE)
+  on.exit(options(old), add = TRUE)
+  tag <- function(x) structure(x, class = "rust_condition_value")
+  payload <- tag(list(kind = "error", error = "ordinary payload"))
+  longer <- structure(payload, `__rust_condition__other` = TRUE)
+  invalid <- lapply(list(FALSE, NA, 1L, c(TRUE, TRUE)), function(marker) {
+    structure(longer, `__rust_condition__` = marker)
+  })
+  nonlist <- structure(tag(42L), `__rust_condition__` = TRUE)
+  for (x in c(list(payload, longer, nonlist), invalid)) {
+    expect_identical(frame_check_integer(1L, x), x)
+    expect_identical(withVisible(quoted_eval(x)), list(value = x, visible = TRUE))
+    expect_identical(withVisible(quoted_eval_invisible(x)), list(value = x, visible = FALSE))
+  }
+  for (kind in c("error", "warning")) {
+    x <- structure(tag(list(kind = kind, error = "signal")), `__rust_condition__` = TRUE)
+    for (call in list(quote(frame_check_integer(1L, x)), quote(quoted_eval(x)),
+                      quote(quoted_eval_invisible(x)))) {
+      cond <- frame_condition(eval(call))
+      expect_s3_class(cond, paste0("rust_", kind))
+      expect_identical(conditionCall(cond), call)
+    }
+  }
+})
