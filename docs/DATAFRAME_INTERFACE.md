@@ -36,6 +36,44 @@ fn make_points(df: DataFrame) -> DataFrame {
 }
 ```
 
+## Typed columns without decoding rows
+
+Use `typed_dataframe!` for a known set of columns. Unlike a `Vec<Row>`, this
+projection can read one element of a lazy column without decoding the rest.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{SexpError, miniextendr, typed_dataframe};
+
+typed_dataframe! {
+    pub Measurements {
+        id: i32,
+        value: Option<f64>,
+        group: String,
+        flag?: Option<bool>,
+    }
+}
+
+#[miniextendr]
+fn total(data: Measurements) -> Result<f64, SexpError> {
+    data.value.try_fold(0.0, |sum, x| Ok(sum + x.unwrap_or_default()))
+}
+
+#[miniextendr]
+fn project(data: Measurements) -> Measurements { data }
+```
+
+`value` is a required `RVector<Option<f64>>`. The `?` on `flag` makes the
+column itself optional; when present it can also contain missing cells.
+`Measurements::try_from(&frame)?` checks the schema and roots each selected
+column independently. Reading a field still uses the normal `RVector` cell
+rules. Add `@exact;` before `pub Measurements` to refuse undeclared columns.
+
+Returning the struct or calling `data.into_dataframe()?` reuses the present
+columns in declaration order. It builds a plain data frame with automatic row
+names, not a copy of the input's class, custom row names or extra columns.
+Use `DataFrame` when you need to keep those.
+
 ## Parallel fast paths (`feature = "rayon"`)
 
 Explicit `_par` variants produce the **same** rooted `DataFrame` /

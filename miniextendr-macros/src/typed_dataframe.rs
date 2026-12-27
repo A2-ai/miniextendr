@@ -1,30 +1,10 @@
-//! Parser and expansion for the `typed_dataframe!` macro.
-//!
-//! Generates a struct that wraps an R `data.frame`, validates declared
-//! columns via `TryFromSexp`, and exposes borrowed per-column accessors.
-//!
-//! # Syntax
-//!
-//! ```ignore
-//! typed_dataframe! {
-//!     /// The shape we accept for the Theoph PK dataset.
-//!     pub TheophDf {
-//!         subject: i32,
-//!         weight: f64,
-//!         dose: f64,
-//!         flag: Option<i32>,   // optional column
-//!     }
-//! }
-//! ```
-//!
-//! Expands to a struct `TheophDf` with `TryFromSexp` and per-column
-//! accessors (`subject() -> &[i32]`, `flag() -> Option<&[i32]>`).
+//! Parse a column schema and generate a rooted, lazy data-frame projection.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{Attribute, Ident, Token, Type, TypePath, Visibility};
+use syn::{Attribute, Ident, Token, Type, Visibility};
 
 /// Parsed input for `typed_dataframe!`.
 pub struct TypedDataframeInput {
@@ -49,7 +29,7 @@ pub struct TypedDataframeField {
     pub name: Ident,
     /// Element type (e.g. `i32`, `f64`).
     pub elem_ty: Type,
-    /// True if the field was declared `Option<T>` (column may be absent).
+    /// True if the field was marked with `?` (column may be absent).
     pub optional: bool,
 }
 
@@ -109,49 +89,19 @@ impl Parse for TypedDataframeField {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let attrs = input.call(Attribute::parse_outer)?;
         let name: Ident = input.parse()?;
+        let optional = input.parse::<Option<Token![?]>>()?.is_some();
         input.parse::<Token![:]>()?;
-        let ty: Type = input.parse()?;
-
-        // Detect `Option<T>` and unwrap to the inner type.
-        let (elem_ty, optional) = match unwrap_option(&ty) {
-            Some(inner) => (inner, true),
-            None => (ty, false),
-        };
-
-        Ok(TypedDataframeField {
+        Ok(Self {
             attrs,
             name,
-            elem_ty,
+            elem_ty: input.parse()?,
             optional,
         })
     }
 }
 
-/// If `ty` is `Option<T>`, return `T`; otherwise `None`.
-fn unwrap_option(ty: &Type) -> Option<Type> {
-    let Type::Path(TypePath { qself: None, path }) = ty else {
-        return None;
-    };
-    // Must be exactly `Option<...>` (last segment) — we don't try to verify
-    // the full path because users may write `std::option::Option<T>`.
-    let segment = path.segments.last()?;
-    if segment.ident != "Option" {
-        return None;
-    }
-    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return None;
-    };
-    if args.args.len() != 1 {
-        return None;
-    }
-    let syn::GenericArgument::Type(inner) = args.args.first()? else {
-        return None;
-    };
-    Some(inner.clone())
-}
-
-/// Expand a parsed `typed_dataframe!` into the generated struct, impls, and
-/// per-column accessors.
+/// Resolve all positions in one pass over the names, as for list structs.
+/// Read and write in declaration order, not name or input order.
 pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
     let TypedDataframeInput {
         attrs,
@@ -160,230 +110,190 @@ pub fn expand_typed_dataframe(input: TypedDataframeInput) -> TokenStream {
         fields,
         allow_extra,
     } = input;
-
-    let struct_name_str = name.to_string();
-
-    // Per-field generated bits.
-    let col_fields = fields.iter().map(|f| {
-        let col_ident = format_ident!("{}_col", crate::naming::unraw(&f.name));
-        if f.optional {
-            quote! { #col_ident: ::std::option::Option<::miniextendr_api::SEXP> }
-        } else {
-            quote! { #col_ident: ::miniextendr_api::SEXP }
-        }
-    });
-
-    let accessors = fields.iter().map(|f| {
-        let method_ident = &f.name;
-        let col_ident = format_ident!("{}_col", crate::naming::unraw(&f.name));
-        let elem_ty = &f.elem_ty;
-        let method_attrs = &f.attrs;
-        if f.optional {
-            quote! {
-                #(#method_attrs)*
-                #[inline]
-                pub fn #method_ident(&self) -> ::std::option::Option<&[#elem_ty]> {
-                    self.#col_ident.map(|col| unsafe {
-                        let len = self.nrow;
-                        let ptr = <#elem_ty as ::miniextendr_api::RNativeType>::dataptr_mut(col)
-                            as *const #elem_ty;
-                        if len == 0 { &[] } else { ::std::slice::from_raw_parts(ptr, len) }
-                    })
-                }
-            }
-        } else {
-            quote! {
-                #(#method_attrs)*
-                #[inline]
-                pub fn #method_ident(&self) -> &[#elem_ty] {
-                    unsafe {
-                        let len = self.nrow;
-                        let ptr = <#elem_ty as ::miniextendr_api::RNativeType>::dataptr_mut(self.#col_ident)
-                            as *const #elem_ty;
-                        if len == 0 { &[] } else { ::std::slice::from_raw_parts(ptr, len) }
-                    }
-                }
-            }
-        }
-    });
-
-    // Per-field validation: walk each declared column, batch errors.
-    let validation_locals = fields.iter().map(|f| {
-        let col_ident = format_ident!("{}_col", crate::naming::unraw(&f.name));
-        let name_str = crate::naming::ident_name(&f.name);
-        let elem_ty = &f.elem_ty;
-        if f.optional {
-            quote! {
-                let #col_ident: ::std::option::Option<::miniextendr_api::SEXP> = {
-                    match view.column_raw(#name_str) {
-                        ::std::option::Option::None => ::std::option::Option::None,
-                        ::std::option::Option::Some(col) => {
-                            let actual = ::miniextendr_api::SexpExt::type_of(&col);
-                            let expected = <#elem_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
-                            if actual != expected {
-                                ::std::vec::Vec::push(&mut __errs, ::std::format!(
-                                    "column `{}`: expected {} ({:?}), got {:?}",
-                                    #name_str,
-                                    ::std::stringify!(#elem_ty),
-                                    expected,
-                                    actual,
-                                ));
-                                ::std::option::Option::None
-                            } else {
-                                ::std::option::Option::Some(col)
-                            }
-                        }
-                    }
-                };
-            }
-        } else {
-            quote! {
-                let #col_ident: ::miniextendr_api::SEXP = {
-                    match view.column_raw(#name_str) {
-                        ::std::option::Option::None => {
-                            ::std::vec::Vec::push(&mut __errs, ::std::format!(
-                                "missing required column `{}` (expected {} / {:?})",
-                                #name_str,
-                                ::std::stringify!(#elem_ty),
-                                <#elem_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE,
-                            ));
-                            ::miniextendr_api::SEXP::nil()
-                        }
-                        ::std::option::Option::Some(col) => {
-                            let actual = ::miniextendr_api::SexpExt::type_of(&col);
-                            let expected = <#elem_ty as ::miniextendr_api::RNativeType>::SEXP_TYPE;
-                            if actual != expected {
-                                ::std::vec::Vec::push(&mut __errs, ::std::format!(
-                                    "column `{}`: expected {} ({:?}), got {:?}",
-                                    #name_str,
-                                    ::std::stringify!(#elem_ty),
-                                    expected,
-                                    actual,
-                                ));
-                            }
-                            col
-                        }
-                    }
-                };
-            }
-        }
-    });
-
-    let col_idents = fields
-        .iter()
-        .map(|f| format_ident!("{}_col", crate::naming::unraw(&f.name)));
-    let col_idents_for_struct = col_idents.clone();
-
-    let declared_names: Vec<String> = fields
+    let mut sorted: Vec<_> = fields
         .iter()
         .map(|f| crate::naming::ident_name(&f.name))
         .collect();
-    let declared_count = fields.len();
-    let allow_extra_check = if allow_extra {
-        quote! {}
-    } else {
-        quote! {
-            // Strict mode: reject any column not declared.
-            const __DECLARED: &[&str] = &[#( #declared_names ),*];
-            let mut __extras: ::std::vec::Vec<::std::string::String> = ::std::vec::Vec::new();
-            match view.names() {
-                ::core::result::Result::Ok(__names) => {
-                    for col_name in __names {
-                        if !__DECLARED.contains(&col_name.as_str()) {
-                            ::std::vec::Vec::push(&mut __extras, col_name);
-                        }
+    sorted.sort_unstable();
+    let mut declarations = TokenStream::new();
+    let mut reads = TokenStream::new();
+    let mut values = TokenStream::new();
+    let mut writes = TokenStream::new();
+    let required = fields.iter().filter(|f| !f.optional).count();
+    let mut ncol = quote!(#required);
+    for (i, field) in fields.iter().enumerate() {
+        let TypedDataframeField {
+            attrs,
+            name: id,
+            elem_ty: ty,
+            optional,
+        } = field;
+        let label = crate::naming::ident_name(id);
+        let index = sorted.partition_point(|name| name < &label);
+        let local = format_ident!("__mx_column_{i}");
+        let vector = quote!(::miniextendr_api::RVector<#ty>);
+        let missing = if *optional {
+            declarations.extend(quote!(#(#attrs)* pub #id: ::core::option::Option<#vector>,));
+            values.extend(quote!(#id: #local,));
+            ncol.extend(quote!(+ <usize as ::core::convert::From<bool>>::from(self.#id.is_some())));
+            writes.extend(quote! {
+                if let ::core::option::Option::Some(__mx_col) = self.#id {
+                    ::miniextendr_api::NamedListBuilder::push(&mut __mx_builder, #label, __mx_col);
+                }
+            });
+            quote!()
+        } else {
+            declarations.extend(quote!(#(#attrs)* pub #id: #vector,));
+            values.extend(quote!(#id: #local.expect("required column validated"),));
+            writes.extend(quote!(::miniextendr_api::NamedListBuilder::push(&mut __mx_builder, #label, self.#id);));
+            quote!(::std::vec::Vec::push(&mut __mx_errors, ::std::format!("missing required column `{}`", #label));)
+        };
+        reads.extend(quote! {
+            let #local = match __mx_positions[#index] {
+                ::core::option::Option::Some(__mx_pos) => __mx_df.column_index::<#vector>(
+                    <usize as ::core::convert::TryFrom<isize>>::try_from(__mx_pos).expect("nonnegative column index")
+                ),
+                ::core::option::Option::None => ::core::result::Result::Ok(::core::option::Option::None),
+            };
+            let #local = match #local {
+                ::core::result::Result::Ok(::core::option::Option::Some(__mx_col)) => {
+                    if __mx_col.len() != __mx_rows {
+                        ::std::vec::Vec::push(&mut __mx_errors, ::std::format!("column `{}`: expected {} rows, got {}", #label, __mx_rows, __mx_col.len()));
                     }
+                    ::core::option::Option::Some(__mx_col)
                 }
-                ::core::result::Result::Err(__e) => {
-                    ::std::vec::Vec::push(&mut __errs, ::std::format!("column names: {}", __e));
+                ::core::result::Result::Ok(::core::option::Option::None) => {
+                    #missing
+                    ::core::option::Option::None
                 }
+                ::core::result::Result::Err(__mx_err) => {
+                    ::std::vec::Vec::push(&mut __mx_errors, ::std::format!("column `{}`: {}", #label, __mx_err));
+                    ::core::option::Option::None
+                }
+            };
+        });
+    }
+    let exact = (!allow_extra).then(|| quote! {
+        let mut __mx_present = 0usize;
+        for __mx_entry in __mx_positions {
+            __mx_present += <usize as ::core::convert::From<bool>>::from(__mx_entry.is_some());
+        }
+        if __mx_df.ncol() != __mx_present {
+            let mut __mx_extras = __mx_df.names().map_err(|__mx_err|
+                ::miniextendr_api::DataFrameError::Conversion(::std::format!("column names: {}", __mx_err)))?;
+            __mx_extras.retain(|__mx_name| [#(#sorted),*].binary_search(&__mx_name.as_str()).is_err());
+            ::std::vec::Vec::push(&mut __mx_errors, ::std::format!("unexpected extra columns: {:?}", __mx_extras));
+        }
+    });
+    // Only an all-optional projection can lose the last column carrying its row count.
+    let mut empty_rows = TokenStream::new();
+    let nrow = if let Some(first) = fields.iter().find(|f| !f.optional) {
+        let id = &first.name;
+        quote!(self.#id.len())
+    } else {
+        let mut fallback = String::from("__mx_empty_rows");
+        while sorted.binary_search(&fallback).is_ok() {
+            fallback.push('_');
+        }
+        let fallback = format_ident!("{fallback}");
+        declarations.extend(quote!(#fallback: usize,));
+        values.extend(quote!(#fallback: __mx_rows,));
+        empty_rows = quote! {
+            if __mx_frame.ncol() == 0 && self.#fallback != 0 {
+                <i32 as ::core::convert::TryFrom<usize>>::try_from(self.#fallback).map_err(|_|
+                    ::miniextendr_api::DataFrameError::BadRowNames(::std::format!("row count {} exceeds i32::MAX", self.#fallback)))?;
+                __mx_frame.as_list().set_row_names_int(self.#fallback);
             }
-            if !__extras.is_empty() {
-                ::std::vec::Vec::push(&mut __errs, ::std::format!(
-                    "unexpected extra columns: {:?}",
-                    __extras
-                ));
-            }
+        };
+        let ids = fields.iter().map(|field| &field.name);
+        quote! {
+            #(if let ::core::option::Option::Some(__mx_col) = &self.#ids {
+                return __mx_col.len();
+            })*
+            self.#fallback
         }
     };
-
+    let output = if required == fields.len() {
+        let names = fields
+            .iter()
+            .map(|f| crate::naming::ident_name(&f.name))
+            .collect::<Vec<_>>();
+        let columns = fields
+            .iter()
+            .map(|f| {
+                let id = &f.name;
+                quote!(self.#id)
+            })
+            .collect::<Vec<_>>();
+        let list = crate::list_macro::fixed_list(quote!(), &columns, Some(&names), None);
+        quote!(#list.as_data_frame())
+    } else {
+        quote! {
+            let mut __mx_builder = ::miniextendr_api::NamedListBuilder::with_capacity(self.ncol());
+            #writes
+            let __mx_frame = __mx_builder.into_data_frame()?;
+            #empty_rows
+            ::core::result::Result::Ok(__mx_frame)
+        }
+    };
     quote! {
         #(#attrs)*
         #[allow(non_snake_case)]
-        #vis struct #name {
-            sexp: ::miniextendr_api::SEXP,
-            nrow: usize,
-            #( #col_fields, )*
-        }
+        #vis struct #name { #declarations }
 
         impl #name {
-            /// Number of rows in the underlying data.frame.
-            #[inline]
-            pub fn nrow(&self) -> usize { self.nrow }
-
-            /// Number of declared columns.
-            #[inline]
-            pub fn ncol(&self) -> usize { #declared_count }
-
-            /// The backing SEXP (preserves the data.frame class attribute).
-            #[inline]
-            pub fn as_sexp(&self) -> ::miniextendr_api::SEXP { self.sexp }
-
-            #( #accessors )*
+            /// Number of rows in this projection.
+            pub fn nrow(&self) -> usize { #nrow }
+            /// Number of present columns, excluding absent optional fields.
+            pub fn ncol(&self) -> usize { #ncol }
         }
 
-        impl ::miniextendr_api::from_r::TryFromSexp for #name {
+        impl ::core::convert::TryFrom<&::miniextendr_api::DataFrame> for #name {
+            type Error = ::miniextendr_api::DataFrameError;
+            fn try_from(__mx_df: &::miniextendr_api::DataFrame) -> ::core::result::Result<Self, Self::Error> {
+                let __mx_rows = __mx_df.nrow();
+                let __mx_positions = __mx_df.as_list().__mx_field_positions([#(#sorted),*])
+                    .map_err(|__mx_err| ::miniextendr_api::DataFrameError::Conversion(::std::format!("{}: {}", ::core::stringify!(#name), __mx_err)))?;
+                let mut __mx_errors = ::std::vec::Vec::new();
+                #reads
+                #exact
+                if !__mx_errors.is_empty() {
+                    return ::core::result::Result::Err(::miniextendr_api::DataFrameError::Conversion(
+                        ::std::format!("{}: {}", ::core::stringify!(#name), <[_]>::join(&__mx_errors, "; "))));
+                }
+                ::core::result::Result::Ok(Self { #values })
+            }
+        }
+
+        impl ::miniextendr_api::FromDataFrame for #name {
+            fn from_dataframe(__mx_df: &::miniextendr_api::DataFrame) -> ::core::result::Result<Self, ::miniextendr_api::DataFrameError> {
+                <Self as ::core::convert::TryFrom<_>>::try_from(__mx_df)
+            }
+        }
+
+        impl ::miniextendr_api::TryFromSexp for #name {
             type Error = ::miniextendr_api::from_r::SexpError;
-
+            const NATIVE_BORROW: ::core::option::Option<::miniextendr_api::from_r::NativeBorrow> =
+                <::miniextendr_api::DataFrame as ::miniextendr_api::TryFromSexp>::NATIVE_BORROW;
             ::miniextendr_api::owned_sexp!();
-            fn try_from_sexp(
-                sexp: ::miniextendr_api::SEXP,
-            ) -> ::std::result::Result<Self, ::miniextendr_api::from_r::SexpError> {
-                // 1. Must be a data.frame.
-                if !::miniextendr_api::SexpExt::is_data_frame(&sexp) {
-                    return ::std::result::Result::Err(
-                        ::miniextendr_api::from_r::SexpError::InvalidValue(
-                            ::std::format!(
-                                "{}: expected a data.frame, got {:?}",
-                                #struct_name_str,
-                                ::miniextendr_api::SexpExt::type_of(&sexp),
-                            )
-                        )
-                    );
-                }
+            fn try_from_sexp(__mx_sexp: ::miniextendr_api::SEXP) -> ::core::result::Result<Self, Self::Error> {
+                let __mx_df = <::miniextendr_api::DataFrame as ::miniextendr_api::TryFromSexp>::try_from_sexp(__mx_sexp)?;
+                <Self as ::core::convert::TryFrom<_>>::try_from(&__mx_df)
+                    .map_err(|__mx_err| ::miniextendr_api::from_r::SexpError::InvalidValue(::std::format!("{}", __mx_err)))
+            }
+        }
 
-                // 2. Build the view for O(1) name lookup + nrow extraction.
-                let view = ::miniextendr_api::dataframe::DataFrame::from_sexp(sexp)
-                    .map_err(|e| ::miniextendr_api::from_r::SexpError::InvalidValue(
-                        ::std::format!("{}: {}", #struct_name_str, e)
-                    ))?;
-                let nrow = view.nrow();
+        impl ::miniextendr_api::IntoDataFrame for #name {
+            fn into_dataframe(self) -> ::core::result::Result<::miniextendr_api::DataFrame, ::miniextendr_api::DataFrameError> {
+                #output
+            }
+        }
 
-                // 3. Walk each declared column, batching all errors.
-                let mut __errs: ::std::vec::Vec<::std::string::String> =
-                    ::std::vec::Vec::new();
-
-                #( #validation_locals )*
-
-                #allow_extra_check
-
-                if !__errs.is_empty() {
-                    return ::std::result::Result::Err(
-                        ::miniextendr_api::from_r::SexpError::InvalidValue(
-                            ::std::format!(
-                                "{}: {}",
-                                #struct_name_str,
-                                <[_]>::join(&__errs, "; ")
-                            )
-                        )
-                    );
-                }
-
-                ::std::result::Result::Ok(#name {
-                    sexp,
-                    nrow,
-                    #( #col_idents_for_struct, )*
-                })
+        impl ::miniextendr_api::IntoR for #name {
+            type Error = ::miniextendr_api::DataFrameError;
+            const OUTLIVES_CALL: bool = true;
+            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, Self::Error> {
+                ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(::miniextendr_api::IntoDataFrame::into_dataframe(self)?))
             }
         }
     }

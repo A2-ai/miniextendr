@@ -1,10 +1,10 @@
 //! Fixtures for the `typed_dataframe!` macro (#698).
 //!
 //! Declares a `TheophDf`-style typed wrapper for an R data.frame and exposes
-//! `#[miniextendr]` entry points that exercise the per-column accessors plus
+//! `#[miniextendr]` entry points that exercise the rooted fields plus
 //! the validating `TryFromSexp` impl.
 
-use miniextendr_api::{miniextendr, typed_dataframe};
+use miniextendr_api::{SexpError, miniextendr, typed_dataframe};
 
 typed_dataframe! {
     /// Theophylline PK observation shape.
@@ -24,7 +24,7 @@ typed_dataframe! {
         /// Measured concentration.
         conc: f64,
         /// Optional per-row flag (e.g. censoring marker).
-        flag: Option<i32>,
+        flag?: i32,
     }
 }
 
@@ -36,10 +36,14 @@ typed_dataframe! {
 /// @return Integer scalar — the row count.
 /// @export
 #[miniextendr]
-pub fn typed_df_theoph_nrow(df: TheophDf) -> i32 {
-    // `nrow` is computed once at `try_from_sexp` time; the per-column slices
-    // share that length thanks to the data.frame invariant.
-    df.nrow() as i32
+pub fn typed_df_theoph_nrow(df: TheophDf) -> usize {
+    df.nrow()
+}
+
+/// Return the declared columns in schema order.
+#[miniextendr(noexport)]
+pub fn typed_df_project(df: TheophDf) -> TheophDf {
+    df
 }
 
 /// Sum the `conc` column of a Theoph-shaped data.frame.
@@ -48,8 +52,8 @@ pub fn typed_df_theoph_nrow(df: TheophDf) -> i32 {
 /// @return Numeric scalar — `sum(df$conc)`.
 /// @export
 #[miniextendr]
-pub fn typed_df_theoph_sum_conc(df: TheophDf) -> f64 {
-    df.conc().iter().copied().sum()
+pub fn typed_df_theoph_sum_conc(df: TheophDf) -> Result<f64, SexpError> {
+    df.conc.try_fold(0.0, |sum, x| Ok(sum + x))
 }
 
 /// Whether the optional `flag` column was present.
@@ -59,7 +63,7 @@ pub fn typed_df_theoph_sum_conc(df: TheophDf) -> f64 {
 /// @export
 #[miniextendr]
 pub fn typed_df_theoph_has_flag(df: TheophDf) -> bool {
-    df.flag().is_some()
+    df.flag.is_some()
 }
 
 /// Sum of the optional `flag` column, or `-1` if absent.
@@ -68,10 +72,10 @@ pub fn typed_df_theoph_has_flag(df: TheophDf) -> bool {
 /// @return Integer scalar.
 /// @export
 #[miniextendr]
-pub fn typed_df_theoph_flag_sum(df: TheophDf) -> i32 {
-    match df.flag() {
-        Some(flag) => flag.iter().copied().sum(),
-        None => -1,
+pub fn typed_df_theoph_flag_sum(df: TheophDf) -> Result<i32, SexpError> {
+    match df.flag {
+        Some(flag) => flag.try_fold(0, |sum, x| Ok(sum + x)),
+        None => Ok(-1),
     }
 }
 
@@ -90,6 +94,6 @@ typed_dataframe! {
 /// @return Integer scalar.
 /// @export
 #[miniextendr]
-pub fn typed_df_strict_sum_x(df: TypedDfStrict) -> i32 {
-    df.x().iter().copied().sum()
+pub fn typed_df_strict_sum_x(df: TypedDfStrict) -> Result<i32, SexpError> {
+    df.x.try_fold(0, |sum, x| Ok(sum + x))
 }

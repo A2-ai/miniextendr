@@ -966,6 +966,27 @@ fn dataframe_builder_rows() {
 }
 
 #[test]
+fn typed_columns_project_a_wide_frame_under_headroom() {
+    miniextendr_api::typed_dataframe! { Edges { last: i32, first: i32, absent?: String } }
+    with_r(|| {
+        let mut columns = NamedListBuilder::with_capacity(N);
+        columns.push("first", 1_i32);
+        for i in 1..N - 1 {
+            columns.push(format!("col{i}"), 0_i32);
+        }
+        columns.push("last", 2_i32);
+        let frame = columns.into_data_frame().unwrap();
+        let shape = under_headroom(|| {
+            let edges = Edges::try_from(&frame).unwrap();
+            assert_eq!(edges.last.get(0).unwrap(), 2);
+            let output = edges.into_dataframe().unwrap();
+            (output.nrow(), output.ncol())
+        });
+        assert_eq!(shape, (1, 2));
+    });
+}
+
+#[test]
 fn dataframe_builder_columns() {
     with_r(|| {
         let ncol = under_headroom(|| {

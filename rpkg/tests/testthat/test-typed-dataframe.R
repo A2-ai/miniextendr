@@ -20,13 +20,13 @@ theoph_with_flag <- function(n = 6L) {
 
 test_that("typed_df_theoph_nrow returns row count for a valid data.frame", {
   df <- theoph_full(8L)
-  expect_equal(typed_df_theoph_nrow(df), 8L)
+  expect_identical(typed_df_theoph_nrow(df), 8L)
 
   df0 <- theoph_full(0L)
-  expect_equal(typed_df_theoph_nrow(df0), 0L)
+  expect_identical(typed_df_theoph_nrow(df0), 0L)
 })
 
-test_that("typed_df_theoph_sum_conc reads borrowed slice correctly", {
+test_that("typed_df_theoph_sum_conc folds the numeric column", {
   df <- theoph_full(5L)
   expect_equal(
     typed_df_theoph_sum_conc(df),
@@ -49,11 +49,11 @@ test_that("typed_df_theoph_flag_sum returns -1 when absent, sum when present", {
 test_that("typed_dataframe! rejects non-data.frame inputs", {
   expect_error(
     typed_df_theoph_nrow(list(subject = 1L, weight = 60)),
-    "expected a data.frame"
+    "expected a data frame"
   )
   expect_error(
     typed_df_theoph_nrow(1:10),
-    "expected a data.frame"
+    "expected a data frame"
   )
 })
 
@@ -118,4 +118,28 @@ test_that("gc_stress_typed_dataframe runs without error", {
   # Smoke test — the gctorture nightly sweep exercises this under
   # gctorture(TRUE).
   expect_null(miniextendr:::gc_stress_typed_dataframe())
+})
+
+
+test_that("typed projections keep column order, optional values and independent edits", {
+  for (df in list(theoph_full(0L), theoph_full(), theoph_with_flag())) {
+    input <- df[rev(names(df))]
+    input$extra <- seq_len(nrow(input))
+    out <- miniextendr:::typed_df_project(input)
+    expect_identical(out, df)
+    if (nrow(out)) {
+      out$subject[1L] <- 42L
+      expect_identical(input$subject, df$subject)
+    }
+  }
+})
+
+test_that("typed projections batch bad lengths, types and missing columns", {
+  bad <- structure(list(subject = 1:2, weight = letters[1:3], flag = 1L),
+                   row.names = 1:3, class = "data.frame")
+  msg <- conditionMessage(expect_error(typed_df_theoph_nrow(bad)))
+  expect_match(msg, "column `subject`: expected 3 rows, got 2")
+  expect_match(msg, "column `weight`")
+  expect_match(msg, "missing required column `conc`")
+  expect_match(msg, "column `flag`: expected 3 rows, got 1")
 })

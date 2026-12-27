@@ -1000,10 +1000,11 @@ pub fn borrowed_rows(
 }
 
 miniextendr_api::typed_dataframe! {
+    @exact;
     pub ShadowFrame {
         id: i32,
         weight: f64,
-        flag: ::core::option::Option<i32>,
+        flag?: ::core::option::Option<i32>,
     }
 }
 

@@ -18,7 +18,7 @@ fn test_parse_basic() {
 #[test]
 fn test_parse_optional() {
     let input: TypedDataframeInput = syn::parse_quote! {
-        pub Df { x: i32, y: Option<f64> }
+        pub Df { x: Option<i32>, y?: Option<f64> }
     };
     assert!(!input.fields[0].optional);
     assert!(input.fields[1].optional);
