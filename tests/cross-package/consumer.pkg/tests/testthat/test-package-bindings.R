@@ -1,0 +1,11 @@
+test_that("package functions do not intercept checks, frames or errors", {
+  expect_identical(consumer.pkg:::environment(), "consumer")
+  expect_identical(consumer.pkg:::match(1L), 2L)
+  expect_identical(consumer.pkg:::inherits(3L), 3L)
+  expect_identical(consumer.pkg:::consumer_hook(1L), 2L)
+  err <- tryCatch(consumer.pkg:::inherits("bad"), rust_error = identity)
+  expect_s3_class(err, "rust_error")
+  expect_identical(err$kind, "conversion")
+  expect_identical(conditionCall(err), quote(consumer.pkg:::inherits("bad")))
+  expect_match(conditionMessage(err), "'x' must be a single integer", fixed = TRUE)
+})

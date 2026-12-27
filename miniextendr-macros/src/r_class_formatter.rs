@@ -747,7 +747,7 @@ impl<'a> MethodContext<'a> {
     ) {
         let m = self.method;
         if let Some(ref entry) = m.method_attrs.r_entry {
-            for line in entry.lines() {
+            for line in crate::r_shadowing::author_code(entry).lines() {
                 lines.push(format!("{}{}", indent, line));
             }
         }
@@ -772,7 +772,7 @@ impl<'a> MethodContext<'a> {
             lines.push(format!("{}{}", indent, line));
         }
         if let Some(ref post) = m.method_attrs.r_post_checks {
-            for line in post.lines() {
+            for line in crate::r_shadowing::author_code(post).lines() {
                 lines.push(format!("{}{}", indent, line));
             }
         }

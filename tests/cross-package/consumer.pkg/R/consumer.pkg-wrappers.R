@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: aff412b40a042588
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 933e69cb47d7f637
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -9,15 +9,15 @@
 # Internal helper for signalling a tagged Rust condition in R.
 .miniextendr_raise_condition <- function(.val, .call_default) {
   .cond <- function(.v) {
-    if (inherits(.v$error, "condition")) return(.v$error)
+    if (base::inherits(.v$error, "condition")) return(.v$error)
     .msg <- .v$error
     .call <- if (isFALSE(.v$call)) NULL else if (is.null(.v$call)) .call_default else .v$call
     if (is.environment(.call)) .call <- .miniextendr_frame_call(.call)
     if (identical(.v$kind, "none_err") && is.call(.call) && isTRUE(attr(.v, ".mx_method_none", exact = TRUE))) {
       .method <- sys.parent(2L)
-      if (.method > 0L && inherits(sys.function(.method), "S7_method") && identical(.call, sys.call(.method))) {
+      if (.method > 0L && base::inherits(sys.function(.method), "S7_method") && identical(.call, sys.call(.method))) {
         .generic <- sys.parents()[[.method]]
-        if (.generic > 0L && inherits(sys.function(.generic), "S7_generic")) .call <- sys.call(.generic)
+        if (.generic > 0L && base::inherits(sys.function(.generic), "S7_generic")) .call <- sys.call(.generic)
       }
       .entry <- .call[[1L]]
       if (identical(.entry, quote(`<-`)) && length(.call) == 3L && is.call(.call[[2L]]) && is.symbol(.call[[2L]][[1L]])) {
@@ -30,7 +30,7 @@
       }
     }
     .class <- .v$class
-    .at <- match(".miniextendr_conversion_error_class", .class)
+    .at <- base::match(".miniextendr_conversion_error_class", .class)
     if (!is.na(.at)) {
       .class <- unique(append(.class[-.at], get0(".miniextendr_conversion_error_class", ifnotfound = NULL), after = .at - 1L))
     }
@@ -161,7 +161,7 @@
       m
     }
   } else {
-    environment(obj) <- list2env(list(.mx_self = self), parent = environment(obj))
+    base::environment(obj) <- list2env(list(.mx_self = self), parent = base::environment(obj))
     obj
   }
 }
@@ -241,7 +241,7 @@ DoubleCounter$new <- function(initial) {
   if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__create, .call = sys.call(), initial)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   class(.val) <- "DoubleCounter"
   .val
 }
@@ -252,7 +252,7 @@ DoubleCounter$new <- function(initial) {
 #' @rdname DoubleCounter
 DoubleCounter$get_value <- function() {
   .val <- .Call(C_consumer_pkg_DoubleCounter__get_value, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  if (base::inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 # DoubleCounter::create (lib.rs:86:8)
@@ -263,7 +263,7 @@ DoubleCounter$create <- function(initial) {
   if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
   if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__create, .call = sys.call(), initial)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   class(.val) <- "DoubleCounter"
   .val
 }
@@ -280,7 +280,7 @@ DoubleCounter$create <- function(initial) {
 #' @param exact Ignored: names match exactly.
 #' @export
 `[[.DoubleCounter` <- function(self, name, ..., exact = TRUE) {
-  if (...length()) .miniextendr_check_dots(...names(), ...length(), c("self", "name", "exact"), call = environment())
+  if (...length()) .miniextendr_check_dots(...names(), ...length(), c("self", "name", "exact"), call = base::environment())
   .miniextendr_env_method(self, name, DoubleCounter)
 }
 
@@ -292,7 +292,7 @@ DoubleCounter$create <- function(initial) {
 #' @return The same ExternalPtr (pass-through)
 #' @export
 passthrough_ptr <- function(ptr) {
-  .Call(C_consumer_pkg__mx_frame_passthrough_ptr, environment())
+  .Call(C_consumer_pkg__mx_frame_passthrough_ptr, base::environment())
 }
 
 # Generated from Rust fn `is_external_ptr` (lib.rs:39:8)
@@ -302,7 +302,7 @@ passthrough_ptr <- function(ptr) {
 #' @return TRUE if it's an ExternalPtr
 #' @export
 is_external_ptr <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_is_external_ptr, environment())
+  .Call(C_consumer_pkg__mx_frame_is_external_ptr, base::environment())
 }
 
 # Generated from Rust fn `consumer_get_class` (lib.rs:49:8)
@@ -312,7 +312,7 @@ is_external_ptr <- function(sexp) {
 #' @return Character vector of class names
 #' @export
 consumer_get_class <- function(x) {
-  .Call(C_consumer_pkg__mx_frame_consumer_get_class, environment())
+  .Call(C_consumer_pkg__mx_frame_consumer_get_class, base::environment())
 }
 
 # Generated from Rust fn `has_class` (lib.rs:59:8)
@@ -323,7 +323,7 @@ consumer_get_class <- function(x) {
 #' @return TRUE if object has the specified class
 #' @export
 has_class <- function(x, class_name) {
-  .Call(C_consumer_pkg__mx_frame_has_class, environment())
+  .Call(C_consumer_pkg__mx_frame_has_class, base::environment())
 }
 
 # Generated from Rust fn `new_double_counter` (lib.rs:185:8)
@@ -334,7 +334,7 @@ has_class <- function(x, class_name) {
 #' @return An external pointer to the wrapped DoubleCounter
 #' @export
 new_double_counter <- function(initial) {
-  .Call(C_consumer_pkg__mx_frame_new_double_counter, environment())
+  .Call(C_consumer_pkg__mx_frame_new_double_counter, base::environment())
 }
 
 # Generated from Rust fn `increment_twice` (lib.rs:200:8)
@@ -345,7 +345,7 @@ new_double_counter <- function(initial) {
 #' @return The counter's value after incrementing twice
 #' @export
 increment_twice <- function(counter_sexp) {
-  .Call(C_consumer_pkg__mx_frame_increment_twice, environment())
+  .Call(C_consumer_pkg__mx_frame_increment_twice, base::environment())
 }
 
 # Generated from Rust fn `add_and_get` (lib.rs:213:8)
@@ -356,7 +356,7 @@ increment_twice <- function(counter_sexp) {
 #' @return The counter's value after adding n
 #' @export
 add_and_get <- function(counter_sexp, n) {
-  .Call(C_consumer_pkg__mx_frame_add_and_get, environment())
+  .Call(C_consumer_pkg__mx_frame_add_and_get, base::environment())
 }
 
 # Generated from Rust fn `peek_value` (lib.rs:224:8)
@@ -366,7 +366,7 @@ add_and_get <- function(counter_sexp, n) {
 #' @return The counter's current value
 #' @export
 peek_value <- function(counter_sexp) {
-  .Call(C_consumer_pkg__mx_frame_peek_value, environment())
+  .Call(C_consumer_pkg__mx_frame_peek_value, base::environment())
 }
 
 # Generated from Rust fn `counter_add_raw` (lib.rs:236:8)
@@ -378,7 +378,7 @@ peek_value <- function(counter_sexp) {
 #' @param n Any R value, passed to the shim as is
 #' @export
 counter_add_raw <- function(counter_sexp, n) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_add_raw, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_add_raw, base::environment())
   invisible(.val)
 }
 
@@ -394,7 +394,7 @@ counter_add_raw <- function(counter_sexp, n) {
 #' @return The object's value after the call
 #' @export
 add_around <- function(obj, f) {
-  .Call(C_consumer_pkg__mx_frame_add_around, environment())
+  .Call(C_consumer_pkg__mx_frame_add_around, base::environment())
 }
 
 # Generated from Rust fn `weigh` (lib.rs:275:8)
@@ -408,7 +408,7 @@ add_around <- function(obj, f) {
 #' @return The object's value plus the weight's
 #' @export
 weigh <- function(obj, weight) {
-  .Call(C_consumer_pkg__mx_frame_weigh, environment())
+  .Call(C_consumer_pkg__mx_frame_weigh, base::environment())
 }
 
 # Generated from Rust fn `load_weight` (lib.rs:288:8)
@@ -421,7 +421,7 @@ weigh <- function(obj, weight) {
 #' @return NULL, invisibly
 #' @export
 load_weight <- function(obj, weight) {
-  .val <- .Call(C_consumer_pkg__mx_frame_load_weight, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_load_weight, base::environment())
   invisible(.val)
 }
 
@@ -436,7 +436,7 @@ load_weight <- function(obj, weight) {
 #' @export
 count_dots <- function(obj, ...) {
   .val <- .Call(C_consumer_pkg_count_dots, .call = sys.call(), obj, list(...))
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  if (base::inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 
 # Generated from Rust fn `frame_drops` (lib.rs:324:8)
@@ -446,7 +446,7 @@ count_dots <- function(obj, ...) {
 #' @return An integer count
 #' @export
 frame_drops <- function() {
-  .Call(C_consumer_pkg__mx_frame_frame_drops, environment())
+  .Call(C_consumer_pkg__mx_frame_frame_drops, base::environment())
 }
 
 # Generated from Rust fn `add_around_holding` (lib.rs:337:8)
@@ -460,7 +460,7 @@ frame_drops <- function() {
 #' @return The object's value after the call
 #' @export
 add_around_holding <- function(obj, f) {
-  .Call(C_consumer_pkg__mx_frame_add_around_holding, environment())
+  .Call(C_consumer_pkg__mx_frame_add_around_holding, base::environment())
 }
 
 # Generated from Rust fn `warn_and_add_holding` (lib.rs:351:8)
@@ -473,7 +473,7 @@ add_around_holding <- function(obj, f) {
 #' @return The object's value after the call
 #' @export
 warn_and_add_holding <- function(obj) {
-  .Call(C_consumer_pkg__mx_frame_warn_and_add_holding, environment())
+  .Call(C_consumer_pkg__mx_frame_warn_and_add_holding, base::environment())
 }
 
 # Generated from Rust fn `is_counter` (lib.rs:362:8)
@@ -483,7 +483,7 @@ warn_and_add_holding <- function(obj) {
 #' @return TRUE if the object implements Counter trait
 #' @export
 is_counter <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_is_counter, environment())
+  .Call(C_consumer_pkg__mx_frame_is_counter, base::environment())
 }
 
 # Generated from Rust fn `view_value_after_gc` (lib.rs:375:8)
@@ -497,7 +497,7 @@ is_counter <- function(sexp) {
 #' @return The counter's value, or `NA` if the collection finalized it
 #' @export
 view_value_after_gc <- function(make_counter) {
-  .Call(C_consumer_pkg__mx_frame_view_value_after_gc, environment())
+  .Call(C_consumer_pkg__mx_frame_view_value_after_gc, base::environment())
 }
 
 # Generated from Rust fn `tagged_add_and_read` (lib.rs:418:8)
@@ -511,7 +511,7 @@ view_value_after_gc <- function(make_counter) {
 #' @return The labels after the addition
 #' @export
 tagged_add_and_read <- function(obj, label) {
-  .Call(C_consumer_pkg__mx_frame_tagged_add_and_read, environment())
+  .Call(C_consumer_pkg__mx_frame_tagged_add_and_read, base::environment())
 }
 
 # Generated from Rust fn `reset_and_check` (lib.rs:435:8)
@@ -522,7 +522,7 @@ tagged_add_and_read <- function(obj, label) {
 #' @return TRUE if the object is in default state after reset
 #' @export
 reset_and_check <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_reset_and_check, environment())
+  .Call(C_consumer_pkg__mx_frame_reset_and_check, base::environment())
 }
 
 # Generated from Rust fn `check_is_default` (lib.rs:446:8)
@@ -532,7 +532,7 @@ reset_and_check <- function(sexp) {
 #' @return TRUE if the object is in default state
 #' @export
 check_is_default <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_check_is_default, environment())
+  .Call(C_consumer_pkg__mx_frame_check_is_default, base::environment())
 }
 
 # Generated from Rust fn `is_resettable` (lib.rs:456:8)
@@ -542,7 +542,7 @@ check_is_default <- function(sexp) {
 #' @return TRUE if the object implements Resettable trait
 #' @export
 is_resettable <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_is_resettable, environment())
+  .Call(C_consumer_pkg__mx_frame_is_resettable, base::environment())
 }
 
 # Generated from Rust fn `increment_then_reset` (lib.rs:469:8)
@@ -553,7 +553,7 @@ is_resettable <- function(sexp) {
 #' @return TRUE if the object is in default state after increment+reset
 #' @export
 increment_then_reset <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_increment_then_reset, environment())
+  .Call(C_consumer_pkg__mx_frame_increment_then_reset, base::environment())
 }
 
 # Generated from Rust fn `get_reset_get` (lib.rs:487:8)
@@ -564,7 +564,7 @@ increment_then_reset <- function(sexp) {
 #' @return The counter value after reset
 #' @export
 get_reset_get <- function(sexp) {
-  .Call(C_consumer_pkg__mx_frame_get_reset_get, environment())
+  .Call(C_consumer_pkg__mx_frame_get_reset_get, base::environment())
 }
 
 # Generated from Rust fn `debug_consumer_tag_resettable` (lib.rs:500:8)
@@ -572,7 +572,7 @@ get_reset_get <- function(sexp) {
 #' @description Debug: Get TAG_Resettable as hex string
 #' @export
 debug_consumer_tag_resettable <- function() {
-  .Call(C_consumer_pkg__mx_frame_debug_consumer_tag_resettable, environment())
+  .Call(C_consumer_pkg__mx_frame_debug_consumer_tag_resettable, base::environment())
 }
 
 # Generated from Rust fn `counter_panic_plain` (lib.rs:514:8)
@@ -584,7 +584,7 @@ debug_consumer_tag_resettable <- function() {
 #' @param counter_sexp An ExternalPtr to any type implementing Counter
 #' @export
 counter_panic_plain <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_panic_plain, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_panic_plain, base::environment())
   invisible(.val)
 }
 
@@ -598,7 +598,7 @@ counter_panic_plain <- function(counter_sexp) {
 #' @param class_name The class name to use with error!()
 #' @export
 counter_error_with_class <- function(counter_sexp, class_name) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_error_with_class, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_error_with_class, base::environment())
   invisible(.val)
 }
 
@@ -613,7 +613,7 @@ counter_error_with_class <- function(counter_sexp, class_name) {
 #' @param msg The error message
 #' @export
 counter_raise_error <- function(counter_sexp, msg) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error, base::environment())
   invisible(.val)
 }
 
@@ -628,7 +628,7 @@ counter_raise_error <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning <- function(counter_sexp, msg) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning, base::environment())
   invisible(.val)
 }
 
@@ -645,7 +645,7 @@ counter_raise_warning <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning_without_call <- function(counter_sexp, msg) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_without_call, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_without_call, base::environment())
   invisible(.val)
 }
 
@@ -662,7 +662,7 @@ counter_raise_warning_without_call <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning_with_call <- function(counter_sexp, msg) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_with_call, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_with_call, base::environment())
   invisible(.val)
 }
 
@@ -678,7 +678,7 @@ counter_raise_warning_with_call <- function(counter_sexp, msg) {
 #' @param mode The value reported as a bad `mode` argument
 #' @export
 counter_raise_arg_error <- function(counter_sexp, mode) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_arg_error, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_arg_error, base::environment())
   invisible(.val)
 }
 
@@ -693,7 +693,7 @@ counter_raise_arg_error <- function(counter_sexp, mode) {
 #' @param msg The message body
 #' @export
 counter_raise_message <- function(counter_sexp, msg) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_message, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_message, base::environment())
   invisible(.val)
 }
 
@@ -710,7 +710,7 @@ counter_raise_message <- function(counter_sexp, msg) {
 #' @param msg The condition message
 #' @export
 counter_raise_condition_classed <- function(counter_sexp, class_name, msg) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_condition_classed, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_condition_classed, base::environment())
   invisible(.val)
 }
 
@@ -729,7 +729,7 @@ counter_raise_condition_classed <- function(counter_sexp, class_name, msg) {
 #' @param counter_sexp An ExternalPtr to any type implementing Counter
 #' @export
 counter_raise_error_with_data <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error_with_data, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error_with_data, base::environment())
   invisible(.val)
 }
 
@@ -739,7 +739,7 @@ counter_raise_error_with_data <- function(counter_sexp) {
 #' @param counter_sexp An ExternalPtr to any type implementing Counter
 #' @export
 counter_raise_error_with_parents <- function(counter_sexp) {
-  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error_with_parents, environment())
+  .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error_with_parents, base::environment())
   invisible(.val)
 }
 
@@ -750,7 +750,7 @@ counter_raise_error_with_parents <- function(counter_sexp) {
 #' @return A greeting string
 #' @export
 consumer_greet <- function(name) {
-  .Call(C_consumer_pkg__mx_frame_consumer_greet, environment())
+  .Call(C_consumer_pkg__mx_frame_consumer_greet, base::environment())
 }
 
 # Generated from Rust fn `consumer_magic_number` (lib.rs:682:8)
@@ -759,7 +759,7 @@ consumer_greet <- function(name) {
 #' @return The number 42
 #' @export
 consumer_magic_number <- function() {
-  .Call(C_consumer_pkg__mx_frame_consumer_magic_number, environment())
+  .Call(C_consumer_pkg__mx_frame_consumer_magic_number, base::environment())
 }
 
 # Generated from Rust fn `debug_consumer_tag_counter` (lib.rs:689:8)
@@ -767,7 +767,7 @@ consumer_magic_number <- function() {
 #' @description Debug: Get TAG_Counter as hex string
 #' @export
 debug_consumer_tag_counter <- function() {
-  .Call(C_consumer_pkg__mx_frame_debug_consumer_tag_counter, environment())
+  .Call(C_consumer_pkg__mx_frame_debug_consumer_tag_counter, base::environment())
 }
 
 # Generated from Rust fn `inherited_values` (lib.rs:699:8)
@@ -778,7 +778,7 @@ debug_consumer_tag_counter <- function() {
 #' @return The integer vector returned by the producer.
 #' @export
 inherited_values <- function(object, values) {
-  .Call(C_consumer_pkg__mx_frame_inherited_values, environment())
+  .Call(C_consumer_pkg__mx_frame_inherited_values, base::environment())
 }
 
 # Generated from Rust fn `view_capture` (lib.rs:718:8)
@@ -789,7 +789,22 @@ view_capture <- function(obj, cond, tidy, environment) {
   if (!is.logical(environment)) .miniextendr_arg_error("environment", "must be logical")
   if (!isTRUE(length(environment) == 1L)) .miniextendr_arg_error("environment", "must have length 1")
   .val <- .Call(C_consumer_pkg_view_capture, .call = sys.call(), obj, if (missing(cond)) quote(expr=) else list(substitute(cond), parent.frame()), if (missing(tidy)) quote(expr=) else rlang::enquo(tidy), environment)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  if (base::inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+}
+
+# Generated from Rust fn `inherits` (lib.rs:730:8)
+#' @description Package binding colliding with the direct result guard.
+#' @noRd
+inherits <- function(x) {
+  .Call(C_consumer_pkg__mx_frame_inherits, base::environment())
+}
+
+# Generated from Rust fn `consumer_hook` (lib.rs:736:8)
+#' @description The author's match() must still resolve in the package.
+#' @noRd
+consumer_hook <- function(x) {
+  x <- match(x)
+  .Call(C_consumer_pkg__mx_frame_consumer_hook, base::environment())
 }
 
 # Generated from Rust impl `Counter` for `DoubleCounter` (lib.rs:97:18)
@@ -803,7 +818,7 @@ DoubleCounter$Counter <- new.env(parent = emptyenv())
 #' @rdname DoubleCounter
 DoubleCounter$Counter$value <- function(.mx_self) {
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__value, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
+  if (base::inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
 }
 attr(DoubleCounter$Counter$value, ".__mx_instance__") <- TRUE
 
@@ -812,7 +827,7 @@ attr(DoubleCounter$Counter$value, ".__mx_instance__") <- TRUE
 #' @rdname DoubleCounter
 DoubleCounter$Counter$increment <- function(.mx_self) {
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__increment, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$increment, ".__mx_instance__") <- TRUE
@@ -828,7 +843,7 @@ DoubleCounter$Counter$add <- function(.mx_self, n) {
   if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
   if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__add, .call = sys.call(), .mx_self, n)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$add, ".__mx_instance__") <- TRUE
@@ -838,7 +853,7 @@ attr(DoubleCounter$Counter$add, ".__mx_instance__") <- TRUE
 #' @rdname DoubleCounter
 DoubleCounter$Counter$panic_plain <- function(.mx_self) {
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__panic_plain, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$panic_plain, ".__mx_instance__") <- TRUE
@@ -850,7 +865,7 @@ DoubleCounter$Counter$error_with_class <- function(.mx_self, class_name) {
   if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
   if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__error_with_class, .call = sys.call(), .mx_self, class_name)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$error_with_class, ".__mx_instance__") <- TRUE
@@ -863,7 +878,7 @@ DoubleCounter$Counter$raise_error <- function(.mx_self, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_error, .call = sys.call(), .mx_self, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_error, ".__mx_instance__") <- TRUE
@@ -876,7 +891,7 @@ DoubleCounter$Counter$raise_warning <- function(.mx_self, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_warning, .call = sys.call(), .mx_self, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_warning, ".__mx_instance__") <- TRUE
@@ -890,7 +905,7 @@ DoubleCounter$Counter$raise_warning_without_call <- function(.mx_self, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_warning_without_call, .call = sys.call(), .mx_self, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_warning_without_call, ".__mx_instance__") <- TRUE
@@ -905,7 +920,7 @@ DoubleCounter$Counter$raise_warning_with_call <- function(.mx_self, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_warning_with_call, .call = sys.call(), .mx_self, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_warning_with_call, ".__mx_instance__") <- TRUE
@@ -918,7 +933,7 @@ DoubleCounter$Counter$raise_message <- function(.mx_self, msg) {
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_message, .call = sys.call(), .mx_self, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_message, ".__mx_instance__") <- TRUE
@@ -933,7 +948,7 @@ DoubleCounter$Counter$raise_condition_classed <- function(.mx_self, class_name, 
   if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
   if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_condition_classed, .call = sys.call(), .mx_self, class_name, msg)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_condition_classed, ".__mx_instance__") <- TRUE
@@ -945,7 +960,7 @@ attr(DoubleCounter$Counter$raise_condition_classed, ".__mx_instance__") <- TRUE
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_error_with_data <- function(.mx_self) {
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_error_with_data, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_error_with_data, ".__mx_instance__") <- TRUE
@@ -960,7 +975,7 @@ DoubleCounter$Counter$raise_arg_error <- function(.mx_self, mode) {
   if (!is.character(mode)) .miniextendr_arg_error("mode", "must be character")
   if (!isTRUE(length(mode) == 1L)) .miniextendr_arg_error("mode", "must have length 1")
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_arg_error, .call = sys.call(), .mx_self, mode)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_arg_error, ".__mx_instance__") <- TRUE
@@ -973,7 +988,7 @@ attr(DoubleCounter$Counter$raise_arg_error, ".__mx_instance__") <- TRUE
 #' @rdname DoubleCounter
 DoubleCounter$Counter$raise_error_with_parents <- function(.mx_self) {
   .val <- .Call(C_consumer_pkg_DoubleCounter__Counter__raise_error_with_parents, .call = sys.call(), .mx_self)
-  if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
+  if (base::inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
   .mx_self
 }
 attr(DoubleCounter$Counter$raise_error_with_parents, ".__mx_instance__") <- TRUE
