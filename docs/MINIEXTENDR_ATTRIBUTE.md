@@ -1544,7 +1544,7 @@ pub struct Row { pub r#type: String, pub r#where: i32 }
 This works in every name position: `#[miniextendr]` fn and method names,
 parameters, named dots (`r#dyn: ...`), trait methods, struct fields in the
 `IntoList` / `TryFromList` / `DataFrameRow` / `ExternalPtr` derives, and the
-`typed_list!` / `typed_dataframe!` DSLs. Names that R itself reserves (`if`,
+`typed_list!` DSL and column structs (`#[miniextendr(dataframe(columns))]`). Names that R itself reserves (`if`,
 `for`, `in`, `while`, `break`) are still not valid R formals — use `r_name` or
 a different name for those.
 
@@ -2137,6 +2137,7 @@ explicit-mode counterpart: it generates `ExternalPtr` with
 | `#[miniextendr]` (no mode attr) | ExternalPtr |
 | `#[miniextendr(list)]` | `IntoList` + `TryFromList` + `PreferList` + `TryFromSexp` |
 | `#[miniextendr(dataframe)]` | `DataFrameRow` + companion type |
+| `#[miniextendr(dataframe(columns))]` | A whole frame as named `RVector` fields, for both arguments and returns |
 | `#[miniextendr(externalptr)]` | `ExternalPtr` + `TypedExternal` |
 | `#[miniextendr(prefer = "list")]` | Same as `#[miniextendr(list)]` — full list mode (`IntoList` + `TryFromList` + `PreferList` + `TryFromSexp`) |
 | `#[miniextendr(prefer = "dataframe")]` | Same as `#[miniextendr(dataframe)]` — full dataframe mode (`DataFrameRow` + companion type) |
@@ -2340,7 +2341,7 @@ pub fn make_obs() -> ObsDataFrame {  // companion type
 // R: data.frame(id = c(1L, 2L), score = c(0.5, 0.8))
 ```
 
-Dataframe mode derives only `DataFrameRow`; the companion already implements
+Row mode derives only `DataFrameRow`; the companion already implements
 `IntoR`. Add `#[derive(IntoList)]` explicitly if individual rows also need list
 conversion.
 
@@ -2349,6 +2350,13 @@ conversion.
 `#[dataframe(name = "ObsFrame")]` changes the companion type's name, and
 `#[dataframe(rename = "observation_id")]` changes a field's column name. See
 [DATAFRAME.md](DATAFRAME.md) for the available options.
+
+Use `#[miniextendr(dataframe(columns))]` when the struct holds whole columns
+rather than a single row. There is no companion type. `RVector<Option<T>>`
+allows missing cells; `Option<RVector<T>>` allows the column to be absent.
+Use `#[dataframe(rename = "...")]` for the R name of a field and
+`#[miniextendr(dataframe(columns, exact))]` to reject extra columns.
+See [typed columns](DATAFRAME_INTERFACE.md#typed-columns-without-decoding-rows).
 
 ---
 

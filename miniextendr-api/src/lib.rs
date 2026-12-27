@@ -256,8 +256,6 @@ pub use miniextendr_macros::reexport;
 #[doc(inline)]
 pub use miniextendr_macros::register_external_snapshot;
 #[doc(inline)]
-pub use miniextendr_macros::typed_dataframe;
-#[doc(inline)]
 pub use miniextendr_macros::typed_list;
 #[doc(hidden)]
 pub use miniextendr_macros::{__mx_coercion_impl_expand, __mx_trait_impl_expand};

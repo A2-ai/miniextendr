@@ -967,7 +967,12 @@ fn dataframe_builder_rows() {
 
 #[test]
 fn typed_columns_project_a_wide_frame_under_headroom() {
-    miniextendr_api::typed_dataframe! { Edges { last: i32, first: i32, absent?: String } }
+    #[::miniextendr_api::miniextendr(dataframe(columns))]
+    struct Edges {
+        pub last: ::miniextendr_api::RVector<i32>,
+        pub first: ::miniextendr_api::RVector<i32>,
+        pub absent: ::core::option::Option<::miniextendr_api::RVector<String>>,
+    }
     with_r(|| {
         let mut columns = NamedListBuilder::with_capacity(N);
         columns.push("first", 1_i32);

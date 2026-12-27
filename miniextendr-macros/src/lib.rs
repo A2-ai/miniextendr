@@ -173,7 +173,6 @@ mod trait_receiver;
 mod trait_self_ref;
 mod trait_signature;
 mod type_inspect;
-mod typed_dataframe;
 mod typed_list;
 mod util;
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
@@ -876,7 +875,11 @@ pub(crate) fn build_dots_validation_stmt(
 /// [`IntoList`](derive@IntoList), [`TryFromList`](derive@TryFromList) and
 /// [`PreferList`](derive@PreferList), and implements `TryFromSexp` through
 /// `TryFrom<List>` so the struct works as both an argument and a return value.
-/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow).
+/// `dataframe` derives [`DataFrameRow`](derive@DataFrameRow) for individual rows.
+/// `dataframe(columns)` instead reads and returns a whole frame through named
+/// `RVector<T>` fields. A field of type `Option<RVector<T>>` can be absent;
+/// `RVector<Option<T>>` permits missing cells. Use `dataframe(columns, exact)`
+/// to reject extra columns and `#[dataframe(rename = "...")]` for an R label.
 /// Put derive helpers such as `#[into_list(class = "fit")]` or
 /// `#[dataframe(name = "FitFrame")]` below the matching struct attribute.
 /// A fieldless enum defaults to [`RFactor`](derive@RFactor). Use
@@ -4060,43 +4063,6 @@ pub fn derive_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 pub fn typed_list(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let parsed = syn::parse_macro_input!(input as typed_list::TypedListInput);
     typed_list::expand_typed_list(parsed).into()
-}
-
-/// Declare a typed projection of an R `data.frame`.
-///
-/// Each `name: T` becomes a public, independently rooted `RVector<T>`.
-/// A `?` after the name permits an absent column (`Option<RVector<T>>`);
-/// `Option<T>` in the element type permits missing cells. These compose:
-///
-/// ```ignore
-/// use miniextendr_api::{miniextendr, typed_dataframe};
-///
-/// typed_dataframe! {
-///     pub Observations {
-///         subject: String,
-///         dose: Option<f64>,
-///         flag?: Option<bool>,
-///     }
-/// }
-///
-/// #[miniextendr]
-/// pub fn project(df: Observations) -> Observations { df }
-/// ```
-///
-/// Input (`TryFromSexp`, `TryFrom<&DataFrame>` or `FromDataFrame`)
-/// checks column storage and lengths without decoding rows. Missing required
-/// columns, wrong types and lengths are reported together. Add `@exact;`
-/// before the struct declaration to reject extra columns. Otherwise they are
-/// ignored. Cell conversion errors surface when reading, e.g. `df.dose.get(0)`.
-///
-/// `nrow()` returns the row count; `ncol()` counts present fields.
-/// `IntoDataFrame` and `IntoR` return a plain frame with automatic row names,
-/// reusing the present columns in declaration order. Use `DataFrame` itself
-/// to retain extra columns, custom row names and frame-level attributes.
-#[proc_macro]
-pub fn typed_dataframe(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let parsed = syn::parse_macro_input!(input as typed_dataframe::TypedDataframeInput);
-    typed_dataframe::expand_typed_dataframe(parsed).into()
 }
 
 /// Construct an R list from Rust values.

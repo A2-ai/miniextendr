@@ -1028,18 +1028,18 @@ fn try_from_list_ignores_the_class() {
 
 // endregion
 
-miniextendr_api::typed_dataframe! {
-    Measurements {
-        id: i32,
-        value: Option<f64>,
-        group: String,
-        flag?: Option<bool>,
-    }
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct Measurements {
+    pub id: ::miniextendr_api::RVector<i32>,
+    pub value: ::miniextendr_api::RVector<Option<f64>>,
+    pub group: ::miniextendr_api::RVector<String>,
+    pub flag: ::core::option::Option<::miniextendr_api::RVector<Option<bool>>>,
 }
 
-miniextendr_api::typed_dataframe! {
-    @exact;
-    ExactColumns { id: i32, group?: String }
+#[::miniextendr_api::miniextendr(dataframe(columns, exact))]
+struct ExactColumns {
+    pub id: ::miniextendr_api::RVector<i32>,
+    pub group: ::core::option::Option<::miniextendr_api::RVector<String>>,
 }
 
 #[test]
@@ -1093,12 +1093,17 @@ fn typed_columns_keep_lazy_fields_across_gc_and_return_them_in_order() {
     });
 }
 
-miniextendr_api::typed_dataframe! {
-    OptionalColumns { __mx_empty_rows?: i32, label?: String }
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+#[derive(Default)]
+struct OptionalColumns {
+    pub __mx_empty_rows: ::core::option::Option<::miniextendr_api::RVector<i32>>,
+    pub label: ::core::option::Option<::miniextendr_api::RVector<String>>,
 }
 
-miniextendr_api::typed_dataframe! {
-    RequiredColumns { r#type: String, valid: Option<bool> }
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct RequiredColumns {
+    pub r#type: ::miniextendr_api::RVector<String>,
+    pub valid: ::miniextendr_api::RVector<Option<bool>>,
 }
 
 #[test]
@@ -1107,6 +1112,7 @@ fn typed_columns_check_shape_and_preserve_missing_cells_and_empty_projections() 
     r_test_utils::with_r_thread(|| {
         let frame = |r| DataFrame::try_from_sexp(unsafe { r_eval_str_global(r).unwrap() }).unwrap();
         let source = frame("data.frame(id=1:3, extra=4:6)");
+        assert_eq!(OptionalColumns::default().nrow(), 0);
         let empty = OptionalColumns::from_dataframe(&source).unwrap();
         assert_eq!((empty.nrow(), empty.ncol()), (3, 0));
         let projected = empty.into_dataframe().unwrap();
@@ -1141,7 +1147,11 @@ fn typed_columns_check_shape_and_preserve_missing_cells_and_empty_projections() 
         );
     });
 }
-miniextendr_api::typed_dataframe! { SingleDose { dose: f64 } }
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct SingleDose {
+    #[dataframe(rename = "dose")]
+    pub amount: ::miniextendr_api::RVector<f64>,
+}
 #[test]
 fn typed_columns_read_last_numeric_slot() {
     use miniextendr_api::{NamedListBuilder, RVector};
@@ -1161,8 +1171,10 @@ fn typed_columns_read_last_numeric_slot() {
         let df = cols.into_data_frame().unwrap();
         let data = SingleDose::try_from_sexp(df.as_sexp()).unwrap();
         assert_eq!(reads.get(), 0);
-        let last = data.dose.get(999_999).unwrap();
+        let last = data.amount.get(999_999).unwrap();
         assert_eq!(last, 999_999.0);
+        let output = miniextendr_api::IntoDataFrame::into_dataframe(data).unwrap();
+        assert_eq!(output.names().unwrap(), ["dose"]);
         assert_eq!(reads.get(), 1);
     });
 }

@@ -1,0 +1,17 @@
+error: use `dataframe(columns, exact)` to reject extra columns
+ --> tests/ui/dataframe_columns_mode.rs:3:15
+  |
+3 | #[miniextendr(dataframe(exact))]
+  |               ^^^^^^^^^^^^^^^^
+
+error: choose one `dataframe` mode
+ --> tests/ui/dataframe_columns_mode.rs:6:26
+  |
+6 | #[miniextendr(dataframe, dataframe(columns))]
+  |                          ^^^^^^^^^^^^^^^^^^
+
+error: expected `columns` and optionally `exact`, each once
+ --> tests/ui/dataframe_columns_mode.rs:9:34
+  |
+9 | #[miniextendr(dataframe(columns, strict))]
+  |                                  ^^^^^^

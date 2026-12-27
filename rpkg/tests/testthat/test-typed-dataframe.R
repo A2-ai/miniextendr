@@ -1,5 +1,5 @@
 # =============================================================================
-# typed_dataframe! macro tests (#698)
+# dataframe(columns) macro tests (#698)
 # =============================================================================
 
 theoph_full <- function(n = 6L) {
@@ -46,7 +46,7 @@ test_that("typed_df_theoph_flag_sum returns -1 when absent, sum when present", {
   expect_equal(typed_df_theoph_flag_sum(df), as.integer(sum(df$flag)))
 })
 
-test_that("typed_dataframe! rejects non-data.frame inputs", {
+test_that("dataframe(columns) rejects non-data.frame inputs", {
   expect_error(
     typed_df_theoph_nrow(list(subject = 1L, weight = 60)),
     "'df' must be a data frame: got list"
@@ -57,7 +57,7 @@ test_that("typed_dataframe! rejects non-data.frame inputs", {
   )
 })
 
-test_that("typed_dataframe! batches multiple missing-column errors", {
+test_that("dataframe(columns) batches multiple missing-column errors", {
   # Missing `dose`, `time`, and `conc` — batched into one error.
   df_bad <- data.frame(
     subject = 1:3,
@@ -70,7 +70,7 @@ test_that("typed_dataframe! batches multiple missing-column errors", {
   expect_match(msg, "missing required column `conc`")
 })
 
-test_that("typed_dataframe! reports wrong column types", {
+test_that("dataframe(columns) reports wrong column types", {
   df <- theoph_full(3L)
   # subject should be integer but make it character
   df$subject <- as.character(df$subject)
@@ -78,20 +78,20 @@ test_that("typed_dataframe! reports wrong column types", {
   expect_match(conditionMessage(err), "column `subject`")
 })
 
-test_that("typed_dataframe! reports wrong type for optional column", {
+test_that("dataframe(columns) reports wrong type for optional column", {
   df <- theoph_full(3L)
   df$flag <- c("a", "b", "c") # should be i32 / INTSXP
   err <- expect_error(typed_df_theoph_has_flag(df))
   expect_match(conditionMessage(err), "column `flag`")
 })
 
-test_that("typed_dataframe! tolerates extra columns by default", {
+test_that("dataframe(columns) tolerates extra columns by default", {
   df <- theoph_full(4L)
   df$extra_col <- letters[1:4]
   expect_equal(typed_df_theoph_nrow(df), 4L)
 })
 
-test_that("typed_dataframe! @exact; rejects extra columns", {
+test_that("dataframe(columns, exact) rejects extra columns", {
   df_ok <- data.frame(x = 1:5)
   expect_equal(typed_df_strict_sum_x(df_ok), as.integer(sum(df_ok$x)))
 

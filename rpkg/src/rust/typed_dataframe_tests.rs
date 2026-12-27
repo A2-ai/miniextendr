@@ -1,31 +1,30 @@
-//! Fixtures for the `typed_dataframe!` macro (#698).
+//! Fixtures for the `#[miniextendr(dataframe(columns))]` macro (#698).
 //!
 //! Declares a `TheophDf`-style typed wrapper for an R data.frame and exposes
 //! `#[miniextendr]` entry points that exercise the rooted fields plus
 //! the validating `TryFromSexp` impl.
 
-use miniextendr_api::{SexpError, miniextendr, typed_dataframe};
+use miniextendr_api::{RVector, SexpError, miniextendr};
 
-typed_dataframe! {
-    /// Theophylline PK observation shape.
-    ///
-    /// Required columns: `subject` (integer), `weight` (numeric),
-    /// `dose` (numeric), `time` (numeric), `conc` (numeric). The optional
-    /// `flag` column, when present, must be integer.
-    pub TheophDf {
-        /// Subject ID (integer).
-        subject: i32,
-        /// Subject weight in kg.
-        weight: f64,
-        /// Administered dose.
-        dose: f64,
-        /// Sample time in hours.
-        time: f64,
-        /// Measured concentration.
-        conc: f64,
-        /// Optional per-row flag (e.g. censoring marker).
-        flag?: i32,
-    }
+#[miniextendr(dataframe(columns))]
+/// Theophylline PK observation shape.
+///
+/// Required columns: `subject` (integer), `weight` (numeric),
+/// `dose` (numeric), `time` (numeric), `conc` (numeric). The optional
+/// `flag` column, when present, must be integer.
+pub struct TheophDf {
+    /// Subject ID (integer).
+    pub subject: RVector<i32>,
+    /// Subject weight in kg.
+    pub weight: RVector<f64>,
+    /// Administered dose.
+    pub dose: RVector<f64>,
+    /// Sample time in hours.
+    pub time: RVector<f64>,
+    /// Measured concentration.
+    pub conc: RVector<f64>,
+    /// Optional per-row flag (e.g. censoring marker).
+    pub flag: Option<RVector<i32>>,
 }
 
 /// Number of rows in a Theoph-shaped data.frame.
@@ -79,13 +78,11 @@ pub fn typed_df_theoph_flag_sum(df: TheophDf) -> Result<i32, SexpError> {
     }
 }
 
-// Strict-mode (no extra columns) variant for exercising `@exact;`.
-typed_dataframe! {
-    @exact;
-    /// Strict variant — no columns beyond `x` are allowed.
-    pub TypedDfStrict {
-        x: i32,
-    }
+// Strict-mode (no extra columns) variant for exercising `dataframe(columns, exact)`.
+#[miniextendr(dataframe(columns, exact))]
+/// Strict variant — no columns beyond `x` are allowed.
+pub struct TypedDfStrict {
+    pub x: RVector<i32>,
 }
 
 /// Sum of the `x` column under strict-mode validation.

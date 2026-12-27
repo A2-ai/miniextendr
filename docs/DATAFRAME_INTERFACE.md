@@ -38,20 +38,19 @@ fn make_points(df: DataFrame) -> DataFrame {
 
 ## Typed columns without decoding rows
 
-Use `typed_dataframe!` for a known set of columns. Unlike a `Vec<Row>`, this
+Use `#[miniextendr(dataframe(columns))]` for a known set of columns. Unlike a `Vec<Row>`, this
 projection can read one element of a lazy column without decoding the rest.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{SexpError, miniextendr, typed_dataframe};
+use miniextendr_api::{SexpError, miniextendr, RVector};
 
-typed_dataframe! {
-    pub Measurements {
-        id: i32,
-        value: Option<f64>,
-        group: String,
-        flag?: Option<bool>,
-    }
+#[miniextendr(dataframe(columns))]
+pub struct Measurements {
+    pub id: RVector<i32>,
+    pub value: RVector<Option<f64>>,
+    pub group: RVector<String>,
+    pub flag: Option<RVector<Option<bool>>>,
 }
 
 #[miniextendr]
@@ -63,11 +62,18 @@ fn total(data: Measurements) -> Result<f64, SexpError> {
 fn project(data: Measurements) -> Measurements { data }
 ```
 
-`value` is a required `RVector<Option<f64>>`. The `?` on `flag` makes the
+`value` is a required `RVector<Option<f64>>`. The outer `Option` on `flag` makes the
 column itself optional; when present it can also contain missing cells.
 `Measurements::try_from(&frame)?` checks the schema and roots each selected
 column independently. Reading a field still uses the normal `RVector` cell
-rules. Add `@exact;` before `pub Measurements` to refuse undeclared columns.
+rules. `#[miniextendr(dataframe(columns, exact))]` rejects undeclared columns.
+Use `#[dataframe(rename = "dose.mg")]` on a field to read and return the same
+R column name. Other field options apply only to row mode.
+
+`nrow()` counts rows and `ncol()` counts present columns. If every field is
+optional, the macro adds a private row count so a projection with no columns
+can still represent a nonempty frame. Put `#[derive(Default)]` below the
+attribute to construct an empty projection in Rust and then set its fields.
 
 Returning the struct or calling `data.into_dataframe()?` reuses the present
 columns in declaration order. It builds a plain data frame with automatic row

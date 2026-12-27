@@ -3927,7 +3927,7 @@ pub fn gc_stress_factor_labels() -> i32 {
 
 // endregion
 
-// region: typed_dataframe! (#698)
+// region: dataframe(columns) (#698)
 
 /// Keep typed columns alive after dropping the input frame, then return them.
 #[miniextendr(noexport)]
