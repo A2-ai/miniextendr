@@ -1805,6 +1805,17 @@ fn list_slots(slots: &[&SidecarSlot]) -> Option<Vec<usize>> {
         .collect()
 }
 
+/// Independent fragments: the impl knows which methods exist, the derive
+/// knows which slots can be assigned and whether reads require liveness.
+struct FieldHelpers {
+    common: String,
+    set: String,
+    no_field: String,
+    read_only: String,
+    list: String,
+    live: String,
+}
+
 /// Use the same unwind and deferred-condition boundary for scalar and bulk
 /// field reads. The R method supplies the call when it raises a condition.
 fn guarded_getter(body: TokenStream) -> TokenStream {
@@ -1830,22 +1841,9 @@ fn guarded_getter(body: TokenStream) -> TokenStream {
 /// `miniextendr_no_field` error naming the fields, the classes the methods
 /// put in front of their own errors (`field_error`, `NULL` without them,
 /// #1899), and the liveness check of `restored(refuse = "every_read")`
-/// with the flag that gates it (`FALSE` and a stub without it, #1901).
-/// Without `writes` there is no setter `switch()`: the read-only form's
-/// writers refuse every field, and its setter routines are not registered
-/// (#2292).
-///
-/// Prepared for every type with R accessors, whatever `#[externalptr(...)]`
-/// names, and bundled with its internal accessor rendering. The writer selects
-/// that rendering only when an impl enables field syntax, so the impl's option
-/// never depends on the derive attribute. The
-/// helpers are named by the Rust type ([`crate::naming::rdata_helper_name`]);
-/// the field names and the `switch()` labels are the fields' R names, in
-/// declared order, computed fields included (#1891, #1883).
-///
-/// Every arm passes `TRUE` as the accessor's `require_live` flag, so the
-/// field methods refuse a pointer restored from a saved session (the
-/// standalone accessors pass `FALSE` and keep reading its `Sidecar` values).
+/// when requested. Only the class impl knows whether a setter switch or
+/// an unknown-field reporter is needed; it selects those fragments at write time.
+/// Each arm passes `TRUE` to require a live receiver.
 /// The accessors return a failed conversion or a panic as a tagged condition
 /// value with no call; the calling method raises it with its own frame as
 /// the fallback, so the condition reports `x$keys <- value`. The setter arm
@@ -1866,8 +1864,7 @@ fn generate_field_syntax_helpers(
     pub_slots: &[&SidecarSlot],
     field_error: &FieldErrorOptions,
     every_read: bool,
-    writes: bool,
-) -> String {
+) -> FieldHelpers {
     use crate::naming::{RDataHelper, rdata_helper_name};
 
     let error_class_var = rdata_helper_name(RDataHelper::ErrorClass, type_name);
@@ -1931,37 +1928,29 @@ fn generate_field_syntax_helpers(
                 .join(", ")
         )
     };
-    // Without the option the methods never call the check (the flag is
-    // `FALSE`), but they name it, and `R CMD check` notes a call to a binding
-    // that is no function.
     let live = if every_read {
         format!(
-            "function(x, raise) .Call({}, x, raise)",
+            "{} <- function(x, raise) .Call({}, x, raise)\n",
+            rdata_helper_name(RDataHelper::Live, type_name),
             crate::naming::sidecar_live_c_name(type_name)
-        )
-    } else {
-        "function(x, raise) TRUE".to_string()
-    };
-    let list = if list_slots(pub_slots).is_some() {
-        format!(
-            "function(x) .Call({}, x)",
-            crate::naming::sidecar_list_c_name(type_name)
-        )
-    } else {
-        "NULL".to_string()
-    };
-    let every_read = if every_read { "TRUE" } else { "FALSE" };
-    // The read-only form's `$<-` / `[[<-` refuse every field without
-    // calling it, and its setter routines are not registered (#2292).
-    let set_helper = if writes {
-        format!(
-            "{set_fn} <- function(x, name, value) switch(name,\n{set_arms})\n",
-            set_fn = rdata_helper_name(RDataHelper::Set, type_name),
-            set_arms = arms(true),
         )
     } else {
         String::new()
     };
+    let list = if list_slots(pub_slots).is_some() {
+        format!(
+            "{} <- function(x) .Call({}, x)\n",
+            rdata_helper_name(RDataHelper::List, type_name),
+            crate::naming::sidecar_list_c_name(type_name)
+        )
+    } else {
+        String::new()
+    };
+    let set = format!(
+        "{} <- function(x, name, value) switch(name,\n{})\n",
+        rdata_helper_name(RDataHelper::Set, type_name),
+        arms(true)
+    );
     let no_field_message =
         format!("sprintf(\"`%s` is not a field of `%s`; its fields are {listed}\", name, cls)");
     let no_field_message = match &field_error.no_field_hint {
@@ -1980,31 +1969,34 @@ fn generate_field_syntax_helpers(
             r_hint_parts(hint)
         ),
     };
-    format!(
-        "\n# Field syntax helpers for {type_name} sidecar fields, shared by the `$` / `[[`\n\
-         # methods `r_data_accessors` generates on S3, S4 and env classes. The `TRUE`\n\
-         # is the accessors' `require_live` flag: the methods refuse a restored pointer.\n\
+    let common = format!(
+        "\n# Field syntax helpers for {type_name} sidecar fields.\n\
          {fields_var} <- c({names})\n\
          {get_fn} <- function(x, name) switch(name,\n{get_arms})\n\
-         {list_fn} <- {list}\n\
-         {set_helper}\
-         {error_class_var} <- {error_class}\n\
-         {no_field_fn} <- function(name, env, cls) stop(errorCondition(\n\
-         \x20 {no_field_message},\n\
-         \x20 class = c({error_class_var}, \"miniextendr_no_field\"), call = .miniextendr_frame_call(env)))\n\
-         {read_only_fn} <- function(name, x, env, why = \"{READ_ONLY_REASON}\") stop(errorCondition(\n\
-         \x20 {read_only_message},\n\
-         \x20 class = c({error_class_var}, \"miniextendr_read_only_field\"), call = .miniextendr_frame_call(env)))\n\
-         {every_read_var} <- {every_read}\n\
-         {live_fn} <- {live}\n",
+         {error_class_var} <- {error_class}\n",
         fields_var = rdata_helper_name(RDataHelper::Fields, type_name),
         get_fn = rdata_helper_name(RDataHelper::Get, type_name),
-        list_fn = rdata_helper_name(RDataHelper::List, type_name),
-        no_field_fn = rdata_helper_name(RDataHelper::NoField, type_name),
-        every_read_var = rdata_helper_name(RDataHelper::EveryRead, type_name),
-        live_fn = rdata_helper_name(RDataHelper::Live, type_name),
         get_arms = arms(false),
-    )
+    );
+    let no_field = format!(
+        "{no_field_fn} <- function(name, env, cls) stop(errorCondition(\n\
+         \x20 {no_field_message},\n\
+         \x20 class = c({error_class_var}, \"miniextendr_no_field\"), call = .miniextendr_frame_call(env)))\n",
+        no_field_fn = rdata_helper_name(RDataHelper::NoField, type_name),
+    );
+    let read_only = format!(
+        "{read_only_fn} <- function(name, x, env, why = \"{READ_ONLY_REASON}\") stop(errorCondition(\n\
+         \x20 {read_only_message},\n\
+         \x20 class = c({error_class_var}, \"miniextendr_read_only_field\"), call = .miniextendr_frame_call(env)))\n"
+    );
+    FieldHelpers {
+        common,
+        set,
+        no_field,
+        read_only,
+        list,
+        live,
+    }
 }
 
 /// A `field_error` hint as `paste0()` arguments: its text split on `%s`,
@@ -2262,11 +2254,10 @@ fn generate_sidecar_accessors(
         }
     }
 
-    if let Some(indices) = list_slots(&pub_slots) {
+    let list_def = if let Some(indices) = list_slots(&pub_slots) {
         let c_name = crate::naming::sidecar_list_c_name(&name_str);
         let entry = Ident::new(&c_name, Span::call_site());
-        let def = quote::format_ident!("__MX_CALL_DEF_RDATA_LIST_{name_symbol}");
-        let registration = crate::call_method_def::call_method_def(&def, &entry, 1);
+        let def = crate::call_method_def::call_method_def_value(&entry, 1);
         let body = guarded_getter(quote::quote! {
             unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }
                 .get_all(&[#(#indices),*])
@@ -2277,9 +2268,11 @@ fn generate_sidecar_accessors(
             unsafe extern "C-unwind" fn #entry(x: ::miniextendr_api::SEXP) -> ::miniextendr_api::SEXP {
                 #body
             }
-            #registration
         });
-    }
+        quote::quote!(::core::option::Option::Some(#def))
+    } else {
+        quote::quote!(::core::option::Option::None)
+    };
 
     // The liveness check of `restored(refuse = "every_read")` (#1901): the
     // field methods ask it before a read that reaches no accessor. `raise`
@@ -2335,17 +2328,17 @@ fn generate_sidecar_accessors(
         generate_class_integration_r_code(info.class_system, &name_str, &pub_slots, field_error);
     // The writer selects these renderings only when an impl enables field
     // syntax. Other types need their standalone accessors, not these helpers.
-    let helpers = |writes| {
-        generate_field_syntax_helpers(
-            &name_str,
-            &pub_slots,
-            field_error,
-            restored.every_read,
-            writes,
-        )
-    };
-    internal.push_str(&helpers(true));
-    internal_read_only.push_str(&helpers(false));
+    let FieldHelpers {
+        common,
+        set,
+        no_field,
+        read_only,
+        list,
+        live,
+    } = generate_field_syntax_helpers(&name_str, &pub_slots, field_error, restored.every_read);
+    internal.push_str(&common);
+    internal_read_only.push_str(&common);
+    let has_refusal = pub_slots.iter().any(|slot| !slot.has_r_setter());
 
     let const_name_wrappers = Ident::new(
         &format!("R_WRAPPERS_RDATA_{}", name_symbol),
@@ -2437,6 +2430,10 @@ fn generate_sidecar_accessors(
                 exported: #exported,
                 internal: #internal,
                 internal_read_only: #internal_read_only,
+                helpers: ::miniextendr_api::registry::FieldHelpers {
+                    set: #set, no_field: #no_field, read_only: #read_only,
+                    has_refusal: #has_refusal, list: #list, live: #live, list_def: #list_def,
+                },
                 source_file: ::core::file!(),
                 source_line: #source_line_lit,
             };

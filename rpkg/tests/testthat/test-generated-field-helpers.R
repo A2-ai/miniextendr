@@ -9,17 +9,24 @@ test_that("field helpers are emitted only for classes with field syntax", {
     "NullS3",
     "ListRecord", "ListPoint"
   )
-  # The read-only form (`r_data_accessors = "read_only"`) writes no
-  # `.rdata_set_<Type>`: its `$<-` / `[[<-` refuse every field, and its setter
-  # routines are not registered (#2292).
-  read_only <- c("FrozenS3", "FrozenS4", "FrozenEnv")
-  for (kind in c("fields", "get", "list", "set", "no_field", "read_only", "error_class", "every_read", "live")) {
+  getters <- c("SidecarS3Get", "SidecarBatch", "SidecarHandmade", "SidecarStrict",
+               "FallbackList", "ListPoint")
+  frozen <- c("FrozenS3", "FrozenS4", "FrozenEnv")
+  expected <- list(
+    fields = types, get = types, error_class = types,
+    set = setdiff(types, c(getters, frozen)),
+    no_field = setdiff(types, c("SidecarS3Get", "FallbackList", "ListPoint")),
+    read_only = c(frozen, "SidecarComputed", "FallbackS3", "ReadOnlyS3", "ComputedResult", "ListRecord"),
+    live = c("SidecarBatch", "SidecarHandmade", "SidecarStrict", "FallbackS3", "ListPoint"),
+    list = "SidecarBatch"
+  )
+  bindings <- ls(namespace, all.names = TRUE)
+  for (kind in names(expected)) {
     prefix <- paste0(".rdata_", kind, "_")
-    bindings <- ls(namespace, all.names = TRUE)
-    expected <- if (kind == "set") setdiff(types, read_only) else types
-    expect_setequal(
-      bindings[startsWith(bindings, prefix)],
-      paste0(prefix, expected)
-    )
+    expect_setequal(bindings[startsWith(bindings, prefix)], paste0(prefix, expected[[kind]]))
   }
+  expect_false(any(startsWith(bindings, ".rdata_every_read_")))
+  native <- names(getDLLRegisteredRoutines("miniextendr")$.Call)
+  readers <- grep("__mx_rdata_list_", native, value = TRUE)
+  expect_setequal(sub(".*__mx_rdata_list_", "", readers), expected$list)
 })

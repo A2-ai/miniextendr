@@ -182,6 +182,7 @@ fn sidecar_accessors_follow_the_field_syntax() {
             exported,
             internal,
             internal_read_only,
+            helpers: FieldHelpers::default(),
             source_file: "lib.rs",
             source_line,
         };
@@ -250,6 +251,7 @@ fn sidecar_integration_matches_the_concrete_class_impl() {
         exported: "accessors",
         internal: "",
         internal_read_only: "",
+        helpers: FieldHelpers::default(),
         source_file: "fields.rs",
         source_line: 8,
     };
@@ -3087,6 +3089,8 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         source_file: "lib.rs",
         source_line: line,
         source_column: 6,
+        field_setters: false,
+        unknown_field: false,
         settings: "env",
         parent_name: "",
         parent_type: None,
@@ -4534,4 +4538,14 @@ fn wrapper_names_attribute_definitions_to_their_member() {
     ] {
         assert!(member_line(line).is_none(), "{line}");
     }
+}
+
+#[test]
+fn field_sections_select_only_the_enabled_paths() {
+    let input = "read\n.__MX_IF_LIVE__\nlive\n.__MX_END__\n.__MX_IF_BULK__\nbulk\n.__MX_ELSE__\nmixed\n.__MX_END__\n";
+    assert_eq!(resolve_field_sections(input, false, false), "read\nmixed\n");
+    assert_eq!(
+        resolve_field_sections(input, true, true),
+        "read\nlive\nbulk\n"
+    );
 }

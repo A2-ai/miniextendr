@@ -179,7 +179,14 @@ pub static MX_CONVERSION_ERROR_CLASS: [ConversionErrorClassEntry];
 pub fn call_defs() -> Vec<R_CallMethodDef> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_NAMES)
+        let mut defs = registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_NAMES);
+        defs.extend(
+            MX_SIDECAR_ACCESSORS
+                .iter()
+                .filter(|entry| entry.bulk_reader(&MX_CLASS_NAMES))
+                .filter_map(|entry| entry.helpers.list_def),
+        );
+        defs
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -580,6 +587,10 @@ pub struct ClassBlockEntry {
     /// `@noRd` / `@keywords internal` tags. They shape every block's members,
     /// so all blocks of a type must have the same.
     pub settings: &'static str,
+    /// Whether a replacement method calls the field setter switch.
+    pub field_setters: bool,
+    /// Whether an unknown name is an error on a read or write.
+    pub unknown_field: bool,
     /// The parent class this block's attribute names (`r6(inherit = "...")`,
     /// `s7(parent = "...")`), as written; `""` without one.
     pub parent_name: &'static str,
@@ -726,6 +737,25 @@ pub trait ClassConstructor<Block> {}
 #[doc(hidden)]
 pub const fn require_class_constructor<T: ?Sized + ClassConstructor<Block>, Block>() {}
 
+/// Optional R fragments supplied once per derive, selected by the class impl.
+#[derive(Default)]
+pub struct FieldHelpers {
+    /// Switch for field assignment.
+    pub set: &'static str,
+    /// Refusal for an unknown field.
+    pub no_field: &'static str,
+    /// Refusal for a field without a setter.
+    pub read_only: &'static str,
+    /// The setter switch has at least one refusal arm.
+    pub has_refusal: bool,
+    /// Bulk reader for a direct projection, empty for mixed fields.
+    pub list: &'static str,
+    /// Native entry for the same projection, registered only for S3 fields.
+    pub list_def: Option<R_CallMethodDef>,
+    /// Liveness check, empty unless every read requires one.
+    pub live: &'static str,
+}
+
 /// The standalone R accessors `#[derive(ExternalPtr)]` generates for a
 /// type's public `#[r_data]` fields, `Type_get_f(x)` / `Type_set_f(x,
 /// value)`, in three renderings: exported on a "Type Sidecar Accessors" page,
@@ -751,6 +781,8 @@ pub struct SidecarAccessorsEntry {
     pub internal: &'static str,
     /// [`Self::internal`] without the setters.
     pub internal_read_only: &'static str,
+    /// Helpers chosen after the class blocks have been collected.
+    pub helpers: FieldHelpers,
     /// Source file of the derive (`file!()`), for the fragment order.
     pub source_file: &'static str,
     /// Line of the derived type in `source_file`.
@@ -759,6 +791,35 @@ pub struct SidecarAccessorsEntry {
 
 // SAFETY: &'static str fields and a u32 — immutable and valid for program lifetime.
 unsafe impl Sync for SidecarAccessorsEntry {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SidecarAccessorsEntry {
+    fn bulk_reader(&self, classes: &[ClassNameEntry]) -> bool {
+        self.helpers.list_def.is_some()
+            && classes
+                .iter()
+                .any(|c| c.rust_type == self.rust_type && c.field_syntax && c.class_system == "s3")
+    }
+}
+
+/// Resolve the non-nesting field method template sections before emitting R.
+/// The derive supplies both decisions; an impl alone cannot see its slots.
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_field_sections(text: &str, live: bool, bulk: bool) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut emit = true;
+    for line in text.split_inclusive('\n') {
+        match line.trim() {
+            ".__MX_IF_LIVE__" => emit = live,
+            ".__MX_IF_BULK__" => emit = bulk,
+            ".__MX_ELSE__" => emit = !emit,
+            ".__MX_END__" => emit = true,
+            _ if emit => output.push_str(line),
+            _ => {}
+        }
+    }
+    output
+}
 
 /// The `.Call` registration of one sidecar setter,
 /// `C_<crate>__mx_rdata_set_<Type>_<field>`
@@ -1076,19 +1137,42 @@ fn sidecar_accessor_fragments(
                 continue;
             }
         }
-        let content = if read_only_fields(classes, entry.rust_type) {
-            entry.internal_read_only
-        } else if classes
+        let content = if classes
             .iter()
             .any(|class| class.rust_type == entry.rust_type && class.field_syntax)
         {
-            entry.internal
+            let frozen = read_only_fields(classes, entry.rust_type);
+            let mut text = if frozen {
+                entry.internal_read_only
+            } else {
+                entry.internal
+            }
+            .to_owned();
+            let h = &entry.helpers;
+            let mut methods = blocks
+                .iter()
+                .filter(|block| (block.type_path)() == (entry.type_path)());
+            let writes = !frozen && methods.clone().any(|b| b.field_setters);
+            if writes {
+                text.push_str(h.set);
+            }
+            if frozen || (writes && h.has_refusal) {
+                text.push_str(h.read_only);
+            }
+            if methods.any(|b| b.unknown_field) {
+                text.push_str(h.no_field);
+            }
+            if entry.bulk_reader(classes) {
+                text.push_str(h.list);
+            }
+            text.push_str(h.live);
+            std::borrow::Cow::Owned(text)
         } else {
-            entry.exported
+            std::borrow::Cow::Borrowed(entry.exported)
         };
         fragments.push(WrapperFragment {
             priority: RWrapperPriority::Sidecar,
-            content: std::borrow::Cow::Borrowed(content),
+            content,
             source_file: entry.source_file,
             source_line: entry.source_line,
         });
@@ -1915,6 +1999,16 @@ fn merge_class_blocks(
         if let Some(parent) = parent {
             let name = parent.rust_type;
             content = content.replace(PARENT_PLACEHOLDER, &format!("{}.{name}__", name.len()));
+        }
+        if content.contains(".__MX_IF_") {
+            let entry = MX_SIDECAR_ACCESSORS
+                .iter()
+                .find(|e| (e.type_path)() == *path);
+            content = resolve_field_sections(
+                &content,
+                entry.is_some_and(|e| !e.helpers.live.is_empty()),
+                entry.is_some_and(|e| e.bulk_reader(&MX_CLASS_NAMES)),
+            );
         }
         topics.insert(*path, (definer, topic));
         fragments.push(WrapperFragment {
