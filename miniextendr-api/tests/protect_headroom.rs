@@ -859,6 +859,59 @@ fn dataframe_row_derive() {
 }
 
 #[test]
+fn derived_list_columns_store_each_cell_before_building_the_next() {
+    #[derive(Clone, IntoList)]
+    struct Point {
+        x: i32,
+    }
+
+    #[derive(Clone, DataFrameRow)]
+    #[dataframe(align, tag = "kind")]
+    enum Sample {
+        Located {
+            #[dataframe(as_list)]
+            point: Point,
+        },
+        Other {
+            id: i32,
+        },
+    }
+
+    with_r(|| {
+        let rows: Vec<_> = ints()
+            .into_iter()
+            .map(|x| {
+                if x % 2 == 0 {
+                    Sample::Located { point: Point { x } }
+                } else {
+                    Sample::Other { id: x }
+                }
+            })
+            .collect();
+        let aligned = under_headroom(|| rows.as_slice().into_dataframe().unwrap());
+        let DataFrameShape::PerVariantList(parts) = under_headroom(|| rows.into_dataframe_split())
+        else {
+            panic!("expected one frame per variant");
+        };
+        let cells = aligned.column::<List>("point").unwrap().unwrap();
+        let split = parts[0].1.column::<List>("point").unwrap().unwrap();
+        let n = isize::try_from(N).unwrap();
+        assert_eq!(cells.len(), n);
+        assert_eq!(split.len(), n / 2);
+        for (i, end) in [(0, 0), (n / 2 - 1, n - 2)] {
+            assert_eq!(cells.get(end + 1), Some(SEXP::nil()));
+            for point in [cells.get(end), split.get(i)] {
+                let point = List::try_from_sexp(point.unwrap()).unwrap();
+                assert_eq!(
+                    i32::try_from_sexp(point.get(0).unwrap()).unwrap(),
+                    i32::try_from(end).unwrap()
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn remote_rows_use_constant_headroom() {
     #[derive(DataFrameRow)]
     #[dataframe(remote = "std::ops::Range<String>")]

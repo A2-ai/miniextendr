@@ -1212,9 +1212,7 @@ struct SingleFieldData {
     /// Index in tuple struct (None for named).
     tuple_index: Option<syn::Index>,
     /// `#[dataframe(as_list)]` on a struct-typed field (#485 workaround).
-    /// When `true`, the frame assembly builds the list-column with
-    /// `into_list_column`, which converts each value via `IntoList::into_list()`
-    /// straight into the rooted column (#1748).
+    /// Collect each `IntoList` result straight into the rooted column (#1748).
     needs_into_list: bool,
     /// `Some(elem)` when this Single field is an un-annotated *owned* collection
     /// (`Vec<scalar>` / `Box<[scalar]>`) stored as an opaque list-column (#809).
@@ -1399,7 +1397,7 @@ fn resolve_struct_field(
     // as_list suppresses expansion. For struct-typed fields (#485 opt-out), the
     // companion stores the struct values and the frame assembly converts each
     // one via `IntoList::into_list()` straight into the rooted list-column
-    // (`into_list_column`). For non-struct as_list fields, the existing
+    // via `BuiltList`. For non-struct as_list fields, the existing
     // behavior is preserved: the field type is serialized natively (this
     // requires `Vec<#ty>: IntoR`).
     if field_attrs.as_list {
@@ -2160,8 +2158,7 @@ fn column_sexp(
     is_factor: bool,
 ) -> TokenStream {
     if needs_into_list {
-        let into_list_column = list_column_fn(ty, false);
-        quote! { #into_list_column(#access) }
+        list_column(access, ty, false)
     } else if is_factor {
         let span = syn::spanned::Spanned::span(ty);
         // An `Option<T>` field writes `None` as `NA` (#2133).
@@ -2498,18 +2495,23 @@ fn auto_elements(
     }
 }
 
-/// `into_list_column::<#ty>` (or `into_option_list_column::<#ty>`, for a column
-/// with absent rows), spanned at the field type: a type without `IntoList` is
-/// then reported at the field instead of at the derive.
-pub(super) fn list_column_fn(ty: &syn::Type, optional: bool) -> TokenStream {
+/// Keep the `IntoList` bound on the field type. Collect directly into R:
+/// a `Vec<List>` would leave every earlier cell unrooted (#1748).
+fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStream {
     let span = syn::spanned::Spanned::span(ty);
-    let name = if optional {
-        "into_option_list_column"
+    let cell = quote_spanned! {span=> <#ty as ::miniextendr_api::IntoList>::into_list };
+    let convert = if optional {
+        quote! { |value| ::core::option::Option::map(value, #cell) }
     } else {
-        "into_list_column"
+        cell
     };
-    let func = syn::Ident::new(name, span);
-    quote_spanned! {span=> ::miniextendr_api::list::#func::<#ty> }
+    quote! {
+        ::miniextendr_api::IntoR::into_sexp(
+            ::core::iter::Iterator::collect::<::miniextendr_api::BuiltList>(
+                ::core::iter::Iterator::map(::core::iter::IntoIterator::into_iter(#access), #convert)
+            )
+        )
+    }
 }
 
 /// Generate `DataFrameRow` expansion for struct types.
@@ -4756,8 +4758,7 @@ pub(super) struct EnumSingleFieldData {
     /// when `needs_into_list` is set (the companion holds no R objects).
     pub(super) ty: syn::Type,
     /// Whether the column is built by converting each value via `.into_list()`
-    /// when the frame is assembled (`into_option_list_column` /
-    /// `into_list_column`), rather than through `IntoR` for the whole `Vec`.
+    /// when the frame is assembled, rather than through `IntoR` for the whole `Vec`.
     ///
     /// Set to `true` only for struct-typed fields (`FieldTypeKind::Struct`)
     /// that carry `#[dataframe(as_list)]`.
