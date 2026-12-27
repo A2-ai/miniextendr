@@ -6768,7 +6768,7 @@ fn method_no_default_errors() {
         }
     });
     assert!(
-        err.contains("no_default/inherits/not_inherits/no_na/(no_)preconditions references non-existent parameter `mdoe`"),
+        err.contains("no_default/inherits/not_inherits/no_na/range/finite/(no_)preconditions references non-existent parameter `mdoe`"),
         "{err}"
     );
 }

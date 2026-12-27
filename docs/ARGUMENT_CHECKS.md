@@ -377,6 +377,8 @@ paired fixtures. Record both generated code and the caller-visible result.
 
 ## Explicit checks that remain separate
 
+- `range` and `finite` run in Rust only, on the converted value. No R guard
+  repeats them.
 - A typed `MatchArg` already reads the full default choice vector. Preserve
   the default formal so omission supplies it. Keep `Missing::Absent`, an
   optional scalar, reordered defaults, aliases, literal string choices,

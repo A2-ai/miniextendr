@@ -829,6 +829,10 @@ pub use precondition_marker::{Checked, Unchecked};
 pub mod non_na;
 pub use non_na::{MaybeNa, NonNa};
 
+/// Limits on number arguments: `range`, `finite`, `InRange` and `Finite`.
+pub mod limits;
+pub use limits::{Finite, InRange};
+
 /// Explicit R class-system return markers.
 pub mod wrap_as;
 pub use wrap_as::{

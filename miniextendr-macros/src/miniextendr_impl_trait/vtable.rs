@@ -1413,6 +1413,10 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 per_param_span.get_or_insert(meta.path.span());
                 // `no_na(p, q(message = "..."))` — R-side `!anyNA(p)` checks.
                 crate::miniextendr_fn::parse_method_no_na(&meta, &mut per_param)?;
+            } else if meta.path.is_ident("range") || meta.path.is_ident("finite") {
+                per_param_span.get_or_insert(meta.path.span());
+                // `range(p = 1..=24)` / `finite(p, q)`: limits on numbers.
+                crate::miniextendr_fn::parse_method_limits(&meta, &mut per_param)?;
             } else if let Some(check) = crate::miniextendr_fn::ClassCheck::of(&meta.path) {
                 per_param_span.get_or_insert(meta.path.span());
                 // `inherits(p = "cls_a, cls_b", q(class = "cls", message = "..."))` —
@@ -1425,7 +1429,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                      `env`, `r6`, `s7`, `s3`, `s4`, `coerce`, `no_coerce`, \
                      `check_interrupt`, `rng`, `unwrap_in_r`, `serialize`, `skip`, `no_shortcut`, `r_name`, \
                      `defaults`, `dots`, `strict`, `no_strict`, `lifecycle`, `r_entry`, `r_post_checks`, `r_on_exit`, \
-                     `choices`, `choices_several_ok`, `aliases`, `option`, `no_default`, `inherits`, `not_inherits`, `no_na`, \
+                     `choices`, `choices_several_ok`, `aliases`, `option`, `no_default`, `inherits`, `not_inherits`, `no_na`, `range`, `finite`, \
                      `preconditions`, `no_preconditions`, `call = none`",
                 ));
             }
@@ -1728,6 +1732,7 @@ pub(super) fn generate_trait_method_c_wrapper(
         if attrs.checks.no_na {
             builder = builder.no_na(rust_name.clone(), attrs.checks.no_na_message.clone());
         }
+        builder = builder.limits(rust_name, &attrs.limits);
     }
 
     // The builder generates both the C wrapper and the R_CallMethodDef

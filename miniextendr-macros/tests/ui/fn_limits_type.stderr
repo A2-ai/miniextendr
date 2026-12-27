@@ -1,0 +1,47 @@
+error[E0277]: `range` and `finite` check numbers, and `std::string::String` holds none that they can read
+ --> tests/ui/fn_limits_type.rs:7:36
+  |
+7 | pub fn text(#[miniextendr(finite)] x: String) -> String {
+  |                                    ^^^------
+  |                                    |  |
+  |                                    |  required by a bound introduced by this call
+  |                                    the trait `Numbers` is not implemented for `std::string::String`
+  |
+  = note: they apply to integers and floats, to `Option`, `Nullable`, `Missing`, `Vec` and slices of them, and to `AsNumeric` / `AsInteger` and their vectors
+  = note: an `RVector` is not checked: reading every element would undo that it is lazy
+  = help: the following other types implement trait `Numbers`:
+            &T
+            &mut T
+            AsDenseNumericVec
+            AsInteger
+            AsIntegerVec
+            AsNumeric
+            AsNumericVec
+            Box<[T]>
+          and $N others
+note: required by a bound in `miniextendr_api::limits::__mx_outside`
+ --> $WORKSPACE/miniextendr-api/src/limits.rs
+  |
+  | pub fn __mx_outside<V: Numbers + ?Sized>(
+  |                        ^^^^^^^ required by this bound in `__mx_outside`
+
+error[E0277]: the trait bound `std::ops::RangeInclusive<{integer}>: RangeBounds<f64>` is not satisfied
+  --> tests/ui/fn_limits_type.rs:12:43
+   |
+12 | pub fn whole_limits(#[miniextendr(range = 0..=1)] x: f64) -> f64 {
+   |                                           ^ the trait `RangeBounds<f64>` is not implemented for `std::ops::RangeInclusive<{integer}>`
+   |
+help: the following other types implement trait `RangeBounds<T>`
+  --> $RUST/core/src/ops/range.rs
+   |
+   = note: `std::ops::RangeInclusive<T>`
+  ::: $RUST/core/src/ops/range.rs
+   |
+   = note: `std::ops::RangeInclusive<&T>`
+note: required by a bound in `miniextendr_api::limits::__mx_outside`
+  --> $WORKSPACE/miniextendr-api/src/limits.rs
+   |
+   | pub fn __mx_outside<V: Numbers + ?Sized>(
+   |     value: &V,
+   |     range: &impl RangeBounds<V::Number>,
+   |                  ^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `__mx_outside`
