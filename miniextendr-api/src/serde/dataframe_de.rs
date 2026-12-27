@@ -4,8 +4,8 @@
 //!
 //! - [`dataframe_to_vec`] — owned; `T: DeserializeOwned`; always materialises
 //!   `String` for character cells.
-//! - [`with_dataframe_rows`] — scoped callback; `T: for<'a> Deserialize<'a>`;
-//!   supports zero-copy borrows (`name: &'a str`).
+//! - [`with_dataframe_rows`] — scoped callback; the rows own their data, as
+//!   they do everywhere here (`T: for<'a> Deserialize<'a>`).
 //! - [`dataframe_to_vec_borrowed`] — RAII handle keeping the source SEXP
 //!   rooted while the caller holds the rows.
 //! - [`dataframe_to_vec_collated`] — top-level enum rows (Collated shape).
@@ -22,11 +22,22 @@
 //! caller in its own way (owned `Vec`, scoped callback, RAII handle), but the
 //! per-row deserialisation pipeline is shared via `deserialize_rows`.
 //!
-//! Character cells go through `visit_borrowed_str` — visitors that want
-//! `String` (i.e. `DeserializeOwned`) fall back to `visit_str` via serde's
-//! default `Visitor::visit_borrowed_str` impl, which copies into a `String`.
-//! Visitors that want `&'sexp str` (a future zero-copy path) get the borrow
-//! directly. The unified shape pre-loads the seam for that future variant.
+//! Character cells and factor labels go through `visit_borrowed_str`:
+//! visitors that want `String` (i.e. `DeserializeOwned`) fall back to
+//! `visit_str` via serde's default `Visitor::visit_borrowed_str` impl, which
+//! copies into a `String`. A visitor that wants `&'sexp str` gets the borrow,
+//! and may hold it while it reads the other cells of the row, as serde does
+//! for an internally tagged enum.
+//!
+//! # What a conversion keeps alive
+//!
+//! Rooting the data frame is not enough for that borrow. Reading a cell of an
+//! ALTREP column runs its callback, which can replace a column or the levels
+//! of a factor and collect the old ones, and an ALTREP vector need not keep an
+//! element it has returned. So `Frame` reads the names, the columns and the
+//! levels once and roots them until the conversion ends, and `Row` roots the
+//! strings an ALTREP vector returned until the row has been read. Every row is
+//! read from the columns and levels the frame had when the conversion began.
 //!
 //! # Factor columns
 //!
@@ -66,11 +77,13 @@
 use super::de::{i32_from_real, integer_from_real};
 use super::error::RSerdeError;
 use crate::dataframe::DataFrame;
-use crate::from_r::{charsxp_to_cow_lossy, try_charsxp_to_str};
-use crate::{IsNA, OwnedProtect, SEXP, SEXPTYPE, SexpExt};
+use crate::from_r::{TryFromSexp, try_charsxp_to_str};
+use crate::gc_protect::ChildRoots;
+use crate::{IsNA, ProtectScope, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
+use std::collections::HashMap;
 
 mod split;
 pub use split::{dataframe_to_results_split, dataframe_to_vec_split};
@@ -128,14 +141,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation. A real `.Call` caller gets this from
-    // R's argument frame, but a Rust caller may hand in a freshly-built,
-    // unprotected data.frame; `deserialize_rows` allocates (→ GC under
-    // `gctorture(TRUE)`), which would otherwise reclaim the input and its `names`
-    // STRSXP and recycle the slot. See reviews/2026-05-29-serde-deserialize-fixture-gctorture-input-protect.md.
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::default())
+    deserialize_rows(&view, EnumReadConfig::default())
 }
 
 /// Pass a slice of deserialized rows to a scoped callback.
@@ -150,7 +157,7 @@ where
 /// CHARSXP cache, use the `BorrowedRows<'a, T>` RAII type from #671b (ships
 /// separately on top of [`Protected`](crate::Protected)).
 ///
-/// The input SEXP is rooted with an `OwnedProtect` for the duration of the call,
+/// The `DataFrame` roots its input for the duration of the call,
 /// so a Rust caller passing a freshly-built data.frame is safe under GC (a
 /// `.Call` caller's argument frame would also protect it).
 ///
@@ -171,10 +178,8 @@ where
         let rows: Vec<T> = Vec::new();
         return Ok(f(&rows));
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    let rows: Vec<T> = deserialize_rows(view, EnumReadConfig::default())?;
+    let rows: Vec<T> = deserialize_rows(&view, EnumReadConfig::default())?;
     Ok(f(&rows))
 }
 
@@ -211,10 +216,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_top_level_tag(tag_column))
+    deserialize_rows(&view, EnumReadConfig::from_top_level_tag(tag_column))
 }
 
 /// Convert a data.frame with *flattened enum fields* into `Vec<T>`, honouring
@@ -261,10 +264,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_field_tags(tags))
+    deserialize_rows(&view, EnumReadConfig::from_field_tags(tags))
 }
 
 /// Convert a data.frame into `Vec<T>`, declaring `fields` that must always be
@@ -338,10 +339,8 @@ where
     if is_empty_dataframe(sexp) {
         return Ok(Vec::new());
     }
-    // Root the input across deserialisation — see [`dataframe_to_vec`].
-    let _input = unsafe { OwnedProtect::new(sexp) };
     let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-    deserialize_rows(view, EnumReadConfig::from_struct_fields(fields))
+    deserialize_rows(&view, EnumReadConfig::from_struct_fields(fields))
 }
 
 // endregion
@@ -394,16 +393,7 @@ pub fn dataframe_to_vec_borrowed<'a, T>(sexp: SEXP) -> Result<BorrowedRows<'a, T
 where
     T: for<'b> serde::Deserialize<'b>,
 {
-    let rows: Vec<T> = if is_empty_dataframe(sexp) {
-        Vec::new()
-    } else {
-        // Root the input across deserialisation (see [`dataframe_to_vec`]); this
-        // guard drops at the end of the block, before `Protected::new` re-protects
-        // `sexp` for the returned handle (keeps the `UNPROTECT(1)` order correct).
-        let _input = unsafe { OwnedProtect::new(sexp) };
-        let view = DataFrame::from_sexp(sexp).map_err(|e| RSerdeError::Message(e.to_string()))?;
-        deserialize_rows(view, EnumReadConfig::default())?
-    };
+    let rows = dataframe_to_vec::<T>(sexp)?;
     // SAFETY:
     // - Caller is on the R main thread (entry via #[miniextendr] wrapper).
     // - `sexp` is a valid SEXP — DataFrame::from_sexp validated it for
@@ -433,7 +423,7 @@ pub struct SerdeRows<T>(pub Vec<T>);
 impl<T: serde::Serialize> crate::dataframe::IntoDataFrame for SerdeRows<T> {
     fn into_dataframe(
         self,
-    ) -> Result<crate::dataframe::BuiltDataFrame, crate::dataframe::DataFrameError> {
+    ) -> Result<crate::dataframe::DataFrame, crate::dataframe::DataFrameError> {
         crate::serde::vec_to_dataframe(&self.0).map_err(Into::into)
     }
 }
@@ -450,9 +440,9 @@ where
     T: for<'de> serde::Deserialize<'de>,
 {
     fn from_dataframe(
-        df: crate::dataframe::DataFrame,
+        df: &crate::dataframe::DataFrame,
     ) -> Result<Self, crate::dataframe::DataFrameError> {
-        Ok(SerdeRows(dataframe_to_vec(df.as_sexp())?))
+        Ok(SerdeRows(deserialize_rows(df, EnumReadConfig::default())?))
     }
 }
 
@@ -485,8 +475,8 @@ fn is_empty_dataframe(sexp: SEXP) -> bool {
 
 /// Configuration for reading split/flattened enum data.frames back to `Vec<T>`.
 ///
-/// Shared (via cheap `Rc` clones) across the whole row/cell deserializer tree
-/// so both the top-level (`Collated`) and nested-field enum readers can honour
+/// Shared by the whole row/cell deserializer tree (through its `Frame`) so
+/// both the top-level (`Collated`) and nested-field enum readers can honour
 /// caller-chosen tag-column names.
 ///
 /// - `top_level_tag` — set by [`dataframe_to_vec_collated`] for a Collated
@@ -499,11 +489,11 @@ fn is_empty_dataframe(sexp: SEXP) -> bool {
 /// - `struct_fields` — per-field opt-out from the `Option<Enum>` tag-column
 ///   heuristic (#1320), set by [`dataframe_to_vec_with_struct_fields`]. Listed
 ///   fields are always read as nested structs in `deserialize_option`.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct EnumReadConfig {
-    top_level_tag: Option<std::rc::Rc<str>>,
-    field_tags: std::rc::Rc<[(String, String)]>,
-    struct_fields: std::rc::Rc<[String]>,
+    top_level_tag: Option<String>,
+    field_tags: Vec<(String, String)>,
+    struct_fields: Vec<String>,
 }
 
 impl EnumReadConfig {
@@ -526,28 +516,180 @@ impl EnumReadConfig {
             field_tags: tags
                 .iter()
                 .map(|(f, t)| ((*f).to_owned(), (*t).to_owned()))
-                .collect::<Vec<_>>()
-                .into(),
+                .collect(),
             ..Self::default()
         }
     }
 
     fn from_top_level_tag(column: &str) -> Self {
         Self {
-            top_level_tag: Some(std::rc::Rc::from(column)),
+            top_level_tag: Some(column.to_owned()),
             ..Self::default()
         }
     }
 
     fn from_struct_fields(fields: &[&str]) -> Self {
         Self {
-            struct_fields: fields
-                .iter()
-                .map(|f| (*f).to_owned())
-                .collect::<Vec<_>>()
-                .into(),
+            struct_fields: fields.iter().map(|f| (*f).to_owned()).collect(),
             ..Self::default()
         }
+    }
+}
+
+// endregion
+
+// region: what a conversion reads, and keeps alive
+
+/// A column of a [`Frame`]; the frame's scope roots both objects.
+#[derive(Clone, Copy)]
+struct Column {
+    data: SEXP,
+    /// The levels of a factor column (INTSXP + `class = "factor"`).
+    levels: Option<SEXP>,
+}
+
+impl Column {
+    /// A character column or a factor, whose cells are strings.
+    fn is_text(self) -> bool {
+        self.levels.is_some() || self.data.type_of() == SEXPTYPE::STRSXP
+    }
+}
+
+/// The names, columns and factor levels of a data frame, read once.
+///
+/// `scope` roots them, so they stay as they are here when a callback of an
+/// ALTREP column changes the data frame.
+struct Frame<'scope> {
+    /// The column names in *file* (i.e., R-side) order, `""` for `NA`. Nested
+    /// prefix matching needs this order, which `vec_to_dataframe`'s columnar
+    /// serializer emits.
+    names: Vec<String>,
+    columns: Vec<Column>,
+    /// The first column of each name that is text and not empty.
+    index: HashMap<String, usize>,
+    nrow: usize,
+    cfg: EnumReadConfig,
+    _scope: &'scope ProtectScope,
+}
+
+impl<'scope> Frame<'scope> {
+    /// A name that is not text (marked as bytes) is an error.
+    fn new(
+        view: &DataFrame,
+        cfg: EnumReadConfig,
+        scope: &'scope ProtectScope,
+    ) -> Result<Self, RSerdeError> {
+        let sexp = view.as_sexp();
+        // SAFETY: the caller of the conversion roots the data frame, which
+        // holds its names and an ordinary column. A computed column is fresh
+        // and rooted before anything else runs, its levels right after it.
+        let names_sexp = unsafe { scope.protect_raw(sexp.get_names()) };
+        let columns: Vec<Column> = (0..sexp.xlength())
+            .map(|i| unsafe {
+                let data = scope.protect_raw(sexp.vector_elt(i));
+                let levels = data
+                    .is_factor()
+                    .then(|| scope.protect_raw(data.get_levels()));
+                Column { data, levels }
+            })
+            .collect();
+        let names: Vec<String> = if names_sexp.is_nil() {
+            Vec::new()
+        } else {
+            let names: Vec<Option<String>> =
+                TryFromSexp::try_from_sexp(names_sexp).map_err(RSerdeError::not_text)?;
+            names.into_iter().map(Option::unwrap_or_default).collect()
+        };
+        let mut index = HashMap::with_capacity(columns.len());
+        for (i, name) in names.iter().enumerate().take(columns.len()) {
+            if !name.is_empty() {
+                index.entry(name.clone()).or_insert(i);
+            }
+        }
+        Ok(Self {
+            names,
+            columns,
+            index,
+            nrow: view.nrow(),
+            cfg,
+            _scope: scope,
+        })
+    }
+
+    fn column(&self, name: &str) -> Option<Column> {
+        self.index.get(name).map(|&i| self.columns[i])
+    }
+}
+
+/// One row of a [`Frame`], and the strings its cells have lent out.
+///
+/// `'de` borrows a row, so a `&'de str` ends before the strings are released
+/// and the next row is read.
+struct Row<'sexp> {
+    frame: &'sexp Frame<'sexp>,
+    index: usize,
+    /// Roots the elements that ALTREP columns and levels returned. An ordinary
+    /// vector holds its elements, and the frame's scope roots that vector.
+    strings: ChildRoots,
+}
+
+impl<'sexp> Row<'sexp> {
+    fn new(frame: &'sexp Frame<'sexp>, index: usize) -> Self {
+        Self {
+            frame,
+            index,
+            strings: ChildRoots::default(),
+        }
+    }
+
+    fn index_isize(&self) -> isize {
+        self.index as isize
+    }
+
+    /// Whether the cell of `col` is `NA`: for a factor, the code.
+    fn is_na(&self, col: Column) -> bool {
+        let i = self.index_isize();
+        match col.data.type_of() {
+            SEXPTYPE::LGLSXP => col.data.logical_elt(i).is_na(),
+            SEXPTYPE::INTSXP => col.data.integer_elt(i).is_na(),
+            SEXPTYPE::REALSXP => col.data.real_elt(i).is_na(),
+            SEXPTYPE::STRSXP => col.data.string_elt(i) == SEXP::na_string(),
+            _ => false,
+        }
+    }
+
+    /// The string of the character or factor column `col` in this row, valid
+    /// for as long as the row is borrowed; `None` for an `NA` string or code.
+    /// A code that is not a level is an error naming the column.
+    fn string(&self, col: Column, col_name: &str) -> Result<Option<&str>, RSerdeError> {
+        let (parent, charsxp) = if let Some(levels) = col.levels {
+            let code = col.data.integer_elt(self.index_isize());
+            if code.is_na() {
+                return Ok(None);
+            }
+            let n_levels = levels.xlength();
+            // R factor codes are 1-based; 0 and negatives are corruption.
+            // `code` is i32 (R's stored level index); `n_levels` is R_xlen_t (isize).
+            if code < 1 || (code as isize) > n_levels {
+                return Err(RSerdeError::Message(format!(
+                    "column {:?}: factor code {} out of range (n_levels = {})",
+                    col_name, code, n_levels,
+                )));
+            }
+            (levels, levels.string_elt((code - 1) as isize))
+        } else {
+            let charsxp = col.data.string_elt(self.index_isize());
+            if charsxp == SEXP::na_string() {
+                return Ok(None);
+            }
+            (col.data, charsxp)
+        };
+        // SAFETY: `charsxp` was just read from `parent`, which the frame's
+        // scope roots. A translated string lives on R's memory stack, which
+        // R unwinds when the enclosing `.Call` returns.
+        unsafe { try_charsxp_to_str(self.strings.protect(parent, charsxp)) }
+            .map(Some)
+            .map_err(RSerdeError::not_text)
     }
 }
 
@@ -557,31 +699,12 @@ impl EnumReadConfig {
 
 /// Row deserializer.
 ///
-/// The lifetime `'sexp` ties cell deserializers to `DataFrame`'s borrow of
-/// the source SEXP. The `impl<'de> Deserializer<'de> for RowDeserializer<'de>`
-/// constrains `'de = 'sexp` so visitors that want `&'de str` see a borrow
-/// rooted in the SEXP's CHARSXP cache; `String`-wanting visitors fall back
-/// through serde's default `visit_borrowed_str → visit_str`.
+/// The `impl<'de> Deserializer<'de> for RowDeserializer<'de>` constrains `'de`
+/// to the borrow of the row, so visitors that want `&'de str` see a borrow the
+/// row keeps valid; `String`-wanting visitors fall back through serde's
+/// default `visit_borrowed_str → visit_str`.
 struct RowDeserializer<'sexp> {
-    view: &'sexp DataFrame,
-    row: usize,
-    /// Ordered list of column names from the SEXP's `names` attribute.
-    /// Shared across the top-level row and every nested `RowMapAccess` so
-    /// derived prefix lookups stay deterministic.
-    column_names: std::rc::Rc<[String]>,
-    cfg: EnumReadConfig,
-}
-
-impl<'sexp> RowDeserializer<'sexp> {
-    fn new(view: &'sexp DataFrame, row: usize, cfg: EnumReadConfig) -> Self {
-        let column_names = ordered_column_names(*view);
-        Self {
-            view,
-            row,
-            column_names,
-            cfg,
-        }
-    }
+    row: &'sexp Row<'sexp>,
 }
 
 impl<'de> Deserializer<'de> for RowDeserializer<'de> {
@@ -599,23 +722,11 @@ impl<'de> Deserializer<'de> for RowDeserializer<'de> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(RowMapAccess::new(
-            self.view,
-            self.row,
-            self.column_names,
-            self.cfg,
-            "",
-        ))
+        visitor.visit_map(RowMapAccess::new(self.row, ""))
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(RowMapAccess::new(
-            self.view,
-            self.row,
-            self.column_names,
-            self.cfg,
-            "",
-        ))
+        visitor.visit_map(RowMapAccess::new(self.row, ""))
     }
 
     /// Top-level enum row (Collated shape, #1060).
@@ -629,19 +740,16 @@ impl<'de> Deserializer<'de> for RowDeserializer<'de> {
         _variants: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
-        let Some(tag_col) = self.cfg.top_level_tag.clone() else {
+        let Some(tag_col) = &self.row.frame.cfg.top_level_tag else {
             return Err(RSerdeError::Message(
                 "dataframe row deserialiser: top-level enum requires a tag column — \
                  use dataframe_to_vec_collated(sexp, column)"
                     .into(),
             ));
         };
-        let variant = read_tag_variant(*self.view, self.row, &tag_col)?;
+        let variant = read_tag_variant(self.row, tag_col)?;
         visitor.visit_enum(DfEnumAccess {
-            view: self.view,
             row: self.row,
-            column_names: self.column_names,
-            cfg: self.cfg,
             variant,
             payload_prefix: String::new(),
         })
@@ -652,33 +760,6 @@ impl<'de> Deserializer<'de> for RowDeserializer<'de> {
         byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct identifier ignored_any
     }
-}
-
-/// Collect the data.frame's column names in *file* (i.e., R-side) order.
-///
-/// `DataFrame::names()` is HashMap-backed and unordered, but nested
-/// prefix matching needs deterministic enumeration that matches what
-/// `vec_to_dataframe`'s columnar serializer emits.
-fn ordered_column_names(view: DataFrame) -> std::rc::Rc<[String]> {
-    let list = view.as_list();
-    let Some(names_sexp) = list.names() else {
-        return std::rc::Rc::from(Vec::<String>::new().into_boxed_slice());
-    };
-    let n: isize = names_sexp.xlength();
-    let mut out: Vec<String> = Vec::with_capacity(n.max(0) as usize);
-    for i in 0..n {
-        let charsxp = names_sexp.string_elt(i);
-        if charsxp == SEXP::na_string() {
-            out.push(String::new());
-        } else {
-            // SAFETY: charsxp is a CHARSXP element of `names`, rooted by the
-            // enclosing call. `into_owned` copies before the borrow ends. A
-            // name that is not text (marked as bytes) reads lossily: it is
-            // only matched against field names and shown in messages.
-            out.push(unsafe { charsxp_to_cow_lossy(charsxp) }.into_owned());
-        }
-    }
-    std::rc::Rc::from(out.into_boxed_slice())
 }
 
 /// `MapAccess` that yields struct fields, optionally under a `prefix`.
@@ -693,10 +774,7 @@ fn ordered_column_names(view: DataFrame) -> std::rc::Rc<[String]> {
 /// `deserialize_*` decides whether to read a scalar cell or recurse via
 /// [`MaybeNestedDeserializer`].
 struct RowMapAccess<'sexp> {
-    view: &'sexp DataFrame,
-    row: usize,
-    column_names: std::rc::Rc<[String]>,
-    cfg: EnumReadConfig,
+    row: &'sexp Row<'sexp>,
     prefix: String,
     /// Distinct heads at this nesting level, in first-occurrence order.
     keys: Vec<String>,
@@ -705,21 +783,11 @@ struct RowMapAccess<'sexp> {
 }
 
 impl<'sexp> RowMapAccess<'sexp> {
-    fn new(
-        view: &'sexp DataFrame,
-        row: usize,
-        column_names: std::rc::Rc<[String]>,
-        cfg: EnumReadConfig,
-        prefix: &str,
-    ) -> Self {
-        let keys = derive_keys_at_prefix(&column_names, prefix);
+    fn new(row: &'sexp Row<'sexp>, prefix: &str) -> Self {
         Self {
-            view,
             row,
-            column_names,
-            cfg,
             prefix: prefix.to_owned(),
-            keys,
+            keys: derive_keys_at_prefix(&row.frame.names, prefix),
             idx: 0,
         }
     }
@@ -771,51 +839,52 @@ impl<'de> MapAccess<'de> for RowMapAccess<'de> {
         let head = self.keys[self.idx].clone();
         self.idx += 1;
 
-        // The bare column at `prefix + head` (if any).
-        let bare = format!("{}{}", self.prefix, head);
-        let bare_col = self.view.column_raw(&bare);
-        // The prefix to use for nested recursion (e.g., "address_" if head is "address").
-        let nested_prefix = format!("{}{}_", self.prefix, head);
-
-        let de = MaybeNestedDeserializer {
-            view: self.view,
-            row: self.row,
-            column_names: self.column_names.clone(),
-            cfg: self.cfg.clone(),
-            bare_name: bare,
-            bare_col,
-            nested_prefix,
-        };
-        seed.deserialize(de)
+        // The bare column at `prefix + head` (if any), or the nested columns
+        // below it.
+        seed.deserialize(MaybeNestedDeserializer::new(
+            self.row,
+            format!("{}{}", self.prefix, head),
+        ))
     }
 }
 
 /// Deserialiser handed to the visitor for each map value.
 ///
-/// Carries both possible interpretations of a key: a bare column SEXP (for
+/// Carries both possible interpretations of a key: a bare column (for
 /// scalar fields) and a nested prefix (for nested struct fields). The
 /// visitor's `deserialize_*` call picks which one.
 struct MaybeNestedDeserializer<'sexp> {
-    view: &'sexp DataFrame,
-    row: usize,
-    column_names: std::rc::Rc<[String]>,
-    cfg: EnumReadConfig,
+    row: &'sexp Row<'sexp>,
     /// Full column name (`prefix + head`) for the scalar interpretation.
     bare_name: String,
-    /// SEXP for the bare column, or `None` if no such column exists.
-    bare_col: Option<SEXP>,
+    /// The bare column, or `None` if no such column exists.
+    bare_col: Option<Column>,
     /// Prefix for the nested-struct interpretation (e.g., `"address_"`).
     nested_prefix: String,
 }
 
 impl<'sexp> MaybeNestedDeserializer<'sexp> {
+    /// The column `name`, or a nested struct in the columns `<name>_*`.
+    fn new(row: &'sexp Row<'sexp>, name: String) -> Self {
+        Self {
+            row,
+            bare_col: row.frame.column(&name),
+            nested_prefix: format!("{name}_"),
+            bare_name: name,
+        }
+    }
+
     /// Build a `CellDeserializer` for the bare-column path, erroring if the
     /// bare column does not exist.
     fn cell_de<'a>(&'a self) -> Result<CellDeserializer<'sexp, 'a>, RSerdeError> {
         let col = self
             .bare_col
             .ok_or_else(|| RSerdeError::MissingField(self.bare_name.clone()))?;
-        Ok(CellDeserializer::new(col, self.row, &self.bare_name))
+        Ok(CellDeserializer {
+            row: self.row,
+            col,
+            col_name: &self.bare_name,
+        })
     }
 
     /// Tag-column name for this field when read as a flattened enum.
@@ -824,7 +893,7 @@ impl<'sexp> MaybeNestedDeserializer<'sexp> {
     /// otherwise the default `<field>_variant` (`nested_prefix` already carries
     /// the trailing `_`).
     fn tag_column_name(&self) -> String {
-        match self.cfg.field_tag(&self.bare_name) {
+        match self.row.frame.cfg.field_tag(&self.bare_name) {
             Some(name) => name.to_owned(),
             None => format!("{}variant", self.nested_prefix),
         }
@@ -842,13 +911,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         if self.bare_col.is_some() {
             self.cell_de()?.deserialize_any(visitor)
         } else {
-            visitor.visit_map(RowMapAccess::new(
-                self.view,
-                self.row,
-                self.column_names.clone(),
-                self.cfg.clone(),
-                &self.nested_prefix,
-            ))
+            visitor.visit_map(RowMapAccess::new(self.row, &self.nested_prefix))
         }
     }
 
@@ -858,23 +921,11 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(RowMapAccess::new(
-            self.view,
-            self.row,
-            self.column_names.clone(),
-            self.cfg.clone(),
-            &self.nested_prefix,
-        ))
+        visitor.visit_map(RowMapAccess::new(self.row, &self.nested_prefix))
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(RowMapAccess::new(
-            self.view,
-            self.row,
-            self.column_names.clone(),
-            self.cfg.clone(),
-            &self.nested_prefix,
-        ))
+        visitor.visit_map(RowMapAccess::new(self.row, &self.nested_prefix))
     }
 
     /// Nested enum field (#1060): flatten a `<field>_variant` tag column plus
@@ -891,12 +942,9 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         let tag_col_name = self.tag_column_name();
-        let variant = read_tag_variant(*self.view, self.row, &tag_col_name)?;
+        let variant = read_tag_variant(self.row, &tag_col_name)?;
         visitor.visit_enum(DfEnumAccess {
-            view: self.view,
             row: self.row,
-            column_names: self.column_names,
-            cfg: self.cfg,
             variant,
             payload_prefix: self.nested_prefix,
         })
@@ -926,13 +974,12 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         // Per-field opt-out (#1320): the caller declared this field a nested
         // struct via [`dataframe_to_vec_with_struct_fields`] — never consult
         // the tag-column heuristic, always read the payload.
-        if self.cfg.is_struct_field(&self.bare_name) {
+        if self.row.frame.cfg.is_struct_field(&self.bare_name) {
             return visitor.visit_some(self);
         }
-        let tag_col_name = self.tag_column_name();
-        if let Some(tag_col) = self.view.column_raw(&tag_col_name)
-            && is_variant_tag_column(tag_col)
-            && variant_tag_is_na(tag_col, self.row)
+        if let Some(tag_col) = self.row.frame.column(&self.tag_column_name())
+            && tag_col.is_text()
+            && self.row.is_na(tag_col)
         {
             return visitor.visit_none();
         }
@@ -1000,31 +1047,21 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
 
 /// Deserializer for a single cell.
 ///
-/// `'sexp` is the lifetime of CHARSXP data pointers (rooted by R's protect
-/// stack for the duration of the enclosing call). `'n` is the borrow of the
-/// column name from the parent [`RowMapAccess`]. Character cells go through
+/// `'sexp` is the borrow of the [`Row`], which keeps the strings of its cells
+/// valid. `'n` is the borrow of the column name from the parent
+/// [`RowMapAccess`]. Character cells and factor labels go through
 /// `visit_borrowed_str` so visitors that want `&'sexp str` see the borrow;
 /// `DeserializeOwned` visitors fall back via serde's default
 /// `visit_borrowed_str → visit_str`, which copies into a `String`.
 struct CellDeserializer<'sexp, 'n> {
-    col: SEXP,
-    row: usize,
+    row: &'sexp Row<'sexp>,
+    col: Column,
     col_name: &'n str,
-    _marker: std::marker::PhantomData<&'sexp ()>,
 }
 
-impl<'sexp, 'n> CellDeserializer<'sexp, 'n> {
-    fn new(col: SEXP, row: usize, col_name: &'n str) -> Self {
-        Self {
-            col,
-            row,
-            col_name,
-            _marker: std::marker::PhantomData,
-        }
-    }
-
+impl<'sexp> CellDeserializer<'sexp, '_> {
     fn sexp_type(&self) -> SEXPTYPE {
-        self.col.type_of()
+        self.col.data.type_of()
     }
 
     fn col_type_name(&self) -> String {
@@ -1041,51 +1078,18 @@ impl<'sexp, 'n> CellDeserializer<'sexp, 'n> {
     }
 
     fn row_isize(&self) -> isize {
-        self.row as isize
+        self.row.index_isize()
     }
 
-    /// Is the column an R factor (INTSXP + `class = "factor"`)?
-    fn is_factor_column(&self) -> bool {
-        self.col.is_factor()
+    /// The string of a character or factor cell that must not be `NA`.
+    fn required_string(&self) -> Result<&'sexp str, RSerdeError> {
+        if !self.col.is_text() {
+            return Err(self.type_mismatch("character"));
+        }
+        self.row
+            .string(self.col, self.col_name)?
+            .ok_or(RSerdeError::UnexpectedNa)
     }
-}
-
-/// Look up the factor label for cell `(col, row)`.
-///
-/// Caller must have already established `col.is_factor() == true`.
-/// Returns:
-///
-/// - `Ok(Some(&'sexp str))` — valid 1-based code; the borrow's lifetime
-///   matches the source SEXP (rooted by R's argument frame for the
-///   enclosing call).
-/// - `Ok(None)` — `NA_INTEGER` code.
-/// - `Err(_)` — code out of range vs. `length(levels)`.
-unsafe fn factor_label<'sexp>(
-    col: SEXP,
-    row: isize,
-    col_name: &str,
-) -> Result<Option<&'sexp str>, RSerdeError> {
-    let code = col.integer_elt(row);
-    if code.is_na() {
-        return Ok(None);
-    }
-    let levels = col.get_levels();
-    let n_levels = levels.xlength();
-    // R factor codes are 1-based; 0 and negatives are corruption.
-    // `code` is i32 (R's stored level index); `n_levels` is R_xlen_t (isize).
-    if code < 1 || (code as isize) > n_levels {
-        return Err(RSerdeError::Message(format!(
-            "column {:?}: factor code {} out of range (n_levels = {})",
-            col_name, code, n_levels,
-        )));
-    }
-    let charsxp = levels.string_elt((code - 1) as isize);
-    // SAFETY: `levels` is a STRSXP attribute of `col`, which is part of the
-    // data.frame SEXP rooted by R's argument frame for the enclosing call.
-    // The CHARSXP cache pointer is valid for the caller-chosen `'sexp`
-    // lifetime; turbofish from a `Deserializer<'de>` impl uses `'de = 'sexp`.
-    let s: &'sexp str = unsafe { try_charsxp_to_str(charsxp) }.map_err(RSerdeError::not_text)?;
-    Ok(Some(s))
 }
 
 impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
@@ -1093,9 +1097,20 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         let i = self.row_isize();
+        // Factors (INTSXP + class = "factor") surface as their level labels in
+        // `deserialize_any`: that's the most natural representation for
+        // self-describing consumers like `serde_json::Value`. Code-typed
+        // fields go through `deserialize_i32` instead and stay on the integer
+        // path.
+        if self.col.is_text() {
+            return match self.row.string(self.col, self.col_name)? {
+                Some(s) => visitor.visit_borrowed_str(s),
+                None => visitor.visit_none(),
+            };
+        }
         match self.sexp_type() {
             SEXPTYPE::LGLSXP => {
-                let v = self.col.logical_elt(i);
+                let v = self.col.data.logical_elt(i);
                 if v.is_na() {
                     visitor.visit_none()
                 } else {
@@ -1103,47 +1118,19 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
                 }
             }
             SEXPTYPE::INTSXP => {
-                // Factors (INTSXP + class = "factor") surface as their level
-                // labels in `deserialize_any` — that's the most natural
-                // representation for self-describing consumers like
-                // `serde_json::Value`. Code-typed fields go through
-                // `deserialize_i32` instead and stay on the integer path.
-                if self.is_factor_column() {
-                    // SAFETY: `self.col` is a column of the data.frame SEXP
-                    // rooted by R's argument frame; CHARSXP borrows are valid
-                    // for `'de` (= `'sexp`).
-                    match unsafe { factor_label(self.col, i, self.col_name) }? {
-                        Some(s) => visitor.visit_borrowed_str(s),
-                        None => visitor.visit_none(),
-                    }
+                let v = self.col.data.integer_elt(i);
+                if v.is_na() {
+                    visitor.visit_none()
                 } else {
-                    let v = self.col.integer_elt(i);
-                    if v.is_na() {
-                        visitor.visit_none()
-                    } else {
-                        visitor.visit_i32(v)
-                    }
+                    visitor.visit_i32(v)
                 }
             }
             SEXPTYPE::REALSXP => {
-                let v = self.col.real_elt(i);
+                let v = self.col.data.real_elt(i);
                 if v.is_na() {
                     visitor.visit_none()
                 } else {
                     visitor.visit_f64(v)
-                }
-            }
-            SEXPTYPE::STRSXP => {
-                let charsxp = self.col.string_elt(i);
-                if charsxp == SEXP::na_string() {
-                    visitor.visit_none()
-                } else {
-                    // SAFETY: The SEXP is rooted by R's argument frame for the
-                    // duration of the enclosing call, so the CHARSXP data
-                    // pointer is valid for `'de` (= `'sexp`).
-                    let s: &'de str =
-                        unsafe { try_charsxp_to_str(charsxp) }.map_err(RSerdeError::not_text)?;
-                    visitor.visit_borrowed_str(s)
                 }
             }
             _ => Err(RSerdeError::UnsupportedType {
@@ -1156,7 +1143,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
         if self.sexp_type() != SEXPTYPE::LGLSXP {
             return Err(self.type_mismatch("logical"));
         }
-        let v = self.col.logical_elt(self.row_isize());
+        let v = self.col.data.logical_elt(self.row_isize());
         if v.is_na() {
             return Err(RSerdeError::UnexpectedNa);
         }
@@ -1187,7 +1174,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
 
     fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         if self.sexp_type() == SEXPTYPE::REALSXP {
-            return visitor.visit_i32(i32_from_real(self.col.real_elt(self.row_isize()))?);
+            return visitor.visit_i32(i32_from_real(self.col.data.real_elt(self.row_isize()))?);
         }
         visitor.visit_i32(deserialize_integer_cell(&self)?)
     }
@@ -1195,14 +1182,14 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
     fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         match self.sexp_type() {
             SEXPTYPE::INTSXP => {
-                let v = self.col.integer_elt(self.row_isize());
+                let v = self.col.data.integer_elt(self.row_isize());
                 if v.is_na() {
                     return Err(RSerdeError::UnexpectedNa);
                 }
                 visitor.visit_i64(v as i64)
             }
             SEXPTYPE::REALSXP => {
-                visitor.visit_i64(integer_from_real(self.col.real_elt(self.row_isize()))?)
+                visitor.visit_i64(integer_from_real(self.col.data.real_elt(self.row_isize()))?)
             }
             _ => Err(self.type_mismatch("integer or numeric")),
         }
@@ -1233,7 +1220,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
     fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         match self.sexp_type() {
             SEXPTYPE::INTSXP => {
-                let v = self.col.integer_elt(self.row_isize());
+                let v = self.col.data.integer_elt(self.row_isize());
                 if v.is_na() {
                     return Err(RSerdeError::UnexpectedNa);
                 }
@@ -1246,7 +1233,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
                 visitor.visit_u32(v as u32)
             }
             SEXPTYPE::REALSXP => {
-                visitor.visit_u32(integer_from_real(self.col.real_elt(self.row_isize()))?)
+                visitor.visit_u32(integer_from_real(self.col.data.real_elt(self.row_isize()))?)
             }
             _ => Err(self.type_mismatch("integer or numeric")),
         }
@@ -1255,7 +1242,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
     fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         match self.sexp_type() {
             SEXPTYPE::INTSXP => {
-                let v = self.col.integer_elt(self.row_isize());
+                let v = self.col.data.integer_elt(self.row_isize());
                 if v.is_na() {
                     return Err(RSerdeError::UnexpectedNa);
                 }
@@ -1268,7 +1255,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
                 visitor.visit_u64(v as u64)
             }
             SEXPTYPE::REALSXP => {
-                visitor.visit_u64(integer_from_real(self.col.real_elt(self.row_isize()))?)
+                visitor.visit_u64(integer_from_real(self.col.data.real_elt(self.row_isize()))?)
             }
             _ => Err(self.type_mismatch("integer or numeric")),
         }
@@ -1285,23 +1272,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
     }
 
     fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let s: &'de str = if self.is_factor_column() {
-            // SAFETY: `self.col` is a column of the data.frame SEXP rooted by
-            // R's argument frame; CHARSXP borrows are valid for `'de`.
-            match unsafe { factor_label(self.col, self.row_isize(), self.col_name) }? {
-                Some(s) => s,
-                None => return Err(RSerdeError::UnexpectedNa),
-            }
-        } else if self.sexp_type() == SEXPTYPE::STRSXP {
-            let charsxp = self.col.string_elt(self.row_isize());
-            if charsxp == SEXP::na_string() {
-                return Err(RSerdeError::UnexpectedNa);
-            }
-            // SAFETY: SEXP rooted by the enclosing call; `'de` = `'sexp`.
-            unsafe { try_charsxp_to_str(charsxp) }.map_err(RSerdeError::not_text)?
-        } else {
-            return Err(self.type_mismatch("character"));
-        };
+        let s = self.required_string()?;
         let mut chars = s.chars();
         match (chars.next(), chars.next()) {
             (Some(c), None) => visitor.visit_char(c),
@@ -1318,25 +1289,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
         // `DeserializeOwned` visitors handle the borrowed path via serde's
         // default `visit_borrowed_str → visit_str` fallback, which copies into
         // a `String`.
-        if self.is_factor_column() {
-            // SAFETY: `self.col` is a column of the data.frame SEXP rooted by
-            // R's argument frame; CHARSXP borrows are valid for `'de`.
-            return match unsafe { factor_label(self.col, self.row_isize(), self.col_name) }? {
-                Some(s) => visitor.visit_borrowed_str(s),
-                None => Err(RSerdeError::UnexpectedNa),
-            };
-        }
-        if self.sexp_type() != SEXPTYPE::STRSXP {
-            return Err(self.type_mismatch("character"));
-        }
-        let charsxp = self.col.string_elt(self.row_isize());
-        if charsxp == SEXP::na_string() {
-            return Err(RSerdeError::UnexpectedNa);
-        }
-        // SAFETY: The SEXP is rooted by R's argument frame for the duration
-        // of the enclosing call; `'de` equals `'sexp` here.
-        let s: &'de str = unsafe { try_charsxp_to_str(charsxp) }.map_err(RSerdeError::not_text)?;
-        visitor.visit_borrowed_str(s)
+        visitor.visit_borrowed_str(self.required_string()?)
     }
 
     fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -1344,15 +1297,7 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let i = self.row_isize();
-        let is_na = match self.sexp_type() {
-            SEXPTYPE::LGLSXP => self.col.logical_elt(i).is_na(),
-            SEXPTYPE::INTSXP => self.col.integer_elt(i).is_na(),
-            SEXPTYPE::REALSXP => self.col.real_elt(i).is_na(),
-            SEXPTYPE::STRSXP => self.col.string_elt(i) == SEXP::na_string(),
-            _ => false,
-        };
-        if is_na {
+        if self.row.is_na(self.col) {
             visitor.visit_none()
         } else {
             visitor.visit_some(self)
@@ -1383,76 +1328,35 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
 /// serde variant name (PascalCase by default). Errors if the column is absent
 /// (naming the expected column), NA (a required enum with no variant), or not
 /// a character/factor column.
-fn read_tag_variant(view: DataFrame, row: usize, tag_col: &str) -> Result<String, RSerdeError> {
-    let col = view.column_raw(tag_col).ok_or_else(|| {
+fn read_tag_variant<'a>(row: &'a Row<'_>, tag_col: &str) -> Result<&'a str, RSerdeError> {
+    let col = row.frame.column(tag_col).ok_or_else(|| {
         RSerdeError::Message(format!(
             "enum reader: expected variant-tag column {:?} not found in data.frame (columns: {:?})",
-            tag_col,
-            ordered_column_names(view),
+            tag_col, row.frame.names,
         ))
     })?;
-    let i = row as isize;
-    match col.type_of() {
-        SEXPTYPE::STRSXP => {
-            let charsxp = col.string_elt(i);
-            if charsxp == SEXP::na_string() {
-                return Err(RSerdeError::Message(format!(
-                    "enum reader: variant-tag column {tag_col:?} is NA at row {row} \
-                     (use Option<Enum> for absent variants)"
-                )));
-            }
-            // SAFETY: `col` is a column of the data.frame SEXP rooted by the
-            // enclosing call; the CHARSXP borrow is copied into an owned String
-            // before the borrow ends.
-            unsafe { try_charsxp_to_str(charsxp) }
-                .map(str::to_owned)
-                .map_err(RSerdeError::not_text)
-        }
-        SEXPTYPE::INTSXP if col.is_factor() => {
-            // SAFETY: as above; `col.is_factor()` established the levels attr.
-            match unsafe { factor_label(col, i, tag_col) }? {
-                Some(s) => Ok(s.to_owned()),
-                None => Err(RSerdeError::Message(format!(
-                    "enum reader: variant-tag column {tag_col:?} is NA at row {row} \
-                     (use Option<Enum> for absent variants)"
-                ))),
-            }
-        }
-        other => Err(RSerdeError::Message(format!(
+    if !col.is_text() {
+        return Err(RSerdeError::Message(format!(
             "enum reader: variant-tag column {:?} must be character (or factor), got {}",
             tag_col,
-            other.type_name(),
-        ))),
+            col.data.type_of().type_name(),
+        )));
     }
-}
-
-/// A column that looks like a variant tag (character or factor). Used to
-/// distinguish `Option<Enum>` (has a character tag column) from
-/// `Option<NestedStruct>` (no such signal) in `deserialize_option`.
-fn is_variant_tag_column(col: SEXP) -> bool {
-    matches!(col.type_of(), SEXPTYPE::STRSXP) || col.is_factor()
-}
-
-/// Is the variant-tag cell NA at `row`? (character NA, or `NA_INTEGER` factor
-/// code.) Caller must have established [`is_variant_tag_column`].
-fn variant_tag_is_na(col: SEXP, row: usize) -> bool {
-    let i = row as isize;
-    match col.type_of() {
-        SEXPTYPE::STRSXP => col.string_elt(i) == SEXP::na_string(),
-        SEXPTYPE::INTSXP => col.integer_elt(i).is_na(),
-        _ => false,
-    }
+    row.string(col, tag_col)?.ok_or_else(|| {
+        RSerdeError::Message(format!(
+            "enum reader: variant-tag column {tag_col:?} is NA at row {} \
+             (use Option<Enum> for absent variants)",
+            row.index
+        ))
+    })
 }
 
 /// `EnumAccess` over a row's variant: the variant name has already been read
 /// from the tag column; the payload lives in the (optionally prefixed) columns.
 struct DfEnumAccess<'sexp> {
-    view: &'sexp DataFrame,
-    row: usize,
-    column_names: std::rc::Rc<[String]>,
-    cfg: EnumReadConfig,
+    row: &'sexp Row<'sexp>,
     /// Variant name read from the tag column.
-    variant: String,
+    variant: &'sexp str,
     /// `""` for a top-level Collated row (payload = bare columns); `"<field>_"`
     /// for a nested enum field (payload = prefixed columns).
     payload_prefix: String,
@@ -1468,14 +1372,11 @@ impl<'de> EnumAccess<'de> for DfEnumAccess<'de> {
     ) -> Result<(V::Value, Self::Variant), Self::Error> {
         // Unknown variant strings surface serde's standard `unknown variant`
         // error via the `__Field` seed.
-        let variant = seed.deserialize(de::value::StrDeserializer::new(self.variant.as_str()))?;
+        let variant = seed.deserialize(de::value::StrDeserializer::new(self.variant))?;
         Ok((
             variant,
             DfVariantAccess {
-                view: self.view,
                 row: self.row,
-                column_names: self.column_names,
-                cfg: self.cfg,
                 payload_prefix: self.payload_prefix,
             },
         ))
@@ -1486,29 +1387,8 @@ impl<'de> EnumAccess<'de> for DfEnumAccess<'de> {
 /// variants carry no payload; struct/newtype-struct variants flatten their
 /// fields under the prefix; tuple variants land as `<prefix>_0`, `<prefix>_1`.
 struct DfVariantAccess<'sexp> {
-    view: &'sexp DataFrame,
-    row: usize,
-    column_names: std::rc::Rc<[String]>,
-    cfg: EnumReadConfig,
+    row: &'sexp Row<'sexp>,
     payload_prefix: String,
-}
-
-impl<'sexp> DfVariantAccess<'sexp> {
-    /// A deserializer for a payload column named `col_name` (scalar cell) or,
-    /// if no such bare column exists, a nested struct at `<col_name>_`.
-    fn payload_deserializer(&self, col_name: String) -> MaybeNestedDeserializer<'sexp> {
-        let bare_col = self.view.column_raw(&col_name);
-        let nested_prefix = format!("{col_name}_");
-        MaybeNestedDeserializer {
-            view: self.view,
-            row: self.row,
-            column_names: self.column_names.clone(),
-            cfg: self.cfg.clone(),
-            bare_name: col_name,
-            bare_col,
-            nested_prefix,
-        }
-    }
 }
 
 impl<'de> VariantAccess<'de> for DfVariantAccess<'de> {
@@ -1528,10 +1408,7 @@ impl<'de> VariantAccess<'de> for DfVariantAccess<'de> {
         // a scalar newtype (which the writer rejects) would surface a missing
         // bare column here.
         let de = MaybeNestedDeserializer {
-            view: self.view,
             row: self.row,
-            column_names: self.column_names.clone(),
-            cfg: self.cfg.clone(),
             // `bare_name` (no trailing `_`) is only used for error messages.
             bare_name: self
                 .payload_prefix
@@ -1564,13 +1441,7 @@ impl<'de> VariantAccess<'de> for DfVariantAccess<'de> {
         // Payload fields are the columns under `payload_prefix`. The tag column
         // (also under the prefix) shows up as an extra key and is skipped by
         // serde's default unknown-field handling (→ `visit_unit`).
-        visitor.visit_map(RowMapAccess::new(
-            self.view,
-            self.row,
-            self.column_names,
-            self.cfg,
-            &self.payload_prefix,
-        ))
+        visitor.visit_map(RowMapAccess::new(self.row, &self.payload_prefix))
     }
 }
 
@@ -1594,7 +1465,7 @@ impl<'de> SeqAccess<'de> for EnumTupleSeqAccess<'de> {
         }
         let col_name = format!("{}_{}", self.access.payload_prefix, self.idx);
         self.idx += 1;
-        let de = self.access.payload_deserializer(col_name);
+        let de = MaybeNestedDeserializer::new(self.access.row, col_name);
         seed.deserialize(de).map(Some)
     }
 
@@ -1609,19 +1480,32 @@ impl<'de> SeqAccess<'de> for EnumTupleSeqAccess<'de> {
 
 /// Per-row deserialisation loop shared by all three public entry points.
 ///
-/// Lends `view` (a `Copy` handle) to each row's deserializer; the HRTB
-/// constraint (`T: for<'de> Deserialize<'de>`) lets each row pick `'de` as
-/// that borrow, so visitors that want `&str` see a borrow of the SEXP's data
-/// and `DeserializeOwned` visitors copy via serde's default fallback.
-fn deserialize_rows<T>(view: DataFrame, cfg: EnumReadConfig) -> Result<Vec<T>, RSerdeError>
+/// Lends a [`Row`] to each row's deserializer; the HRTB constraint
+/// (`T: for<'de> Deserialize<'de>`) lets each row pick `'de` as that borrow,
+/// so visitors that want `&str` see a borrow of the SEXP's data and
+/// `DeserializeOwned` visitors copy via serde's default fallback. The caller
+/// roots the data frame.
+fn deserialize_rows<T>(view: &DataFrame, cfg: EnumReadConfig) -> Result<Vec<T>, RSerdeError>
 where
     T: for<'de> serde::Deserialize<'de>,
 {
-    let nrow = view.nrow();
-    let mut rows: Vec<T> = Vec::with_capacity(nrow);
-    for i in 0..nrow {
-        let de = RowDeserializer::new(&view, i, cfg.clone());
-        rows.push(T::deserialize(de)?);
+    if view.nrow() == 0 {
+        return Ok(Vec::new());
+    }
+    // SAFETY: a conversion runs on R's main thread, and the scope drops before
+    // the root that `view` holds.
+    let scope = unsafe { ProtectScope::new() };
+    let frame = Frame::new(view, cfg, &scope)?;
+    let mut rows = Vec::with_capacity(frame.nrow);
+    let read = |index| {
+        let row = Row::new(&frame, index);
+        T::deserialize(RowDeserializer { row: &row })
+    };
+    if frame.nrow == 1 {
+        // A scalar failure retains its structured error (e.g. Overflow).
+        rows.push(read(0)?);
+    } else {
+        split::read_rows(frame.nrow, &mut rows, read)?;
     }
     Ok(rows)
 }
@@ -1635,7 +1519,7 @@ fn deserialize_integer_cell(de: &CellDeserializer<'_, '_>) -> Result<i32, RSerde
     if de.sexp_type() != SEXPTYPE::INTSXP {
         return Err(de.type_mismatch("integer"));
     }
-    let v = de.col.integer_elt(de.row_isize());
+    let v = de.col.data.integer_elt(de.row_isize());
     if v.is_na() {
         return Err(RSerdeError::UnexpectedNa);
     }
@@ -1646,14 +1530,14 @@ fn deserialize_integer_cell(de: &CellDeserializer<'_, '_>) -> Result<i32, RSerde
 fn deserialize_real_cell(de: &CellDeserializer<'_, '_>) -> Result<f64, RSerdeError> {
     match de.sexp_type() {
         SEXPTYPE::REALSXP => {
-            let v = de.col.real_elt(de.row_isize());
+            let v = de.col.data.real_elt(de.row_isize());
             if v.is_na() {
                 return Err(RSerdeError::UnexpectedNa);
             }
             Ok(v)
         }
         SEXPTYPE::INTSXP => {
-            let v = de.col.integer_elt(de.row_isize());
+            let v = de.col.data.integer_elt(de.row_isize());
             if v.is_na() {
                 return Err(RSerdeError::UnexpectedNa);
             }

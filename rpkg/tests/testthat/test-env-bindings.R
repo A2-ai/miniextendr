@@ -130,6 +130,26 @@ test_that("define raises R's error where R refuses the binding", {
   )
 })
 
+test_that("a value that is no environment is refused, not read as one", {
+  # `REnv::from_sexp()` trusts its caller: `expr_env_exists(1L, ..)` used to end
+  # the R process.
+  for (env in list(1L, list(1), "x", NULL, quote(a))) {
+    for (f in list(
+      function() miniextendr:::expr_env_exists(env, "a", TRUE),
+      function() miniextendr:::expr_env_exists(env, "a", FALSE),
+      function() miniextendr:::expr_env_get(env, "a", TRUE),
+      function() miniextendr:::expr_env_define(env, "a", 1),
+      function() miniextendr:::expr_env_parent(env),
+      function() miniextendr:::expr_symbol_value(env, "a")
+    )) {
+      e <- tryCatch(f(), error = identity)
+      expect_s3_class(e, "rust_error")
+      expect_identical(e$param, "env")
+      expect_match(conditionMessage(e), "'env' must be an environment: got ", fixed = TRUE)
+    }
+  }
+})
+
 # region: exists / exists_inherits / parent (#1902): the binding is never read
 
 env_exists <- function(env, name, inherits = FALSE) {

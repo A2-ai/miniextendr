@@ -3,6 +3,9 @@
 \name{split7_value}
 \alias{split7_value}
 \title{The \code{split7_value()} generic}
+\usage{
+split7_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

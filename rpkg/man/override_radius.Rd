@@ -3,6 +3,9 @@
 \name{override_radius}
 \alias{override_radius}
 \title{The \code{override_radius()} generic}
+\usage{
+override_radius(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

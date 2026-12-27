@@ -1,7 +1,7 @@
 //! Test: a type with several receiver-less methods returning `Self` and no
 //! declared constructor is refused, at each candidate.
 //!
-//! Without a method marked `<system>(constructor)` or named `new`, the one
+//! Without a method marked `constructor` or named `new`, the one
 //! receiver-less method returning `Self` is the constructor. With two, which
 //! one is meant is a guess.
 

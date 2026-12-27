@@ -57,8 +57,8 @@ framework.
 - **[GC Protection](GC_PROTECT.md)** -- RAII-based protect/unprotect
 - **[Cached SEXPs](CACHED_SEXPS.md)** -- Safe session-lifetime caches for
   symbols, strings, class vectors, and names
-- **[R Allocator](ALLOCATOR.md)** -- R-backed `GlobalAlloc` using `RAWSXP` plus
-  preserve lists
+- **[R Allocator](ALLOCATOR.md)** -- Scoped R storage for Rust collections and
+  push-based native output
 - **[FFI Guard & Panic Telemetry](FFI_GUARD.md)** -- Panic boundaries and
   telemetry hooks
 - **[Encoding](ENCODING.md)** -- strings in any locale and encoding probing
@@ -95,7 +95,7 @@ framework.
 | Feature | Guide | What it does |
 |---|---|---|
 | ALTREP | [ALTREP](ALTREP.md), [Receiving ALTREP](ALTREP_SEXP.md), [Native SEXP-backed ALTREP](NATIVE_SEXP_ALTREP.md), [Examples](ALTREP_EXAMPLES.md), [Quick Ref](ALTREP_QUICKREF.md), [Guards](ALTREP_GUARDS.md), [get_region](ALTREP_GET_REGION.md) | Lazy/compact vectors via `#[derive(Altrep)]` |
-| Arrow | [Arrow](ARROW.md) | Arrow arrays, R-backed buffers, and zero-copy recovery |
+| Arrow | [Arrow](ARROW.md) | Arrow arrays, record batches from file readers, R-backed buffers, and zero-copy recovery |
 | Jiff | [Jiff](JIFF.md) | Date/time conversion, adapters, ALTREP, and vctrs records |
 | OpenMP | [OpenMP](OPENMP.md) | Native dependency and R package build integration |
 | Enums & Factors | [Enums & Factors](ENUMS_AND_FACTORS.md) | `RFactor`, `MatchArg`, `FactorVec` |
@@ -105,7 +105,7 @@ framework.
 | vctrs | [Vctrs](VCTRS.md) | vctrs integration with `#[derive(Vctrs)]` |
 | `serde` | [Serde](SERDE_R.md) | Native Rust <-> R serialization |
 | `serde_json` | [Serde](SERDE_R.md) | JSON-based serialization helpers |
-| DataFrames | [DataFrames](DATAFRAME.md), [Interface](DATAFRAME_INTERFACE.md), [All-None columns](COLUMNAR_OPTION_NONE.md) | `DataFrame` views, rooted `BuiltDataFrame` handles, row derives, and serde helpers |
+| DataFrames | [DataFrames](DATAFRAME.md), [Interface](DATAFRAME_INTERFACE.md), [All-None columns](COLUMNAR_OPTION_NONE.md) | rooted `DataFrame` handles, row derives, and serde helpers |
 | Dots | [Dots](DOTS_TYPED_LIST.md) | R's `...` args plus `typed_list!` validation |
 | Adapters | [Adapter Traits](ADAPTER_TRAITS.md), [Cookbook](ADAPTER_COOKBOOK.md) | Export external crate traits to R |
 | Lifecycle | [Lifecycle](LIFECYCLE.md) | Deprecation badges and runtime warnings |

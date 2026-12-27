@@ -1,19 +1,19 @@
 #![allow(dead_code)]
 use miniextendr_api::from_r::{NativeBorrow, SexpError};
-use miniextendr_api::{ExternalPtr, SEXP, TryFromSexp, Unchecked, miniextendr};
+use miniextendr_api::{ExternalPtr, NonNa, SEXP, TryFromSexp, miniextendr};
 type Text = str;
 type Values = [i32];
 
 #[miniextendr]
-pub fn text(#[miniextendr(convert)] value: &Text) -> &Text { value }
+pub fn text(#[miniextendr(coerce)] value: &Text) -> &Text { value }
 #[miniextendr]
-pub fn values(#[miniextendr(convert)] value: Option<&Values>) -> i32 {
+pub fn values(#[miniextendr(coerce)] value: Option<&Values>) -> i32 {
     value.map_or(0, |v| v.iter().sum())
 }
 #[miniextendr]
-pub fn mutable<'a>(#[miniextendr(convert)] value: &'a mut Values) { value.fill(0); }
+pub fn mutable<'a>(#[miniextendr(coerce)] value: &'a mut Values) { value.fill(0); }
 
-/// A custom `&mut` view declares the native storage it borrows, as `convert`
+/// A custom `&mut` view declares the native storage it borrows, as `coerce`
 /// on a `&mut` parameter requires.
 #[repr(transparent)]
 pub struct Counts([i32]);
@@ -31,30 +31,33 @@ impl<'a> TryFromSexp for &'a mut Counts {
     }
 }
 #[miniextendr]
-pub fn counts(#[miniextendr(convert)] value: &mut Counts) { value.0.fill(0); }
-// The marker peels first: `convert` sees the reference it wraps.
+pub fn counts(#[miniextendr(coerce)] value: &mut Counts) { value.0.fill(0); }
+// The marker peels first: `coerce` sees the reference it wraps.
 #[miniextendr]
-pub fn marked(#[miniextendr(convert)] value: Unchecked<&str>) -> usize { value.0.len() }
+pub fn marked(#[miniextendr(coerce)] value: NonNa<&Text>) -> usize { value.into_inner().len() }
+// A function-wide `coerce` leaves the external handle alone.
+#[miniextendr(coerce)]
+pub fn handle(host: &Host, n: i32) -> i32 { let _ = host; n }
 
 #[derive(ExternalPtr)]
 pub struct Host;
 #[miniextendr(env)]
 impl Host {
     pub fn new() -> Self { Self }
-    #[miniextendr(convert(value))]
+    #[miniextendr(coerce(value))]
     pub fn read(&self, value: &Text) -> String { value.to_owned() }
-    #[miniextendr(convert(value))]
-    pub fn marked(&self, value: Unchecked<&str>) -> usize { value.0.len() }
+    #[miniextendr(coerce(value))]
+    pub fn marked(&self, value: NonNa<&Text>) -> usize { value.into_inner().len() }
 }
 
 #[miniextendr]
 pub trait Read {
-    #[miniextendr(convert(value))]
+    #[miniextendr(coerce(value))]
     fn total(&self, value: &Values) -> i32;
 }
 #[miniextendr(env)]
 impl Read for Host {
-    #[miniextendr(convert(value))]
+    #[miniextendr(coerce(value))]
     fn total(&self, value: &Values) -> i32 { value.iter().sum() }
 }
 fn main() {}

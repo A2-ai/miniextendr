@@ -5,18 +5,16 @@
 \title{Remove a dependency from Cargo.toml}
 \usage{
 cargo_rm(
-  path = ".",
   dep,
   dev = FALSE,
   build = FALSE,
   target = NULL,
   dry_run = FALSE,
-  quiet = FALSE
+  quiet = FALSE,
+  path = "."
 )
 }
 \arguments{
-\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
-
 \item{dep}{Dependency name(s) to remove. Can be a character vector.}
 
 \item{dev}{Logical. If TRUE, remove from dev-dependencies.}
@@ -28,6 +26,8 @@ cargo_rm(
 \item{dry_run}{Logical. If TRUE, don't actually modify Cargo.toml.}
 
 \item{quiet}{Logical. If TRUE, suppress cargo output.}
+
+\item{path}{Path to the R package root, or \code{"."} to use the current directory.}
 }
 \value{
 Invisibly returns TRUE on success

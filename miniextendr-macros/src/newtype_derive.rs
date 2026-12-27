@@ -81,16 +81,13 @@ fn parse_newtype(input: &DeriveInput) -> syn::Result<Newtype> {
     };
     match &data.fields {
         Fields::Unnamed(fields) if fields.unnamed.len() == 1 => Ok(Newtype {
-            inner: fields.unnamed.first().unwrap().ty.clone(),
+            inner: fields.unnamed[0].ty.clone(),
             named_field: None,
         }),
-        Fields::Named(fields) if fields.named.len() == 1 => {
-            let field = fields.named.first().unwrap();
-            Ok(Newtype {
-                inner: field.ty.clone(),
-                named_field: Some(field.ident.clone().unwrap()),
-            })
-        }
+        Fields::Named(fields) if fields.named.len() == 1 => Ok(Newtype {
+            inner: fields.named[0].ty.clone(),
+            named_field: fields.named[0].ident.clone(),
+        }),
         fields => Err(crate::util::field_count_error(
             &input.ident,
             fields,
@@ -444,6 +441,7 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #into_where {
             type Error = <#inner as ::miniextendr_api::IntoR>::Error;
+            const OUTLIVES_CALL: bool = <#inner as ::miniextendr_api::IntoR>::OUTLIVES_CALL;
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, <#inner as ::miniextendr_api::IntoR>::Error> {
                 <#inner as ::miniextendr_api::IntoR>::try_into_sexp(#unwrap_self)
@@ -475,6 +473,9 @@ pub fn derive_into_r(input: DeriveInput) -> syn::Result<TokenStream> {
 
         #[automatically_derived]
         impl #impl_generics ::miniextendr_api::IntoRVecElement for #name #ty_generics #vec_elem_where {
+            const OUTLIVES_CALL: bool =
+                <::std::vec::Vec<#inner> as ::miniextendr_api::IntoR>::OUTLIVES_CALL;
+
             #[inline]
             fn elements_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
                 <::std::vec::Vec<#inner> as ::miniextendr_api::IntoR>::into_sexp(

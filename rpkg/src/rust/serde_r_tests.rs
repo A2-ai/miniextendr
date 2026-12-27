@@ -287,7 +287,7 @@ pub struct WithEnums {
 // (`WithEnums$new()`), and keeps its own name as a static method.
 #[miniextendr(env)]
 impl WithEnums {
-    #[miniextendr(env(constructor))]
+    #[miniextendr(constructor)]
     pub fn new_circle(radius: f64) -> Self {
         WithEnums {
             status: Status::Active,
@@ -331,7 +331,7 @@ pub struct WithOptionals {
 // (`WithOptionals$new()`), and keeps its own name as a static method.
 #[miniextendr(env)]
 impl WithOptionals {
-    #[miniextendr(env(constructor))]
+    #[miniextendr(constructor)]
     pub fn all_present() -> Self {
         WithOptionals {
             required_int: 42,
@@ -741,6 +741,49 @@ pub fn serde_r_as_serialize_vec(n: i32) -> miniextendr_api::serde::AsSerialize<V
     let inner = wrapped.into_inner();
     debug_assert_eq!(count, inner.len());
     AsSerialize(inner)
+}
+
+// endregion
+
+// region: Whole doubles for integer fields
+
+/// Integer fields of several widths.
+#[derive(Debug, Deserialize)]
+#[serde(crate = "crate::serde")]
+pub struct SerdeRRun {
+    seed: u64,
+    tries: u8,
+    sizes: Vec<u64>,
+    skip: Option<Vec<Option<u16>>>,
+}
+
+/// Read a struct with integer fields from plain R numbers.
+/// @param run Named list with `seed`, `tries`, `sizes` and an optional `skip`.
+#[miniextendr]
+pub fn serde_r_read_run(run: miniextendr_api::serde::AsDeserialize<SerdeRRun>) -> String {
+    let SerdeRRun {
+        seed,
+        tries,
+        sizes,
+        skip,
+    } = run.0;
+    format!("seed {seed}, tries {tries}, sizes {sizes:?}, skip {skip:?}")
+}
+
+// endregion
+
+// region: Repeated names in a map
+
+/// Read a named list of numbers as a `HashMap`, returned as sorted
+/// `name=value` strings.
+/// @param values Named list of numbers.
+#[miniextendr]
+pub fn serde_r_read_map(
+    values: miniextendr_api::serde::AsDeserialize<HashMap<String, f64>>,
+) -> Vec<String> {
+    let mut entries: Vec<String> = values.0.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    entries.sort();
+    entries
 }
 
 // endregion

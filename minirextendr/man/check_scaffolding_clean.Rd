@@ -20,7 +20,7 @@ checks the \verb{.agents/skills/miniextendr-*} skills of the project.}
 \value{
 \code{NULL} invisibly when the files are clean, or when git is missing
 or \code{proj_dir} is not in a git repository; otherwise aborts, listing the
-\verb{git status --porcelain} lines.
+\verb{git status --porcelain} lines. Also aborts when \verb{git status} fails.
 }
 \description{
 Uses \verb{git status --porcelain} to inspect build system files that will be

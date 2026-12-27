@@ -69,16 +69,16 @@ test_that("coerce attribute works for Vec<u16>", {
   expect_equal(miniextendr:::test_coerce_attr_vec_u16(c(100L, 200L, 300L)), 600L)
   expect_equal(miniextendr:::test_coerce_attr_vec_u16(integer(0)), 0L)
 
-  # A negative element is refused in R, as for the scalar (#2290)
+  # A negative element is refused, as for the scalar (#2290)
   expect_error(
     miniextendr:::test_coerce_attr_vec_u16(c(1L, -1L, 3L)),
-    "'x' must be non-negative",
+    "value out of range (element 2)",
     fixed = TRUE
   )
 
   # Coercion preserves whole-number doubles; fractional values remain lossy.
   expect_equal(miniextendr:::test_coerce_attr_vec_u16(c(1, 2, 3)), 6L)
-  expect_error(miniextendr:::test_coerce_attr_vec_u16(c(1.5, 2.5, 3.5)), "must be integer or whole-number numeric", fixed = TRUE)
+  expect_error(miniextendr:::test_coerce_attr_vec_u16(c(1.5, 2.5, 3.5)), "precision loss (elements 1, 2, 3)", fixed = TRUE)
 })
 
 test_that("coerced Vec<u16> batches every failing element (issue #1217 item 1)", {

@@ -11,7 +11,7 @@ scalar conversion surface:
 | Trait | Call | Direction |
 |---|---|---|
 | `IntoDataFrame` | `rows.into_dataframe()?` | `Vec<Row>` → R data.frame |
-| `FromDataFrame` | `Vec::<Row>::from_dataframe(df)?` | R data.frame → `Vec<Row>` |
+| `FromDataFrame` | `Vec::<Row>::from_dataframe(&df)?` | R data.frame → `Vec<Row>` |
 
 Both verbs live on the data itself. All errors are one type,
 `DataFrameError`. Missing cells round-trip as `Option<T>` fields for scalar
@@ -23,7 +23,7 @@ NA contract for struct row types.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::dataframe::{BuiltDataFrame, DataFrame, FromDataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, FromDataFrame, IntoDataFrame};
 use miniextendr_api::{miniextendr, DataFrameRow};
 
 #[derive(DataFrameRow)]
@@ -34,13 +34,10 @@ pub struct Point {
     pub weight: Option<f64>,   // NA-able column
 }
 
-// Take an R-supplied frame as the cheap `DataFrame` view; return the freshly
-// built frame as `BuiltDataFrame` (an owned, GC-rooted handle — the return type
-// of every Rust-side constructor like `into_dataframe`). It Derefs to
-// `DataFrame` and converts back to R automatically.
+// Inputs and results use the same rooted handle. Row reads borrow it.
 #[miniextendr]
-pub fn shift_points(df: DataFrame, dx: f64) -> BuiltDataFrame {
-    let mut rows = Vec::<Point>::from_dataframe(df).unwrap();
+pub fn shift_points(df: DataFrame, dx: f64) -> DataFrame {
+    let mut rows = Vec::<Point>::from_dataframe(&df).unwrap();
     for p in &mut rows {
         p.x += dx;
     }
@@ -112,7 +109,7 @@ with the `rayon` feature — same API either way.
 
 ```rust
 let df   = rows.into_dataframe_par()?;
-let rows = Vec::<Point>::from_dataframe_par(df)?;
+let rows = Vec::<Point>::from_dataframe_par(&df)?;
 ```
 
 Row structs are plain Rust data (no R pointers), so after extraction you can
@@ -128,7 +125,7 @@ convert through the `SerdeRows` newtype:
 use miniextendr_api::serde::SerdeRows;
 
 let df   = SerdeRows(rows).into_dataframe()?;
-let rows = SerdeRows::<Row>::from_dataframe(df)?.into_inner();
+let rows = SerdeRows::<Row>::from_dataframe(&df)?.into_inner();
 ```
 
 There are also free functions `vec_to_dataframe(...)` and
@@ -144,6 +141,32 @@ collection gives it no fields, so the result has zero columns. If callers
 expect `data.frame(id = integer(), label = character())`, use a
 `DataFrameRow` with those fields or supply the two typed empty vectors to
 the column builder. Check the column names and types as well as `nrow()`.
+
+## Arrow batches (`arrow` feature)
+
+A `RecordBatch` argument or return value is a data.frame. Code that gets its
+result in batches, such as a Parquet, Arrow IPC or CSV reader, returns
+`RecordBatches`: all batches become one data.frame, and a result without rows
+keeps its typed columns.
+
+```rust
+use miniextendr_api::{arrow_impl::RecordBatches, condition::RError, miniextendr};
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+#[miniextendr]
+pub fn read_parquet(path: &str) -> Result<RecordBatches, RError> {
+    let file = std::fs::File::open(path)?;
+    let reader = ParquetRecordBatchReaderBuilder::try_new(file)?.build()?;
+    Ok(RecordBatches::try_from_reader(reader)?)
+}
+```
+
+The reader's crate is a dependency of your package, in the same major version
+as miniextendr's Arrow crates (58). For batches you make yourself, use
+`RecordBatches::try_new(schema, batches)`, or start without batches and
+`push(batch)`. Every batch needs the schema's column names and types, in order.
+A null is `NA` in R, also in a column the schema declares non-nullable.
+`Vec<RecordBatch>` does not convert, since an empty one has no columns.
 
 ## Pitfalls
 

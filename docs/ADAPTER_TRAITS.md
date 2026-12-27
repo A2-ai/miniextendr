@@ -91,6 +91,11 @@ These have blanket implementations so you just need to export them for your type
 | `RCopy` | `Copy` | `copy()`, `is_copy()` | same |
 | `RDefault` | `Default` | `default()` | `r_default() -> Self` |
 
+Each of these traits also has a View (`RDebugView`, `RDisplayView`,
+`RCloneView`, `RIteratorView` and so on), as every `#[miniextendr]` trait does:
+the type another package calls it through. See
+[Cross-Package Trait Dispatch](#cross-package-trait-dispatch).
+
 ### Rust names differ from the R names
 
 R calls these methods by the std names, but in Rust a method whose name std

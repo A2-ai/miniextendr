@@ -9,7 +9,7 @@
 //! evolving. Pick S7 for **new** packages wanting modern formal OOP (including
 //! multiple dispatch); use S4 when you need Bioconductor compatibility.
 
-use super::{ParsedImpl, ParsedMethod};
+use super::{ClassSystem, ParsedImpl, ParsedMethod};
 use crate::r_class_formatter::{class_ref_or_verbatim, is_bare_identifier};
 
 /// Extract the full property documentation from a getter's `doc_tags` for use in
@@ -62,7 +62,10 @@ fn extract_prop_doc_from_tags(doc_tags: &[String]) -> Option<String> {
 /// noise called out in #203.
 fn class_ref_or_any_or_verbatim(name: &str) -> String {
     if is_bare_identifier(name) {
-        format!(".__MX_CLASS_REF_OR_ANY_{name}__")
+        format!(
+            ".__MX_CLASS_REF_OR_ANY_{}__",
+            crate::naming::placeholder_name(name)
+        )
     } else {
         name.to_string()
     }
@@ -175,7 +178,9 @@ pub(crate) fn s7_method_target(method: &ParsedMethod) -> S7GenericTarget {
 }
 
 /// The S7 dispatch arguments of an instance method: `s7(dispatch = "a, b")`,
-/// else an operator generic's fixed formals, else `x`.
+/// else an operator generic's fixed formals, else the first formal of the
+/// generic ([`ParsedMethod::receiver`]; `x` for `transform()`, whose `_data`
+/// S7 can't dispatch on).
 ///
 /// The first argument names the receiver. The others are the method's
 /// leading parameters, except for a missing `e2` on unary `+` or `-`.
@@ -185,7 +190,15 @@ pub(crate) fn s7_dispatch_args(method: &ParsedMethod, target: &S7GenericTarget) 
     }
     match s7_operator_dispatch_args(target.name()) {
         Some(args) => args.iter().map(|a| a.to_string()).collect(),
-        None => vec!["x".to_string()],
+        None => {
+            let receiver = method.receiver(ClassSystem::S7);
+            let receiver = if crate::naming::is_syntactic_r_name(&receiver) {
+                &receiver
+            } else {
+                "x"
+            };
+            vec![receiver.to_string()]
+        }
     }
 }
 
@@ -761,8 +774,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // The placeholder is replaced in `write_r_wrappers_to_file` with one
         // `#' @prop field doc` line per registered sidecar field.
         if parsed_impl.r_data_accessors.enabled() {
-            let type_name = type_ident.to_string();
-            lines.push(format!(".__MX_S7_SIDECAR_PROP_DOCS_{type_name}__"));
+            lines.push(format!(
+                ".__MX_S7_SIDECAR_PROP_DOCS_{}__",
+                crate::naming::placeholder_name(&type_ident.to_string())
+            ));
         }
     }
 
@@ -1003,7 +1018,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // The initializer sees the same .ptr on both paths. A returned
             // object has no Rust constructor arguments to forward.
             lines.push(format!(
-                "    .mx_parent_part <- function(.ptr) .mx_class@constructor({args})"
+                "    .mx_parent_part <- function(.ptr) .mx_class@constructor({})",
+                args.value()
             ));
         } else {
             lines.extend([
@@ -1330,6 +1346,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // 2. convert_to = "OtherType" on instance method: converts FROM this class TO OtherType
     //    Rust: fn to_other(&self) -> OtherType
     //    R: S7::method(S7::convert, list(ThisClass, OtherType)) <- function(from, to) ...
+    //
+    // R evaluates both classes when it registers the method, so the
+    // registration goes to `conversions`, which the wrapper writer puts after
+    // every class (#3023). The documentation stays with the class.
 
     for method in &parsed_impl.methods {
         if !method.should_include() {
@@ -1378,6 +1398,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     class_name
                 ));
                 lines.push("#' See [S7::convert()] for the generic's arguments.".to_string());
+                lines.push("NULL".to_string());
+                lines.push(String::new());
             }
 
             // Generate: S7::method(S7::convert, list(FromType, ThisClass)) <- function(from, to, ...) ...
@@ -1398,11 +1420,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // Method signature includes `...` to match the S7 `convert` generic
             // (function(from, to, ...)) and silence R CMD check codoc warnings.
             let from_type_ref = class_ref_or_verbatim(from_type);
-            lines.push(format!(
+            w.conversions.push(format!(
                 "S7::`method<-`(S7::convert, list({}, {}), value = function(from, to, ...) {})",
                 from_type_ref, class_name, return_expr
             ));
-            lines.push(String::new());
         }
 
         // Handle convert_to (instance method pattern)
@@ -1439,6 +1460,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     class_ref_or_verbatim(to_type)
                 ));
                 lines.push("#' See [S7::convert()] for the generic's arguments.".to_string());
+                lines.push("NULL".to_string());
+                lines.push(String::new());
             }
 
             // Generate: S7::method(convert, list(ThisClass, ToType)) <- function(from, to, ...) ...
@@ -1462,11 +1485,10 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
             // Method signature includes `...` to match the S7 `convert` generic
             // (function(from, to, ...)) and silence R CMD check codoc warnings.
-            lines.push(format!(
+            w.conversions.push(format!(
                 "S7::`method<-`(S7::convert, list({}, {}), value = function(from, to, ...) {})",
                 class_name, to_type_ref, return_expr
             ));
-            lines.push(String::new());
         }
     }
 

@@ -82,7 +82,10 @@ impl RTxtProgressBar {
     /// The underlying R progress-bar SEXP.
     #[inline]
     pub fn sexp(&self) -> SEXP {
-        self.root.as_ref().expect("live progress bar").as_sexp()
+        self.root
+            .as_ref()
+            .expect("only consuming the handle takes the root")
+            .as_sexp()
     }
 
     /// Borrow the caller's validated progress bar.
@@ -95,7 +98,9 @@ impl RTxtProgressBar {
 
     /// Hand the bar back to R without closing it.
     pub(crate) fn into_root(mut self) -> Preserved {
-        self.root.take().expect("live progress bar")
+        self.root
+            .take()
+            .expect("only consuming the handle takes the root")
     }
 
     /// Set the progress bar to `value`.
@@ -138,7 +143,10 @@ impl RTxtProgressBar {
     /// release still happens regardless.
     pub fn close(mut self) -> Result<(), String> {
         if self.owned {
-            let root = self.root.take().expect("live progress bar");
+            let root = self
+                .root
+                .take()
+                .expect("only consuming the handle takes the root");
             unsafe { close_txt_progress_bar_inner(root.as_sexp()) }
         } else {
             Ok(())
@@ -204,36 +212,33 @@ impl RTxtProgressBarBuilder {
         self
     }
 
-    /// Set the width of the bar in characters.
+    /// Set the number of characters the filled part of the bar takes.
     ///
-    /// When not set (the default) R uses `getOption("width")`.
+    /// When not set (the default) the bar fills the console line, as with
+    /// [`width_auto`](Self::width_auto).
     pub fn width(mut self, width: u32) -> Self {
         self.width = Some(width);
         self
     }
 
-    /// Set the width of the bar to the current R console width.
+    /// Let the bar fill the console line, which is the default.
     ///
-    /// Queries `getOption("width")` at [`.build()`](RTxtProgressBarBuilder::build)
-    /// time and passes the result as a fixed integer to `txtProgressBar()`.
-    /// This matches R's canonical "fill the terminal" semantics and works
-    /// correctly inside `R -e ...` scripts where terminal-size syscalls may
-    /// not be meaningful.
+    /// `txtProgressBar()` reads `getOption("width")` when the bar is
+    /// [built](Self::build) and leaves room for what the style prints next to
+    /// the bar: ten columns for the ends and the percentage of style 3.
     ///
     /// Calling `width_auto()` after `width()` (or vice-versa) uses the last
     /// setting.
     pub fn width_auto(mut self) -> Self {
-        let w = unsafe { crate::sys::Rf_GetOptionWidth() };
-        // Rf_GetOptionWidth() returns a positive int; saturate to u32.
-        self.width = Some(w.max(1) as u32);
+        self.width = None;
         self
     }
 
     /// Set the style of the progress bar: 1, 2, or 3 (default: 3).
     ///
-    /// - Style 1: percentage only.
-    /// - Style 2: percentage + basic bar.
-    /// - Style 3: pipe-delimited bar with percentage (`|====  | 40%`).
+    /// - Style 1: a line of fill characters that grows as the value does.
+    /// - Style 2: the same line, redrawn at every step, so it can also shrink.
+    /// - Style 3: a bar between `|` marks with the percentage (`|====  |  40%`).
     ///
     /// # Panics
     ///
@@ -261,7 +266,9 @@ impl RTxtProgressBarBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if `utils` is not loaded or if `txtProgressBar()` errors.
+    /// Raises the error of `txtProgressBar()` when it refuses the settings,
+    /// such as a `max` equal to `min` (a bar over an empty input), with R's
+    /// condition as `e$parent`.
     pub fn build(self) -> RTxtProgressBar {
         unsafe { build_inner(self) }
     }
@@ -280,9 +287,8 @@ unsafe fn build_inner(opts: RTxtProgressBarBuilder) -> RTxtProgressBar {
     use crate::expression::{RCall, REnv};
 
     unsafe {
-        // Resolve the utils namespace — utils is always loaded (base default).
-        let utils_ns =
-            REnv::package_namespace("utils").expect("utils namespace not found — is utils loaded?");
+        let utils_ns = REnv::package_namespace("utils")
+            .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise());
 
         // Prepare scalar arguments; each OwnedProtect drops at end-of-scope.
         let min_val = OwnedProtect::new(SEXP::scalar_real(opts.min));
@@ -310,7 +316,7 @@ unsafe fn build_inner(opts: RTxtProgressBarBuilder) -> RTxtProgressBar {
 
         let sexp = call
             .eval(utils_ns.as_sexp())
-            .expect("utils::txtProgressBar(...) failed");
+            .unwrap_or_else(|e| crate::RCondition::from_data(&e).raise());
 
         RTxtProgressBar {
             root: Some(Preserved::new(sexp)),

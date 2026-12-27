@@ -17,10 +17,10 @@ Each cell is a status (``yes`` / ``partial`` / ``no`` / ``n/a`` for
 capabilities, ``yes`` / ``partial`` / ``gap`` / ``n/a`` for quality) plus an
 evidence list. The legend in the output states every rule.
 
-Usage (from the repository root; ``--repo`` defaults to it):
-    python3 rust-llm-docs/rustdoc_type_matrix.py --api target/doc/miniextendr_api.json \\
-        --engine target/doc/miniextendr_engine.json \\
-        --out rust-llm-docs/generated/type-matrix.json [--html rust-llm-docs/generated/type-matrix.html]
+Usage:
+    python3 rustdoc_type_matrix.py --repo <miniextendr checkout> \\
+        --api <target>/doc/miniextendr_api.json --engine <target>/doc/miniextendr_engine.json \\
+        --out generated/type-matrix.json [--html generated/type-matrix.html]
 
 Python 3 standard library only. The output is deterministic: rows and
 evidence are sorted, and the only date is the commit's.
@@ -2288,7 +2288,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--api", required=True, help="rustdoc JSON of miniextendr-api (--features full)")
     ap.add_argument("--engine", help="rustdoc JSON of miniextendr-engine")
-    ap.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent), help="repository root")
+    ap.add_argument("--repo", required=True, help="root of the miniextendr checkout")
     ap.add_argument("--out", required=True, help="output JSON path")
     ap.add_argument("--html", help="also render the interactive HTML page to this path")
     args = ap.parse_args(argv)

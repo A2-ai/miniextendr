@@ -235,7 +235,7 @@ The default is never evaluated, and Rust never sees it: `missing(by)` is
 missing-argument sentinel (`if (missing(by)) quote(expr=) else
 rlang::enquo(by)`) and the function gets `Missing::Absent`. A default that
 would raise an error if evaluated is as good as `NULL`. Use `default`
-only under `Missing<..>`. The `formal` option can rename a captured argument
+only under `Missing<..>`. The `r_name` option can rename a captured argument
 on a function or inherent method.
 
 ## Class and trait methods

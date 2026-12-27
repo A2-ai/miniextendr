@@ -3,6 +3,9 @@
 \name{renamed_point_x}
 \alias{renamed_point_x}
 \title{The \code{renamed_point_x()} generic}
+\usage{
+renamed_point_x(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

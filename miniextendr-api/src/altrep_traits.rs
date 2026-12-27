@@ -20,7 +20,7 @@
 //! ## Guard mode ([`Altrep::GUARD`])
 //!
 //! Native reads and inspection use `const GUARD: AltrepGuard` on the type.
-//! Callbacks returning SEXP, Dataptr and string/list setters always use
+//! Providers returning SEXP, Dataptr and string/list setters always use
 //! `RUnwind`: their framework bridges can allocate R objects. For the remaining
 //! callbacks, the three modes are resolved at compile time:
 //!
@@ -83,7 +83,7 @@ pub trait Altrep {
     ///
     /// Override to [`AltrepGuard::RustUnwind`] if your callbacks never call R APIs
     /// that can longjmp, or [`AltrepGuard::Unsafe`] for trivial callbacks that
-    /// cannot panic. SEXP-returning callbacks, Dataptr and string/list setters
+    /// cannot panic. SEXP-returning providers, Dataptr and string/list setters
     /// always retain RUnwind protection, including when this selects another mode.
     const GUARD: AltrepGuard = AltrepGuard::RUnwind;
 
@@ -387,6 +387,12 @@ pub trait AltComplex: AltVec {
 /// **REQUIRED**: `elt` must be implemented (no default).
 /// R will error with "No Elt method found" if you don't provide it.
 pub trait AltString: AltVec {
+    /// The bridge owns `data2` and can read a cached position directly from
+    /// its sparse or dense storage. `NA_STRING` is a hit in either layout.
+    /// Low-level providers own data2 and must not be bypassed by default.
+    #[doc(hidden)]
+    const USES_STRING_CACHE: bool = false;
+
     // --- REQUIRED for ALTSTRING ---
     /// Get string element at index. Returns CHARSXP.
     /// This is REQUIRED for ALTSTRING - there is no default.

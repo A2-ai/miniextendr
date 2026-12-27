@@ -1,0 +1,11 @@
+error: trait method `from_sexp` has the name of a constructor of the generated View. Rename the method (`#[miniextendr(r_name = "from_sexp")]` keeps its R name), or mark it `#[miniextendr(skip)]`.
+ --> tests/ui/trait_method_view_constructor.rs:9:8
+  |
+9 |     fn from_sexp(&self) -> i32;
+  |        ^^^^^^^^^
+
+error: trait method `try_from_sexp` has the name of a constructor of the generated View. Rename the method (`#[miniextendr(r_name = "try_from_sexp")]` keeps its R name), or mark it `#[miniextendr(skip)]`.
+  --> tests/ui/trait_method_view_constructor.rs:10:8
+   |
+10 |     fn try_from_sexp(&self) -> i32;
+   |        ^^^^^^^^^^^^^

@@ -126,6 +126,232 @@ fn factors_read_their_labels() {
     assert!(msg.contains("malformed factor"), "{msg}");
 }
 
+#[test]
+fn factor_keeps_the_original_levels_through_reentrant_code_reads() {
+    use miniextendr_api::{RVector, sys};
+    use std::rc::{Rc, Weak};
+
+    r_test_utils::with_r_thread(|| {
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let owner = Rc::new(17);
+        let alive = Rc::downgrade(&owner);
+        let levels = RVector::<String>::indexed_fn(1, move |_| owner.to_string()).unwrap();
+        let codes = Rc::new_cyclic(|this: &Weak<RVector<i32>>| {
+            let factor = this.clone();
+            let original = alive.clone();
+            RVector::indexed_fn(1, move |_| {
+                factor.upgrade().unwrap().as_sexp().set_levels(SEXP::nil());
+                // SAFETY: this callback runs on the R thread. Run finalizers
+                // before observing the old provider, not after reading it.
+                unsafe { sys::R_gc() };
+                // If the root regresses, fail without dereferencing a stale level.
+                if original.upgrade().is_some() {
+                    1
+                } else {
+                    i32::MIN
+                }
+            })
+            .unwrap()
+        });
+        let x = codes.as_sexp();
+        x.set_levels(levels.as_sexp());
+        x.set_class(class.get());
+        drop(levels);
+        assert_eq!(AsNumericVec::try_from_sexp(x).unwrap().0, [Some(17.0)]);
+        assert!(x.get_levels().is_nil());
+        unsafe { sys::R_gc() };
+        assert!(alive.upgrade().is_none());
+    });
+}
+
+#[test]
+fn ordinary_factor_tables_are_optional_across_code_regions() {
+    use miniextendr_api::{AsIntegerVec, RVector};
+    r_test_utils::with_r_thread(|| {
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let levels = unsafe { OwnedProtect::new(r_str!("sprintf('%d', 1:1026)").unwrap()) };
+        assert!(!levels.get().is_altrep());
+        for rows in [0, 1, 1025, 1026, 1027] {
+            let codes = RVector::<i32>::indexed_fn(rows, |i| match i % 3 {
+                0 => 1026,
+                1 => i32::MIN,
+                _ => 1,
+            })
+            .unwrap();
+            let x = codes.as_sexp();
+            x.set_levels(levels.get());
+            x.set_class(class.get());
+            let expected: Vec<_> = [Some(1026), None, Some(1)]
+                .into_iter()
+                .cycle()
+                .take(rows)
+                .collect();
+            assert_eq!(AsIntegerVec::try_from_sexp(x).unwrap().0, expected);
+            let doubles: Vec<_> = expected.into_iter().map(|x| x.map(f64::from)).collect();
+            assert_eq!(AsNumericVec::try_from_sexp(x).unwrap().0, doubles);
+        }
+        let err = vec_of(
+            r#"structure(c(2L, 1L, 2L), levels = c("42", "bad", "x", "y"), class = "factor")"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            invalid_message(err),
+            r#"non-numeric value(s): "bad", "bad" (elements 1, 3)"#
+        );
+    });
+}
+
+#[test]
+fn only_referenced_altrep_levels_are_read() {
+    use miniextendr_api::{AsDenseNumericVec, AsIntegerVec, RVector};
+    use std::{cell::Cell, rc::Rc};
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let count = reads.clone();
+        let levels = RVector::<String>::try_indexed_fn(10_000, move |i| {
+            count.set(count.get() + 1);
+            match i {
+                9999 => Ok("1e2".to_owned()),
+                7 => Ok("oops".to_owned()),
+                _ => Err("unreferenced level"),
+            }
+        })
+        .unwrap();
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let factor = |codes: RVector<i32>| {
+            codes.as_sexp().set_levels(levels.as_sexp());
+            codes.as_sexp().set_class(class.get());
+            codes
+        };
+        for n in [0, 3] {
+            let x = factor(RVector::indexed_fn(n, |_| i32::MIN).unwrap());
+            assert_eq!(
+                AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap().0,
+                vec![None; n]
+            );
+            assert_eq!(
+                AsNumericVec::try_from_sexp(x.as_sexp()).unwrap().0,
+                vec![None; n]
+            );
+        }
+        assert_eq!(reads.get(), 0);
+        let x = factor(RVector::indexed_fn(1025, |_| 10_000).unwrap());
+        assert_eq!(
+            AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap().0,
+            vec![Some(100); 1025]
+        );
+        assert_eq!(
+            AsDenseNumericVec::try_from_sexp(x.as_sexp()).unwrap().0,
+            vec![100.0; 1025]
+        );
+        assert_eq!(reads.get(), 1);
+        let x = factor(
+            RVector::indexed_fn(1025, |i| if i == 0 || i == 1024 { 8 } else { 10_000 }).unwrap(),
+        );
+        let msg = invalid_message(AsNumericVec::try_from_sexp(x.as_sexp()).unwrap_err());
+        assert_eq!(
+            msg,
+            r#"non-numeric value(s): "oops", "oops" (elements 1, 1025)"#
+        );
+        assert_eq!(reads.get(), 2);
+    });
+}
+
+#[test]
+fn factor_errors_keep_all_row_positions() {
+    use miniextendr_api::{AsIntegerVec, RVector};
+    use std::{cell::Cell, rc::Rc};
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let count = reads.clone();
+        let labels = RVector::<String>::try_indexed_fn(3, move |i| {
+            count.set(count.get() + 1);
+            match i {
+                0 => Ok("42".to_owned()),
+                1 => Err("unreadable level"),
+                _ => Ok("bad".to_owned()),
+            }
+        })
+        .unwrap();
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        let x = RVector::indexed_fn(1026, |i| match i {
+            0 | 1024 => 2,
+            2 => 4,
+            3 | 1025 => 3,
+            _ => 1,
+        })
+        .unwrap();
+        x.as_sexp().set_levels(labels.as_sexp());
+        x.as_sexp().set_class(class.get());
+        let err = AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [1, 3, 4, 1025, 1026]);
+        let msg = error.r_reason(false);
+        assert!(msg.contains("unreadable level (elements 1, 1025)"), "{msg}");
+        assert!(msg.contains("malformed factor: code 4"), "{msg}");
+        assert!(
+            msg.contains(r#"non-integer value(s): "bad" (elements 4, 1026)"#),
+            "{msg}"
+        );
+        assert_eq!(reads.get(), 3);
+        assert_eq!(labels.get(0).unwrap(), "42");
+
+        let err =
+            vec_of(r#"structure(c(4L, 2L, 0L, 1L, 2L), levels = c("1", "bad"), class = "factor")"#)
+                .unwrap_err();
+        let SexpError::Elements { index, .. } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [1, 2, 3, 5]);
+    });
+}
+
+#[test]
+fn mixed_altstring_failures_are_bounded_and_keep_all_indices() {
+    use miniextendr_api::RVector;
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<String>::try_indexed_fn(1026, |i| match i {
+            0 | 1024 => Err("unavailable"),
+            1 | 1025 => Ok("oops".to_owned()),
+            _ => Ok("42".to_owned()),
+        })
+        .unwrap();
+        let err = AsNumericVec::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, [1, 2, 1025, 1026]);
+        let msg = error.r_reason(false);
+        assert!(msg.contains("unavailable (elements 1, 1025)"), "{msg}");
+        assert!(
+            msg.contains(r#"non-numeric value(s): "oops" (elements 2, 1026)"#),
+            "{msg}"
+        );
+        assert_eq!(x.get(1023).unwrap(), "42");
+
+        let x = RVector::<String>::try_indexed_fn(25, |i| {
+            if i % 2 == 0 {
+                Ok(format!("bad{i}"))
+            } else {
+                Err("unavailable")
+            }
+        })
+        .unwrap();
+        let err = AsNumericVec::try_from_sexp(x.as_sexp()).unwrap_err();
+        let SexpError::Elements { error, index } = err else {
+            panic!("{err}")
+        };
+        assert_eq!(index, (1..=25).collect::<Vec<_>>());
+        let msg = error.r_reason(false);
+        assert!(msg.ends_with("; and 15 more"), "{msg}");
+        assert!(!msg.contains("bad10"), "{msg}");
+    });
+}
+
 fn failures_are_batched() {
     let msg = invalid_message(vec_of(r#"c("1", "n/a", "3", "4", "<0.1")"#).unwrap_err());
     assert_eq!(
@@ -228,4 +454,179 @@ fn markers_round_trip() {
     assert_eq!((ty, back.0), (SEXPTYPE::STRSXP, vec![addr]));
     let (ty, back) = round_trip(AsFromStrVec::<IpAddr>(vec![]));
     assert_eq!((ty, back.0), (SEXPTYPE::STRSXP, vec![]));
+}
+
+#[test]
+fn lazy_parse_matches_eager_values_and_storage() {
+    use miniextendr_api::{AsIntegerVec, RObject};
+    r_test_utils::with_r_thread(|| {
+        for expr in [
+            "character()",
+            "1:4",
+            "c(NA_integer_, 0L)",
+            "c(TRUE, NA, FALSE)",
+            "c(NA_real_, NaN, -0, 7)",
+            "c(' 1 ', '', 'NA', '0x10', '2e2', 'NaN', NA_character_)",
+            "factor(c('10', '2', 'NA', NA), levels=c('2', '10', 'NA', 'oops'))",
+            "structure(c(1,2), names=c('a','b'))",
+            "matrix(c(1L,NA), nrow=2)",
+        ] {
+            let x = RObject::try_from_sexp(r_str!(expr).unwrap()).unwrap();
+            let numeric = x.parse_numeric().unwrap();
+            let integer = x.parse_integer().unwrap();
+            assert_eq!(numeric.as_sexp().type_of(), SEXPTYPE::REALSXP);
+            assert_eq!(integer.as_sexp().type_of(), SEXPTYPE::INTSXP);
+            assert!(!numeric.as_sexp().has_attributes());
+            assert!(!integer.as_sexp().has_attributes());
+            let expected = AsNumericVec::try_from_sexp(x.as_sexp()).unwrap().0;
+            let bits = |v: Vec<Option<f64>>| {
+                v.into_iter()
+                    .map(|x| x.map(f64::to_bits))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                bits(numeric.try_copy(..).unwrap()),
+                bits(expected),
+                "{expr}"
+            );
+            assert_eq!(
+                integer.try_copy(..).unwrap(),
+                AsIntegerVec::try_from_sexp(x.as_sexp()).unwrap().0,
+                "{expr}"
+            );
+        }
+        for expr in ["as.raw(1)", "list(1)", "NULL"] {
+            let x = RObject::try_from_sexp(r_str!(expr).unwrap()).unwrap();
+            assert!(x.parse_numeric().is_err());
+            assert!(x.parse_integer().is_err());
+        }
+        for expr in [
+            "c(1, -2147483648, NaN, 2.5)",
+            "c('1','-2147483648','NaN','2.5')",
+        ] {
+            let x = RObject::try_from_sexp(r_str!(expr).unwrap()).unwrap();
+            let integer = x.parse_integer().unwrap();
+            assert_eq!(integer.get(2).unwrap(), None);
+            let err = integer.try_copy(..).unwrap_err().to_string();
+            assert!(
+                err.contains("element 2")
+                    && err.contains("element 4")
+                    && err.contains("non-integer"),
+                "{err}"
+            );
+            assert_eq!(integer.get(0).unwrap(), Some(1));
+            assert_eq!(
+                x.parse_numeric().unwrap().get(1).unwrap(),
+                Some(-2147483648.)
+            );
+        }
+    });
+}
+
+#[test]
+fn lazy_parse_sparse_text_and_factor_reads() {
+    use miniextendr_api::{RObject, RVector, sys};
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let source = || {
+            let counter = reads.clone();
+            let text = RVector::<String>::try_indexed_fn(1_000_000, move |i| {
+                counter.set(counter.get() + 1);
+                match i {
+                    5 => Err("unavailable"),
+                    256 => Ok("oops".into()),
+                    _ => Ok("0x10".into()),
+                }
+            })
+            .unwrap();
+            RObject::from(text)
+        };
+        let text = source();
+        let parsed = text.parse_numeric().unwrap();
+        assert_eq!(reads.get(), 0);
+        assert_eq!(parsed.get(999_999).unwrap(), Some(16.));
+        assert_eq!(reads.get(), 1);
+        let msg = parsed.try_copy(0..520).unwrap_err().to_string();
+        for expected in ["unavailable", "element 6", "oops", "element 257"] {
+            assert!(msg.contains(expected), "{msg}");
+        }
+        assert_eq!(parsed.get(0).unwrap(), Some(16.));
+        let text = source();
+        let codes = RVector::indexed_fn(1_000_000, |i| match i {
+            0 => i32::MIN,
+            1 => 6,
+            2 => 257,
+            3 => -1,
+            _ => 1_000_000,
+        })
+        .unwrap();
+        let class = unsafe { OwnedProtect::new("factor".into_sexp()) };
+        codes.as_sexp().set_levels(text.as_sexp());
+        codes.as_sexp().set_class(class.get());
+        let factor = RObject::from(codes);
+        reads.set(0);
+        let parsed = factor.parse_integer().unwrap();
+        factor.as_sexp().set_levels(SEXP::nil());
+        drop(factor);
+        drop(text);
+        unsafe { sys::R_gc() };
+        assert_eq!(parsed.get(0).unwrap(), None);
+        assert_eq!(reads.get(), 0);
+        assert_eq!(parsed.get(999_999).unwrap(), Some(16));
+        assert_eq!(reads.get(), 1);
+        let msg = parsed.try_copy(1..5).unwrap_err().to_string();
+        for expected in [
+            "unavailable",
+            "element 2",
+            "oops",
+            "element 3",
+            "malformed factor",
+            "element 4",
+        ] {
+            assert!(msg.contains(expected), "{msg}");
+        }
+        assert_eq!(parsed.get(4).unwrap(), Some(16));
+        assert!(unsafe { sys::DATAPTR_OR_NULL(parsed.as_sexp()) }.is_null());
+    });
+}
+
+#[test]
+fn lazy_parse_under_gc() {
+    use miniextendr_api::{RObject, sys};
+    r_test_utils::with_r_thread(|| {
+        let source = RObject::try_from_sexp(
+            r_str!("structure(c(3L, NA_integer_, 1L), levels=as.character(41:44), class='factor')")
+                .unwrap(),
+        )
+        .unwrap();
+        let doubles = source.parse_numeric().unwrap();
+        let integers = source.parse_integer().unwrap();
+        drop(source);
+        unsafe { sys::R_gc() };
+        r_str!("gctorture(TRUE)").unwrap();
+        let a = doubles.try_copy(..);
+        let b = integers.try_copy(..);
+        r_str!("gctorture(FALSE)").unwrap();
+        assert_eq!(a.unwrap(), [Some(43.0), None, Some(41.0)]);
+        assert_eq!(b.unwrap(), [Some(43), None, Some(41)]);
+    });
+}
+
+#[test]
+fn lazy_parse_does_not_cache_levels_across_reads() {
+    use miniextendr_api::{RObject, sys};
+    r_test_utils::with_r_thread(|| {
+        let source = RObject::try_from_sexp(r_str!("factor(rep('42', 520))").unwrap()).unwrap();
+        let parsed = source.parse_integer().unwrap();
+        assert_eq!(parsed.try_copy(..).unwrap(), vec![Some(42); 520]);
+        let levels = source.as_sexp().get_levels();
+        // Simulate a provider changing the contents of the same levels object.
+        unsafe { sys::SET_STRING_ELT(levels, 0, SEXP::charsxp("73")) };
+        assert_eq!(parsed.get(519).unwrap(), Some(73));
+        let replacement = unsafe { OwnedProtect::new("bad".into_sexp()) };
+        source.as_sexp().set_levels(replacement.get());
+        assert_eq!(parsed.get(0).unwrap(), Some(73));
+        assert!(source.parse_integer().unwrap().get(0).is_err());
+    });
 }

@@ -3,6 +3,9 @@
 \name{\%mx_cat\%}
 \alias{\%mx_cat\%}
 \title{The \verb{\%mx_cat\%} generic}
+\usage{
+`\%mx_cat\%`(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

@@ -192,7 +192,8 @@ more`. All four read only character input (`CHARACTER_ONLY`). `Box<[Slug]>`
 converts as `Vec<Slug>` does.
 
 The macro writes impls on your type only, which the orphan rule allows: the
-parse step (`from_r::ParseRStr`), `TryFromSexp`, and `TryFromSexpElement`.
+parse step (`from_r::ParseRStr`), `TryFromSexp`, and `TryFromSexpElement`,
+whose inner type `from_r::ParsedRStr<Slug>` reads the containers.
 The three container impls can't be written in your crate (`Option` and `Vec`
 are foreign to it, E0117). They are blankets in `miniextendr-api` over
 `TryFromSexpElement`, the trait `#[derive(TryFromSexp)]` implements for a
@@ -392,6 +393,55 @@ A hand-written `TryFromSexpElement` gets the same hook by overriding
 itself, then convert the inner type and wrap it, and do nothing more: no
 container runs it.
 
+A type that holds the R object itself, or that no built-in inner type fits,
+uses `type Inner = SEXP`. This also makes `Option<T>` and `Nullable<T>`
+arguments work for a type that so far had only a hand-written `TryFromSexp`:
+
+```rust
+use miniextendr_api::from_r::SexpError;
+use miniextendr_api::{Nullable, SEXP, SexpExt, TryFromSexp, TryFromSexpElement, miniextendr};
+
+pub struct Labels(SEXP);
+
+impl TryFromSexpElement for Labels {
+    type Inner = SEXP;
+
+    fn from_inner(inner: SEXP) -> Self {
+        Labels(inner)
+    }
+
+    fn check_sexp(sexp: SEXP) -> Result<(), SexpError> {
+        if sexp.is_character() {
+            return Ok(());
+        }
+        Err(SexpError::InvalidValue("expected a character vector".into()))
+    }
+}
+
+impl TryFromSexp for Labels {
+    type Error = SexpError;
+
+    miniextendr_api::owned_sexp!();
+    fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
+        Self::check_sexp(sexp)?;
+        SEXP::try_from_sexp(sexp).map(Self::from_inner)
+    }
+}
+
+#[miniextendr]
+pub fn has_labels(x: Nullable<Labels>) -> bool {
+    x.0.is_some()
+}
+```
+
+`NULL` reads as `None` without the check. Any other value is checked once. A
+plain `NA` is a value here, because `Option<SEXP>` reads it as one, so
+`has_labels(NA)` is refused. For a scalar inner type such as `f64`, a plain
+`NA` reads as `None` and the check does not run. `Vec<Labels>` does not
+convert, because there is no `Vec<SEXP>` conversion. Without the
+`TryFromSexpElement` impl, `Option<Labels>` and `Nullable<Labels>` do not
+compile. Fixture: `has_labels` in `rpkg/src/rust/element_trait_tests.rs`.
+
 **Raising from a conversion.** A `TryFromSexp` impl can also raise a classed
 condition with `rust_error!(class = "...", "...")`. That arrives with its
 class and the wrapper's call as written, but as the function's error, not the
@@ -399,6 +449,10 @@ argument's: `kind = "error"`, no `e$param` or `e$rust_type`, no
 `conversion_error_class`, and no parameter in the message. Inside an `Either`
 arm it ends the conversion, so the other arm is never tried. For a refusal
 that should read as an argument error, return it from a check instead.
+
+**Returning a newtype.** `#[derive(IntoR)]` forwards the other direction. It
+implements `IntoRNewtype`, which unwraps the value, so `T`, `Option<T>`,
+`Vec<T>` and `Vec<Option<T>>` return what the inner type's own containers do.
 
 ### When to Use Direct Implementation
 

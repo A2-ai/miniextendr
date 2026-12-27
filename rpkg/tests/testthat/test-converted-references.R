@@ -25,7 +25,7 @@ test_that("alias metadata is checked before explicit converters create reference
   }
 })
 
-test_that("inherent and trait method wrappers honor convert", {
+test_that("inherent and trait method wrappers honor coerce", {
   host <- miniextendr:::ConvertedRefHost$new()
   expect_identical(host$describe(c(3L, 4L), "method"), "method:7")
   expect_identical(host$describe(integer(), NULL), "missing:0")
@@ -37,6 +37,15 @@ test_that("inherent and trait method wrappers honor convert", {
   expect_identical(host$GenericConvertedReads$generic_total(c(5L, 6L)), 11L)
   expect_error(host$ConvertedReads$total("bad"), class = "rust_error")
   expect_identical(miniextendr:::converted_refs_through_view(), 10L)
+})
+
+test_that("a function-wide coerce keeps an external handle", {
+  host <- miniextendr:::ConvertedRefHost$new()
+  blanket <- miniextendr:::converted_refs_blanket_coerce
+  expect_identical(blanket(host, c(2L, 3L), 4), 9L)
+  # The converter still requires integer storage, and a handle a handle.
+  expect_error(blanket(host, c(2, 3), 4), class = "rust_error")
+  expect_error(blanket(1L, c(2L, 3L), 4), class = "rust_error")
 })
 
 test_that("explicit borrowed conversions survive GC torture", {

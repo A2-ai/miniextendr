@@ -5,13 +5,13 @@ This guide walks you through creating your first R package with a Rust backend u
 ## Prerequisites
 
 - **Rust** (1.88+): Install from [rustup.rs](https://rustup.rs)
-- **R** (4.0+): Install from [CRAN](https://cran.r-project.org)
+- **R** (4.4+): Install from [CRAN](https://cran.r-project.org)
 - **R development tools**: `install.packages("devtools")`
 
 Verify your setup:
 ```bash
 rustc --version   # Should be 1.88+
-R --version       # Should be 4.0+
+R --version       # Should be 4.4+
 ```
 
 ## Quick Start
@@ -23,8 +23,8 @@ new project:
 
 ```r
 # Install minirextendr (once)
-devtools::install_github("A2-ai/miniextendr", subdir = "minirextendr")
-# or: pak::pak("A2-ai/miniextendr/minirextendr")
+# install.packages("pak")
+pak::pak("A2-ai/miniextendr/minirextendr")
 
 # Create a new package
 library(minirextendr)
@@ -286,7 +286,7 @@ pub fn parse_int(s: &str) -> Result<i32, String> {
 }
 ```
 
-By default, `Err` values cause R errors. Use `#[miniextendr(unwrap_in_r)]` to return errors as R values:
+By default, `Err` values cause R errors. Use `#[miniextendr(unwrap_in_r)]`, or the return type `AsResult<T, E>`, to return errors as R values:
 
 ```rust
 #[miniextendr(unwrap_in_r)]
@@ -455,6 +455,7 @@ describe_color(factor("Red", levels = c("Red", "Green", "Blue")))
 
 ## Next Steps
 
+- [Full Project Tutorial](https://a2-ai.github.io/miniextendr/full-project-tutorial/) - Build a small finished package, [`examples/pigworld/`](https://github.com/A2-ai/miniextendr/tree/main/examples/pigworld), step by step
 - [CLASS_SYSTEMS.md](CLASS_SYSTEMS.md) - Detailed class system comparison
 - [ALTREP.md](ALTREP.md) - Lazy/compact vectors
 - [THREADS.md](THREADS.md) - Threading and parallelism

@@ -127,6 +127,11 @@ cached_strsxp!(
 );
 
 cached_strsxp!(
+    /// Cached `"difftime"` class STRSXP.
+    fn difftime_class_sexp() = [c"difftime"]
+);
+
+cached_strsxp!(
     /// Cached `"data.frame"` class STRSXP.
     pub(crate) fn data_frame_class_sexp() = [c"data.frame"]
 );
@@ -158,6 +163,11 @@ cached_strsxp!(
     fn utc_tzone_sexp() = [c"UTC"]
 );
 
+cached_strsxp!(
+    /// Cached `"secs"` scalar string SEXP for a `difftime`'s `units` attribute.
+    fn secs_units_sexp() = [c"secs"]
+);
+
 // endregion
 
 // region: Symbols
@@ -166,6 +176,11 @@ cached_symbol!(
     /// Cached `tzone` symbol.
     #[cfg(any(feature = "time", feature = "jiff", feature = "arrow"))]
     pub(crate) fn tzone_symbol() = c"tzone"
+);
+
+cached_symbol!(
+    /// Cached `units` symbol (the unit of a `difftime`).
+    pub(crate) fn units_symbol() = c"units"
 );
 
 cached_symbol!(
@@ -224,13 +239,14 @@ pub fn set_posixct_utc(sexp: crate::SEXP) {
 
 /// Set class = `c("POSIXct", "POSIXt")` and tzone = `iana` on an SEXP.
 ///
-/// Used by the jiff integration to round-trip `Zoned` timezone identity.
-/// Falls back to `"UTC"` for zones without an IANA name (e.g., fixed-offset zones).
+/// Used by the jiff integration to round-trip `Zoned` timezone identity (it
+/// passes `"UTC"` for a zone without an IANA name) and by the arrow integration
+/// for a timestamp array's time zone.
 ///
 /// # Safety
 ///
 /// `sexp` must be a valid REALSXP. Must be called on R's main thread.
-#[cfg(feature = "jiff")]
+#[cfg(any(feature = "jiff", feature = "arrow"))]
 pub fn set_posixct_tz(sexp: crate::SEXP, iana: &str) {
     use crate::SexpExt as _;
     sexp.set_class(posixct_class_sexp());
@@ -243,6 +259,16 @@ pub fn set_posixct_tz(sexp: crate::SEXP, iana: &str) {
         tzone_sexp.set_string_elt(0, crate::SEXP::charsxp(iana));
         sexp.set_attr(tzone_symbol(), tzone_sexp);
     }
+}
+
+/// Set class = `"difftime"` and units = `"secs"` on a REALSXP of seconds.
+///
+/// Must be called on R's main thread. Uses cached attribute values, so nothing
+/// is built after the first call.
+pub(crate) fn set_difftime_secs(sexp: crate::SEXP) {
+    use crate::SexpExt as _;
+    sexp.set_class(difftime_class_sexp());
+    sexp.set_attr(units_symbol(), secs_units_sexp());
 }
 
 // endregion

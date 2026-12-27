@@ -52,7 +52,7 @@ impl NdVec {
     }
 
     // --- RNdArrayOps methods ---
-    fn len(&self) -> i32 {
+    fn len(&self) -> usize {
         RNdArrayOps::len(&self.0)
     }
 
@@ -60,11 +60,11 @@ impl NdVec {
         RNdArrayOps::is_empty(&self.0)
     }
 
-    fn ndim(&self) -> i32 {
+    fn ndim(&self) -> usize {
         RNdArrayOps::ndim(&self.0)
     }
 
-    fn shape(&self) -> Vec<i32> {
+    fn shape(&self) -> Vec<usize> {
         RNdArrayOps::shape(&self.0)
     }
 
@@ -124,7 +124,7 @@ impl NdVec {
     /// @param end 1-based inclusive end index. Errors unless `1 <= start <= end <= length`.
     fn slice_1d(&self, start: i32, end: i32) -> Vec<f64> {
         let len = RNdArrayOps::len(&self.0);
-        if start < 1 || start > end || end > len {
+        if start < 1 || start > end || end.unsigned_abs() as usize > len {
             panic!(
                 "slice bounds [{start}, {end}] are out of bounds (must satisfy 1 <= start <= end <= length, length {len})"
             );
@@ -190,7 +190,7 @@ impl NdMatrix {
     }
 
     // --- RNdArrayOps methods ---
-    fn len(&self) -> i32 {
+    fn len(&self) -> usize {
         RNdArrayOps::len(&self.0)
     }
 
@@ -198,11 +198,11 @@ impl NdMatrix {
         RNdArrayOps::is_empty(&self.0)
     }
 
-    fn ndim(&self) -> i32 {
+    fn ndim(&self) -> usize {
         RNdArrayOps::ndim(&self.0)
     }
 
-    fn shape(&self) -> Vec<i32> {
+    fn shape(&self) -> Vec<usize> {
         RNdArrayOps::shape(&self.0)
     }
 
@@ -254,7 +254,7 @@ impl NdMatrix {
     /// @param row 1-based row index. Errors if out of `1..=nrows()`.
     fn row(&self, row: i32) -> Vec<f64> {
         let nrows = RNdSlice2D::nrows(&self.0);
-        if row < 1 || row > nrows {
+        if row < 1 || row.unsigned_abs() as usize > nrows {
             panic!(
                 "row {row} is out of bounds (must be a positive 1-based index, matrix has {nrows} rows)"
             );
@@ -266,7 +266,7 @@ impl NdMatrix {
     /// @param col 1-based column index. Errors if out of `1..=ncols()`.
     fn col(&self, col: i32) -> Vec<f64> {
         let ncols = RNdSlice2D::ncols(&self.0);
-        if col < 1 || col > ncols {
+        if col < 1 || col.unsigned_abs() as usize > ncols {
             panic!(
                 "col {col} is out of bounds (must be a positive 1-based index, matrix has {ncols} columns)"
             );
@@ -278,11 +278,11 @@ impl NdMatrix {
         RNdSlice2D::diag(&self.0)
     }
 
-    fn nrows(&self) -> i32 {
+    fn nrows(&self) -> usize {
         RNdSlice2D::nrows(&self.0)
     }
 
-    fn ncols(&self) -> i32 {
+    fn ncols(&self) -> usize {
         RNdSlice2D::ncols(&self.0)
     }
 
@@ -337,7 +337,7 @@ impl NdArrayDyn {
     }
 
     // --- RNdArrayOps methods ---
-    fn len(&self) -> i32 {
+    fn len(&self) -> usize {
         RNdArrayOps::len(&self.0)
     }
 
@@ -400,7 +400,7 @@ impl NdArrayDyn {
         }
         for (i, &extent) in shape.iter().enumerate() {
             let (s, e) = (start[i], end[i]);
-            if s < 1 || s > e || e > extent {
+            if s < 1 || s > e || e.unsigned_abs() as usize > extent {
                 panic!(
                     "slice bounds start {start:?}, end {end:?} are out of bounds (each dimension must satisfy 1 <= start <= end <= extent, shape {shape:?})"
                 );
@@ -411,15 +411,15 @@ impl NdArrayDyn {
         RNdIndex::slice_nd(&self.0, zero_based_start, end).expect("bounds validated above")
     }
 
-    fn shape_nd(&self) -> Vec<i32> {
+    fn shape_nd(&self) -> Vec<usize> {
         RNdIndex::shape_nd(&self.0)
     }
 
-    fn ndim(&self) -> i32 {
+    fn ndim(&self) -> usize {
         RNdIndex::ndim(&self.0)
     }
 
-    fn len_nd(&self) -> i32 {
+    fn len_nd(&self) -> usize {
         RNdIndex::len_nd(&self.0)
     }
 
@@ -446,13 +446,13 @@ impl NdArrayDyn {
     fn axis_slice(&self, axis: i32, index: i32) -> Vec<f64> {
         let shape = RNdIndex::shape_nd(&self.0);
         let ndim = RNdIndex::ndim(&self.0);
-        if axis < 1 || axis > ndim {
+        if axis < 1 || axis.unsigned_abs() as usize > ndim {
             panic!(
                 "axis {axis} is out of bounds (must be a positive 1-based dimension selector, array has {ndim} dimensions)"
             );
         }
         let extent = shape[usize::try_from(axis - 1).expect("axis >= 1 checked above")];
-        if index < 1 || index > extent {
+        if index < 1 || index.unsigned_abs() as usize > extent {
             panic!(
                 "index {index} is out of bounds along axis {axis} (must be a positive 1-based index, extent {extent})"
             );
@@ -496,7 +496,7 @@ impl NdIntVec {
     }
 
     // --- RNdArrayOps methods (returns f64) ---
-    fn len(&self) -> i32 {
+    fn len(&self) -> usize {
         RNdArrayOps::len(&self.0)
     }
 
@@ -504,11 +504,11 @@ impl NdIntVec {
         RNdArrayOps::is_empty(&self.0)
     }
 
-    fn ndim(&self) -> i32 {
+    fn ndim(&self) -> usize {
         RNdArrayOps::ndim(&self.0)
     }
 
-    fn shape(&self) -> Vec<i32> {
+    fn shape(&self) -> Vec<usize> {
         RNdArrayOps::shape(&self.0)
     }
 
@@ -568,7 +568,7 @@ impl NdIntVec {
     /// @param end 1-based inclusive end index. Errors unless `1 <= start <= end <= length`.
     fn slice_1d(&self, start: i32, end: i32) -> Vec<i32> {
         let len = RNdArrayOps::len(&self.0);
-        if start < 1 || start > end || end > len {
+        if start < 1 || start > end || end.unsigned_abs() as usize > len {
             panic!(
                 "slice bounds [{start}, {end}] are out of bounds (must satisfy 1 <= start <= end <= length, length {len})"
             );

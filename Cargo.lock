@@ -347,6 +347,7 @@ version = "58.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd1edbca9214bc91c150c064aeb19f1600f807bdf6a1f90202fc8ef2bff452a5"
 dependencies = [
+ "bitflags",
  "serde_core",
  "serde_json",
 ]
@@ -2538,6 +2539,7 @@ dependencies = [
  "num-bigint",
  "num-complex",
  "num-integer",
+ "num-rational",
  "num-traits",
  "ordered-float 5.3.0",
  "proptest",
@@ -2570,6 +2572,7 @@ dependencies = [
  "indexmap",
  "miniextendr-api",
  "miniextendr-engine",
+ "rustversion",
  "serde",
  "slotmap",
 ]

@@ -1,5 +1,6 @@
 mod frame_wrappers;
 mod generated_std_names;
+mod return_markers;
 
 use crate::miniextendr_fn::{MiniextendrFnAttrs, MiniextendrFunctionParsed};
 /// `_: ...` (rustc's fix for a bare `...`, #1743) and a bare `...` (which
@@ -116,20 +117,36 @@ fn parsed_fn_lists_choice_params_in_signature_order() {
     }
 }
 
+/// The generated code binds `__mx_*` and `__miniextendr_*` names itself,
+/// unnamed dots among them (#1677). Near misses stay parameters.
 #[test]
-fn parsed_fn_errors_on_unnamed_dots_conflicting_with_dots_arg_name() {
-    for item in [
-        quote::quote! { fn f(__miniextendr_dots: i32, _: ...) {} },
-        quote::quote! { fn f(__miniextendr_dots: i32, ...) {} },
+fn parsed_fn_refuses_parameters_with_a_framework_prefix() {
+    for (item, name) in [
+        (
+            quote::quote! { fn f(__miniextendr_dots: i32, _: ...) {} },
+            "__miniextendr_dots",
+        ),
+        (
+            quote::quote! { fn f(__miniextendr_dots: i32, ...) {} },
+            "__miniextendr_dots",
+        ),
+        (quote::quote! { fn f(__mx_x: i32) {} }, "__mx_x"),
+        (quote::quote! { fn f(__mx_rest: &Dots) {} }, "__mx_rest"),
     ] {
         let err = syn::parse2::<MiniextendrFunctionParsed>(item)
             .err()
             .unwrap()
             .to_string();
         assert!(
-            err.contains("conflicts with the binding of unnamed dots (`_: ...`)"),
+            err.contains(&format!("parameter `{name}` starts with `__m")),
             "got: {err}"
         );
+    }
+    for item in [
+        quote::quote! { fn f(_: ...) {} },
+        quote::quote! { fn f(__x: i32, _mx_x: i32, __mx: i32, miniextendr_x: i32) {} },
+    ] {
+        syn::parse2::<MiniextendrFunctionParsed>(item).unwrap();
     }
 }
 
@@ -301,6 +318,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &defaults,
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("defaults(nargs = ..)")
@@ -312,6 +330,7 @@ fn nargs_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(nargs)")
@@ -426,6 +445,7 @@ fn lazy_dots_parameter_checks() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("no_na(rest)")
@@ -455,38 +475,37 @@ fn lazy_dots_parameter_checks() {
     }
 }
 
-/// The RNG guard (#2002): `&RngGuard` needs `rng`, appears at most once,
+/// The RNG guard (#2002): `&RngGuard` turns `rng` on, appears at most once,
 /// takes no per-parameter option, and no other shape names the guard; trait
 /// methods take none.
 #[test]
 fn rng_guard_parameter_checks() {
-    use crate::miniextendr_fn::{check_rng_guard_params, refuse_rng_guard_in_trait_method};
-    let check = |sig: &str, rng: bool, with_options: &[&str]| {
-        check_rng_guard_params(&inputs_of(sig), rng, |name| with_options.contains(&name))
+    use crate::miniextendr_fn::{manages_rng, refuse_rng_guard_in_trait_method};
+    let check = |sig: &str, rng: Option<bool>, with_options: &[&str]| {
+        manages_rng(&inputs_of(sig), rng, |name| with_options.contains(&name))
             .map_err(|err| err.to_string())
     };
     for sig in [
         "rng: &RngGuard, n: i32",
         "n: i32, rng: &'a miniextendr_api::RngGuard, x: f64",
         "&self, rng: &::miniextendr_api::rng::RngGuard",
-        "n: i32",
     ] {
-        assert_eq!(check(sig, true, &[]), Ok(()), "{sig}");
+        assert_eq!(check(sig, None, &[]), Ok(true), "{sig}");
+        assert_eq!(check(sig, Some(true), &[]), Ok(true), "{sig}");
+        let msg = check(sig, Some(false), &[]).expect_err(sig);
+        assert!(msg.contains("`rng = false` says not to"), "{msg}");
     }
-    assert_eq!(check("n: i32", false, &[]), Ok(()));
-    assert_eq!(check("n: i32, rng: &RngGuard", true, &["n"]), Ok(()));
+    assert_eq!(check("n: i32", None, &[]), Ok(false));
+    assert_eq!(check("n: i32", Some(false), &[]), Ok(false));
+    assert_eq!(check("n: i32", Some(true), &[]), Ok(true));
+    assert_eq!(check("n: i32, rng: &RngGuard", None, &["n"]), Ok(true));
 
-    let msg = check("n: i32, rng: &RngGuard", false, &[]).expect_err("no rng");
-    assert!(
-        msg.starts_with("a `&RngGuard` parameter needs `#[miniextendr(rng)]`"),
-        "{msg}"
-    );
-    let msg = check("a: &RngGuard, b: &RngGuard", true, &[]).expect_err("two guards");
+    let msg = check("a: &RngGuard, b: &RngGuard", None, &[]).expect_err("two guards");
     assert!(
         msg.starts_with("a `#[miniextendr]` function takes at most one `&RngGuard` parameter"),
         "{msg}"
     );
-    let msg = check("n: i32, rng: &RngGuard", true, &["rng"]).expect_err("an option");
+    let msg = check("n: i32, rng: &RngGuard", None, &["rng"]).expect_err("an option");
     assert!(
         msg.contains("do not apply to the `&RngGuard` parameter `rng`: it is no R argument"),
         "{msg}"
@@ -496,7 +515,7 @@ fn rng_guard_parameter_checks() {
         "rng: RngGuard",
         "rng: Option<&RngGuard>",
     ] {
-        let msg = check(sig, true, &[]).expect_err(sig);
+        let msg = check(sig, None, &[]).expect_err(sig);
         assert!(
             msg.starts_with("take the RNG guard as `&RngGuard`"),
             "{sig}: {msg}"
@@ -514,6 +533,25 @@ fn rng_guard_parameter_checks() {
             "{msg}"
         );
     }
+}
+
+/// A function that takes the guard has the wrapper `rng` gives it, in C and in
+/// R: the state is loaded, passed, and saved after a panic too.
+#[test]
+fn rng_guard_parameter_is_the_rng_option() {
+    use quote::quote;
+    let item = quote!(
+        pub fn draw(n: i32, rng: &RngGuard) -> f64 {
+            rng.unif_rand()
+        }
+    );
+    let expand = |attr| {
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item.clone());
+        normalize_tokens(expanded)
+    };
+    let tokens = expand(quote!());
+    assert_eq!(tokens, expand(quote!(rng)));
+    assert!(tokens.contains("PutRNGstate"), "{tokens}");
 }
 
 // region: rng(seed = ..) (#2198)
@@ -539,19 +577,22 @@ fn fn_r_wrapper(attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream) 
     r_wrapper_text(expanded.clone()).unwrap_or_else(|| panic!("no R wrapper in\n{expanded}"))
 }
 
+/// Where the guards stay in R (here `call = none`, which passes the arguments),
+/// a lone integer vector's whole-number scan is left to the conversion, and
+/// only there.
 #[test]
 fn integer_vector_scan_stays_before_other_work() {
     use quote::quote;
 
     let one = quote! { pub fn f(x: Vec<i64>) {} };
-    let wrapper = fn_r_wrapper(quote!(preconditions), one.clone());
+    let wrapper = fn_r_wrapper(quote!(call = none, preconditions), one.clone());
     assert!(
         wrapper.contains("!is.object(x) || all(is.na(x) | x == trunc(x))"),
         "{wrapper}"
     );
     let shadowed = fn_r_wrapper(
-        quote!(preconditions, coerce),
-        quote! { pub fn f(#[miniextendr(formal = "is.object")] x: Vec<i32>) {} },
+        quote!(call = none, preconditions, coerce),
+        quote! { pub fn f(#[miniextendr(r_name = "is.object")] x: Vec<i32>) {} },
     );
     assert!(
         shadowed.contains("!base::is.object(is.object)"),
@@ -560,28 +601,31 @@ fn integer_vector_scan_stays_before_other_work() {
 
     for (attrs, item) in [
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(x: Vec<i64>, y: i32) {} },
         ),
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(y: i32, x: Vec<i64>) {} },
         ),
         (
-            quote!(preconditions),
+            quote!(call = none, preconditions),
             quote! { pub fn f(#[miniextendr(no_na)] x: Vec<i64>) {} },
         ),
-        (quote!(preconditions), quote! { pub fn f(x: Vec<u16>) {} }),
         (
-            quote!(preconditions, coerce),
+            quote!(call = none, preconditions),
+            quote! { pub fn f(x: Vec<u16>) {} },
+        ),
+        (
+            quote!(call = none, preconditions, coerce),
             quote! { pub fn f(x: i32) {} },
         ),
         (
-            quote!(preconditions, r_post_checks = "stop('later')"),
+            quote!(call = none, preconditions, r_post_checks = "stop('later')"),
             one.clone(),
         ),
-        (quote!(preconditions, rng), one.clone()),
-        (quote!(preconditions, check_interrupt), one),
+        (quote!(call = none, preconditions, rng), one.clone()),
+        (quote!(call = none, preconditions, check_interrupt), one),
     ] {
         let wrapper = fn_r_wrapper(attrs, item);
         assert!(
@@ -810,7 +854,7 @@ fn rng_seed_refusals() {
     }
     let attrs: MiniextendrFnAttrs =
         syn::parse2(quote::quote!(rng(seed = seed), rng = false)).expect("parses");
-    assert!(attrs.rng, "`rng(seed = ..)` implies `rng`");
+    assert_eq!(attrs.rng, Some(true), "`rng(seed = ..)` implies `rng`");
 }
 
 // endregion
@@ -1040,6 +1084,90 @@ fn parsed_fn_rejects_unparsable_r_formals() {
     }
 }
 
+/// An `@export` tag on a function that is not `pub` is refused, unless
+/// `export` asks for it (#1770). The wrappers of the accepted ones carry the
+/// tag as before.
+#[test]
+fn export_tag_needs_pub_or_the_export_option() {
+    let expand = |attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream| {
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item);
+        expanded.to_string()
+    };
+    for (attr, item) in [
+        (
+            quote::quote!(),
+            quote::quote! {
+                /// Add one.
+                /// @export
+                fn add_one(x: i32) -> i32 { x }
+            },
+        ),
+        (
+            quote::quote!(),
+            quote::quote! {
+                /** Add one.
+                    @export */
+                pub(crate) fn add_one(x: i32) -> i32 { x }
+            },
+        ),
+        (
+            quote::quote!(doc = "@title Add one\n@export"),
+            quote::quote! {
+                fn add_one(x: i32) -> i32 { x }
+            },
+        ),
+    ] {
+        let expanded = expand(attr, item);
+        assert!(
+            expanded.contains("compile_error")
+                && expanded.contains("`add_one` has an `@export` tag but is not `pub`")
+                && expanded.contains("`#[miniextendr(export)]`"),
+            "{expanded}"
+        );
+    }
+    for (attr, item, exported) in [
+        (
+            quote::quote!(),
+            quote::quote! {
+                /// Add one.
+                /// @export
+                pub fn add_one(x: i32) -> i32 { x }
+            },
+            true,
+        ),
+        (
+            quote::quote!(export),
+            quote::quote! {
+                /// Add one.
+                /// @export
+                fn add_one(x: i32) -> i32 { x }
+            },
+            true,
+        ),
+        // `doc` replaces the comment, tag included.
+        (
+            quote::quote!(doc = "@title Add one"),
+            quote::quote! {
+                /// @export
+                fn add_one(x: i32) -> i32 { x }
+            },
+            false,
+        ),
+        // A mention inside a line is no tag.
+        (
+            quote::quote!(),
+            quote::quote! {
+                /// Add one; there is no @export here.
+                fn add_one(x: i32) -> i32 { x }
+            },
+            false,
+        ),
+    ] {
+        let wrapper = fn_r_wrapper(attr, item);
+        assert_eq!(wrapper.contains("#' @export"), exported, "{wrapper}");
+    }
+}
+
 // region: per-parameter preconditions (#1566 §2)
 
 fn parsed_fn(tokens: proc_macro2::TokenStream) -> MiniextendrFunctionParsed {
@@ -1265,8 +1393,8 @@ fn param_marker_rebind_follows_the_last_statement() {
         .with_no_na("n".into(), None);
     let pat = |tokens: proc_macro2::TokenStream| -> syn::PatType { syn::parse2(tokens).unwrap() };
     let sexp: syn::Ident = syn::parse_quote!(arg_0);
-    let rebind_s = "let s = :: miniextendr_api :: Checked :: __mx_from_inner (s) ;";
-    let rebind_n = "let n = :: miniextendr_api :: Unchecked :: __mx_from_inner (n) ;";
+    let rebind_s = "let s = :: miniextendr_api :: Checked (s) ;";
+    let rebind_n = "let n = :: miniextendr_api :: Unchecked (n) ;";
 
     let main = builder.build_conversion(&pat(quote::quote!(s: &str)), &sexp);
     assert_eq!(main.last().unwrap().to_string(), rebind_s);
@@ -2012,6 +2140,7 @@ fn method_level_inherits_hints() {
         &sig.inputs,
         &[],
         &std::collections::HashMap::new(),
+        false,
         proc_macro2::Span::call_site(),
     )
     .expect_err("pkg_old is required and hinted")
@@ -2106,7 +2235,7 @@ fn parsed_fn_absent_formals() {
             #[miniextendr(match_arg)] opt: Missing<Option<Mode>>,
             #[miniextendr(match_arg)] either: Missing<Either<Mode, DataFrame>>,
             #[miniextendr(choices("red", "green"))] color: Missing<String>,
-            #[miniextendr(choices("only"), formal = "one.choice")] one: Missing<String>,
+            #[miniextendr(choices("only"), r_name = "one.choice")] one: Missing<String>,
             #[miniextendr(match_arg, several_ok)] modes: Missing<Vec<Mode>>,
             #[miniextendr(match_arg, no_default)] bare: Missing<Mode>,
             #[miniextendr(match_arg)] plain: Mode,
@@ -2333,7 +2462,7 @@ fn literal_aliases_require_choices_and_exact_unambiguous_spellings() {
 fn option_names_follow_the_formal_and_signature_order() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
-            #[miniextendr(match_arg, formal = "z.name", option = "pkg.z")] z: Mode,
+            #[miniextendr(match_arg, r_name = "z.name", option = "pkg.z")] z: Mode,
             #[miniextendr(choices("low", "high"), several_ok)]
             #[miniextendr(option = "pkg.a")] a: Vec<String>,
             #[miniextendr(match_arg)] other: Mode,
@@ -2982,7 +3111,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
     let probe = normalize_tokens(mode.expr());
     assert!(
         probe.contains(&format!(
-            "__mx_result_err_parts!(e,\"{prefix}\",crate::__MiniextendrInitMarker)"
+            "__mx_result_err_parts!(__mx_err,\"{prefix}\",crate::__MiniextendrInitMarker)"
         )),
         "{probe}"
     );
@@ -3004,7 +3133,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
         ..SerdeErrorSpec::default()
     };
     const DECLARED: &str =
-        "::miniextendr_api::__mx_declared_serde_shape!(e,crate::__MiniextendrInitMarker)";
+        "::miniextendr_api::__mx_declared_serde_shape!(__mx_err,crate::__MiniextendrInitMarker)";
     let mode = ErrPartsMode::from_spec(Some(&spec));
     let ErrPartsMode::Serde { prefix, spec: kept } = &mode else {
         panic!("a spec must select serde_err_parts: {mode:?}");
@@ -3023,7 +3152,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
     );
     assert!(
         serde.contains(&format!(
-            "::miniextendr_api::condition::serde_err_parts(&e,\"{prefix}\",&[{DECLARED},&__MX_SERDE_ERROR_SHAPE])"
+            "::miniextendr_api::condition::serde_err_parts(&__mx_err,\"{prefix}\",&[{DECLARED},&__MX_SERDE_ERROR_SHAPE])"
         )),
         "{serde}"
     );
@@ -3038,7 +3167,7 @@ fn err_parts_mode_expr_selects_the_serde_path() {
     assert!(!serde.contains("const"), "{serde}");
     assert!(
         serde.contains(&format!(
-            "serde_err_parts(&e,\"{prefix}\",&[{DECLARED},&crate::errors::ENGINE])"
+            "serde_err_parts(&__mx_err,\"{prefix}\",&[{DECLARED},&crate::errors::ENGINE])"
         )),
         "{serde}"
     );
@@ -3076,13 +3205,18 @@ fn dots_validation_stmt_raises_argument_condition_with_display_message() {
     // interior — pass the same shape so `parse_quote!` sees valid Rust.
     let spec_tokens = quote::quote! { typed_list!(x => numeric()) };
 
-    let stmt = crate::build_dots_validation_stmt(&dots_param, &spec_tokens);
+    let stmt = crate::build_dots_validation_stmt(
+        &syn::punctuated::Punctuated::new(),
+        &dots_param,
+        &spec_tokens,
+    )
+    .unwrap();
     let s = normalize_tokens(quote::quote! { #stmt });
 
     assert!(s.contains("unwrap_or_else"));
-    assert!(
-        s.contains("::miniextendr_api::arg_error!(param=\"...\",\"dotsvalidationfailed:{e}\")")
-    );
+    assert!(s.contains(
+        "::miniextendr_api::arg_error!(param=\"...\",\"dotsvalidationfailed:{__mx_err}\")"
+    ));
     assert!(!s.contains(".expect("));
 }
 
@@ -3146,11 +3280,11 @@ fn normalize_tokens(ts: proc_macro2::TokenStream) -> String {
 }
 
 #[test]
-fn derive_into_list_skips_ignored_named_fields() {
+fn derive_into_list_omits_skipped_named_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
         struct Foo {
             a: i32,
-            #[into_list(ignore)]
+            #[list(skip)]
             b: i32,
         }
     })
@@ -3164,11 +3298,11 @@ fn derive_into_list_skips_ignored_named_fields() {
 }
 
 #[test]
-fn derive_try_from_list_defaults_ignored_named_fields() {
+fn derive_try_from_list_defaults_skipped_named_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
         struct Foo {
             a: i32,
-            #[into_list(ignore)]
+            #[list(skip)]
             b: i32,
         }
     })
@@ -3177,7 +3311,7 @@ fn derive_try_from_list_defaults_ignored_named_fields() {
     let expanded = crate::list_derive::derive_try_from_list(input).unwrap();
     let s = normalize_tokens(expanded);
 
-    // Only the read field is looked up; the ignored one is never named, so a
+    // Only the read field is looked up; the skipped one is never named, so a
     // repeated `b` in the list is ignored like any other unknown name.
     assert!(s.contains("__mx_field_positions([\"a\"])"));
     assert!(!s.contains("\"b\""));
@@ -3230,13 +3364,40 @@ fn derive_try_from_list_does_not_pin_error_type() {
     // Convertibility bound is present for the numeric-vector field.
     assert!(s.contains("SexpError:::core::convert::From<<Vec<f64>as"));
     // Conversion happens at extraction time.
-    assert!(s.contains("map_err(::miniextendr_api::from_r::SexpError::from)"));
+    assert!(s.contains("Box::new(::miniextendr_api::from_r::SexpError::from(__e))"));
+}
+
+/// An absent field reads as `NULL` when its type is written as an optional
+/// one, and is a `MissingField` error otherwise.
+#[test]
+fn derive_try_from_list_reads_absent_optional_fields_as_null() {
+    let input: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo {
+            a: f64,
+            b: Option<f64>,
+            c: miniextendr_api::Nullable<String>,
+        }
+    })
+    .unwrap();
+    let s = normalize_tokens(crate::list_derive::derive_try_from_list(input).unwrap());
+
+    assert_eq!(s.matches("MissingField").count(), 1, "{s}");
+    assert!(
+        s.contains(r#"MissingField(::std::string::String::from("a"))"#),
+        "{s}"
+    );
+    assert_eq!(
+        s.matches(".unwrap_or(::miniextendr_api::SEXP::nil())")
+            .count(),
+        2,
+        "{s}"
+    );
 }
 
 #[test]
-fn derive_into_list_skips_ignored_tuple_fields() {
+fn derive_into_list_omits_skipped_tuple_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
-        struct Foo(i32, #[into_list(ignore)] i32, i32);
+        struct Foo(i32, #[list(skip)] i32, i32);
     })
     .unwrap();
 
@@ -3250,9 +3411,9 @@ fn derive_into_list_skips_ignored_tuple_fields() {
 }
 
 #[test]
-fn derive_try_from_list_defaults_ignored_tuple_fields() {
+fn derive_try_from_list_defaults_skipped_tuple_fields() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
-        struct Foo(i32, #[into_list(ignore)] i32, i32);
+        struct Foo(i32, #[list(skip)] i32, i32);
     })
     .unwrap();
 
@@ -3260,9 +3421,9 @@ fn derive_try_from_list_defaults_ignored_tuple_fields() {
     let s = normalize_tokens(expanded);
 
     assert!(s.contains("expected:2"));
-    assert!(s.contains("get(0"));
-    assert!(s.contains("get(1"));
-    assert!(!s.contains("get(2"));
+    assert!(s.contains("get_index::<i32>(0isize)"));
+    assert!(s.contains("get_index::<i32>(1isize)"));
+    assert!(!s.contains("(2isize)"));
     assert!(s.contains("Self(_field0,::core::default::Default::default(),_field2)"));
 }
 
@@ -3270,14 +3431,87 @@ fn derive_try_from_list_defaults_ignored_tuple_fields() {
 fn list_attrs_error_on_unknown_options() {
     let input: syn::DeriveInput = syn::parse2(quote::quote! {
         struct Foo {
-            #[into_list(typo)]
+            #[list(typo)]
             a: i32,
         }
     })
     .unwrap();
 
     let err = crate::list_derive::derive_into_list(input).unwrap_err();
-    assert!(err.to_string().contains("unknown #[into_list(...)] option"));
+    assert!(
+        err.to_string()
+            .contains("supported: skip, skip_read, skip_write")
+    );
+}
+
+#[test]
+fn list_skip_directions_are_independent() {
+    let input: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo(A, #[list(skip_read)] B, #[list(skip_write)] C, #[list(skip)] D, E);
+    })
+    .unwrap();
+
+    // Written: A, B, E. Only those need `IntoR`.
+    let s = normalize_tokens(crate::list_derive::derive_into_list(input.clone()).unwrap());
+    for (field, ty, written) in [
+        (0, "A", true),
+        (1, "B", true),
+        (2, "C", false),
+        (3, "D", false),
+        (4, "E", true),
+    ] {
+        assert_eq!(s.contains(&format!("__mx_row.{field}")), written, "{s}");
+        assert_eq!(
+            s.contains(&format!("{ty}:::miniextendr_api::into_r::IntoR")),
+            written,
+            "{s}"
+        );
+    }
+
+    // Read: A, C, E, at positions 0, 1, 2. Only B and D need `Default`.
+    let s = normalize_tokens(crate::list_derive::derive_try_from_list(input).unwrap());
+    assert!(s.contains("expected:3"));
+    for (field, ty, position) in [(0, "A", 0), (2, "C", 1), (4, "E", 2)] {
+        assert!(
+            s.contains(&format!(
+                "let_field{field}:{ty}=__mx_list.get_index::<{ty}>({position}isize)"
+            )),
+            "{s}"
+        );
+        assert!(
+            !s.contains(&format!("{ty}:::core::default::Default")),
+            "{s}"
+        );
+    }
+    for ty in ["B", "D"] {
+        assert!(s.contains(&format!("{ty}:::core::default::Default")), "{s}");
+        assert!(
+            !s.contains(&format!("{ty}:::miniextendr_api::from_r::TryFromSexp")),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn list_skip_read_with_skip_write_is_skip() {
+    let both: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo { a: i32, #[list(skip_read, skip_write)] b: B }
+    })
+    .unwrap();
+    let skip: syn::DeriveInput = syn::parse2(quote::quote! {
+        struct Foo { a: i32, #[list(skip)] b: B }
+    })
+    .unwrap();
+
+    for derive in [
+        crate::list_derive::derive_into_list,
+        crate::list_derive::derive_try_from_list,
+    ] {
+        assert_eq!(
+            derive(both.clone()).unwrap().to_string(),
+            derive(skip.clone()).unwrap().to_string()
+        );
+    }
 }
 
 // region: ALTREP derive macro tests
@@ -3792,7 +4026,7 @@ fn test_derive_altrep_list_generates_registration() {
     );
     assert!(output_str.contains("__impl_altrep_base"));
     assert!(output_str.contains("AltList"));
-    assert!(output_str.contains("with_altrep_data"));
+    assert!(output_str.contains("with_reader"));
     assert!(output_str.contains("impl_inferbase_list"));
 }
 // endregion
@@ -4433,7 +4667,7 @@ fn parse_errors(tokens: proc_macro2::TokenStream) -> Vec<String> {
         .collect()
 }
 
-/// `formal = ".."` names the parameter's R formal and combines with the other
+/// `r_name = ".."` names the parameter's R formal and combines with the other
 /// per-parameter options, in one attribute or in several. Defaults stay keyed
 /// by Rust name; the builders take them keyed by formal, which also keeps the
 /// default of a `_count` parameter (formal `count`).
@@ -4442,11 +4676,11 @@ fn parsed_fn_formal_spellings() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
             x: f64,
-            #[miniextendr(formal = "conf.int", default = "FALSE")] fml_conf_int: bool,
+            #[miniextendr(r_name = "conf.int", default = "FALSE")] fml_conf_int: bool,
             #[miniextendr(default = "0.95")]
-            #[miniextendr(formal = "conf.level")]
+            #[miniextendr(r_name = "conf.level")]
             fml_conf_level: f64,
-            #[miniextendr(formal = ".data")] _fml_data: SEXP,
+            #[miniextendr(r_name = ".data")] _fml_data: SEXP,
             plain_name: i32,
             #[miniextendr(default = "1L")] _count: i32,
         ) {}
@@ -4484,7 +4718,7 @@ fn parsed_fn_formal_spellings() {
 fn parsed_fn_formal_missing_default() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
-            #[miniextendr(formal = "conf.level", default = "0.95")] fml_conf_level: Missing<f64>,
+            #[miniextendr(r_name = "conf.level", default = "0.95")] fml_conf_level: Missing<f64>,
             #[miniextendr(default = "1L")] _count: Missing<i32>,
         ) {}
     });
@@ -4517,7 +4751,7 @@ fn rng_seed_reads_the_declared_formal() {
         quote::quote! {
             pub fn seeded_draws(
                 n: i32,
-                #[miniextendr(formal = "seed.value", default = "NULL")] fml_seed: Option<i64>,
+                #[miniextendr(r_name = "seed.value", default = "NULL")] fml_seed: Option<i64>,
                 rng: &RngGuard,
             ) -> Vec<f64> {
                 unimplemented!()
@@ -4582,7 +4816,7 @@ fn parsed_fn_formal_refusals() {
     ] {
         let lit = syn::LitStr::new(formal, proc_macro2::Span::call_site());
         let errors = parse_errors(quote::quote! {
-            fn f(#[miniextendr(formal = #lit)] fml_arg: i32) {}
+            fn f(#[miniextendr(r_name = #lit)] fml_arg: i32) {}
         });
         assert_eq!(errors.len(), 1, "{formal:?}: {errors:?}");
         assert!(
@@ -4599,19 +4833,19 @@ fn parsed_fn_formal_refusals() {
 #[test]
 fn parsed_fn_formal_collisions_are_batched() {
     let errors = parse_errors(quote::quote! {
-        fn f(x: i32, #[miniextendr(formal = "x")] fml_x: i32) {}
+        fn f(x: i32, #[miniextendr(r_name = "x")] fml_x: i32) {}
     });
     assert_eq!(
         errors,
         [
-            "parameters `x` and `fml_x` both become the R argument `x` (a declared `formal` \
+            "parameters `x` and `fml_x` both become the R argument `x` (a declared `r_name` \
           names the R argument), and R rejects a repeated argument name. Rename one of them."
         ]
     );
     let errors = parse_errors(quote::quote! {
         fn f(
-            #[miniextendr(formal = "a.b")] fml_a: i32,
-            #[miniextendr(formal = "a.b")] fml_b: i32,
+            #[miniextendr(r_name = "a.b")] fml_a: i32,
+            #[miniextendr(r_name = "a.b")] fml_b: i32,
         ) {}
     });
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -4621,8 +4855,8 @@ fn parsed_fn_formal_collisions_are_batched() {
 
     let errors = parse_errors(quote::quote! {
         fn f(
-            #[miniextendr(formal = "if")] fml_a: i32,
-            #[miniextendr(formal = ".val")] fml_b: i32,
+            #[miniextendr(r_name = "if")] fml_a: i32,
+            #[miniextendr(r_name = ".val")] fml_b: i32,
             _if: i32,
         ) {}
     });
@@ -4632,7 +4866,7 @@ fn parsed_fn_formal_collisions_are_batched() {
     assert!(errors[2].contains("`_if` becomes the R argument `if`"));
 }
 
-/// `formal` given twice, a value that is no string, a formal on the dots
+/// `r_name` given twice, a value that is no string, a formal on the dots
 /// (`&Dots` or `LazyDots`, always `...`) and on an `NArgs` parameter, which is
 /// no formal (refused when the function expands), are refused.
 #[test]
@@ -4640,44 +4874,44 @@ fn parsed_fn_formal_misuse() {
     for (tokens, message) in [
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = "a.b", formal = "c.d")] x: i32) {}
+                fn f(#[miniextendr(r_name = "a.b", r_name = "c.d")] x: i32) {}
             ),
-            "`formal` is given twice on this parameter",
+            "`r_name` is given twice on this parameter",
         ),
         (
             quote::quote!(
                 fn f(
-                    #[miniextendr(formal = "a.b")]
-                    #[miniextendr(formal = "c.d")]
+                    #[miniextendr(r_name = "a.b")]
+                    #[miniextendr(r_name = "c.d")]
                     x: i32,
                 ) {
                 }
             ),
-            "`formal` is given twice on this parameter",
+            "`r_name` is given twice on this parameter",
         ),
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = 1)] x: i32) {}
+                fn f(#[miniextendr(r_name = 1)] x: i32) {}
             ),
-            "`formal` takes the R argument name as a string",
+            "`r_name` takes the R argument name as a string",
         ),
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = conf.int)] x: i32) {}
+                fn f(#[miniextendr(r_name = conf.int)] x: i32) {}
             ),
-            "`formal` takes the R argument name as a string",
+            "`r_name` takes the R argument name as a string",
         ),
         (
             quote::quote!(
-                fn f(x: i32, #[miniextendr(formal = "rest")] rest: &Dots) {}
+                fn f(x: i32, #[miniextendr(r_name = "rest")] rest: &Dots) {}
             ),
-            "`formal` on the variadic (...) parameter `rest`",
+            "`r_name` on the variadic (...) parameter `rest`",
         ),
         (
             quote::quote!(
-                fn f(#[miniextendr(formal = "lazy.dots")] rest: LazyDots) {}
+                fn f(#[miniextendr(r_name = "lazy.dots")] rest: LazyDots) {}
             ),
-            "`formal` on the variadic (...) parameter `rest`",
+            "`r_name` on the variadic (...) parameter `rest`",
         ),
     ] {
         let errors = parse_errors(tokens);
@@ -4689,13 +4923,13 @@ fn parsed_fn_formal_misuse() {
 
     // The expansion checks these two against every per-parameter option.
     let parsed = parsed_fn(quote::quote! {
-        fn f(x: i32, #[miniextendr(formal = "n.args")] n: NArgs) {}
+        fn f(x: i32, #[miniextendr(r_name = "n.args")] n: NArgs) {}
     });
     let err = crate::miniextendr_fn::check_nargs_params(parsed.inputs(), |name| {
         parsed.has_param_attrs(name)
     })
     .expect_err("NArgs takes no formal");
-    assert!(err.to_string().contains("`formal`"), "{err}");
+    assert!(err.to_string().contains("`r_name`"), "{err}");
 }
 
 /// Every R-facing name of a standalone wrapper is the declared formal: the
@@ -4709,10 +4943,10 @@ fn parsed_fn_formal_reaches_every_r_name() {
     let parsed = parsed_fn(quote::quote! {
         fn f(
             x: Vec<f64>,
-            #[miniextendr(formal = "na.rm", default = "FALSE")] fml_na_rm: bool,
-            #[miniextendr(formal = "conf.level", no_na)] fml_conf_level: f64,
-            #[miniextendr(formal = "trim.mode", match_arg)] fml_trim_mode: Mode,
-            #[miniextendr(formal = "row.names")] fml_row_names: Missing<SEXP>,
+            #[miniextendr(r_name = "na.rm", default = "FALSE")] fml_na_rm: bool,
+            #[miniextendr(r_name = "conf.level", no_na)] fml_conf_level: f64,
+            #[miniextendr(r_name = "trim.mode", match_arg)] fml_trim_mode: Mode,
+            #[miniextendr(r_name = "row.names")] fml_row_names: Missing<SEXP>,
         ) {}
     });
     let formals = parsed.formals();
@@ -4757,14 +4991,11 @@ fn parsed_fn_formal_reaches_every_r_name() {
     );
 
     let mut tags = vec!["@param conf.level The confidence level.".to_string()];
-    let doc_placeholders =
+    let documented =
         crate::roxygen::push_fn_param_tags(&mut tags, parsed.inputs(), &parsed, "C_f", None, None)
             .unwrap();
     let doc_placeholder = crate::match_arg_keys::param_doc_placeholder("C_f", "fml_trim_mode");
-    assert_eq!(
-        doc_placeholders,
-        [(doc_placeholder.clone(), "fml_trim_mode".to_string())]
-    );
+    assert_eq!(documented, ["fml_trim_mode"]);
     let marker = crate::roxygen::PARAM_FILLER_MARKER;
     assert_eq!(
         tags,
@@ -4803,8 +5034,8 @@ fn parsed_fn_formal_reaches_every_r_name() {
 #[test]
 fn convert_params_are_consumed_and_validate_the_reference_shape() {
     let parsed: MiniextendrFunctionParsed = syn::parse2(quote::quote! {
-        fn read(#[miniextendr(convert)] text: &Name,
-                #[miniextendr(convert)] values: Option<&mut Values>) {}
+        fn read(#[miniextendr(coerce)] text: &Name,
+                #[miniextendr(coerce)] values: Option<&mut Values>) {}
     })
     .unwrap();
     assert!(parsed.param_attrs("text").unwrap().convert);
@@ -4815,23 +5046,23 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
     }
     for (input, expected) in [
         (
-            quote::quote! { fn f(#[miniextendr(convert)] x: Name) {} },
-            "requires `&T`",
-        ),
-        (
-            quote::quote! { fn f(#[miniextendr(convert)] x: &'static Name) {} },
+            quote::quote! { fn f(#[miniextendr(coerce)] x: &'static Name) {} },
             "remove the `'static`",
         ),
         (
-            quote::quote! { fn f(#[miniextendr(convert, coerce)] x: &Name) {} },
-            "cannot be combined",
+            quote::quote! { fn f(#[miniextendr(coerce)] x: &Self) {} },
+            "`Self` argument",
         ),
         (
-            quote::quote! { fn f(#[miniextendr(convert, match_arg)] x: &Name) {} },
-            "cannot be combined",
+            quote::quote! { fn f(#[miniextendr(strict, coerce)] x: &Name) {} },
+            "cannot combine `strict` and `coerce`",
         ),
         (
-            quote::quote! { extern "C-unwind" fn f(#[miniextendr(convert)] x: &Name) {} },
+            quote::quote! { fn f(#[miniextendr(coerce, match_arg)] x: &Name) {} },
+            "cannot combine coerce and match_arg",
+        ),
+        (
+            quote::quote! { extern "C-unwind" fn f(#[miniextendr(coerce)] x: &Name) {} },
             "requires a generated wrapper",
         ),
     ] {
@@ -4842,6 +5073,46 @@ fn convert_params_are_consumed_and_validate_the_reference_shape() {
     }
 }
 
+/// The parameter's type decides what its own `coerce` does (#2832): a custom
+/// reference reads through its converter, a scalar or vector widens, and no
+/// type does both.
+#[test]
+fn parameter_coerce_follows_the_type() {
+    use crate::externalptr_args::coerce_selects_converter;
+    use crate::miniextendr_fn::CoercionMapping;
+    for (ty, converter, widens) in [
+        ("&Name", true, false),
+        ("&mut Name", true, false),
+        ("Option<&Name>", true, false),
+        ("Nullable<&mut Name>", true, false),
+        ("i32", false, true),
+        ("Vec<Option<f64>>", false, true),
+        ("Missing<Option<u16>>", false, true),
+        ("Name", false, false),
+        ("&[f64]", false, false),
+        ("&str", false, false),
+        ("&i32", false, false),
+        ("&Dots", false, false),
+        ("ExternalPtr<Name>", false, false),
+        ("ExternalPtrRef<'_, Name>", false, false),
+        ("Missing<&Name>", false, false),
+    ] {
+        let parsed: syn::Type = syn::parse_str(ty).unwrap();
+        assert_eq!(coerce_selects_converter(&parsed), converter, "{ty}");
+        assert_eq!(
+            CoercionMapping::from_type(&parsed).is_some(),
+            widens,
+            "{ty}"
+        );
+    }
+    let parsed: MiniextendrFunctionParsed = syn::parse_quote! {
+        #[miniextendr(coerce)]
+        fn f(#[miniextendr(coerce)] n: i32, #[miniextendr(no_na)] x: &Name) {}
+    };
+    assert!(!parsed.param_attrs("n").unwrap().convert);
+    assert!(!parsed.param_attrs("x").unwrap().convert);
+}
+
 #[test]
 fn literal_choice_labels_reject_nul() {
     let errors = fn_compile_errors(
@@ -4849,4 +5120,34 @@ fn literal_choice_labels_reject_nul() {
         quote::quote! { pub fn pick(#[miniextendr(choices("a\0b"))] label: String) -> String { label } },
     );
     assert_eq!(errors, ["choices for parameter `label` cannot contain NUL"]);
+}
+
+/// `Lazy<T>` is the type form of `prefer = "lazy"`: the same conversion of the
+/// same payload, for a plain return and inside `Option` and `Result`.
+#[test]
+fn lazy_marker_and_attribute_generate_the_same_conversion() {
+    let expand = |attr: proc_macro2::TokenStream, output: &str| {
+        let output: syn::Type = syn::parse_str(output).unwrap();
+        let item = quote::quote!(pub fn rows(n: i32) -> #output { unimplemented!() });
+        let expanded: proc_macro2::TokenStream = super::expand_fn(attr, item);
+        normalize_tokens(expanded)
+    };
+    for shape in ["{}", "Option<{}>", "Result<{}, String>"] {
+        let plain = shape.replace("{}", "Vec<Row>");
+        let marked = shape.replace("{}", "Lazy<Vec<Row>>");
+        let attribute = expand(quote::quote!(prefer = "lazy"), &plain);
+        assert!(
+            attribute.contains("IntoLazy::into_lazy_sexp("),
+            "{attribute}"
+        );
+        for attr in [quote::quote!(), quote::quote!(prefer = "lazy")] {
+            let marker = expand(attr, &marked);
+            let unmarked = marker
+                .replace("Lazy<Vec<Row>>", "Vec<Row>")
+                .replace(".0)", ")");
+            assert_eq!(unmarked, attribute.replace(".0)", ")"), "{shape}");
+        }
+    }
+    let conflict = expand(quote::quote!(prefer = "list"), "Lazy<Vec<Row>>");
+    assert!(conflict.contains("removeoneofthem"), "{conflict}");
 }

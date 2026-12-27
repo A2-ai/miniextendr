@@ -164,6 +164,7 @@ pub fn derive_match_arg_into_r(input: &DeriveInput) -> TokenStream {
     quote! {
         impl #impl_generics ::miniextendr_api::IntoR for #name #ty_generics #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
 
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
                 ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))
@@ -319,7 +320,7 @@ pub fn derive_match_arg(input: DeriveInput) -> syn::Result<TokenStream> {
         for (i, name) in choice_names.iter().enumerate() {
             if !seen.insert(name.as_str()) {
                 return Err(syn::Error::new_spanned(
-                    &variants.iter().nth(i).unwrap().ident,
+                    variant_idents[i],
                     format!("duplicate choice name {:?} in #[derive(MatchArg)]", name),
                 ));
             }

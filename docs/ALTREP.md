@@ -8,6 +8,8 @@ ALTREP (Alternative Representations) is R's system for creating custom vector im
 - **[Practical Examples](ALTREP_EXAMPLES.md)** - Real-world use cases
 - **[Test Suite](../rpkg/tests/testthat/)** - Working examples in `test-altrep*.R`
 
+Shape is independent of storage. For example, return `Altrep(1..7).with_dim([2, 3])` as `Result<RMatrix<i32>, SexpError>`. Use `with_dimnames` to label axes. See [R arrays](RARRAY.md) for checked construction, strided rows and bounded column reads.
+
 ## What is ALTREP?
 
 ALTREP allows you to create R vectors with custom internal representations. Instead of storing data in R's native format, you can:
@@ -16,6 +18,56 @@ ALTREP allows you to create R vectors with custom internal representations. Inst
 - **Reference external data** without copying (zero-copy views)
 - **Use compact representations** (constant vectors, arithmetic sequences)
 - **Provide optimized operations** (O(1) sum for arithmetic sequences)
+
+## Native vector returns by size
+
+A generated wrapper normally copies a plain `Vec<T>` into R. To let large
+results reuse their Rust allocation without changing function signatures,
+set a positive decimal byte count in the exporting crate's `Cargo.toml`:
+
+```toml
+[package.metadata.miniextendr]
+altrep_min_bytes = 131_072  # 128 KiB, an example, not a framework default
+```
+
+<!-- docs-examples-check: native-return-policy -->
+```rust
+use miniextendr_api::{IntoR, SEXP, miniextendr};
+
+#[miniextendr]
+pub fn doubled(mut values: Vec<f64>) -> Vec<f64> {
+    values.iter_mut().for_each(|v| *v *= 2.0);
+    values
+}
+
+#[miniextendr]
+pub fn copied(values: Vec<f64>) -> SEXP {
+    values.into_sexp() // explicitly copy into an ordinary R vector
+}
+```
+
+With this setting, `doubled` can transfer the output at 16,384 doubles or
+more. It still copies the **input** into a Rust `Vec`. To keep an existing R
+object instead, take and return `RVector<T>`.
+
+The threshold is inclusive and counts `len * size_of::<T>()`, not reserved
+capacity. A `Vec` with more spare slots than live elements still copies, so
+returning a truncated scratch buffer does not keep all that space alive.
+`Box<[T]>` follows the same rule. `Some`, `Nullable` and successful `Result`
+returns forward the choice. Absent containers and errors are unchanged.
+
+Only `i32`, `f64`, `u8`, `RLogical` and `Rcomplex` have this automatic path.
+Borrowed slices, `Vec<bool>`, strings, optional **elements**, nested conversions
+and explicit `IntoR` calls keep their existing behavior. Use `Altrep(values)`
+for an explicit ALTREP result at any size. A transfer uses the same native
+class, copy-on-write and value serialization as that explicit return.
+
+Choose the cutoff for the package's workload. Transferring avoids a second
+payload allocation but retains Rust heap memory that R's GC does not count.
+Many large, short-lived results can therefore increase peak memory. Operations
+that repeatedly enter an ALTREP callback can cost more than an eager copy.
+Do not explicitly [unload the DLL](THREADS.md#unload) with live ALTREP objects.
+Omit the key to keep ordinary native returns independent of the DLL.
 
 ## Quick Start
 
@@ -140,8 +192,8 @@ The rest of the rules:
   Without `manual`, such a struct gets a "conflicting implementations" error
   for `AltrepLen` that names `AltrepSlice` if it has a slice field, or "has
   none" if it doesn't; `manual` is the fix for both.
-- **Other collections.** `VecDeque`, `BinaryHeap`, sets, `LinkedList` and
-  maps are not slice fields yet (#2368).
+- **Other fields.** Deques, heaps, lists, sets and maps work too: see
+  [Collection fields](#collection-fields).
 
 ### Shared snapshots
 
@@ -193,6 +245,54 @@ changing a generation other snapshots still own.
   still reverse three elements, not overwrite the input while reading it.
 - **Serialization:** by default R saves the current vector values, not the
   live Rust producer or its sharing relationships.
+
+### Collection fields
+
+The same derives read a standard collection. The struct keeps the collection
+as it is, and R sees the elements in the collection's own order.
+
+| Field | Order in R | An element read |
+|---|---|---|
+| `VecDeque<T>` | front to back | reads the ring |
+| `BinaryHeap<T>` | the heap's backing order, not sorted | reads the heap's slice |
+| `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>` | iteration order | reads an index |
+| `BTreeMap<String, V>`, `HashMap<String, V>`, `IndexMap<String, V>` | iteration order; the keys are the names | reads an index |
+| `Cow<'static, [T]>` | slice order | reads the slice |
+
+<!-- docs-examples-check -->
+```rust
+use std::collections::{BTreeMap, BTreeSet};
+use miniextendr_api::{Altrep, AltrepReal};
+
+/// A character vector, in tree order.
+#[derive(Altrep)]
+pub struct Tags(BTreeSet<String>);
+
+/// A named double vector.
+#[derive(AltrepReal)]
+#[altrep(field = "prices")]
+pub struct Prices {
+    pub currency: String,
+    pub prices: BTreeMap<String, f64>,
+}
+```
+
+- **The index.** A list, set or map has no element `i`. Its first element read
+  walks the collection once and keeps the R value of each element in Rust. The
+  length never needs the walk, and duplicates share the index. A `HashMap` or
+  `HashSet` has a different order in every run: use the tree, or an
+  `IndexMap`, when the order matters.
+- **Names.** A map's names are a lazy character vector of their own. No key is
+  copied until R reads a name.
+- **Writes.** All of these are snapshots, like the shared slices above: R
+  writes to its own copy. `TagsRef` reads the Rust struct, and there is no
+  `TagsMut`.
+- **Options.** A list, set or map field takes `class`, `field` and `dataptr`.
+  The other options need the struct's own ALTREP methods and are refused.
+- **Key types.** R names are strings, so only maps with `String` keys count.
+
+To return a collection you no longer need in Rust, no struct is needed: see
+[Standard collections](#standard-collections).
 
 ### Projected slices
 
@@ -285,14 +385,15 @@ fn get_data() -> SEXP {
 
 ### Optional elements
 
-Return `Altrep<Vec<Option<T>>>` to move a vector into R without first building
-an R buffer of values. `Lazy` is another name for `Altrep`. Boxed slices and
+Use `#[miniextendr(prefer = "lazy")]` on a function returning `Vec<Option<T>>`
+to move the vector into R without first building an R buffer of values.
+The explicit marker `Altrep<Vec<Option<T>>>` works too. Boxed slices and
 fixed arrays use the same element rules. `None` is an R missing value, not
 `NULL`, an extra factor level or the string `"NA"`.
 
 <!-- docs-examples-check: optional-altrep -->
 ```rust
-use miniextendr_api::{Altrep, Lazy, RFactor, miniextendr};
+use miniextendr_api::{Altrep, RFactor, miniextendr};
 
 #[derive(RFactor)]
 pub enum Grade { Pass, Fail }
@@ -302,9 +403,9 @@ pub fn grades() -> Altrep<Vec<Option<Grade>>> {
     Altrep(vec![Some(Grade::Pass), None, Some(Grade::Fail)])
 }
 
-#[miniextendr]
-pub fn measurements() -> Lazy<[Option<f64>; 3]> {
-    Lazy::new([Some(1.0), None, Some(f64::NAN)])
+#[miniextendr(prefer = "lazy")]
+pub fn measurements() -> [Option<f64>; 3] {
+    [Some(1.0), None, Some(f64::NAN)]
 }
 ```
 
@@ -364,37 +465,32 @@ Is your data > 1000 elements?
 
 ### Examples
 
+<!-- docs-examples-check -->
 ```rust
-use miniextendr_api::prelude::*;
+use miniextendr_api::{miniextendr, Altrep, RVector, SexpError};
 
-// Small data - copy is fine
+// With the default package settings, return a small ordinary R vector.
 #[miniextendr]
-fn get_config() -> Vec<i32> {
-    vec![1, 2, 3]  // Automatically copies via IntoR
+pub fn get_config() -> Vec<i32> {
+    vec![1, 2, 3]
 }
 
-// Large data - use ALTREP
+// Transfer the existing allocation to an ALTREP owner.
 #[miniextendr]
-fn get_large_data() -> SEXP {
-    let data = vec![0; 1_000_000];
-    data.into_sexp_altrep()  // Zero-copy!
+pub fn get_large_data() -> Altrep<Vec<i32>> {
+    Altrep(vec![0; 1_000_000])
 }
 
-// Lazy computation - definitely ALTREP
+// A one-pass iterator computes and caches the requested prefix.
 #[miniextendr]
-fn fibonacci_seq(n: i32) -> SEXP {
-    (0..n as usize)
-        .map(|i| fibonacci(i))
-        .collect::<Vec<i32>>()
-        .into_sexp_altrep()
+pub fn square_roots(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::lazy((0..n).map(|i| f64::from(i).sqrt()))
 }
 
-// Range - already lazy, use ALTREP
+// A compact range can jump to any element without generating a prefix.
 #[miniextendr]
-fn int_range(from: i32, to: i32) -> SEXP {
-    (from..to)
-        .collect::<Vec<_>>()
-        .into_sexp_altrep()
+pub fn int_range(from: i32, to: i32) -> Altrep<std::ops::Range<i32>> {
+    Altrep(from..to)
 }
 ```
 
@@ -484,14 +580,47 @@ R vector and roots it in data2. Subsequent element, region, length, reduction
 and serialization paths must agree with that cache. This is a framework
 contract, not an R default; see [Bridge cache contract](#bridge-cache-contract).
 
+### Numeric summaries without a full buffer
+
+Use ordinary R calls on integer and double ALTREPs. For a projected numeric
+column, `min(x)`, `max(x)`, integer `sum(x)` and the hints used by `anyNA(x)`
+and `is.unsorted(x)` can scan the column under one owner borrow. They don't
+request a flat pointer, read sibling fields, or save a result for later calls.
+The same scans work on native buffers and split deques. A direct write changes
+what the next scan sees. Once R can write to a separate cache, the bridge
+instead lets R read the current values there.
+
+These are shortcuts, not promises of constant time. R can scan again when a
+hint cannot answer the question, for example for strict ordering or when
+missing values are present. Both `NA_real_` and `NaN` count as missing.
+`min` and `max` leave empty results to R for the usual warnings. For stored
+doubles, `sum` uses R's own accumulator (which can have more precision than a
+Rust `f64`); it can read a projected column in bounded regions. A custom
+provider or arithmetic sequence can still supply a specialized `Sum` method.
+
+For `Range<i32>` and `Range<i64>`, the values representable as nonmissing R
+integers form a single interval. With `na.rm = TRUE`, `sum`, `min` and `max`
+use its endpoints without scanning. An empty interval sums to zero; R handles
+empty extrema so its usual warnings still appear. For `Range<f64>`, `sum`
+uses the endpoint formula only when every term and partial sum is known to
+be exact. Otherwise R sums the rounded values in regions without building a
+full buffer.
+
+For a Rust reduction, `RVector::try_fold` takes decoded values in index order.
+For example, `x.try_fold(0.0, |acc, v| Ok(acc + v))` on `RVector<f64>`
+uses Rust `f64` addition, not R's `sum` rules. The reader copies at most 256
+slots into Rust storage before calling the reducer, so it can safely call R.
+This bounds the reader's scratch space, not a one-pass provider's prefix cache.
+Use `x.iter().try_fold(...)` if the provider must not be read ahead.
+
 ### Containers, ownership, and views
 
 | Rust representation | Suitable R exposure | Required ownership rule |
 |---|---|---|
 | Owned `Vec<T>` / `Box<[T]>`, native element layout | Explicit ALTREP can retain the allocation; ordinary `IntoR` copies. | Once a pointer escapes, keep its allocation valid and preserve R aliasing semantics. |
 | `Cow<[T]>` | Borrow for reads, own on writes through `to_mut()`. | Borrowed storage must remain rooted/alive. Deserialization must own its decoded data unless it explicitly retains the serialized state. |
-| Iterator | A concrete registered ALTREP wrapper over an iterator state, with a declared length and access/cache policy. | R requests random element/region access; define replay, prefix caching or skipping, and serialization behavior. A data-trait implementation alone is not a registered class. |
-| `HashMap<K, V>` | A named list or indexed ALTREP view, with an explicit order snapshot. | Hash buckets are not a contiguous native R buffer. Root R values held by any cached index or sidecar. |
+| Iterator | `RVector::lazy(iter)` or `RVector::lazy_prefix(iter, n)` for atomic values, text or list children. | Shares a stable prefix and serializes values. Use a custom class for a different replay or skipping policy. |
+| `HashMap<String, V>` | A named list ([`Altrep<HashMap<..>>`](#standard-collections)) or a named vector ([a map field](#collection-fields)). | Hash buckets have no element `i`: names and values come from one walk, so they line up. |
 | `Read` / `Write` / `Seek` | A connection for stream semantics. | Preserve EOF, failure and position semantics; a stream is not inherently a random-access R vector. |
 
 A `Vec` can grow before exposing its buffer, and a later callback can retrieve
@@ -529,7 +658,7 @@ the same SEXP: `y[1] <- 0L` writes into `x`, `names(y) <- ...` and
 `class(y) <- ...` rename and reclass `x`, `as.vector(y)` strips `x`'s names,
 and a function that modifies its argument modifies the caller's vector. A
 hand-written `no_lowlevel` `Duplicate` can still do this, as the live view in
-`tests/it/altrep_assignment.rs` does, but it gives up R's value semantics.
+`tests/altrep/altrep_assignment.rs` does, but it gives up R's value semantics.
 Sharing writable storage even between distinct headers breaks overlapping
 assignment and sorting. Use [shared snapshots](#shared-snapshots) instead.
 
@@ -597,9 +726,7 @@ Current design follow-ups include composing container duplication and mutation
 policies [#1924](https://github.com/A2-ai/miniextendr/issues/1924), native-newtype
 vector conversion coherence
 [#1684](https://github.com/A2-ai/miniextendr/issues/1684), lifetimes tied to rooted
-R inputs [#1427](https://github.com/A2-ai/miniextendr/issues/1427), and access to
-sidecar handles from ALTREP callbacks
-[#1880](https://github.com/A2-ai/miniextendr/issues/1880).
+R inputs [#1427](https://github.com/A2-ai/miniextendr/issues/1427).
 
 ## Sidecars in callbacks
 
@@ -610,39 +737,48 @@ accessors: `T::field(&ptr)`, and `T::set_field(&mut ptr, value)` with `mut`.
 An ALTREP vector has no R field methods, so `#[r_data]` takes only `ref` and
 `mut`.
 
-The high-level data traits (`AltrepLen`, `Alt*Data`) receive `&self`, which
-has no way back to its handle, so they can't read sidecars (#1880). A
-callback that needs a sidecar uses `#[altrep(manual, no_lowlevel)]` and gets
-the handle from the ALTREP SEXP:
+When a callback needs a sidecar, name a reader on the family derive. Implement
+`AltrepLen` and the matching `Alt*Data` trait on the generated reader instead
+of on the stored struct. For example, given an integer source:
 
-```rust,ignore
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{AltrepInteger, RNativeType, SEXP, SexpExt};
+use miniextendr_api::altrep_data::{AltIntegerData, AltrepLen};
+use miniextendr_api::externalptr::Sidecar;
+
 #[derive(AltrepInteger)]
-#[altrep(manual, no_lowlevel)]
+#[altrep(reader = SidecarReader)]
 struct SidecarVector {
     #[r_data(ref)]
     values: Sidecar<SEXP>,
 }
 
-impl AltInteger for SidecarVector {
-    const HAS_ELT: bool = true;
-    fn elt(x: SEXP, i: R_xlen_t) -> i32 {
-        // An existing data2 cache takes precedence after materialization.
-        if let Some(cache) = unsafe { materialized_altrep_data2(x) } {
-            return i32::elt(cache, i);
-        }
-        let owner = unsafe { altrep_data1_as_unchecked::<Self>(x) }.unwrap();
-        i32::elt(Self::values(&owner), i)
+impl AltrepLen for SidecarReader<'_> {
+    fn altrep_len(&self) -> usize {
+        SidecarVector::values(&self.owner).len()
+    }
+}
+
+impl AltIntegerData for SidecarReader<'_> {
+    fn elt(&self, i: usize) -> i32 {
+        i32::elt(SidecarVector::values(&self.owner), i.try_into().unwrap())
     }
 }
 ```
 
-`rpkg/src/rust/altrep_sidecar_tests.rs` has the complete class, with
-`Altrep::length`, `AltVec` and `impl_inferbase_integer!`. Its `Dataptr`
-copies into data2 instead of handing R a writable pointer into the sidecar
-vector, which other R code may also reference. Once data2 exists, `Elt` and
-`length` read it. With no serialize or duplicate method, R serializes and
-duplicates the vector as an ordinary one. The default `RUnwind` guard covers
-the sidecar conversions and allocations.
+`self.owner` is an `ExternalPtrRef<'_, SidecarVector>`: read Rust fields
+through it directly, and pass `&self.owner` to the stored type's sidecar
+getters. Each read borrows the current owner for that callback only. A nested
+read gets its own owner. Region and summary methods use the same receiver,
+so a bulk method can fetch a sidecar once before its loop.
+
+`reader` implies manual data traits and requires the default `r_unwind`
+guard and generated low-level callbacks. Don't specify field selectors.
+The bridge handles materialization and R edits. The default integer pointer
+path fills a separate R buffer, not the source vector. Custom pointer,
+subset and serialization methods still belong to the stored type, not to
+the temporary reader. See `rpkg/src/rust/altrep_sidecar_tests.rs`.
 
 A class whose callbacks read only Rust fields can still use a sidecar to keep
 an R value alive. A `duplicate = "clone"` copy clones the handle, so the copy
@@ -914,6 +1050,17 @@ tables when the DLL is removed. miniextendr records this pointer during
 | `Vec`, `Box`, `Cow`, deques, shared slices, `AltrepBuffer`, Arrow, ordinary derives | First use | Ordinary R values, including R edits and attributes |
 | Generic value type | First use per instantiation | Ordinary R values |
 | Compact `Range`, concrete `#[altrep(serialize)]` | Package initialization | Lazy object reconstructed from its saved state |
+
+R can duplicate a `Range` without expanding it, even if a reader already
+requested a contiguous buffer. Copies share the immutable endpoints, not
+buffers. After writable pointer access, R copies and saves the current
+values instead of replaying the range.
+
+An unmodified `Range` saves just its two endpoints. `Range<i32>` uses two
+R integers. `Range<i64>` and `Range<f64>` use 16 raw bytes (start then end,
+little-endian), so even text serialization keeps negative integer endpoints
+and the exact bits of fractional values. This replaces the earlier pair of
+R doubles for those two classes; regenerate older compact saves before use.
 
 Calling `saveRDS()` on a value class may read the entire vector. It stores
 neither a Rust owner nor a package-specific decoder. The result is portable
@@ -1204,8 +1351,31 @@ existing scalar conversion.
 
 `Altrep<Vec<Box<str>>>`, `Altrep<Vec<Rc<str>>>` and `Altrep<Vec<Arc<str>>>`,
 including optional elements, retain their string owners and create CHARSXPs on
-demand. R writes materialize the authoritative STRSXP cache. The UTF-8 bytes of a
-single `str` are not exposed as a mutable R character-vector buffer.
+demand. Reading or editing a few positions in a large vector does not allocate
+one pointer per element. A full pointer request or sufficiently many distinct
+positions switch the cache to a contiguous character vector. R edits survive
+that switch. The UTF-8 bytes of a single `str` are never exposed as a mutable
+R character-vector buffer.
+
+### Sparse character reads
+
+For bridge-generated character ALTREPs, including lazy map names, a scalar read
+caches the requested R string without allocating a pointer for every element.
+Up to 512 elements use one character vector. Longer vectors use a tree of R
+lists and character pages, each with at most 512 slots. An unread slot is not
+`NA_character_`: both missing and non-missing values are cached.
+
+When R duplicates a built-in string vector (including a `Vec`, boxed slice,
+array or `Rc`/`Arc` slice), the copy shares the immutable Rust source but
+gets private copies of the populated pages. Unread strings stay unread.
+After a pointer request the cache is flat, so a duplicate copies that entire
+R buffer. Custom providers choose their own duplication policy.
+
+A scalar write uses the same pages. A request for a contiguous pointer
+switches to a flat character vector and fills every remaining gap. If you need the full
+buffer, asking for it first avoids allocating both the pages and the flat
+vector. This cache policy does not change how a sequential Rust iterator
+reaches a requested position.
 
 ### Shared slices: `Rc<[T]>` and `Arc<[T]>`
 
@@ -1213,8 +1383,29 @@ single `str` are not exposed as a mutable R character-vector buffer.
 the shared owner in the R vector. Supported elements are `i32`, `f64`, `u8`,
 `Rcomplex`, `RLogical`, `bool` and `String`.
 
-Element and region reads use the shared allocation. A pointer to the whole
-buffer is different, because R may write through it:
+For nullable slices, `Rc`, `Arc` and `&'static` also accept `Option<T>` for
+`i32`, `f64`, `RLogical`, `bool`, `Rcomplex` and `String`. Use the owner
+directly with `#[miniextendr(prefer = "lazy")]` or `RVector::try_from`:
+
+```rust
+use miniextendr_api::RVector;
+use std::sync::Arc;
+
+let samples: Arc<[_]> = Arc::from([Some(i32::MIN), None]);
+let x = RVector::<Option<i32>>::try_from(samples).unwrap();
+assert_eq!(x.get(0).unwrap(), Some(i32::MIN));
+assert_eq!(x.get(1).unwrap(), None);
+```
+
+Only optional integers need a scan at construction: `Some(i32::MIN)`
+requires double storage to stay distinct from `NA_integer_`. Element reads
+encode the requested values without copying the slice. An R duplicate shares
+the immutable source, not a writable buffer. R never receives a pointer into
+`Option<T>` slots. `try_with_slice` can lend the original Rust slice when it
+matches the decoded values; after R writes it reads the edited values instead.
+
+For native elements, element and region reads use the shared allocation. A
+pointer to the whole buffer is different, because R may write through it:
 
 - `Dataptr_or_null` returns the buffer only when the vector owns it alone (one
   strong reference, no weak ones). Otherwise R falls back to element and region
@@ -1232,8 +1423,13 @@ buffer is different, because R may write through it:
 
 `bool` and `String` vectors keep R's values in data2 (a logical vector, or the
 string element cache). `Duplicate` copies data2's current values, NA included;
-a string cache is copied slot by slot, and the copy computes the slots not yet
-read from its own owner. All shared slices save the current values as ordinary R
+both share their immutable source even for a unique owner. Duplicating a fresh
+`Altrep(Vec<bool>)` does not expand either copy into R logical slots. The same
+applies to boxed, `Rc`, `Arc`, array and explicit `Altrep(&'static [bool])`
+inputs. Ordinary borrowed boolean slices still convert eagerly.
+
+A partly read string vector keeps its own cache and computes missing slots
+from its owner. All shared slices save the current values as ordinary R
 vectors, including partially cached strings and R-written missing values.
 
 The owner is only safe to share while R can't write through it. Don't clone or
@@ -1242,6 +1438,98 @@ downgrade it through unsafe extraction (`with_altrep_data` /
 writes, and `Duplicate`, finding a shared owner, would give the new R vector
 the same buffer, so a write to one vector changes the other. An `Arc` doesn't
 make writing to that buffer from another thread safe either.
+
+### Standard collections
+
+Use `prefer = "lazy"` to move a collection into the R vector without changing
+the Rust return type. `Altrep(collection)` selects the same writer explicitly.
+Without either, the collection converts at once to the same R value.
+
+<!-- docs-examples-check -->
+```rust
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use miniextendr_api::{NamedVector, miniextendr};
+
+#[miniextendr(prefer = "lazy")]
+pub fn recent() -> VecDeque<f64> {
+    VecDeque::from([1.5, 2.5])
+}
+
+/// A named list. Each vector converts when R first reads it.
+#[miniextendr(prefer = "lazy")]
+pub fn groups() -> BTreeMap<String, Vec<i32>> {
+    BTreeMap::from([("a".to_string(), vec![1, 2])])
+}
+
+/// A named integer vector.
+#[miniextendr(prefer = "lazy")]
+pub fn counts() -> NamedVector<HashMap<String, i32>> {
+    NamedVector(HashMap::from([("a".to_string(), 1)]))
+}
+```
+
+| Rust value | R value | What moves |
+|---|---|---|
+| `VecDeque<T>` | the vector `Vec<T>` makes | the ring as it is |
+| `BinaryHeap<T>` | the same, in backing order | the heap's allocation |
+| `LinkedList<T>`, `BTreeSet<T>`, `HashSet<T>` | the same, in iteration order | the elements, once, into a `Vec` |
+| `BTreeMap`, `HashMap`, `IndexMap` with `String` keys | a named **list** | the keys and values, into two `Vec`s |
+| `NamedVector<map>` | a named **atomic** vector | the keys and values, into two `Vec`s |
+
+A map **field** makes a named atomic vector, like `NamedVector`, because its
+derive picks the vector from the element type. The map on its own makes a list.
+
+Lazy names favor positional access and reading a few names. R's `x[["key"]]`
+can read every name up to the match. In a release build on macOS arm64 with R
+4.6.1, a named integer vector with one million 14-character keys took 98 ms to
+return lazily versus 181 ms eagerly. Including `names(x)[1000]` took 105 vs
+194 ms, but looking up the **last** key took 560 vs 197 ms and computing
+`nchar(names(x))` took 405 vs 202 ms (medians of seven runs, #2867). These
+are workload-specific measurements, not guarantees. Prefer an ordinary return
+if R will scan all the names. The cost of lazy string reads is tracked in #2864.
+
+A lazy named list works like this:
+
+- **One conversion.** A value converts when R first reads that child, and R
+  keeps the result. `NULL` children too. Large maps allocate R storage for
+  children a page at a time. A request for the entire list pointer switches
+  to one flat list, preserving already converted children and edits. Each
+  512-slot Rust page is released as soon as every child on that page has
+  converted successfully or been replaced. A failed child keeps its page
+  until replaced; it does not pin the other pages.
+  `DATAPTR_OR_NULL` returns a pointer only for a complete, flat list. It never
+  converts children or flattens pages.
+- **Edits.** The ALTREP setter replaces one slot without converting its old
+  value. R can read that value before calling the setter (for example during
+  `[[<-`), or copy the entire list when aliases exist. Those reads can still
+  raise a conversion error. If a conversion sets its own slot and then
+  returns an error, the current read reports that error. Later reads see
+  the replacement, even when it is `NULL`.
+- **Errors.** Until a slot is replaced, a failed conversion raises the
+  error the ordinary list would have raised, on every read. The other
+  children still work. A request for the entire list pointer tries all
+  remaining conversions and reports every failed key in `e$errors`. Retrying
+  reads the cached results, including the failures. For an unshared list,
+  try `x[i] <- list(value)` to
+  replace a failed child without reading it. `x[[i]] <- value` can read the
+  old child first. Neither form guarantees recovery if R has to duplicate the
+  list. To save only the good children, subset by position before serializing.
+- **Values that can wait.** A child converts after the Rust call has
+  returned, so the value must not need anything from that call. Types say so
+  with `IntoR::OUTLIVES_CALL`. It is `true` for numbers, strings, vectors,
+  collections and structs made of them, and for rooted `RVector<T>`, `RObject`
+  and `ExternalPtr` handles. A map can forward the original rooted child,
+  including its attributes, without copying its elements. The owned types of
+  the optional crates promise it too, such as `ndarray` and `nalgebra` arrays,
+  `JsonValue` and `Zoned`. It is `false`
+  for `SEXP`, `List`, borrowed slices and **your own type with a handwritten
+  `IntoR`**: `Altrep` of a map of those is a compile error. The same goes for
+  `Bytes` and for `AsSerialize`, `AsJson` and `Borsh`, which can hold data
+  borrowed from an argument. Return the map
+  without `Altrep` to convert its values during the call, or add
+  `const OUTLIVES_CALL: bool = true;` to your `IntoR` impl when the type owns
+  its data. The error comes from code generation, so `cargo build` shows it
+  and `cargo check` does not.
 
 ### `[T; N]` (Owned Fixed-Size Array)
 
@@ -1252,8 +1540,9 @@ array's buffer; bool and string arrays materialize R storage when needed,
 and subsequent callbacks read the materialized values, including R-written NA.
 
 Each element type and length gets a separate class on first conversion.
-These classes use R's default duplicate and serialization behaviour: an
-ordinary R vector with the current values. Serialized data therefore does not
+Boolean and string arrays use the snapshot policy above; native arrays duplicate into
+ordinary R vectors. All serialize as ordinary R vectors with their current
+values. Serialized data therefore does not
 depend on registering a particular array length in a fresh session.
 
 `Altrep<T>` also allows `T: ?Sized` for borrowed views such as
@@ -1284,7 +1573,7 @@ let value: Box<Altrep<Tagged<[i32]>>> =
 The sized `Box<Tagged<[i32]>>` is the owner: it implements `TypedExternal`,
 the data traits and `RegisterAltrep`. An `AltrepExtract` impl on
 `Tagged<[i32]>` gives the callbacks the unsized view, which is valid only
-while the R vector is. `miniextendr-api/tests/it/altrep_unsized.rs` has the
+while the R vector is. `miniextendr-api/tests/altrep/altrep_unsized.rs` has the
 whole example.
 
 ### `Box<[T]>` (Immutable Owned Slice)
@@ -1297,18 +1586,35 @@ pub fn boxed_ints(n: i32) -> SEXP {
 }
 ```
 
+### Explicit conversion
+
+`Altrep(owner).into_sexp()` requires an ALTREP implementation. For example,
+`Altrep(42_i32).into_sexp()` does not compile: use `42_i32.into_sexp()` for
+an ordinary R scalar or `Altrep([42_i32]).into_sexp()` for a one-element
+ALTREP vector. Use `marker.0` to take back the Rust value before conversion.
+To keep the R object across allocations, use a [rooted ALTREP handle](ALTREP_SEXP.md)
+instead of retaining the raw `SEXP` returned by `into_sexp()`.
+
 ### Static Slices (`&'static [T]`)
 
 ```rust
+use miniextendr_api::prelude::*;
+
 static MY_DATA: &[i32] = &[10, 20, 30, 40, 50];
 
 #[miniextendr]
-pub fn static_ints() -> SEXP {
-    MY_DATA.into_sexp_altrep()
+pub fn static_ints() -> Altrep<&'static [i32]> {
+    Altrep(MY_DATA)
 }
 ```
 
-**Note:** Static ALTREPs are read-only and cannot support writable DATAPTR.
+For `i32`, `f64`, `u8`, `RLogical` and `Rcomplex`, read-only pointers borrow
+the static storage. A writable pointer gets a private R buffer instead. Reads,
+summaries and subsequent copies see those edits, never a modified static.
+`bool`, `String` and `&'static str` use the logical and character caches because
+their Rust layouts are not R slots. Nullable static slices follow the
+same rules as nullable `Rc` and `Arc` slices above. Ordinary borrowed slices
+need no static lifetime when returned eagerly without `Altrep`.
 
 ---
 
@@ -1556,6 +1862,10 @@ pub fn double_constant_int(x: ConstantIntDataMut) {
 }
 ```
 
+A vector of any other class is an argument error. The classes miniextendr
+defines itself have these types too, such as `JiffTimestampVecRef` and
+`JiffZonedVecMut`.
+
 ---
 
 ## Low-Level Trait Macros
@@ -1600,6 +1910,15 @@ miniextendr_api::impl_altinteger_from_data_generic!(
 Every family has a matching `_generic!` macro. Prefer the derive path for
 concrete types; use this explicit form when a low-level implementation itself
 must stay generic.
+
+What the macros implement is one trait per layer of R's class hierarchy:
+`Altrep` (length, duplication, serialization), `AltVec` (the data pointer and
+subsetting), and one of `AltInteger`, `AltReal`, `AltLogical`, `AltRaw`,
+`AltComplex`, `AltString` and `AltList` for the elements. Their methods take the
+ALTREP `SEXP` itself. Its `data1` slot holds the Rust value, which
+`AltrepExtract` reads, and the extension trait `AltrepSexpExt` reads and sets
+its `data2` slot, the cache. Registration takes the class's name and its family,
+an `RBase` value, from `AltrepClass`, which the derives implement too.
 
 | Option | What it does | Requires |
 |--------|--------------|----------|
@@ -2257,7 +2576,129 @@ arbitrary growth or ring rearrangement.
 
 ## Iterator-Backed ALTREP
 
-miniextendr provides two iterator-backed ALTREP variants.
+Use `RVector::lazy` to give an owned `ExactSizeIterator` to R. It reads the
+remaining length, not the elements. `RVector::lazy_prefix(iter, n)` takes any
+owned iterator, even an infinite one, and exposes exactly `n` slots. Both
+constructors check the R length limit and return a registered ALTREP vector.
+No wrapper struct, class registration or `Clone` implementation is needed.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError, miniextendr};
+
+#[miniextendr]
+pub fn descending_squares(n: i32) -> Result<RVector<f64>, SexpError> {
+    RVector::lazy((0..n).rev().map(|i| f64::from(i).powi(2)))
+}
+
+#[miniextendr]
+pub fn alternating(n: usize) -> Result<RVector<Option<bool>>, SexpError> {
+    RVector::lazy_prefix([Some(true), None, Some(false)].into_iter().cycle(), n)
+}
+```
+
+The atomic item types are the outputs of `RVector::map`: `i32`, `f64`, `u8`,
+`Rcomplex`, `RLogical`, `bool`, and nullable forms except `Option<u8>`.
+`Option<i32>` always uses doubles so `Some(i32::MIN)` and `None` remain
+distinct. Character outputs accept `String`, `RString`, and their optional
+forms. `RObject` yields a list. A generated child enters a growing R cache
+before the next item can allocate. `None` for text is `NA_character_`; a
+list child can be R `NULL` without ending the iterator.
+
+`try_lazy` and `try_lazy_prefix` accept `Result<T, E>` items with displayable
+errors. An error occupies one output position. Requesting the position again
+reports the same error; requesting a later good position still works. A region
+read reports the failures in that region. Use `RVector::from_results` for
+eager validation instead. Unlike a returned `Err`, a panic stops the producer.
+
+For both sequential and indexed providers, Rust reads return the error directly.
+In R, `tryCatch(x[[i]], rust_error = function(e) e$kind)` distinguishes a
+returned error (`"result_err"`) from a provider panic (`"panic"`). Only the
+panic triggers panic telemetry.
+
+`RArray::lazy` and `RArray::try_lazy` use the checked dimension product as
+the prefix length. The first index varies fastest. Owned and borrowed array
+iteration use the same flat cursor as `RVector`, without copying elements.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RMatrix, RVector, SexpError};
+
+fn labels() -> Result<RMatrix<String>, SexpError> {
+    RMatrix::lazy([2, 3], (1..).map(|i| format!("sample_{i}")))
+}
+
+fn readings() -> Result<RVector<f64>, SexpError> {
+    RVector::try_lazy(["2", "bad", "4"].into_iter().map(str::parse::<f64>))
+}
+```
+
+The iterator must be `'static`: move owned Rust data into it,
+not borrowed slices or R roots invisible to the garbage collector.
+
+R can read out of order. Asking for `x[[100]]` generates the first 100
+items once. Reading `x[[1]]` afterwards reuses that prefix. R duplicates
+share the producer and its cache, but a writable R buffer belongs only to
+its copy. Serialization saves the values, not the iterator. A source that
+ends early raises an error at the first missing slot; its valid prefix
+stays readable. A panicking source cannot resume.
+
+A last-element read costs a full traversal and a full prefix cache. Prefer
+`Altrep(values)` for an existing native buffer, `x.map(f)` for indexed
+reads of an R vector, or `RVector::try_from_iter` when the final length of
+a finite filter is unknown. A size hint alone is not a length contract.
+
+### Indexed projections without a prefix cache
+
+For regularly spaced positions in an existing vector, run the standard
+adapters on **indices**, not values. `project` calls the closure once with
+`0..x.len()` and keeps the source visible to R's garbage collector.
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn newest(x: &RVector<f64>, n: usize) -> Result<RVector<f64>, SexpError> {
+    x.project(|indices| indices.rev().step_by(2).take(n))
+}
+```
+
+For a million-element input, reading the last of 500,000 outputs reads
+index 1 in Rust (position 2 in R). No other value is requested from the
+source. The projection stores only a start, direction, step and length.
+Names use the same lazy projection. `select` and `filter` also share their
+positions with the names vector: reading a selected value does not read its
+name. Repeated positions keep repeated names. An underlying one-pass producer may
+still need to fill its own cache to reach a requested position.
+
+For a selection directly over a fallible atomic producer, `try_copy` and
+`try_copy_to_r` report recoverable element failures together, even across
+separate runs. Positions are one-based in the producer, not the selection.
+Repeated reads of the same failed position appear repeatedly. Skipped
+positions do not contribute errors, even if a one-pass source cached them.
+An R exception or a broken provider contract still interrupts the read.
+
+`select` recognizes equally spaced distinct positions in either direction.
+`filter` recognizes equally spaced matches during the scan. Both use the
+same constant-size descriptor as `project` in those cases. The filter still
+visits every input; it never replays the predicate.
+
+Chaining regular projections over the same axis combines their indices. For
+example, `x.project(|i| i.step_by(2))?.project(|i| i.rev())?` reads directly
+from `x`. If the intermediate view already has an R buffer, the next view
+reads that buffer instead so it sees edits. An arbitrary permutation or a
+change of axis also keeps the intermediate view.
+
+Combine `rev`, `skip`, `take` and `step_by` in any order. As in Rust,
+`step_by` requires a positive step. Use `select` for arbitrary positions
+or repetitions, `filter` for value predicates and `map` to transform values.
+For a data frame, `frame.project_rows(|i| i.rev().take(100))` applies one
+selection to every column, including the first axis of matrix columns.
+Character row names and first-axis labels are projected lazily. Because a
+stride visits a row at most once, unique row names remain unique without a
+scan. `select_rows` still repairs duplicate row names for repeated indices.
+
+### Custom classes and data adaptors
 
 The `*Data` types below are **data adaptors**: they implement only the
 data-level traits (`AltrepLen` + the matching `Alt*Data` trait) and cannot back
@@ -2273,11 +2714,26 @@ methods to the inner adaptor — see the wrapper walkthrough in
 `into_altrep_data_exact()` constructor uses `ExactSizeIterator::len()`;
 `into_altrep_data(n)` declares a finite prefix without consuming the source.
 `AltrepIteratorItem` selects the data family for `i32`, `f64`, `u8`,
-`Rcomplex`, `RLogical`, `bool` and `String`. `Option<T>` also works when
-`T: IsNA + AltrepIteratorItem`: missing items become `T::R_NA` lazily. This
-includes integer, real, native logical and complex items, and excludes raw bytes.
-Local element types can select
-an existing coercing adapter or their own data adapter by implementing that trait.
+`Rcomplex`, `RLogical`, `bool` and `String`. Both logical types make an R
+logical vector: `IterLogicalData` reads `bool`, which has no missing value, and
+`IterRLogicalData` reads `RLogical`, which does. Items of another integer type
+or `bool` can become R integers through `IterIntCoerceData` and
+`IterIntFromBoolData`. For `Option<T>`,
+`NullableIteratorItem::Slot` selects storage before the first read:
+
+- `Option<i32>` always uses doubles. A one-pass source cannot be scanned for
+  `Some(i32::MIN)` in advance. Doubles represent every `i32` exactly and keep
+  that value distinct from `None` (`NA_real_`). Plain `i32` still uses R
+  integer storage, where `i32::MIN` means `NA_integer_`.
+- `Option<bool>` uses `RLogical` for `FALSE`, `TRUE` and `NA`.
+- `Option<f64>`, `Option<RLogical>` and `Option<Rcomplex>` use their native
+  NA sentinels. Raw bytes have no missing slot.
+
+Local types can implement `AltrepIteratorItem` for their own data adapter.
+For nullable items, implement `NullableIteratorItem` on the inner type and
+choose a slot with an infallible `From` conversion. A native type implementing
+`IsNA` and `AltrepIteratorItem` can use `type Slot = Self` if its sentinel
+already means missing.
 Because the item type picks the family, integer literals need a suffix
 (`0..20i32`).
 
@@ -2300,6 +2756,7 @@ Coverage follows capabilities rather than a list of iterator type names:
 | Tuples, chunks, results and custom items | Map to a supported item, supply an item data-family implementation, or consume via `RIterator for RefCell<I>` |
 
 `take(n)` alone does not make every source implement `ExactSizeIterator`.
+Even `1..=4i32` lacks this trait; use `1..5i32` or `RVector::lazy_prefix(1..=4i32, 4)`.
 `DoubleEndedIterator` does not imply cheap random access, and `Clone` does
 not promise an independently replayable source. Construction does not infer
 either property. The standard full-cache adapter treats the first `None` as
@@ -2396,7 +2853,7 @@ let first = data.elt(0);  // Returns NA_INTEGER
 - `IterRealData<I>` - Real (f64) vectors
 - `IterLogicalData<I>` - Logical (bool) vectors
 - `IterRawData<I>` - Raw (u8) vectors
-- `IterStringData<I>` - Character vectors (forces full materialization)
+- `IterStringData<I>` - Character vectors (stable, incrementally allocated string pages)
 - `IterComplexData<I>` - Complex number vectors
 - `IterListData<I>` - List vectors (SEXP elements)
 - `IterIntCoerceData<I, T>` - Integer with coercion from other types

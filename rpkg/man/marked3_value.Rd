@@ -3,6 +3,9 @@
 \name{marked3_value}
 \alias{marked3_value}
 \title{The \code{marked3_value()} generic}
+\usage{
+marked3_value(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

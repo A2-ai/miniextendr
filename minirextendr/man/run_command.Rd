@@ -4,7 +4,7 @@
 \alias{run_command}
 \title{Run a command and capture output}
 \usage{
-run_command(command, args = character(), wd = NULL)
+run_command(command, args = character(), wd = NULL, stderr = TRUE)
 }
 \arguments{
 \item{command}{Command to execute}
@@ -12,13 +12,15 @@ run_command(command, args = character(), wd = NULL)
 \item{args}{Character vector of arguments}
 
 \item{wd}{Working directory (NULL for current)}
+
+\item{stderr}{\code{TRUE} to return stderr with stdout, \code{FALSE} to drop it}
 }
 \value{
 Character vector of output lines. The exit status is stored as
 the \code{"status"} attribute (NULL when 0, matching system2 convention).
 }
 \description{
-Internal helper that runs a command via system2 and returns the combined
-stdout+stderr as a character vector, with the exit status as an attribute.
+Internal helper that runs a command via system2 and returns its output as a
+character vector, with the exit status as an attribute.
 }
 \keyword{internal}

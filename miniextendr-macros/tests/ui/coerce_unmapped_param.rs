@@ -21,4 +21,10 @@ pub fn coerced_slice(#[miniextendr(coerce)] x: &[f64]) -> f64 {
     x.iter().sum()
 }
 
+/// A reference the macro reads from R has its own conversion already.
+#[miniextendr]
+pub fn coerced_str(#[miniextendr(coerce)] x: &str) -> usize {
+    x.len()
+}
+
 fn main() {}

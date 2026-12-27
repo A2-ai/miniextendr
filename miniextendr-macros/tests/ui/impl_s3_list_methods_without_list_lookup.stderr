@@ -1,0 +1,5 @@
+error: `list_methods` adds `length`, `[`, `c`, `unlist` and `with` to a class whose readers look a field up as a list's do; add `lookup = "list"`
+  --> tests/ui/impl_s3_list_methods_without_list_lookup.rs:16:36
+   |
+16 | #[miniextendr(s3(r_data_accessors, list_methods))]
+   |                                    ^^^^^^^^^^^^

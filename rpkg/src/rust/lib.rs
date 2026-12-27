@@ -36,6 +36,7 @@
 //! # R Interface
 //!
 //! - [`dots_tests`]: R dots (`...`) handling tests
+//! - [`duration_tests`]: `std::time::Duration` as a `difftime`
 //! - [`dots_position_tests`]: a `&Dots` parameter at any position (formals after `...`)
 //! - [`default_tests`]: Default parameter value tests
 //! - [`binding_hygiene_tests`]: Parameters named like generated wrapper and trait-shim bindings (#1677)
@@ -48,9 +49,9 @@
 //! - [`factor_tests`]: R factor handling tests
 //! - [`rng_tests`]: R random number generator tests
 //! - [`rng_seed_tests`]: `rng(seed = ..)`, the `stats::simulate()` seed contract (#2198)
-//! - [`rmath_tests`]: `Rmath.h` distribution routines (`sys::Rf_pnorm5`, ...) through `.Call`
+//! - [`rmath_tests`]: `Rmath.h` distribution routines (`sys::Rf_pnorm5`, ...) and draws through `.Call`
 //! - [`lbfgsb_tests`]: R's L-BFGS-B optimiser (`sys::lbfgsb`) with Rust callbacks through `.Call`
-//! - `blas_lapack_tests`: R's BLAS/LAPACK (`sys::dgemm_`, `sys::dgesv_`, `linalg`) through `.Call` (feature: `blas-lapack`)
+//! - `blas_lapack_tests`: R's BLAS/LAPACK (`linalg`, `sys::dgemm_`, `sys::dgesv_`) through `.Call` (feature: `blas-lapack`)
 //!
 //! # Trait ABI
 //!
@@ -66,12 +67,14 @@
 //! - `rayon_tests`: Parallel iteration tests (feature: `rayon`)
 //! - `serde_error_tests`: serde-classed Result errors + `serde_error(..)` options (feature: `serde`)
 //! - `serde_error_shape_tests`: `serde_error_shape!`, `serde_error(shape = ..)` + the `as_*` boundary options (feature: `serde`)
+//! - `serde_exact_tests`: `serde::Exact` arguments and return values (feature: `serde`)
 //! - `serde_r_tests`: Serde R serialization tests (feature: `serde`)
 //! - `saved_value_tests`: serde types come back after `readRDS()` (#2186) (feature: `serde`)
 //! - `registered_snapshot_tests`: saved std and explicitly implemented pointer types (#2243) (feature: `serde`)
 //! - `ndarray_tests`: N-dimensional array tests (feature: `ndarray`)
 //! - `vctrs_tests`: vctrs compatibility tests (feature: `vctrs`)
 //! - `vctrs_class_example`: vctrs class implementation example (feature: `vctrs`)
+//! - `vctrs_payload_tests`: vctrs classes that read their base from the Rust type (feature: `vctrs`)
 //! - `connection_tests`: R connection handling tests (feature: `connections`)
 //!
 //! # Adapter Tests (Feature-Gated)
@@ -83,6 +86,7 @@
 //! - `time_adapter_tests`: Time/date type adapter (feature: `time`)
 //! - `ordered_float_adapter_tests`: OrderedFloat adapter (feature: `ordered-float`)
 //! - `bigint_adapter_tests`: BigInt type adapter (feature: `num-bigint`)
+//! - `num_rational_adapter_tests`: Exact fractions (feature: `num-rational`)
 //! - `decimal_adapter_tests`: Decimal type adapter (feature: `rust_decimal`)
 //! - `indexmap_adapter_tests`: IndexMap type adapter (feature: `indexmap`)
 //! - `bytes_adapter_tests`: Bytes/BytesMut adapter (feature: `bytes`)
@@ -141,8 +145,10 @@ mod adapter_traits_tests;
 mod aho_corasick_adapter_tests;
 mod alias_fixtures;
 mod all_equal_tests;
+mod altrep_collection_tests;
 mod altrep_condition_tests;
 mod altrep_container_tests;
+mod altrep_iterator_tests;
 mod altrep_manual_fixture;
 mod altrep_no_lowlevel_fixture;
 mod altrep_ownership_tests;
@@ -157,6 +163,8 @@ mod argument_message_tests;
 mod arrow_adapter_tests;
 #[cfg(feature = "arrow")]
 mod arrow_na_tests;
+#[cfg(feature = "arrow")]
+mod arrow_source_tests;
 mod as_character_tests;
 mod backtrace_tests;
 #[cfg(feature = "num-bigint")]
@@ -170,6 +178,7 @@ mod bitvec_adapter_tests;
 mod blake3_adapter_tests;
 #[cfg(feature = "blas-lapack")]
 mod blas_lapack_tests;
+mod borrowed_list_tests;
 #[cfg(feature = "borsh")]
 mod borsh_adapter_tests;
 mod box_slice_tests;
@@ -179,6 +188,8 @@ mod bytes_adapter_tests;
 mod call_attribution_demo;
 mod callless_condition_tests;
 mod cfg_gate_tests;
+mod class_order_tests;
+mod class_parent_tests;
 mod class_system_matrix;
 mod classed_result_tests;
 mod coerce_input_tests;
@@ -195,6 +206,8 @@ mod condition_class_system_tests;
 mod condition_demo;
 mod condition_sidecar_tests;
 mod condition_tests;
+#[cfg(feature = "connections")]
+mod connection_state_tests;
 #[cfg(feature = "connections")]
 mod connection_tests;
 mod console_output_tests;
@@ -231,6 +244,7 @@ mod doc_attr_tests;
 mod dots_policy_tests;
 mod dots_position_tests;
 mod dots_tests;
+mod duration_tests;
 #[cfg(feature = "either")]
 mod either_adapter_tests;
 #[cfg(feature = "either")]
@@ -278,6 +292,10 @@ mod into_r_as_tests;
 mod into_r_error_tests;
 #[cfg(feature = "jiff")]
 mod jiff_adapter_tests;
+#[cfg(feature = "jiff")]
+mod jiff_trait_tests;
+#[cfg(feature = "serde_json")]
+mod json_bridge_tests;
 #[cfg(feature = "serde_json")]
 mod json_string_tests;
 mod lazy_dots_tests;
@@ -308,6 +326,8 @@ mod missing_tests;
 mod multi_para_doc_demo;
 #[cfg(feature = "nalgebra")]
 mod nalgebra_adapter_tests;
+#[cfg(feature = "nalgebra")]
+mod nalgebra_static_tests;
 mod native_borrow_bench_fixtures;
 mod native_sexp_altrep_fixture;
 #[cfg(feature = "ndarray")]
@@ -317,6 +337,8 @@ mod none_error_name_tests;
 mod nullable_argument_tests;
 #[cfg(feature = "num-complex")]
 mod num_complex_adapter_tests;
+#[cfg(feature = "num-rational")]
+mod num_rational_adapter_tests;
 #[cfg(feature = "num-traits")]
 mod num_traits_adapter_tests;
 mod option_self_tests;
@@ -331,11 +353,15 @@ mod owner_projection_tests;
 mod panic_location_tests;
 mod panic_telemetry_tests;
 mod panic_tests;
+#[cfg(feature = "rayon")]
+mod par_collect_tests;
 mod param_check_tests;
 mod pipe_builder_tests;
 mod plain_na_argument_tests;
 mod precondition_bench_fixtures;
 mod precondition_marker_tests;
+#[cfg(feature = "connections")]
+mod progress_bar_tests;
 mod property_condition_tests;
 mod protect_headroom_fixtures;
 mod protect_pool_tests;
@@ -346,15 +372,21 @@ mod r6_noexport_field_tests;
 mod r6_tests;
 #[cfg(all(feature = "nalgebra", feature = "ndarray"))]
 mod r_backed_tests;
+mod r_coerce_form_tests;
+mod r_coerce_target_tests;
 mod r_coerce_tests;
 mod r_wrapper_attrs;
 #[cfg(feature = "rand")]
 mod rand_adapter_tests;
+mod rarray3d_tests;
 mod rarray_tests;
 mod raw_ident_tests;
+#[cfg(feature = "raw_conversions")]
+mod raw_value_tests;
 #[cfg(feature = "rayon")]
 mod rayon_tests;
 mod rdata_fallback_tests;
+mod rdata_list_methods_tests;
 mod rdata_null_if_none_tests;
 mod rdata_read_only_tests;
 mod rdata_sidecar_tests;
@@ -378,7 +410,9 @@ mod roxygen_carry_tests;
 mod roxygen_no_page_links_tests;
 mod roxygen_prose_links_tests;
 mod roxygen_rustdoc_links_tests;
+mod rvector_tests;
 mod s3_call_tests;
+mod s3_methods_on_s7_tests;
 mod s3_nonsyntactic_tests;
 mod s3_replacement_tests;
 mod s3_subscript_tests;
@@ -397,6 +431,8 @@ mod scatter_complex_raw_test;
 mod serde_error_shape_tests;
 #[cfg(feature = "serde")]
 mod serde_error_tests;
+#[cfg(feature = "serde")]
+mod serde_exact_tests;
 #[cfg(feature = "serde_json")]
 mod serde_json_adapter_tests;
 #[cfg(feature = "serde")]
@@ -444,8 +480,10 @@ mod unwind_protect_tests;
 mod url_adapter_tests;
 #[cfg(feature = "uuid")]
 mod uuid_adapter_tests;
+mod value_trait_tests;
 mod vec_externalptr_tests;
 mod visibility_tests;
+mod wide_integer_tests;
 mod worker_pump_tests;
 mod zero_copy_tests;
 #[cfg(feature = "zstd")]
@@ -967,18 +1005,16 @@ pub fn lazy_squares(n: i32) -> SEXP {
         .into_sexp_altrep()
 }
 
-/// Example: Using into_altrep() to store wrapper
+/// Return a boxed integer slice to R as ALTREP.
 ///
 /// @param n Length of the vector.
 /// @export
-#[miniextendr]
-pub fn boxed_data_altrep(n: i32) -> SEXP {
-    use miniextendr_api::IntoRAltrep;
+#[miniextendr(prefer = "lazy")]
+pub fn boxed_data_altrep(n: i32) -> Box<[i32]> {
     if n < 0 {
         panic!("boxed_data_altrep: n must be >= 0");
     }
-    let data = (0..n).collect::<Vec<i32>>().into_boxed_slice();
-    data.into_altrep().into_sexp()
+    (0..n).collect()
 }
 // endregion
 
@@ -989,11 +1025,12 @@ pub fn boxed_data_altrep(n: i32) -> SEXP {
 /// @param n Length of the vector.
 /// @export
 #[miniextendr]
-pub fn bench_vec_copy(n: i32) -> Vec<i32> {
+pub fn bench_vec_copy(n: i32) -> SEXP {
     if n < 0 {
         panic!("n must be >= 0");
     }
-    vec![0; n as usize] // Uses IntoR - copies to R
+    // This benchmark must always copy, even with the package threshold.
+    vec![0; usize::try_from(n).unwrap()].into_sexp()
 }
 
 /// Create a vector of given size using ALTREP zero-copy
@@ -1006,7 +1043,7 @@ pub fn bench_vec_altrep(n: i32) -> SEXP {
     if n < 0 {
         panic!("n must be >= 0");
     }
-    vec![0; n as usize].into_sexp_altrep() // Zero-copy
+    vec![0; usize::try_from(n).unwrap()].into_sexp_altrep() // Zero-copy
 }
 // endregion
 
@@ -2230,12 +2267,14 @@ pub fn sparse_iter_raw(n: i32) -> SEXP {
 
 // endregion
 
-// region: vctrs module (optional vctrs C API support)
+// region: vctrs classes
 
 #[cfg(feature = "vctrs")]
 mod vctrs_class_example;
 #[cfg(feature = "vctrs")]
 mod vctrs_derive_example;
+#[cfg(feature = "vctrs")]
+mod vctrs_payload_tests;
 #[cfg(feature = "vctrs")]
 mod vctrs_tests;
 
@@ -2292,6 +2331,9 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "time") {
         features.push("time");
     }
+    if cfg!(feature = "jiff") {
+        features.push("jiff");
+    }
     if cfg!(feature = "regex") {
         features.push("regex");
     }
@@ -2304,8 +2346,14 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "serde_json") {
         features.push("serde_json");
     }
+    if cfg!(feature = "satellite") {
+        features.push("satellite");
+    }
     if cfg!(feature = "num-bigint") {
         features.push("num-bigint");
+    }
+    if cfg!(feature = "num-rational") {
+        features.push("num-rational");
     }
     if cfg!(feature = "rust_decimal") {
         features.push("rust_decimal");
@@ -2367,6 +2415,12 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     if cfg!(feature = "zstd") {
         features.push("zstd");
     }
+    if cfg!(feature = "arrow") {
+        features.push("arrow");
+    }
+    if cfg!(feature = "datafusion") {
+        features.push("datafusion");
+    }
     if cfg!(feature = "tabled") {
         features.push("tabled");
     }
@@ -2390,6 +2444,15 @@ pub fn miniextendr_enabled_features() -> Vec<&'static str> {
     }
     if cfg!(feature = "borsh") {
         features.push("borsh");
+    }
+    if cfg!(feature = "arrow") {
+        features.push("arrow");
+    }
+    if cfg!(feature = "datafusion") {
+        features.push("datafusion");
+    }
+    if cfg!(feature = "log") {
+        features.push("log");
     }
     if cfg!(feature = "indicatif") {
         features.push("indicatif");

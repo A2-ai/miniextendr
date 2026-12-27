@@ -3,6 +3,9 @@
 \name{optional_unit}
 \alias{optional_unit}
 \title{The \code{optional_unit()} generic}
+\usage{
+optional_unit(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

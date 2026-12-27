@@ -1,7 +1,5 @@
 //! Shared utility functions for lint rule implementations.
 
-use std::path::Path;
-
 use syn::Attribute;
 
 /// Returns true when the attribute list contains `#[miniextendr]`.
@@ -27,36 +25,6 @@ pub fn impl_type_name(ty: &syn::Type) -> Option<String> {
     }
 }
 
-/// Returns true if the attribute list contains `#[derive(name)]`
-/// or `#[derive(miniextendr_api::name)]` for the given derive `name`
-/// (e.g. `"ExternalPtr"`, `"Altrep"`, `"Vctrs"`).
-pub fn has_derive(attrs: &[Attribute], name: &str) -> bool {
-    attrs.iter().any(|attr| {
-        if !attr.path().is_ident("derive") {
-            return false;
-        }
-        let syn::Meta::List(meta_list) = &attr.meta else {
-            return false;
-        };
-        let Ok(paths) = meta_list.parse_args_with(
-            syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
-        ) else {
-            return false;
-        };
-        paths
-            .iter()
-            .any(|p| p.segments.last().is_some_and(|seg| seg.ident == name))
-    })
-}
-
-/// Returns whether a directory should be skipped during lint tree traversal.
-pub fn should_skip_dir(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    matches!(name, "target" | "ra_target" | ".cargo" | ".git" | "vendor")
-}
-
 /// Parsed miniextendr attribute information for an impl block.
 #[derive(Debug, Default)]
 pub struct MiniextendrImplAttrs {
@@ -66,9 +34,11 @@ pub struct MiniextendrImplAttrs {
     pub internal: bool,
     /// Has `noexport` flag
     pub noexport: bool,
-    /// Has `strict` flag
-    pub strict: bool,
-    /// The wrapper omits this method or supplies `doc = ...` in place of its docs.
+    /// Has `skip`: the method stays Rust-only and gets no R wrapper
+    pub skip: bool,
+    /// Has `constructor`: the method is the class constructor
+    pub constructor: bool,
+    /// Supplies `doc = ...` in place of the doc comment.
     pub omit_doc_comment: bool,
 }
 
@@ -109,14 +79,15 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                     result.internal = true;
                 } else if part == "noexport" {
                     result.noexport = true;
-                } else if part == "skip"
-                    || part
-                        .split_once('=')
-                        .is_some_and(|(key, _)| key.trim() == "doc")
+                } else if part == "skip" {
+                    result.skip = true;
+                } else if part == "constructor" {
+                    result.constructor = true;
+                } else if part
+                    .split_once('=')
+                    .is_some_and(|(key, _)| key.trim() == "doc")
                 {
                     result.omit_doc_comment = true;
-                } else if part == "strict" {
-                    result.strict = true;
                 } else if !part.contains('=') || part.contains('(') {
                     // Class system identifier: env, r6, s3, s4, s7, vctrs.
                     // `vctrs` may appear as `vctrs(kind = "vctr", ...)` — keep
@@ -129,12 +100,6 @@ pub fn parse_miniextendr_impl_attrs(attrs: &[Attribute]) -> MiniextendrImplAttrs
                         .unwrap_or(part);
                     if CLASS_SYSTEMS.contains(&base) {
                         result.class_system = Some(base.to_string());
-                        if let Some((_, opts)) =
-                            part.strip_suffix(')').and_then(|s| s.split_once('('))
-                            && split_top_level_commas(opts).any(|opt| opt.trim() == "ignore")
-                        {
-                            result.omit_doc_comment = true;
-                        }
                     }
                 }
             }
@@ -207,75 +172,6 @@ pub fn extract_cfg_attrs(attrs: &[Attribute]) -> Vec<String> {
         .filter(|attr| attr.path().is_ident("cfg"))
         .map(|attr| attr.meta.to_token_stream_string())
         .collect()
-}
-
-/// Extract roxygen tags from doc-comment attributes.
-///
-/// Looks through `/// ...` comments for patterns like `@export`, `@noRd`,
-/// `@keywords internal`, etc. Returns the tag names found.
-pub fn extract_roxygen_tags(attrs: &[Attribute]) -> Vec<String> {
-    let mut tags = Vec::new();
-    for attr in attrs {
-        if !attr.path().is_ident("doc") {
-            continue;
-        }
-        if let syn::Meta::NameValue(nv) = &attr.meta
-            && let syn::Expr::Lit(expr_lit) = &nv.value
-            && let syn::Lit::Str(lit_str) = &expr_lit.lit
-        {
-            let text = lit_str.value();
-            for word in text.split_whitespace() {
-                if let Some(tag) = word.strip_prefix('@')
-                    && !tag.is_empty()
-                {
-                    tags.push(tag.to_string());
-                }
-            }
-        }
-    }
-    tags
-}
-
-/// Check if a struct with `#[miniextendr]` should be treated as ALTREP (needing `struct Name;` in module).
-///
-/// Returns true only for 1-field structs without explicit mode attrs (list, dataframe, externalptr).
-/// Multi-field structs, structs with explicit mode attrs, and enums don't need module entries.
-pub fn is_altrep_struct(item: &syn::ItemStruct) -> bool {
-    let field_count = match &item.fields {
-        syn::Fields::Named(f) => f.named.len(),
-        syn::Fields::Unnamed(f) => f.unnamed.len(),
-        syn::Fields::Unit => 0,
-    };
-
-    // Only 1-field structs are ALTREP candidates
-    if field_count != 1 {
-        return false;
-    }
-
-    // Check if #[miniextendr(...)] has mode attrs that override ALTREP
-    for attr in &item.attrs {
-        if attr
-            .path()
-            .segments
-            .last()
-            .is_none_or(|seg| seg.ident != "miniextendr")
-        {
-            continue;
-        }
-
-        if let syn::Meta::List(meta_list) = &attr.meta {
-            let tokens = meta_list.tokens.to_string();
-            for part in split_top_level_commas(&tokens) {
-                let part = part.trim();
-                // These mode attrs mean "not ALTREP"
-                if matches!(part, "list" | "dataframe" | "externalptr") {
-                    return false;
-                }
-            }
-        }
-    }
-
-    true
 }
 
 /// Helper trait for converting Meta to a normalized string.

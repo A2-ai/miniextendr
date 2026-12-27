@@ -6,6 +6,7 @@
 //! |--------|-----------|-------|
 //! | `POSIXct` | `OffsetDateTime` | Seconds since epoch + timezone |
 //! | `Date` | `time::Date` | Days since 1970-01-01 |
+//! | `difftime` | `time::Duration` | Scaled by its `units`; returned in seconds |
 //!
 //! # Features
 //!
@@ -21,6 +22,9 @@
 //! R's POSIXct stores fractional seconds as floating-point. When converting to Rust:
 //! - Fractional seconds are **truncated** (not rounded) to nanoseconds
 //! - This matches typical timestamp handling expectations
+//!
+//! A `difftime` read as a `Duration` is scaled by its unit, so it is rounded
+//! to the nearest nanosecond instead.
 //!
 //! # Timezone Handling
 //!
@@ -48,10 +52,11 @@
 //! }
 //! ```
 
-pub use time::{Date, OffsetDateTime};
+pub use time::{Date, Duration, OffsetDateTime};
 
 use super::datetime_realsxp::impl_realsxp_datetime;
 use crate::cached_class::{date_class_sexp, set_posixct_utc};
+use crate::difftime::{Difftime, impl_difftime};
 use crate::from_r::SexpError;
 use crate::{SEXP, SexpExt};
 
@@ -113,9 +118,26 @@ impl_realsxp_datetime!(
 
 // endregion
 
-// region: RDuration adapter trait
+// region: Duration <-> difftime
 
-pub use time::Duration;
+impl Difftime for Duration {
+    const NAME: &'static str = "time::Duration";
+    const SIGNED: bool = true;
+
+    fn from_parts(whole: i128, nanos: i32) -> Option<Self> {
+        Some(Self::new(i64::try_from(whole).ok()?, nanos))
+    }
+
+    fn to_seconds(&self) -> f64 {
+        self.as_seconds_f64()
+    }
+}
+
+impl_difftime!(Duration);
+
+// endregion
+
+// region: RDuration adapter trait
 
 /// Adapter trait for [`time::Duration`].
 ///

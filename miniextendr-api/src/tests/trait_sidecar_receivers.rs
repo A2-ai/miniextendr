@@ -14,7 +14,7 @@ pub trait SlotProbe: TypedExternal {
     fn read(self: ExternalPtrRef<'_, Self>) -> Vec<i32>;
     fn write(self: ExternalPtrMut<'_, Self>, values: Vec<i32>);
     fn plain(&self) -> i32;
-    fn binding(self: ExternalPtrRef<'_, Self>, __miniextendr_self: i32) -> i32;
+    fn binding(self: ExternalPtrRef<'_, Self>, by: i32) -> i32;
     fn compare(self: ExternalPtrMut<'_, Self>, other: &Self) -> i32;
     fn read_default(self: ExternalPtrRef<'_, Self>) -> Vec<i32> {
         Self::read(self)
@@ -51,7 +51,7 @@ impl SlotProbe for SlotHost {
     fn plain(&self) -> i32 {
         self.generation
     }
-    fn binding(self: ExternalPtrRef<'_, Self>, __miniextendr_self: i32) -> i32 {
+    fn binding(self: ExternalPtrRef<'_, Self>, by: i32) -> i32 {
         struct Local(i32);
         impl Local {
             fn read(&self) -> i32 {
@@ -67,7 +67,7 @@ impl SlotProbe for SlotHost {
         }
         assert_eq!(generation!(), self.generation);
         assert_eq!(self::receiver_bonus(), 3);
-        self.generation + __miniextendr_self + self::receiver_bonus() + Local(2).read()
+        self.generation + by + self::receiver_bonus() + Local(2).read()
     }
     fn compare(self: ExternalPtrMut<'_, Self>, other: &Self) -> i32 {
         self.generation - other.generation

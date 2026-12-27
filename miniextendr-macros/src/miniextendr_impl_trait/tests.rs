@@ -141,7 +141,7 @@ fn make_test_method(name: &str, has_self: bool) -> TraitMethod {
         inherited_signature: false,
         ident,
         sig,
-        invisible: None,
+        markers: Default::default(),
         has_self,
         is_mut: false,
         coerce: false,
@@ -250,10 +250,11 @@ fn test_noexport_suppresses_export_s3() {
         "noexport should NOT add @keywords internal for S3, got:\n{}",
         result
     );
+    // The tag that tells roxygen2 the method is unregistered on purpose.
+    assert_eq!(result.matches("@export").count(), 1, "{result}");
     assert!(
-        !result.contains("@export"),
-        "noexport should suppress @export for S3, got:\n{}",
-        result
+        result.contains("#' @exportS3Method NULL\nvalue."),
+        "{result}"
     );
 }
 
@@ -391,10 +392,35 @@ fn test_noexport_emits_no_rd_marker_s3() {
         result
     );
     assert!(
-        !result.contains("@export"),
+        !result.contains("#' @export\n"),
         "noexport should also drop S3 dispatch @export for S3, got:\n{}",
         result
     );
+}
+
+/// `internal` keeps the `S3method()` registration of a trait method, for a
+/// generic of its own and for the lazy form of another package's generic.
+#[test]
+fn test_internal_keeps_the_s3_registration() {
+    let mut tidy = make_test_method("tidied", true);
+    tidy.generic = Some("generics::tidy".to_string());
+    let result = render_trait_r_wrapper(
+        &format_ident!("Foo"),
+        &format_ident!("Bar"),
+        &[make_test_method("value", true), tidy],
+        &[],
+        opts(ClassSystem::S3, false, true, false),
+    )
+    .unwrap();
+    assert!(
+        result.contains("#' @method value Foo\n#' @export\n"),
+        "{result}"
+    );
+    assert!(
+        result.contains("#' @exportS3Method generics::tidy "),
+        "{result}"
+    );
+    assert!(!result.contains("#' @export value"), "{result}");
 }
 
 /// `internal` must NOT emit `@noRd` — it stays documented (just unexported).
@@ -683,10 +709,10 @@ fn test_s7_trait_impl_void_shortcut_returns_self() {
     let mut quiet = make_test_method("hush", true);
     quiet.sig = syn::parse_quote!(fn hush(&mut self));
     quiet.is_mut = true;
-    quiet.invisible = Some(true);
+    quiet.markers.invisible = Some(true);
     // `-> Invisible<i32>`: the converted value is returned invisibly.
     let mut peek = make_test_method("peek", true);
-    peek.invisible = Some(true);
+    peek.markers.invisible = Some(true);
     let result = render_trait_r_wrapper(
         &type_ident,
         &trait_name,
@@ -2680,7 +2706,14 @@ fn explicit_cross_class_returns_work_in_every_trait_wrapper_generator() {
 
 #[test]
 fn s3_operator_names_are_quoted_in_trait_wrappers() {
-    for generic in ["[", "[[", "$", "==", "+", "%custom%"] {
+    for (generic, receiver) in [
+        ("[", "x"),
+        ("[[", "x"),
+        ("$", "x"),
+        ("==", "e1"),
+        ("+", "e1"),
+        ("%custom%", "x"),
+    ] {
         let mut method = make_test_method("operator", true);
         method.r_name = Some(generic.to_string());
         let wrapper = render_trait_r_wrapper(
@@ -2692,12 +2725,12 @@ fn s3_operator_names_are_quoted_in_trait_wrappers() {
         )
         .unwrap();
         assert!(
-            wrapper.contains(&format!("`{generic}.Foo` <- function(x, ...)")),
+            wrapper.contains(&format!("`{generic}.Foo` <- function({receiver}, ...)")),
             "{wrapper}"
         );
         assert!(
             wrapper.contains(&format!(
-                "`{generic}` <- function(x, ...) UseMethod(\"{generic}\")"
+                "`{generic}` <- function({receiver}, ...) UseMethod(\"{generic}\")"
             )),
             "{wrapper}"
         );
@@ -3292,12 +3325,12 @@ fn trait_method_preconditions_override_the_impl() {
 }
 
 /// A trait method's R formals are the trait declaration's parameter names:
-/// `formal(...)` on a trait impl method is refused (#1842).
+/// `r_name(...)` on a trait impl method is refused (#1842).
 #[test]
 fn trait_impl_method_refuses_formal() {
     let impl_item: syn::ItemImpl = syn::parse_quote! {
         impl Scale for Meter {
-            #[miniextendr(formal(k = "k.factor"))]
+            #[miniextendr(r_name(k = "k.factor"))]
             fn scaled(&self, k: f64) -> f64 { unimplemented!() }
         }
     };
@@ -3526,6 +3559,58 @@ fn trait_s3_s4_methods_match_existing_generic_formals() {
     );
 }
 
+/// A trait method on one of R's own generics takes that generic's first formal
+/// as its receiver, as an inherent method does (#1677).
+#[test]
+fn trait_methods_on_r_generics_take_their_receiver() {
+    let source: syn::ItemImpl = syn::parse_quote! {
+        impl Operations for Foo {
+            fn summary(&self) -> i32 { 1 }
+            #[miniextendr(s4(generic = "show", no_dots))]
+            fn show_value(&self) {}
+            fn update(&self, object: i32) -> i32 { object }
+        }
+    };
+    let methods =
+        super::vtable::extract_methods(&source, crate::roxygen::RdPage::Rendered, &[]).unwrap();
+    let generate = |method: &TraitMethod, system| {
+        render_trait_r_wrapper(
+            &format_ident!("Foo"),
+            &format_ident!("Operations"),
+            std::slice::from_ref(method),
+            &[],
+            opts(system, false, false, false),
+        )
+    };
+    let s3 = generate(&methods[0], ClassSystem::S3).unwrap();
+    for text in [
+        "  summary <- function(object, ...) UseMethod(\"summary\")\n",
+        "#' @param object An object\n",
+        "summary.Foo <- function(object, ...) {",
+        ".call = environment(), object)",
+    ] {
+        assert!(s3.contains(text), "no `{text}` in:\n{s3}");
+    }
+    let s4 = generate(&methods[1], ClassSystem::S4).unwrap();
+    for text in [
+        "methods::setMethod(\"show\", \"Foo\", function(object) {",
+        ".ptr <- object@ptr",
+    ] {
+        assert!(s4.contains(text), "no `{text}` in:\n{s4}");
+    }
+    // S4 and S7 trait generics are the package's own.
+    for system in [ClassSystem::S4, ClassSystem::S7] {
+        generate(&methods[2], system).unwrap();
+    }
+    let error = generate(&methods[2], ClassSystem::S3)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("R argument `object`, which is the receiver"),
+        "{error}"
+    );
+}
+
 #[test]
 fn trait_dots_check_uses_the_wrapper_formals_and_call() {
     let source: syn::ItemImpl = syn::parse_quote! {
@@ -3595,7 +3680,7 @@ fn trait_dots_check_requires_a_dots_formal() {
     method.sig = syn::parse_quote!(fn show_value(&self, rest: &Dots, flag: bool));
     for system in [ClassSystem::S3, ClassSystem::S4] {
         let r = generate(&method, system).unwrap();
-        assert!(r.contains("function(x, ..., flag)"), "{r}");
+        assert!(r.contains("function(object, ..., flag)"), "{r}");
         assert!(r.contains(".miniextendr_check_dots("), "{r}");
         assert!(r.contains("list(...), flag"), "{r}");
     }

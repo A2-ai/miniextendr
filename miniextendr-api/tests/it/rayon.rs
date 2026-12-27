@@ -338,11 +338,8 @@ fn test_new_r_matrix() {
         }
     });
 
-    // RMatrix provides typed access (unsafe because it calls R APIs)
-    unsafe {
-        assert_eq!(matrix.nrow(), 5);
-        assert_eq!(matrix.ncol(), 3);
-    }
+    assert_eq!(matrix.nrow(), 5);
+    assert_eq!(matrix.ncol(), 3);
     assert_eq!(matrix.len(), 15);
 }
 
@@ -353,10 +350,7 @@ fn test_new_r_array() {
         }
     });
 
-    // RArray provides typed access (unsafe because it calls R APIs)
-    unsafe {
-        assert_eq!(array.dims(), [4, 5, 6]);
-    }
+    assert_eq!(array.dims(), [4, 5, 6]);
     assert_eq!(array.len(), 120);
 }
 // endregion

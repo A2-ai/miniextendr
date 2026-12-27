@@ -18,13 +18,14 @@
 //! source_tags = true
 //! call_attribution = "caller"
 //! conversion_error_class = ["pkg_error_argument", "pkg_error"]
+//! altrep_min_bytes = 131_072
 //! preconditions = false
 //! roxygen_prose_links = "keep"
 //! ```
 //!
 //! The reader is a deliberately small line-based scanner rather than a TOML
 //! dependency: the macro crate ships in every downstream build, and the only
-//! values it needs are strings, booleans and a single-line string array
+//! values it needs are strings, integers, booleans and a single-line string array
 //! under one well-known table.
 
 use std::cell::RefCell;
@@ -49,8 +50,18 @@ const ROXYGEN_PROSE_LINKS_KEY: &str = "package.metadata.miniextendr.roxygen_pros
 /// The classes the R raise helper appends to every Rust error. A crate-level
 /// class naming one of them would duplicate a layer of the vector.
 const FRAMEWORK_ERROR_CLASSES: [&str; 4] = ["rust_error", "simpleError", "error", "condition"];
-/// Dotted path of the table itself, used to reject the inline-table spelling.
+/// Dotted path of the table itself, used to reject the inline-table spelling
+/// and unknown keys.
 const TABLE_KEY: &str = "package.metadata.miniextendr";
+/// Every key of the table, for the message about an unknown one.
+const KEYS: [&str; 6] = [
+    NOEXPORT_POSTFIX_KEY,
+    SOURCE_TAGS_KEY,
+    CALL_ATTRIBUTION_KEY,
+    CONVERSION_ERROR_CLASS_KEY,
+    PRECONDITIONS_KEY,
+    ROXYGEN_PROSE_LINKS_KEY,
+];
 
 /// Crate-wide defaults declared under `[package.metadata.miniextendr]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -77,6 +88,8 @@ pub(crate) struct CrateConfig {
     /// `RConditionData` classes (duplicates skipped) and before the
     /// `rust_error` layering. Empty when unset.
     pub(crate) conversion_error_class: Vec<String>,
+    /// Transfer sufficiently large native vector returns instead of copying.
+    pub(crate) altrep_min_bytes: Option<usize>,
     /// `preconditions = true | false`: whether the generated R wrappers of
     /// the crate keep their type-derived argument checks (#1566). Below every
     /// item-level and per-parameter spelling, above the
@@ -198,8 +211,9 @@ fn read_crate_config(manifest: &Path) -> Result<CrateConfig, CrateConfigError> {
 /// Tracks the current table header and resolves every `key = value` line to a
 /// dotted path, so the header form, `miniextendr.noexport_postfix = "..."`
 /// under `[package.metadata]`, and `metadata.miniextendr.noexport_postfix`
-/// under `[package]` all resolve to the same key. Everything else in the
-/// manifest is skipped without interpretation.
+/// under `[package]` all resolve to the same key. An unknown key directly in
+/// the table is an error. Everything else in the manifest is skipped without
+/// interpretation.
 pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
     let mut config = CrateConfig::default();
     let mut source_tags_seen = false;
@@ -289,6 +303,27 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
             config.roxygen_prose_links = Some(links);
             continue;
         }
+        if full == "package.metadata.miniextendr.altrep_min_bytes" {
+            if config.altrep_min_bytes.is_some() {
+                return Err("`altrep_min_bytes` is set more than once".to_string());
+            }
+            let digits = value
+                .split_once('#')
+                .map_or(value, |(digits, _)| digits)
+                .trim();
+            let bytes = digits
+                .replace('_', "")
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0);
+            let Some(bytes) = bytes else {
+                return Err(format!(
+                    "`altrep_min_bytes` must be a positive decimal integer, found `{digits}`"
+                ));
+            };
+            config.altrep_min_bytes = Some(bytes);
+            continue;
+        }
         if full == PRECONDITIONS_KEY {
             if config.preconditions.is_some() {
                 return Err("`preconditions` is set more than once".to_string());
@@ -315,6 +350,19 @@ pub(crate) fn parse_crate_config(text: &str) -> Result<CrateConfig, String> {
             continue;
         }
         if full != NOEXPORT_POSTFIX_KEY {
+            // A key the scanner skipped would leave the setting at its default
+            // without a word. Deeper tables belong to other tools.
+            if let Some(key) = full
+                .strip_prefix(TABLE_KEY)
+                .and_then(|k| k.strip_prefix('.'))
+                && !key.contains('.')
+            {
+                return Err(format!(
+                    "unknown key `{key}`; the keys are {}",
+                    KEYS.map(|k| format!("`{}`", &k[TABLE_KEY.len() + 1..]))
+                        .join(", ")
+                ));
+            }
             continue;
         }
         if config.noexport_postfix.is_some() {

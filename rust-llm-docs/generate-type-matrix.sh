@@ -2,9 +2,11 @@
 # Build the type matrix: every type miniextendr defines or converts, and how
 # each one behaves across the framework.
 #
-#   rust-llm-docs/generate-type-matrix.sh [nightly-toolchain]
+#   [MINIEXTENDR_ROOT=<miniextendr checkout>] ./generate-type-matrix.sh [nightly-toolchain]
 #
-# Outputs to rust-llm-docs/generated/ (gitignored; see rust-llm-docs/README.md):
+# MINIEXTENDR_ROOT defaults to the parent of this directory.
+#
+# Outputs to generated/ beside this script (gitignored; see README.md):
 #   type-matrix.json       the data (rustdoc_type_matrix.py)
 #   type-matrix.html       self-contained interactive page (rustdoc_type_matrix_html.py)
 #   type-matrix.pdf        both tables, one page each (type-matrix.typ)
@@ -15,12 +17,16 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/.." && pwd)"
+ROOT="$(cd "${MINIEXTENDR_ROOT:-$HERE/..}" && pwd)"
+if [ ! -d "$ROOT/miniextendr-api" ]; then
+  echo "error: $ROOT is not a miniextendr checkout; set MINIEXTENDR_ROOT" >&2
+  exit 1
+fi
 GEN="$HERE/generated"
 mkdir -p "$GEN"
 
 DOC_TOOLCHAIN="${1:-nightly}"
-# shellcheck source=rust-llm-docs/rustdoc-json.sh
+# shellcheck source=rustdoc-json.sh
 . "$HERE/rustdoc-json.sh"
 
 if ! command -v typst >/dev/null 2>&1; then

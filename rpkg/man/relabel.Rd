@@ -3,6 +3,9 @@
 \name{relabel}
 \alias{relabel}
 \title{The \code{relabel()} generic}
+\usage{
+relabel(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

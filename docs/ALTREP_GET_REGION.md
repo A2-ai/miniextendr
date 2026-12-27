@@ -199,46 +199,55 @@ fn get_region(&self, start: usize, len: usize, buf: &mut [i32]) -> usize {
 }
 ```
 
-## Chunk-cached streaming types — forward `get_region` in wrappers
+## Chunk-cached streaming readers
 
 `StreamingIntData` / `StreamingRealData`
 (`miniextendr_api::altrep_data`) are lazy adaptors over a reader closure.
-Their two access paths differ deliberately:
+Choose the constructor according to the reader's contract. Both cache
+aligned chunks in a `BTreeMap` for `elt(i)` and bypass that cache for scans.
 
-- `elt(i)` loads the containing chunk into a `BTreeMap` cache and reads from
-  it — good for scattered single-element access;
-- `get_region(start, len, buf)` **bypasses the cache** and drives the reader
-  straight into R's buffer — no intermediate copy, no cache churn during a
-  full scan.
+- `new(len, chunk_size, reader)` always asks for aligned chunks, including on
+  unaligned reads. A reader returning two values per four-slot chunk produces
+  `a, b, NA, NA, e, f, NA, NA` whether R asks for individual elements, the
+  whole vector or a region starting in the middle. Whole chunks go directly
+  into R's buffer; partial edges share one temporary chunk.
+- `from_regions(len, chunk_size, reader)` writes any nonempty region directly
+  into R's buffer in **one reader call**. Choose this for readers that can
+  start anywhere and return the same values for overlapping requests of any
+  size. In this mode `chunk_size` affects only scalar reads.
 
 R's region iteration (`ITERATE_BY_REGION`, behind `sum()` and friends) reads
-every slot it asked for, whatever count `get_region` returns. So when the
-reader writes fewer elements than asked, the adaptor fills the rest with `NA`,
-the value `elt` reads there.
+every slot it asked for. Both constructors fill the unwritten suffix of each
+reader call with R's `NA`. Readers must be replayable; the scalar cache does
+not turn a changing data source into a snapshot.
 
-That split only survives if newtype wrappers forward it. A wrapper that
-implements only `elt` silently reverts `get_region` to the default elt-loop,
-which re-walks the chunk cache once per element:
+Move an owned reader directly into `RVector`. There is no need to register
+an ALTREP class, box the closure or forward the two access methods. Single
+slots use the chunk cache; longer reads follow the chosen region contract.
 
 ```rust
-impl AltIntegerData for MyStreamingWrapper {
-    fn elt(&self, i: usize) -> i32 {
-        self.inner.elt(i)
+# use miniextendr_api::{RVector, SexpError, StreamingIntData};
+# fn example() -> Result<(), SexpError> {
+let source = StreamingIntData::new(12, 4, |start, dst| {
+    // Two valid entries per four-slot chunk.
+    let n = 2.min(dst.len());
+    for (i, value) in dst[..n].iter_mut().enumerate() {
+        *value = i32::try_from(start + i).unwrap();
     }
-
-    // Without this forward, sum()/anyNA()/printing degrade to
-    // per-element chunk-cache lookups.
-    fn get_region(&self, start: usize, len: usize, buf: &mut [i32]) -> usize {
-        self.inner.get_region(start, len, buf)
-    }
-}
+    n
+});
+let x = RVector::try_from(source)?;
+assert_eq!(x.get(2)?, i32::MIN); // NA_integer_
+assert_eq!(x.try_copy(1..5)?, [1, i32::MIN, i32::MIN, 4]);
+# Ok(())
+# }
 ```
 
-The rpkg fixtures (`rpkg/src/rust/streaming_altrep_tests.rs`, and the sparse
-iterator wrappers in `rpkg/src/rust/lib.rs`) forward this way. The same rule
-applies to any delegation wrapper: forward every optional method whose inner
-implementation is better than the default, or the derive quietly discards the
-optimization.
+The reader must own its Rust data. As with `map`, don't capture R roots in
+its closure. Serialization saves the values, not the closure. The example
+package's `streaming_int_range` and `streaming_real_squares` use `from_regions`.
+For a custom class, forward `get_region` as well as `elt`; otherwise the trait
+default reads one slot at a time.
 
 Sparse iterators (`SparseIterIntData` / `SparseIterRealData`) fill a region
 one element at a time through `elt`, so a region read skips and caches exactly
@@ -262,13 +271,12 @@ Fallback behavior around the table:
 - **Contiguous pointer available** (your `AltrepDataptr` returned `Some`, or a
   prior `dataptr` call materialized into `data2`): both paths short-circuit to
   direct memory; neither `elt` nor `get_region` is called.
-- **Materialization is elt-driven.** When R demands `DATAPTR` and your type
-  cannot provide a pointer, miniextendr materializes into `data2` by calling
-  R's `*_ELT` per element — a fast `get_region` does not accelerate that path.
-  If dense repeated access is the expected pattern, implement
-  `AltrepDataptr` (see [ALTREP.md § Materialization and
-  DATAPTR](ALTREP.md#materialization-and-dataptr)) instead of leaning on
-  regions.
+- **Materialization reads by region.** When R demands `DATAPTR` and your type
+  cannot provide a pointer, miniextendr fills `data2` through R's
+  `*_GET_REGION`, starting with one request for the whole vector. A fast
+  `get_region` therefore speeds up that path too. If it returns fewer elements,
+  the next request starts after them. If it returns 0, one element is read
+  with `elt`.
 - **Metadata beats iteration.** `sum`/`min`/`max`/`no_na`/`is_sorted`
   overrides answer the consumer *without* touching element data; provide them
   when O(1) answers exist, and `get_region` handles the consumers that must

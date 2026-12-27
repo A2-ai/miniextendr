@@ -9,6 +9,7 @@
 //! The same infrastructure is used by both `#[miniextendr]` on standalone functions
 //! and `#[miniextendr(env|r6|s3|s4|s7)]` on impl blocks.
 
+use crate::miniextendr_fn::ReturnPref;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -59,12 +60,10 @@ pub enum ReturnHandling {
     /// (#1415, #2088); [`detect_return_handling`] picks it for every `Option<T>` but
     /// the shapes below.
     OptionIntoR,
-    /// Returns `Option<T>` under an explicit class wrap (`Option<WrapAs*<T>>` or
-    /// `wrap = "..."`): `Some` converts the class payload through `T: IntoR`, `None`
-    /// is `NULL`, as `IntoR for Option<T>` would give if it could exist (the orphan
-    /// rule refuses it in the class's crate). The R wrapper's class constructor lets
-    /// `NULL` through.
-    OptionClassPayload,
+    /// Convert only `Some` under explicit class wrapping or a payload preference.
+    /// Both represent an absent object as `NULL` even when `Option<T>` has no
+    /// ordinary `IntoR` implementation.
+    OptionPayload,
     /// Returns `Option<Self>` -- a lookup-shaped fallible constructor (e.g. `try_find`).
     /// A method-only shape: `Some(Self)` is wrapped in an `ExternalPtr` via
     /// `ExternalPtr::new` (same as [`ExternalPtr`](Self::ExternalPtr)), since `Self`
@@ -90,23 +89,6 @@ pub enum ReturnHandling {
     /// treated exactly like a bare `Self` return (wrapped class object via
     /// `ReturnStrategy::for_method` — see `ParsedMethod::returns_result_self`).
     ResultExternalPtr,
-    /// Returns `T` where `T: IntoList` -- wraps in `AsList(result)` then converts it.
-    ///
-    /// Produced when `#[miniextendr(prefer = "list")]` is used on a function returning `T: IntoList`.
-    /// Distinct from returning `AsList<T>` explicitly only in that the wrapping is generated
-    /// by the macro rather than written by the user.
-    AsListOf,
-    /// Returns `T` where `T: TypedExternal` -- wraps in `AsExternalPtr(result)` then converts it.
-    ///
-    /// Produced when `#[miniextendr(prefer = "externalptr")]` is used on a function returning
-    /// `T: TypedExternal`, including a type whose default `IntoR` is another representation
-    /// (`#[externalptr(no_into_r)]`). Distinct from the existing `ExternalPtr` variant (which
-    /// boxes `Self`): this one wraps a value of another type.
-    AsExternalPtrOf,
-    /// Returns `T` where `T: RNativeType` -- wraps in `AsRNative(result)` then converts it.
-    ///
-    /// Produced when `#[miniextendr(prefer = "native")]` is used on a function returning `T: RNativeType`.
-    AsNativeOf,
 }
 
 /// How the generated `Err` arm turns an error value into condition parts
@@ -145,19 +127,21 @@ impl ErrPartsMode {
         }
     }
 
-    /// The expression yielding an `ErrParts` from the bound error `e`.
+    /// The expression yielding an `ErrParts` from the error bound as
+    /// [`conversion_error_ident`](crate::naming::conversion_error_ident).
     pub fn expr(&self) -> TokenStream {
         match self {
             ErrPartsMode::Probe { prefix } => {
                 let marker = crate::miniextendr_fn::init_marker_path();
-                quote! { ::miniextendr_api::__mx_result_err_parts!(e, #prefix, #marker) }
+                quote! { ::miniextendr_api::__mx_result_err_parts!(__mx_err, #prefix, #marker) }
             }
             ErrPartsMode::Serde { prefix, spec } => {
                 // The shape declared for the error type comes first. The
                 // user's path keeps its span: a misspelt or mistyped shape is
                 // reported on it.
                 let marker = crate::miniextendr_fn::init_marker_path();
-                let declared = quote! { ::miniextendr_api::__mx_declared_serde_shape!(e, #marker) };
+                let declared =
+                    quote! { ::miniextendr_api::__mx_declared_serde_shape!(__mx_err, #marker) };
                 let mut shapes: Vec<TokenStream> = std::iter::once(declared)
                     .chain(spec.shape.iter().map(
                         |path| quote::quote_spanned!(syn::spanned::Spanned::span(path)=> &#path),
@@ -165,7 +149,7 @@ impl ErrPartsMode {
                     .collect();
                 let call = |shapes: &[TokenStream]| {
                     quote! {
-                        ::miniextendr_api::condition::serde_err_parts(&e, #prefix, &[#(#shapes),*])
+                        ::miniextendr_api::condition::serde_err_parts(&__mx_err, #prefix, &[#(#shapes),*])
                     }
                 };
                 match spec.own_shape() {
@@ -206,17 +190,34 @@ pub(crate) fn return_conversion(value: &TokenStream, call: &TokenStream) -> Toke
     return_conversion_at(value, call, proc_macro2::Span::call_site())
 }
 
-/// [`return_conversion`] with the `try_into_sexp` path spanned at `span`, so
+/// [`return_conversion`] with the conversion path spanned at `span`, so
 /// a value without `IntoR` is reported there.
 pub(crate) fn return_conversion_at(
     value: &TokenStream,
     call: &TokenStream,
     span: proc_macro2::Span,
 ) -> TokenStream {
-    let try_into_sexp =
-        quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::try_into_sexp);
+    // Dispatch by the actual IntoR implementation, including aliases and
+    // opaque returns. No runtime setting or extra call for ordinary packages.
+    let conversion = match crate::crate_config::crate_config() {
+        Ok(config) => match config.altrep_min_bytes {
+            Some(bytes) => {
+                quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::__mx_return(#value, #bytes))
+            }
+            None => {
+                quote::quote_spanned!(span=> ::miniextendr_api::into_r::IntoR::try_into_sexp(#value))
+            }
+        },
+        Err(error) => return syn::Error::new(span, error).into_compile_error(),
+    };
+    conversion_result(&conversion, call)
+}
+
+/// All writers report conversion failures through the
+/// same condition path, with the original call and structured error data.
+fn conversion_result(conversion: &TokenStream, call: &TokenStream) -> TokenStream {
     quote! {
-        match #try_into_sexp(#value) {
+        match #conversion {
             ::core::result::Result::Ok(__mx_sexp) => __mx_sexp,
             // SAFETY: every generated entry point converts its return value
             // inside its R unwind guard, on R's main thread.
@@ -268,6 +269,8 @@ pub struct CWrapperContext {
     pub call_expr: TokenStream,
     /// How to convert the Rust return value into a `SEXP` for R.
     pub return_handling: ReturnHandling,
+    /// How to convert a successful payload, after handling the outer shape.
+    return_pref: ReturnPref,
     /// When `true`, all parameters use coercing conversion (`Rf_coerceVector`) instead
     /// of strict type-matching. Set by `#[miniextendr(coerce)]`.
     pub coerce_all: bool,
@@ -293,7 +296,7 @@ pub struct CWrapperContext {
     /// Override for the `call_method_def` constant name. If `None`, defaults to
     /// `call_method_def_{type}_{method}` (methods) or `call_method_def_{fn}` (standalone).
     pub call_method_def_ident: Option<syn::Ident>,
-    /// When `true`, uses `checked_into_sexp_*` for lossy return types (`i64`, `u64`,
+    /// When `true`, uses checked writers for lossy return types (`i64`, `u64`,
     /// `isize`, `usize` and their `Vec` variants) instead of the `IntoR` conversion.
     /// Set by `#[miniextendr(strict)]`.
     pub strict: bool,
@@ -365,6 +368,7 @@ impl CWrapperContext {
             post_conversion: Vec::new(),
             call_expr: None,
             return_handling: None,
+            return_pref: ReturnPref::Auto,
             coerce_all: false,
             conversions: Vec::new(),
             convert_params: Vec::new(),
@@ -752,7 +756,7 @@ impl CWrapperContext {
             ReturnHandling::SelfHandleResult => {
                 quote! {
                     let __result: ::core::result::Result<(), _> = #call_expr;
-                    if let ::core::result::Result::Err(e) = __result {
+                    if let ::core::result::Result::Err(__mx_err) = __result {
                         return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) };
@@ -792,7 +796,7 @@ impl CWrapperContext {
                 let some = if matches!(self.return_handling, ReturnHandling::OptionUnit) {
                     quote! { ::core::option::Option::Some(()) => ::miniextendr_api::SEXP::nil() }
                 } else {
-                    quote! { ::core::option::Option::Some(value) => value }
+                    quote! { ::core::option::Option::Some(__mx_some) => __mx_some }
                 };
                 quote! {
                     match #call_expr {
@@ -805,7 +809,7 @@ impl CWrapperContext {
                 // For Option<T> where Option<T>: IntoR (e.g. Option<&T>, Option<Vec<T>>).
                 // Convert the whole Option — its IntoR impl handles None → NULL/NA.
                 // result_ident holds the full Option<T>, so the strict lookup must
-                // see the full type (checked_option_* helpers).
+                // see the full type (optional scalar writer).
                 let result_ident = format_ident!("__result");
                 let conversion = self.sexp_conversion_expr(&result_ident, false);
                 quote! {
@@ -813,9 +817,8 @@ impl CWrapperContext {
                     #conversion
                 }
             }
-            ReturnHandling::OptionClassPayload => {
-                // Option<Class> under an explicit class wrap: no `IntoR for Option<Class>`
-                // can exist, so convert Some's payload through `Class: IntoR`; None is NULL.
+            ReturnHandling::OptionPayload => {
+                // Convert the payload, not the Option.
                 let result_ident = format_ident!("__result");
                 let conversion = self.sexp_conversion_expr(&result_ident, true);
                 quote! {
@@ -840,7 +843,7 @@ impl CWrapperContext {
             ReturnHandling::ResultUnit => {
                 quote! {
                     let __result = #call_expr;
-                    if let ::core::result::Result::Err(e) = __result {
+                    if let ::core::result::Result::Err(__mx_err) = __result {
                         return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) };
@@ -852,8 +855,8 @@ impl CWrapperContext {
                 quote! {
                     let __result = #call_expr;
                     match __result {
-                        ::core::result::Result::Ok(v) => v,
-                        ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
+                        ::core::result::Result::Ok(__mx_ok) => __mx_ok,
+                        ::core::result::Result::Err(__mx_err) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) },
                     }
@@ -865,8 +868,8 @@ impl CWrapperContext {
                 quote! {
                     let __result = #call_expr;
                     let #result_ident = match __result {
-                        ::core::result::Result::Ok(v) => v,
-                        ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
+                        ::core::result::Result::Ok(__mx_ok) => __mx_ok,
+                        ::core::result::Result::Err(__mx_err) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) },
                     };
@@ -895,41 +898,11 @@ impl CWrapperContext {
                 quote! {
                     let __result = #call_expr;
                     let __result = match __result {
-                        ::core::result::Result::Ok(v) => v,
-                        ::core::result::Result::Err(e) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
+                        ::core::result::Result::Ok(__mx_ok) => __mx_ok,
+                        ::core::result::Result::Err(__mx_err) => return unsafe { ::miniextendr_api::error_value::result_err_condition_value(
                             #err_parts, #wrapper_call,
                         ) },
                     };
-                    #conversion
-                }
-            }
-            ReturnHandling::AsListOf => {
-                let conversion = return_conversion(
-                    &quote!(::miniextendr_api::convert::AsList(__result)),
-                    &wrapper_call,
-                );
-                quote! {
-                    let __result = #call_expr;
-                    #conversion
-                }
-            }
-            ReturnHandling::AsExternalPtrOf => {
-                let conversion = return_conversion(
-                    &quote!(::miniextendr_api::convert::AsExternalPtr(__result)),
-                    &wrapper_call,
-                );
-                quote! {
-                    let __result = #call_expr;
-                    #conversion
-                }
-            }
-            ReturnHandling::AsNativeOf => {
-                let conversion = return_conversion(
-                    &quote!(::miniextendr_api::convert::AsRNative(__result)),
-                    &wrapper_call,
-                );
-                quote! {
-                    let __result = #call_expr;
                     #conversion
                 }
             }
@@ -944,7 +917,7 @@ impl CWrapperContext {
     /// `true` when the arm already unwrapped the declared `Option<T>` /
     /// `Result<T, E>` wrapper (so the strict lookup must see the inner `T`),
     /// `false` when `result_ident` holds the full declared return type (so
-    /// `Option<lossy>` must resolve to the `checked_option_*` helpers — passing
+    /// `Option<lossy>` must resolve to the optional scalar writer — passing
     /// the stripped inner type there emits a scalar helper call on an `Option`
     /// value, which does not compile; caught by the strict-default CI leg).
     fn sexp_conversion_expr(
@@ -952,6 +925,37 @@ impl CWrapperContext {
         result_ident: &syn::Ident,
         result_holds_unwrapped: bool,
     ) -> TokenStream {
+        let call_slot = crate::naming::call_slot_ident();
+        let call = quote!(::core::option::Option::Some(#call_slot));
+        let explicit = match self.return_pref {
+            ReturnPref::Auto => None,
+            ReturnPref::Lazy => {
+                use syn::spanned::Spanned;
+                let span = self.output.span();
+                // `Lazy<T>` only marks the return: its payload is what converts.
+                let value = match crate::type_inspect::lazy_return_marker(&self.output) {
+                    Some(_) => quote!(#result_ident.0),
+                    None => quote!(#result_ident),
+                };
+                let writer = quote::quote_spanned!(span=>
+                    ::miniextendr_api::IntoLazy::into_lazy_sexp(#value)
+                );
+                return conversion_result(&writer, &call);
+            }
+            ReturnPref::NamedList => Some(
+                quote!(<::miniextendr_api::NamedList as ::core::iter::FromIterator<_>>::from_iter(#result_ident)),
+            ),
+            ReturnPref::NamedVector => Some(quote!(::miniextendr_api::NamedVector(#result_ident))),
+            ReturnPref::List => Some(quote!(::miniextendr_api::AsList(#result_ident))),
+            ReturnPref::DataFrame => Some(quote!(::miniextendr_api::AsDataFrame(#result_ident))),
+            ReturnPref::ExternalPtr => {
+                Some(quote!(::miniextendr_api::AsExternalPtr(#result_ident)))
+            }
+            ReturnPref::Native => Some(quote!(::miniextendr_api::AsRNative(#result_ident))),
+        };
+        if let Some(value) = explicit {
+            return return_conversion(&value, &call);
+        }
         if let Some(checked) =
             crate::conversion_policy::return_conversion(&self.output, result_ident)
         {
@@ -990,11 +994,7 @@ impl CWrapperContext {
             }
         }
 
-        let call_slot = crate::naming::call_slot_ident();
-        return_conversion(
-            &quote!(#result_ident),
-            &quote!(::core::option::Option::Some(#call_slot)),
-        )
+        return_conversion(&quote!(#result_ident), &call)
     }
 
     /// Generates the `R_CallMethodDef` constant for R's `.Call` interface registration.
@@ -1106,6 +1106,7 @@ pub struct CWrapperContextBuilder {
     call_expr: Option<TokenStream>,
     /// Return handling override. If `None`, auto-detected from `output` via [`detect_return_handling`].
     return_handling: Option<ReturnHandling>,
+    return_pref: ReturnPref,
     /// Enable coercing conversion for all parameters.
     coerce_all: bool,
     /// Per-parameter input policy overrides.
@@ -1215,6 +1216,11 @@ impl CWrapperContextBuilder {
     /// via [`detect_return_handling`].
     pub fn return_handling(mut self, handling: ReturnHandling) -> Self {
         self.return_handling = Some(handling);
+        self
+    }
+
+    pub fn return_pref(mut self, pref: ReturnPref) -> Self {
+        self.return_pref = pref;
         self
     }
 
@@ -1427,6 +1433,7 @@ impl CWrapperContextBuilder {
             post_conversion: self.post_conversion,
             call_expr,
             return_handling,
+            return_pref: self.return_pref,
             coerce_all: self.coerce_all,
             conversions: self.conversions,
             convert_params: self.convert_params,
@@ -1458,7 +1465,7 @@ impl CWrapperContextBuilder {
 /// - An explicit type is analyzed by [`detect_return_handling_from_type`].
 /// - `wrap` is the explicit class wrap (`WrapAs*<T>` marker or `wrap = "..."`
 ///   attribute) when there is one: an `Option<Class>` under it converts its payload
-///   ([`ReturnHandling::OptionClassPayload`]), since no `IntoR for Option<Class>`
+///   ([`ReturnHandling::OptionPayload`]), since no `IntoR for Option<Class>`
 ///   can exist.
 pub fn detect_return_handling(
     output: &syn::ReturnType,
@@ -1468,7 +1475,7 @@ pub fn detect_return_handling(
         syn::ReturnType::Default => ReturnHandling::Unit,
         syn::ReturnType::Type(_, ty) => match detect_return_handling_from_type(ty) {
             ReturnHandling::OptionIntoR if wrap.is_some_and(|wrap| wrap.is_optional_class()) => {
-                ReturnHandling::OptionClassPayload
+                ReturnHandling::OptionPayload
             }
             handling => handling,
         },
@@ -1523,7 +1530,7 @@ fn detect_return_handling_from_type(ty: &syn::Type) -> ReturnHandling {
                 .map(|s| s.ident == "Option")
                 .unwrap_or(false) =>
         {
-            if let Some(inner_ty) = first_type_argument(p.path.segments.last().unwrap()) {
+            if let Some(inner_ty) = p.path.segments.last().and_then(first_type_argument) {
                 match inner_ty {
                     syn::Type::Tuple(t) if t.elems.is_empty() => ReturnHandling::OptionUnit,
                     syn::Type::Path(ip)
@@ -1565,15 +1572,16 @@ fn detect_return_handling_from_type(ty: &syn::Type) -> ReturnHandling {
                 .map(|s| s.ident == "Result")
                 .unwrap_or(false) =>
         {
-            let seg = p.path.segments.last().unwrap();
+            let seg = p.path.segments.last();
             // Special case: Result<T, ()> — unit error is a deliberate sentinel that maps to
             // R NULL, not a failure.
-            let err_is_unit = crate::second_type_argument(seg)
+            let err_is_unit = seg
+                .and_then(crate::second_type_argument)
                 .is_some_and(|ty| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty()));
             if err_is_unit {
                 return ReturnHandling::ResultNullOnErr;
             }
-            if let Some(ok_ty) = first_type_argument(seg) {
+            if let Some(ok_ty) = seg.and_then(first_type_argument) {
                 match ok_ty {
                     syn::Type::Tuple(t) if t.elems.is_empty() => ReturnHandling::ResultUnit,
                     syn::Type::Path(ip)

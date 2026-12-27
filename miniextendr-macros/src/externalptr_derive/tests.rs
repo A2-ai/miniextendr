@@ -123,7 +123,10 @@ fn sidecar_setter_raises_the_argument_error() {
     // No static expectation: the error may supply one at run time (a
     // `match_arg` enum field), else `invalid 'f' argument`.
     let s = body(syn::parse_quote!(MyType), super::SlotKind::Conversion);
-    assert!(s.contains("__mx_conversion_expectation ! (e)"), "{s}");
+    assert!(
+        s.contains("__mx_conversion_expectation ! (__mx_err)"),
+        "{s}"
+    );
     assert!(s.contains("conversion_prefix (\"f\" , false ,"), "{s}");
     assert!(
         s.contains(") , \"value\" , :: core :: option :: Option :: Some (\"MyType\")"),
@@ -382,8 +385,8 @@ fn computed_fields_get_a_getter_and_a_read_only_setter_arm() {
     );
     assert!(
         getter.contains(
-            "ComputedRead :: Err (e) => { :: miniextendr_api :: error_value :: \
-             result_err_condition_value (:: miniextendr_api :: __mx_result_err_parts ! (e ,"
+            "ComputedRead :: Err (__mx_err) => { :: miniextendr_api :: error_value :: \
+             result_err_condition_value (:: miniextendr_api :: __mx_result_err_parts ! (__mx_err ,"
         ),
         "{getter}"
     );
@@ -1714,18 +1717,12 @@ fn r_views_in_plain_fields_are_refused_recursively() {
         "List",
         "ListMut",
         "NamedList",
-        "DataFrame",
         "StrVec<'static>",
         "RCow<'static, i32>",
-        "RArray<i32, 2>",
-        "RVector<f64>",
-        "RMatrix<i32>",
-        "RArray3D<f64>",
         "Factor<'static>",
         "FactorMut<'static>",
         "::miniextendr_api::list::List",
         "Option<List>",
-        "Vec<Option<DataFrame>>",
         "HashMap<String, Vec<List>>",
         "Result<Vec<i32>, SEXP>",
         "Box<[List]>",
@@ -1738,7 +1735,6 @@ fn r_views_in_plain_fields_are_refused_recursively() {
         "Arc<Mutex<Option<List>>>",
         "(List)",
         "Nullable<List>",
-        "Nullable<Vec<DataFrame>>",
     ] {
         let input = syn::parse_str(&format!("struct Bad {{ #[r_data] pub value: {ty} }}")).unwrap();
         let err = super::derive_external_ptr(input).unwrap_err();
@@ -1755,8 +1751,17 @@ fn owned_fields_and_sidecars_keep_their_existing_classification() {
         "HashMap<String, Vec<f64>>",
         "Preserved",
         "BuiltList",
-        "BuiltDataFrame",
+        "DataFrame",
+        "Vec<Option<DataFrame>>",
+        "Nullable<Vec<DataFrame>>",
         "ProtectedStrVec",
+        "RObject",
+        "RArray<i32, 2>",
+        "RArray1D<f64>",
+        "RMatrix<i32>",
+        "RArray3D<f64>",
+        "RVector<f64>",
+        "Vec<miniextendr_api::RVector<Option<String>>>",
         "Option<BuiltList>",
         "Cow<'static, str>",
         "PhantomData<List>",

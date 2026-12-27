@@ -170,7 +170,7 @@ impl R6PipeBuilder {
 //
 // S4 self-ref builders generate free generics whose body returns the receiver
 // `x` for chaining (S4 `ExternalPtr` objects are reference-semantic). Method
-// names are auto-prefixed with `s4_`, so `add` -> `s4_add` (MXL111: never name
+// names are auto-prefixed with `s4_`, so `add` -> `s4_add` (never name
 // the Rust method `s4_*`).
 
 /// A small accumulating builder exposed as an S4 class.

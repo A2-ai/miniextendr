@@ -312,7 +312,8 @@ pub(crate) fn failures<'call, T: TryFromSexp<Error = SexpError>>(
             errors.push(index, error);
         }
     }
-    Prepared::Failed(errors.into_result((), position).unwrap_err())
+    let error = errors.into_result((), position);
+    Prepared::Failed(error.expect_err("called only with a failed field"))
 }
 
 /// One checked input of a prepared container.

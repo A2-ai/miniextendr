@@ -3,6 +3,9 @@
 \name{s4_mode_current}
 \alias{s4_mode_current}
 \title{Get current mode (S4)}
+\usage{
+s4_mode_current(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

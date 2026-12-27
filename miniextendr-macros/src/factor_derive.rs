@@ -332,9 +332,7 @@ fn derive_interaction_factor(
     for variant in variants {
         // Require single-field tuple variants
         let field_ty = match &variant.fields {
-            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                fields.unnamed.first().unwrap().ty.clone()
-            }
+            Fields::Unnamed(fields) if fields.unnamed.len() == 1 => fields.unnamed[0].ty.clone(),
             _ => {
                 return Err(syn::Error::new_spanned(
                     variant,
@@ -500,6 +498,12 @@ fn derive_interaction_factor(
 /// type's levels, as the scalar is (#2365).
 fn vec_into_sexp_override() -> TokenStream {
     quote! {
+        const __MX_FACTOR: ::core::option::Option<::miniextendr_api::match_arg::FactorCodec<Self>> =
+            ::core::option::Option::Some((
+                <Self as ::miniextendr_api::RFactor>::to_level_index,
+                <Self as ::miniextendr_api::RFactor>::from_level_index,
+            ));
+
         fn __mx_vec_into_sexp(values: ::std::vec::Vec<Self>) -> ::miniextendr_api::SEXP {
             ::miniextendr_api::IntoR::into_sexp(::miniextendr_api::FactorVec(values))
         }
@@ -518,7 +522,8 @@ pub fn as_factor(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
             "put `#[as_factor]` on `impl MatchArg for T` and implement `RFactor` separately",
         ));
     }
-    item.items.push(syn::parse2(vec_into_sexp_override())?);
+    item.items
+        .push(syn::ImplItem::Verbatim(vec_into_sexp_override()));
     let target = &item.self_ty;
     let conversions = conversion_impls(&quote!(#target), &item.generics);
     let cfg = crate::util::extract_cfg_attrs(&item.attrs);
@@ -559,7 +564,7 @@ fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStre
         target,
         generics,
         &quote!(::miniextendr_api::factor::factor_array_from_sexp),
-        &quote!(::miniextendr_api::factor::factor_elements_into_sexp),
+        &quote!(<Self as ::miniextendr_api::factor::UnitEnumFactor>::write_factor_column),
     );
     let option_element = crate::newtype_derive::option_element_impl(
         target,
@@ -570,6 +575,7 @@ fn conversion_impls(target: &TokenStream, generics: &syn::Generics) -> TokenStre
     quote! {
         impl #impl_generics ::miniextendr_api::IntoR for #target #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
 
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
                 ::core::result::Result::Ok(::miniextendr_api::IntoR::into_sexp(self))

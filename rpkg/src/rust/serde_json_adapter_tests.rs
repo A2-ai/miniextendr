@@ -1,7 +1,7 @@
 //! serde_json adapter tests
 use crate::serde::{Deserialize, Serialize};
 use miniextendr_api::miniextendr;
-use miniextendr_api::serde_impl::{JsonValue, RJsonValueOps, RSerialize};
+use miniextendr_api::serde_impl::{JsonValue, RJsonValueOps, RSerialize, serde_json};
 
 #[derive(Serialize, Deserialize)]
 #[serde(crate = "crate::serde")]
@@ -96,7 +96,6 @@ pub fn json_array_len(value: JsonValue) -> usize {
 /// @param values Integer vector of values (one per key).
 #[miniextendr]
 pub fn json_from_key_values(keys: Vec<String>, values: Vec<i32>) -> String {
-    use miniextendr_api::serde_impl::serde_json;
     let mut map = serde_json::Map::new();
     for (k, v) in keys.into_iter().zip(values) {
         map.insert(k, serde_json::Value::Number(v.into()));
@@ -172,6 +171,106 @@ pub fn json_options_builder(value: miniextendr_api::prelude::SEXP) -> Result<Str
         .na(NaHandling::String("NA".into()))
         .nan(SpecialFloatHandling::Null)
         .inf(SpecialFloatHandling::Null);
+    json_from_sexp_with(value, &opts)
+        .map(|v| v.to_string())
+        .map_err(|e| e.to_string())
+}
+
+// endregion
+
+// region: JSON objects (serde_json::Map)
+
+/// Send a named list through a JSON object and back.
+/// @param value Named list.
+#[miniextendr]
+pub fn json_object_roundtrip(
+    value: serde_json::Map<String, JsonValue>,
+) -> serde_json::Map<String, JsonValue> {
+    value
+}
+
+/// Send a named list or NULL through an optional JSON object and back.
+/// @param value Named list or NULL.
+#[miniextendr]
+pub fn json_object_option_roundtrip(
+    value: Option<serde_json::Map<String, JsonValue>>,
+) -> Option<serde_json::Map<String, JsonValue>> {
+    value
+}
+
+/// Send a list of named lists through JSON objects and back.
+/// @param values List of named lists.
+#[miniextendr]
+pub fn json_object_vec_roundtrip(
+    values: Vec<serde_json::Map<String, JsonValue>>,
+) -> Vec<serde_json::Map<String, JsonValue>> {
+    values
+}
+
+/// Send a list of named lists and NULLs through optional JSON objects and back.
+/// @param values List of named lists and NULLs.
+#[miniextendr]
+pub fn json_object_vec_option_roundtrip(
+    values: Vec<Option<serde_json::Map<String, JsonValue>>>,
+) -> Vec<Option<serde_json::Map<String, JsonValue>>> {
+    values
+}
+
+// endregion
+
+// region: Whole numbers and factors in JsonOptions
+
+/// Serialize an R object to JSON with whole doubles written as integers.
+/// @param value R object to serialize.
+#[miniextendr]
+pub fn json_options_whole_number(value: miniextendr_api::prelude::SEXP) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{JsonOptions, WholeNumberHandling, json_from_sexp_with};
+
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    json_from_sexp_with(value, &opts)
+        .map(|v| v.to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(crate = "crate::serde")]
+struct Run {
+    seed: u64,
+    tries: u8,
+    sizes: Vec<u32>,
+}
+
+/// Fill a struct with integer fields from R numbers, through a JSON object
+/// whose whole doubles are integers.
+/// @param settings Named list with seed, tries and sizes.
+#[miniextendr]
+pub fn json_run_settings(settings: miniextendr_api::prelude::SEXP) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{
+        JsonOptions, WholeNumberHandling, json_object_from_sexp_with,
+    };
+
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    let object = json_object_from_sexp_with(settings, &opts).map_err(|e| e.r_reason(false))?;
+    let Run { seed, tries, sizes } =
+        serde_json::from_value(JsonValue::Object(object)).map_err(|e| e.to_string())?;
+    Ok(format!("seed {seed}, tries {tries}, sizes {sizes:?}"))
+}
+
+/// Serialize a factor to JSON as its labels or as its codes.
+/// @param value Factor, or a list holding factors.
+/// @param index Whether to write the 1-based codes instead of the labels.
+#[miniextendr]
+pub fn json_options_factor(
+    value: miniextendr_api::prelude::SEXP,
+    index: bool,
+) -> Result<String, String> {
+    use miniextendr_api::serde_impl::{FactorHandling, JsonOptions, json_from_sexp_with};
+
+    let opts = JsonOptions::new().factor(if index {
+        FactorHandling::Index
+    } else {
+        FactorHandling::Label
+    });
     json_from_sexp_with(value, &opts)
         .map(|v| v.to_string())
         .map_err(|e| e.to_string())

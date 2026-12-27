@@ -68,3 +68,30 @@ fn views_outlive_the_creating_scope_and_release_roots_in_any_order() {
         assert_eq!(drops.get(), 2);
     });
 }
+
+#[test]
+fn an_object_without_the_trait_is_named_in_the_error() {
+    use miniextendr_api::trait_abi::TraitView;
+    use miniextendr_api::{IntoR, SexpExt};
+    r_test_utils::with_r_thread(|| unsafe {
+        let drops = Rc::new(Cell::new(0));
+        let owner = OwnedProtect::new(miniextendr_api::mx_abi::mx_wrap(__mx_wrap_Tracked(
+            Tracked {
+                value: 7,
+                drops: drops.clone(),
+            },
+        )));
+        let view = ReadTrackedView::try_from_sexp_or_error(owner.get(), "ReadTracked").unwrap();
+        assert_eq!(view.value(), 7);
+        drop(view);
+
+        // An ordinary external pointer holds a value, not an erased object.
+        let plain = OwnedProtect::new(ExternalPtr::new(Tracked { value: 7, drops }).into_sexp());
+        assert!(plain.get().is_external_ptr());
+        let refused = ReadTrackedView::try_from_sexp_or_error(plain.get(), "ReadTracked");
+        assert_eq!(
+            refused.err().unwrap(),
+            "Object does not implement ReadTracked trait"
+        );
+    });
+}

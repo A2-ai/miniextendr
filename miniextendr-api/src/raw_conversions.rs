@@ -146,6 +146,15 @@ impl RawHeader {
     }
 
     /// Create a new header for a slice.
+    ///
+    /// The header holds the element size in 32 bits. An element type of 4 GiB
+    /// or more doesn't compile:
+    ///
+    /// ```compile_fail,E0080
+    /// use miniextendr_api::raw_conversions::RawHeader;
+    ///
+    /// let _ = RawHeader::new_slice::<[[[u8; 1024]; 1024]; 4096]>(0);
+    /// ```
     pub fn new_slice<T: Pod>(count: u32) -> Self {
         Self {
             magic: Self::MAGIC,
@@ -190,9 +199,16 @@ impl RawHeader {
     }
 }
 
-/// `size_of::<T>()` as the header's `u32` element size.
+/// `size_of::<T>()` as the header's `u32` element size. A type too large for it
+/// doesn't compile.
 fn elem_size_u32<T: Pod>() -> u32 {
-    u32::try_from(mem::size_of::<T>()).expect("Pod element size exceeds u32::MAX")
+    const {
+        assert!(
+            mem::size_of::<T>() <= u32::MAX as usize,
+            "a tagged raw vector stores the element size in 32 bits, and this type is larger"
+        );
+        mem::size_of::<T>() as u32
+    }
 }
 // endregion
 
@@ -419,6 +435,7 @@ fn align_slice<T: Pod>(bytes: &[u8], zero_sized_count: usize) -> Result<Vec<T>, 
 
 impl<T: Pod> IntoR for Raw<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let bytes = bytemuck::bytes_of(&self.0);
         unsafe {
@@ -433,6 +450,7 @@ impl<T: Pod> IntoR for Raw<T> {
 
 impl<T: Pod> IntoR for RawVec<T> {
     type Error = RError;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         if mem::size_of::<T>() == 0 && !self.0.is_empty() {
             return Err(RError::new(
@@ -452,7 +470,7 @@ impl<T: Pod> IntoR for RawVec<T> {
 
 /// Convert a byte count to an R vector length.
 fn raw_len(len: usize) -> isize {
-    isize::try_from(len).expect("raw vector length exceeds R_xlen_t")
+    crate::into_r_error::r_length(len).unwrap_or_else(|e| e.raise())
 }
 
 /// Build a tagged raw vector: `header`, then `value_bytes`, with the
@@ -488,6 +506,7 @@ fn tagged_raw_sexp<T: Pod>(header: RawHeader, value_bytes: &[u8]) -> SEXP {
 
 impl<T: Pod> IntoR for RawTagged<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(tagged_raw_sexp::<T>(
             RawHeader::new_single::<T>(),
@@ -498,6 +517,7 @@ impl<T: Pod> IntoR for RawTagged<T> {
 
 impl<T: Pod> IntoR for RawVecTagged<T> {
     type Error = RError;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let count = u32::try_from(self.0.len())
             .map_err(|_| RError::new("RawVecTagged element count exceeds u32::MAX"))?;

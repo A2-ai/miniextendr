@@ -93,12 +93,15 @@ test_that("as.data.frame.RCoerceErrorTest works when not empty", {
   expect_equal(df$value, 42.0)
 })
 
-test_that("as.list.RCoerceErrorTest returns NotSupported error", {
+test_that("a coercion error reaches R with its own message", {
+  message_of <- function(expr) conditionMessage(tryCatch(expr, error = identity))
   obj <- RCoerceErrorTest$new(FALSE)
 
-  expect_error(
-    as.list(obj),
-    "NotSupported"
+  expect_identical(message_of(as.list(obj)), "cannot coerce RCoerceErrorTest to list")
+  expect_identical(message_of(as.character(obj)), "intentional error for testing")
+  expect_identical(
+    message_of(as.data.frame(RCoerceErrorTest$new(TRUE))),
+    "invalid data: cannot create data.frame from empty data"
   )
 })
 

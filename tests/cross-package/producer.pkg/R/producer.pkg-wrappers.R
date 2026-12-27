@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: f9bd15d939cb2fcc
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 10a5321424906cd5
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -80,21 +80,26 @@
 # Internal helper for recovering the generic call from an S3 method frame.
 .miniextendr_frame_call <- function(env) {
   frames <- sys.frames()
-  i <- length(frames)
+  i <- length(frames) - 1L
   while (i > 0L && !identical(frames[[i]], env)) i <- i - 1L
   if (i == 0L) return(NULL)
   call <- sys.call(i)
   generic <- env[[".Generic"]]
-  if (is.null(generic) && length(call) == 3L && identical(call[[2L]], quote(deparse.level)) && identical(call[[3L]], quote(...))) {
-    bind <- if (identical(call[[1L]], quote(rbind))) base::rbind else if (identical(call[[1L]], quote(cbind))) base::cbind
+  bind <- if (is.null(generic)) {
+    if (length(call) != 3L || !identical(call[[2L]], quote(deparse.level))) return(call)
+    call[[1L]]
+  } else if (!is.character(generic) || length(generic) != 1L) {
+    return(call)
+  } else switch(generic, rbind = quote(rbind), cbind = quote(cbind))
+  if (!is.null(bind)) {
     p <- sys.parents()[[i]]
-    if (!is.null(bind) && p > 0L && identical(sys.function(p), bind)) {
+    if (p > 0L && is.name(bind) && identical(sys.function(p), baseenv()[[as.character(bind)]])) {
       user <- sys.call(p)
-      user[[1L]] <- call[[1L]]
+      user[[1L]] <- bind
       return(user)
     }
+    if (is.null(generic)) return(call)
   }
-  if (!is.character(generic) || length(generic) != 1L) return(call)
   if (length(call) > 1L && identical(call[[2L]], quote(`*tmp*`))) {
     call[[2L]] <- as.name(names(formals(sys.function(i)))[[1L]])
   }
@@ -276,9 +281,8 @@ SharedData <- new.env(parent = emptyenv())
 SharedData$new <- function(x, y, label) {
   .val <- .Call(C_producer_pkg_SharedData__create, .call = sys.call(), x, y, label)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "SharedData"
-  self
+  class(.val) <- "SharedData"
+  .val
 }
 
 # SharedData::get_x (lib.rs:53:8)
@@ -356,9 +360,8 @@ EnvPoint <- new.env(parent = emptyenv())
 EnvPoint$new <- function(x, y) {
   .val <- .Call(C_producer_pkg_EnvPoint__new, .call = sys.call(), x, y)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "EnvPoint"
-  self
+  class(.val) <- "EnvPoint"
+  .val
 }
 
 # EnvPoint::x (lib.rs:86:8)
@@ -635,6 +638,7 @@ s3point_distance.S3Point <- function(x, ...) {
 #' \itemize{
 #'   \item \code{\link[=s3point_add.S3Point]{S3Point}}
 #' }
+#' @usage s3point_add(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s3point_add
@@ -722,6 +726,7 @@ S4Point <- function(x, y) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_x(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_x
@@ -748,6 +753,7 @@ methods::setMethod("s4_x", "S4Point", function(x, ...) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_y(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_y
@@ -774,6 +780,7 @@ methods::setMethod("s4_y", "S4Point", function(x, ...) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_distance(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_distance
@@ -800,6 +807,7 @@ methods::setMethod("s4_distance", "S4Point", function(x, ...) {
 #' \itemize{
 #'   \item \code{\link{S4Point}}
 #' }
+#' @usage s4_add(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s4_add
@@ -853,6 +861,7 @@ S7Point <- S7::new_class("S7Point",
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_x(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_x
@@ -913,6 +922,7 @@ S7Point_s7point_x <- function(.mx_self, ...) {
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_y(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_y
@@ -973,6 +983,7 @@ S7Point_s7point_y <- function(.mx_self, ...) {
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_distance(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_distance
@@ -1033,6 +1044,7 @@ S7Point_s7point_distance <- function(.mx_self, ...) {
 #' \itemize{
 #'   \item \code{\link{S7Point}}
 #' }
+#' @usage s7point_add(x, ...)
 #' @param x An object.
 #' @param ... Passed on to methods.
 #' @name s7point_add
@@ -1188,9 +1200,8 @@ LabelledValue <- new.env(parent = emptyenv())
 LabelledValue$new <- function(first) {
   .val <- .Call(C_producer_pkg_LabelledValue__new, .call = sys.call(), first)
   if (inherits(.val, "rust_condition_value") && isTRUE(attr(.val, "__rust_condition__"))) return(.miniextendr_raise_condition(.val, sys.call()))
-  self <- .val
-  class(self) <- "LabelledValue"
-  self
+  class(.val) <- "LabelledValue"
+  .val
 }
 
 #' @rdname LabelledValue
@@ -1415,7 +1426,7 @@ producer_count_twice <- function(n) {
 
 # Generated from Rust fn `producer_int_twice` (lib.rs:891:8)
 #' @title producer_int_twice
-#' @description Plain `SexpError` conversion (no R-side precondition): a bad `x` gets only
+#' @description Built-in type, refused in Rust: a bad `x` gets only
 #' the crate default, `c("producer_error_argument", "producer_error", "rust_error", ...)`.
 #' @param x An integer scalar.
 #' @source Generated by miniextendr from Rust fn `producer_int_twice`

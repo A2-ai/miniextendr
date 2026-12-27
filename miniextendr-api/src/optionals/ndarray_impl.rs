@@ -116,7 +116,7 @@ use crate::coerce::TryCoerce;
 use crate::from_r::{SexpError, SexpLengthError, SexpTypeError, TryFromSexp};
 use crate::gc_protect::ProtectScope;
 use crate::into_r::IntoR;
-use crate::into_r_error::{IntoRError, r_dimension};
+use crate::into_r_error::{IntoRError, r_dimension, r_length};
 use crate::{IsNA, Preserved, RLogical, RNativeType, SEXP, SEXPTYPE, SexpExt};
 
 impl From<ndarray::ShapeError> for SexpError {
@@ -316,6 +316,7 @@ impl<T: RNativeType + Copy> TryFromSexp for ArrayD<T> {
 /// Convert `Array0<T>` to R scalar (length-1 vector).
 impl<T: RNativeType + Clone> IntoR for Array0<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // Extract the single element and convert to R scalar via slice
@@ -333,6 +334,7 @@ impl<T: RNativeType + Clone> IntoR for Array0<T> {
 /// Convert `Array1<T>` to R vector.
 impl<T: RNativeType> IntoR for Array1<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().try_into_sexp()
@@ -668,18 +670,15 @@ macro_rules! impl_string_arrays_try_from_sexp {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let mut data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
-                if data.len() != 1 {
-                    return Err(SexpLengthError {
+                let data: Vec<$elem> = <Vec<$elem> as TryFromSexp>::try_from_sexp(sexp)?;
+                match <[$elem; 1]>::try_from(data) {
+                    Ok([value]) => Ok(Array0::from_elem((), value)),
+                    Err(data) => Err(SexpLengthError {
                         expected: 1,
                         actual: data.len(),
                     }
-                    .into());
+                    .into()),
                 }
-                Ok(Array0::from_elem(
-                    (),
-                    data.pop().expect("length checked above"),
-                ))
             }
 
             unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
@@ -816,6 +815,7 @@ impl_string_arrays_try_from_sexp!(Option<String>);
 /// Data is always written in column-major order regardless of the array's internal layout.
 impl<T: RNativeType + Clone> IntoR for Array2<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -830,6 +830,7 @@ impl<T: RNativeType + Clone> IntoR for Array2<T> {
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for Array3<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -842,6 +843,7 @@ impl<T: RNativeType + Clone> IntoR for Array3<T> {
 /// Convert `Array4<T>` to R 4D array.
 impl<T: RNativeType + Clone> IntoR for Array4<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -854,6 +856,7 @@ impl<T: RNativeType + Clone> IntoR for Array4<T> {
 /// Convert `Array5<T>` to R 5D array.
 impl<T: RNativeType + Clone> IntoR for Array5<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -866,6 +869,7 @@ impl<T: RNativeType + Clone> IntoR for Array5<T> {
 /// Convert `Array6<T>` to R 6D array.
 impl<T: RNativeType + Clone> IntoR for Array6<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -880,6 +884,7 @@ impl<T: RNativeType + Clone> IntoR for Array6<T> {
 /// Creates a column-major R array from the ndarray.
 impl<T: RNativeType + Clone> IntoR for ArrayD<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -973,7 +978,7 @@ fn str_array_to_sexp<'a>(
 /// order — for standard-layout and non-standard-layout arrays alike. This is
 /// the same layout contract as the numeric array conversions.
 macro_rules! impl_string_arrays_into_r {
-    ($array:ident $(, $lt:lifetime)?) => {
+    ($array:ident, owned = $owned:literal $(, $lt:lifetime)?) => {
         /// Convert a string array to an R character array.
         ///
         /// Elements are written in column-major (R) order regardless of the
@@ -983,6 +988,7 @@ macro_rules! impl_string_arrays_into_r {
         /// `Option<String>` elements for NA).
         impl IntoR for $array<$($lt,)? String> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = $owned;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 str_array_to_sexp(self.t().iter().map(|s| Some(s.as_str())), self.shape())
@@ -997,6 +1003,7 @@ macro_rules! impl_string_arrays_into_r {
         /// and the shape becomes R's `dim` attribute for two or more axes.
         impl IntoR for $array<$($lt,)? Option<String>> {
             type Error = IntoRError;
+            const OUTLIVES_CALL: bool = $owned;
 
             fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
                 str_array_to_sexp(self.t().iter().map(|opt| opt.as_deref()), self.shape())
@@ -1005,20 +1012,20 @@ macro_rules! impl_string_arrays_into_r {
     };
 }
 
-impl_string_arrays_into_r!(Array0);
-impl_string_arrays_into_r!(Array1);
-impl_string_arrays_into_r!(Array2);
-impl_string_arrays_into_r!(Array3);
-impl_string_arrays_into_r!(Array4);
-impl_string_arrays_into_r!(Array5);
-impl_string_arrays_into_r!(Array6);
-impl_string_arrays_into_r!(ArrayD);
-impl_string_arrays_into_r!(ArrayView1, '_);
-impl_string_arrays_into_r!(ArrayView2, '_);
-impl_string_arrays_into_r!(ArrayView3, '_);
-impl_string_arrays_into_r!(ArrayViewD, '_);
-impl_string_arrays_into_r!(ArcArray1);
-impl_string_arrays_into_r!(ArcArray2);
+impl_string_arrays_into_r!(Array0, owned = true);
+impl_string_arrays_into_r!(Array1, owned = true);
+impl_string_arrays_into_r!(Array2, owned = true);
+impl_string_arrays_into_r!(Array3, owned = true);
+impl_string_arrays_into_r!(Array4, owned = true);
+impl_string_arrays_into_r!(Array5, owned = true);
+impl_string_arrays_into_r!(Array6, owned = true);
+impl_string_arrays_into_r!(ArrayD, owned = true);
+impl_string_arrays_into_r!(ArrayView1, owned = false, '_);
+impl_string_arrays_into_r!(ArrayView2, owned = false, '_);
+impl_string_arrays_into_r!(ArrayView3, owned = false, '_);
+impl_string_arrays_into_r!(ArrayViewD, owned = false, '_);
+impl_string_arrays_into_r!(ArcArray1, owned = true);
+impl_string_arrays_into_r!(ArcArray2, owned = true);
 // endregion
 
 // region: ArcArray conversions (shared ownership)
@@ -1026,6 +1033,7 @@ impl_string_arrays_into_r!(ArcArray2);
 /// Convert `ArcArray1<T>` to R vector.
 impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         // Convert to owned array, then to SEXP
@@ -1043,6 +1051,7 @@ impl<T: RNativeType + Clone> IntoR for ArcArray1<T> {
 /// Convert `ArcArray2<T>` to R matrix.
 impl<T: RNativeType + Clone> IntoR for ArcArray2<T> {
     type Error = IntoRError;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         self.view().into_dyn().try_into_sexp()
@@ -1362,7 +1371,7 @@ pub unsafe fn from_r_array<T: RNativeType>(
 //
 // For the reverse direction (ndarray -> R):
 // - Use the existing `IntoR` impl: `array.into_sexp()`
-// - Then wrap as RArray: `RArray::from_sexp(sexp)`
+// - Then wrap as RArray: `RArray::try_from_sexp(sexp)`
 //
 // # Safety
 //
@@ -1372,28 +1381,28 @@ pub unsafe fn from_r_array<T: RNativeType>(
 // 2. RArray is !Send + !Sync, ensuring it stays on the R main thread
 // 3. The lifetime of views is bounded by the RArray reference
 
-use crate::rarray::{RArray, RArray3D, RMatrix, RVector};
+use crate::rarray::{RArray, RArray1D, RArray3D, RMatrix};
 // endregion
 
 // region: Zero-copy view conversions
 
-/// Convert `&RVector<T>` to `ArrayView1<T>` without copying.
+/// Convert `&RArray1D<T>` to `ArrayView1<T>` without copying.
 ///
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::rarray::RVector;
+/// use miniextendr_api::rarray::RArray1D;
 /// use ndarray::ArrayView1;
 ///
 /// #[miniextendr]
-/// fn vector_sum(v: RVector<f64>) -> f64 {
+/// fn vector_sum(v: RArray1D<f64>) -> f64 {
 ///     let view: ArrayView1<f64> = (&v).into();
 ///     view.sum()
 /// }
 /// ```
-impl<'a, T: RNativeType> From<&'a RVector<T>> for ArrayView1<'a, T> {
+impl<'a, T: RNativeType> From<&'a RArray1D<T>> for ArrayView1<'a, T> {
     #[inline]
-    fn from(arr: &'a RVector<T>) -> Self {
+    fn from(arr: &'a RArray1D<T>) -> Self {
         // SAFETY: RArray is constructed from a valid SEXP and is !Send+!Sync.
         // For 1D, ArrayView1::from(slice) is already optimal.
         let slice = unsafe { arr.as_slice() };
@@ -1423,7 +1432,7 @@ impl<'a, T: RNativeType> From<&'a RMatrix<T>> for ArrayView2<'a, T> {
         // SAFETY: RArray is constructed from a valid, type-checked SEXP.
         // The dims and slice are consistent by R's invariants.
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         unsafe { ArrayView2::from_shape_ptr((dims[0], dims[1]).f(), slice.as_ptr()) }
     }
 }
@@ -1433,7 +1442,7 @@ impl<'a, T: RNativeType> From<&'a RArray3D<T>> for ArrayView3<'a, T> {
     #[inline]
     fn from(arr: &'a RArray3D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         unsafe { ArrayView3::from_shape_ptr((dims[0], dims[1], dims[2]).f(), slice.as_ptr()) }
     }
 }
@@ -1445,7 +1454,7 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
     #[inline]
     fn from(arr: &'a RArray<T, NDIM>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         let shape = IxDyn(&dims);
         unsafe { ArrayViewD::from_shape_ptr(shape.f(), slice.as_ptr()) }
     }
@@ -1454,7 +1463,7 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
 
 // region: Copy-to-owned conversions
 
-/// Copy `&RVector<T>` into an owned `Array1<T>`.
+/// Copy `&RArray1D<T>` into an owned `Array1<T>`.
 ///
 /// The resulting array owns its data and can outlive the RArray.
 /// Useful for passing data to worker threads.
@@ -1462,18 +1471,18 @@ impl<'a, T: RNativeType, const NDIM: usize> From<&'a RArray<T, NDIM>> for ArrayV
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::rarray::RVector;
+/// use miniextendr_api::rarray::RArray1D;
 /// use ndarray::Array1;
 ///
 /// #[miniextendr]
-/// fn double_vector(v: RVector<f64>) -> Array1<f64> {
+/// fn double_vector(v: RArray1D<f64>) -> Array1<f64> {
 ///     let arr: Array1<f64> = (&v).into();
 ///     arr * 2.0
 /// }
 /// ```
-impl<T: RNativeType + Clone> From<&RVector<T>> for Array1<T> {
+impl<T: RNativeType + Clone> From<&RArray1D<T>> for Array1<T> {
     #[inline]
-    fn from(arr: &RVector<T>) -> Self {
+    fn from(arr: &RArray1D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
         Array1::from_vec(slice.to_vec())
     }
@@ -1486,7 +1495,7 @@ impl<T: RNativeType + Clone> From<&RMatrix<T>> for Array2<T> {
     #[inline]
     fn from(arr: &RMatrix<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         // SAFETY: RArray dimensions are validated at construction time,
         // so dims and slice length are guaranteed to be consistent.
         unsafe { Array2::from_shape_vec_unchecked((dims[0], dims[1]).f(), slice.to_vec()) }
@@ -1498,7 +1507,7 @@ impl<T: RNativeType + Clone> From<&RArray3D<T>> for Array3<T> {
     #[inline]
     fn from(arr: &RArray3D<T>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         // SAFETY: RArray dimensions are validated at construction time.
         unsafe { Array3::from_shape_vec_unchecked((dims[0], dims[1], dims[2]).f(), slice.to_vec()) }
     }
@@ -1511,7 +1520,7 @@ impl<T: RNativeType + Clone, const NDIM: usize> From<&RArray<T, NDIM>> for Array
     #[inline]
     fn from(arr: &RArray<T, NDIM>) -> Self {
         let slice = unsafe { arr.as_slice() };
-        let dims = unsafe { arr.dims() };
+        let dims = arr.dims();
         let shape = IxDyn(&dims);
         // SAFETY: RArray dimensions are validated at construction time.
         unsafe { ArrayD::from_shape_vec_unchecked(shape.f(), slice.to_vec()) }
@@ -1625,16 +1634,16 @@ impl_te_ndarray!(ArcArray2<i32>, "ndarray::ArcArray2<i32>");
 /// ```
 pub trait RNdArrayOps {
     /// Get the total number of elements.
-    fn len(&self) -> i32;
+    fn len(&self) -> usize;
 
     /// Check if the array is empty.
     fn is_empty(&self) -> bool;
 
     /// Get the number of dimensions (ndim).
-    fn ndim(&self) -> i32;
+    fn ndim(&self) -> usize;
 
     /// Get the shape as a vector of dimensions.
-    fn shape(&self) -> Vec<i32>;
+    fn shape(&self) -> Vec<usize>;
 
     /// Compute the sum of all elements.
     fn sum(&self) -> f64;
@@ -1659,23 +1668,20 @@ pub trait RNdArrayOps {
 }
 
 impl RNdArrayOps for Array1<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array1::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array1::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array1::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array1::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array1::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array1::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array1::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1717,23 +1723,20 @@ impl RNdArrayOps for Array1<f64> {
 }
 
 impl RNdArrayOps for Array2<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array2::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array2::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array2::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array2::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array2::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array2::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array2::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1775,23 +1778,20 @@ impl RNdArrayOps for Array2<f64> {
 }
 
 impl RNdArrayOps for ArrayD<f64> {
-    fn len(&self) -> i32 {
-        i32::try_from(ArrayD::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        ArrayD::len(self)
     }
 
     fn is_empty(&self) -> bool {
         ArrayD::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(ArrayD::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        ArrayD::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        ArrayD::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        ArrayD::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1835,23 +1835,20 @@ impl RNdArrayOps for ArrayD<f64> {
 // region: RNdArrayOps for i32 arrays (convert to f64 for stats)
 
 impl RNdArrayOps for Array1<i32> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array1::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array1::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array1::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array1::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array1::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array1::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array1::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1900,23 +1897,20 @@ impl RNdArrayOps for Array1<i32> {
 }
 
 impl RNdArrayOps for Array2<i32> {
-    fn len(&self) -> i32 {
-        i32::try_from(Array2::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        Array2::len(self)
     }
 
     fn is_empty(&self) -> bool {
         Array2::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(Array2::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        Array2::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        Array2::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        Array2::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -1965,23 +1959,20 @@ impl RNdArrayOps for Array2<i32> {
 }
 
 impl RNdArrayOps for ArrayD<i32> {
-    fn len(&self) -> i32 {
-        i32::try_from(ArrayD::len(self)).expect("length exceeds i32")
+    fn len(&self) -> usize {
+        ArrayD::len(self)
     }
 
     fn is_empty(&self) -> bool {
         ArrayD::is_empty(self)
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(ArrayD::ndim(self)).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        ArrayD::ndim(self)
     }
 
-    fn shape(&self) -> Vec<i32> {
-        ArrayD::shape(self)
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape(&self) -> Vec<usize> {
+        ArrayD::shape(self).to_vec()
     }
 
     fn sum(&self) -> f64 {
@@ -2173,10 +2164,10 @@ pub trait RNdSlice2D {
     fn diag(&self) -> Vec<Self::Elem>;
 
     /// Get the number of rows.
-    fn nrows(&self) -> i32;
+    fn nrows(&self) -> usize;
 
     /// Get the number of columns.
-    fn ncols(&self) -> i32;
+    fn ncols(&self) -> usize;
 }
 
 impl RNdSlice2D for Array2<f64> {
@@ -2218,12 +2209,12 @@ impl RNdSlice2D for Array2<f64> {
         view.diag().to_vec()
     }
 
-    fn nrows(&self) -> i32 {
-        i32::try_from(self.view().nrows()).expect("nrows exceeds i32")
+    fn nrows(&self) -> usize {
+        self.view().nrows()
     }
 
-    fn ncols(&self) -> i32 {
-        i32::try_from(self.view().ncols()).expect("ncols exceeds i32")
+    fn ncols(&self) -> usize {
+        self.view().ncols()
     }
 }
 
@@ -2266,12 +2257,12 @@ impl RNdSlice2D for Array2<i32> {
         view.diag().to_vec()
     }
 
-    fn nrows(&self) -> i32 {
-        i32::try_from(self.view().nrows()).expect("nrows exceeds i32")
+    fn nrows(&self) -> usize {
+        self.view().nrows()
     }
 
-    fn ncols(&self) -> i32 {
-        i32::try_from(self.view().ncols()).expect("ncols exceeds i32")
+    fn ncols(&self) -> usize {
+        self.view().ncols()
     }
 }
 // endregion
@@ -2308,13 +2299,13 @@ pub trait RNdIndex {
     fn slice_nd(&self, start: Vec<i32>, end: Vec<i32>) -> Option<Vec<Self::Elem>>;
 
     /// Get the shape of the array.
-    fn shape_nd(&self) -> Vec<i32>;
+    fn shape_nd(&self) -> Vec<usize>;
 
     /// Get the number of dimensions.
-    fn ndim(&self) -> i32;
+    fn ndim(&self) -> usize;
 
     /// Get the total number of elements.
-    fn len_nd(&self) -> i32;
+    fn len_nd(&self) -> usize;
 
     /// Flatten the array to a 1D vector in Fortran (column-major) order.
     ///
@@ -2418,19 +2409,16 @@ impl RNdIndex for ArrayD<f64> {
         Some(result)
     }
 
-    fn shape_nd(&self) -> Vec<i32> {
-        self.shape()
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape_nd(&self) -> Vec<usize> {
+        self.shape().to_vec()
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(self.ndim()).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        self.ndim()
     }
 
-    fn len_nd(&self) -> i32 {
-        i32::try_from(self.len()).expect("length exceeds i32")
+    fn len_nd(&self) -> usize {
+        self.len()
     }
 
     fn flatten(&self) -> Vec<f64> {
@@ -2561,19 +2549,16 @@ impl RNdIndex for ArrayD<i32> {
         Some(result)
     }
 
-    fn shape_nd(&self) -> Vec<i32> {
-        self.shape()
-            .iter()
-            .map(|&d| i32::try_from(d).expect("dimension exceeds i32"))
-            .collect()
+    fn shape_nd(&self) -> Vec<usize> {
+        self.shape().to_vec()
     }
 
-    fn ndim(&self) -> i32 {
-        i32::try_from(self.ndim()).expect("ndim exceeds i32")
+    fn ndim(&self) -> usize {
+        self.ndim()
     }
 
-    fn len_nd(&self) -> i32 {
-        i32::try_from(self.len()).expect("length exceeds i32")
+    fn len_nd(&self) -> usize {
+        self.len()
     }
 
     fn flatten(&self) -> Vec<i32> {
@@ -2724,7 +2709,7 @@ impl<T: RNativeType> RndVec<T> {
     ///
     /// Must be called on R's main thread.
     pub unsafe fn new(len: usize, init: impl FnOnce(&mut [T])) -> Self {
-        let r_len = crate::R_xlen_t::try_from(len).expect("vector length exceeds R_xlen_t");
+        let r_len = r_length(len).unwrap_or_else(|e| e.raise());
         let sexp = unsafe { crate::sys::Rf_allocVector(T::SEXP_TYPE, r_len) };
         let root = Preserved::new(sexp);
         // The payload is uninitialized and `init` may read it.
@@ -2873,8 +2858,8 @@ impl<T: RNativeType> RndMat<T> {
         let sexp = unsafe {
             crate::sys::Rf_allocMatrix(
                 T::SEXP_TYPE,
-                i32::try_from(nrow).expect("nrow exceeds i32"),
-                i32::try_from(ncol).expect("ncol exceeds i32"),
+                r_dimension(nrow).unwrap_or_else(|e| e.raise()),
+                r_dimension(ncol).unwrap_or_else(|e| e.raise()),
             )
         };
         let root = Preserved::new(sexp);
@@ -2985,7 +2970,7 @@ impl<T: RNativeType> IntoR for RndMat<T> {
 mod tests;
 // endregion
 
-// region: ALTREP support for ndarray Array1 (Lazy<Array1<T>>)
+// region: ALTREP support for ndarray Array1 (Altrep<Array1<T>>)
 
 use crate::altrep_data::{AltIntegerData, AltRealData, AltrepDataptr, AltrepLen};
 

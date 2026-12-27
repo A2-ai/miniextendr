@@ -115,12 +115,12 @@ impl<O> OwnerCell<O> {
         // drain the list until every copy succeeds: a panic must be retryable.
         // Release both borrows on R exits as well as Rust panics.
         with_data_borrow((Some(guard), views), |(value, views)| {
-            let guard = value.as_ref().unwrap();
+            let guard = value.as_ref().expect("the guard is taken after the copies");
             for view in views.iter().filter_map(Weak::upgrade) {
                 view.detach(guard);
             }
             views.clear();
-            value.take().unwrap()
+            value.take().expect("this closure takes the guard once")
         })
     }
 }
@@ -139,11 +139,12 @@ struct Source<O: TypedExternal, T: AltrepElement> {
 
 impl<O: TypedExternal, T: AltrepElement> BeforeWrite<O> for Source<O, T> {
     fn detach(&self, owner: &O) {
-        self.frozen.get_or_init(|| {
-            let field = self.projection.borrow().as_ref().unwrap().project;
-            freeze(field(owner))
-        });
-        self.projection.borrow_mut().take();
+        // `take` below ran only after an earlier detach froze the slice.
+        let project = self.projection.borrow().as_ref().map(|p| p.project);
+        if let Some(project) = project {
+            self.frozen.get_or_init(|| freeze(project(owner)));
+            self.projection.borrow_mut().take();
+        }
     }
 }
 
@@ -171,7 +172,7 @@ impl<O: TypedExternal, T: AltrepElement> SliceView<O, T> {
             .projection
             .borrow()
             .as_ref()
-            .unwrap()
+            .expect("the source was made with its projection")
             .owner
             .value_cell()
             .subscribe(weak);
@@ -180,7 +181,10 @@ impl<O: TypedExternal, T: AltrepElement> SliceView<O, T> {
 
     fn read<R>(&self, read: impl FnOnce(&[T]) -> R) -> R {
         with_data_borrow(self.0.projection.borrow(), |projection| {
-            projection.as_ref().expect("attached slice").with(read)
+            projection
+                .as_ref()
+                .expect("a view without a frozen copy keeps its projection")
+                .with(read)
         })
     }
 }

@@ -324,13 +324,14 @@ pub(super) fn generate_impl_vtable(
     let layout_name = crate::naming::vtable_layout_ident(trait_name, &type_name);
     let fields = &abi.fields;
     let type_ident = match concrete_type {
-        syn::Type::Path(path) => path.path.segments.last().unwrap().ident.clone(),
-        _ => format_ident!("Unknown"),
-    };
+        syn::Type::Path(path) => path.path.segments.last().map(|s| s.ident.clone()),
+        _ => None,
+    }
+    .unwrap_or_else(|| format_ident!("Unknown"));
     let mut concrete_methods = Vec::new();
     let mut initializers = Vec::new();
     for field in &fields.named {
-        let name = field.ident.as_ref().unwrap();
+        let name = field.ident.as_ref().expect("a vtable slot has a name");
         let callback = if abi.generic {
             let Some(method) = methods.iter().find(|method| method.ident == *name) else {
                 let message = format!("this impl must define the required trait method `{name}`");
@@ -416,16 +417,16 @@ fn generate_concrete_vtable_shims(
 
         let method_ident = &method.ident;
         let shim_name = crate::naming::vtshim_ident(type_ident, trait_name, method_ident);
-        // Match the declaration shim's hygiene: source argument names must
-        // not shadow ABI parameters or the generated receiver reference.
-        let data = syn::Ident::new("data", proc_macro2::Span::mixed_site());
-        let argc = syn::Ident::new("argc", proc_macro2::Span::mixed_site());
-        let argv = syn::Ident::new("argv", proc_macro2::Span::mixed_site());
-        let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
+        // The declaration shim's names: no source argument shadows the ABI
+        // parameters or the generated receiver reference.
+        let data = syn::Ident::new("__mx_data", proc_macro2::Span::mixed_site());
+        let argc = syn::Ident::new("__mx_argc", proc_macro2::Span::mixed_site());
+        let argv = syn::Ident::new("__mx_argv", proc_macro2::Span::mixed_site());
+        let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
         let cell = syn::Ident::new("__mx_cell", proc_macro2::Span::mixed_site());
         let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
         let owner_kind = crate::trait_receiver::owner_receiver(&method.sig);
-        let owner = syn::Ident::new("owner", proc_macro2::Span::mixed_site());
+        let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
         let owner_parameter = owner_kind.map(|_| {
             quote::quote! {
                 #owner: ::miniextendr_api::SEXP,
@@ -443,7 +444,7 @@ fn generate_concrete_vtable_shims(
 
         let diagnostic_names = declared_param_names(declaration, method_ident)
             .expect("trait metadata includes each callback's argument names");
-        // `convert(p)` (#2110): a reference converted through its own
+        // `coerce(p)` (#2110): a reference converted through its own
         // `TryFromSexp`, not borrowed as an external value (#2134).
         let converts = |name: &syn::Ident| {
             method
@@ -582,12 +583,12 @@ fn generate_concrete_vtable_shims(
         // Generate method call using fully-qualified syntax to avoid ambiguity
         // with generic trait paths like `RExtend<i32>::method()` where `<` would
         // be parsed as a comparison operator in expression position.
-        // A visibility marker (`Invisible<T>`, #1213) is a transparent newtype
-        // around the real return; `method.sig.output` is already peeled, so
-        // unwrap it here before the conversion below.
+        // `method.sig.output` is already without its return markers
+        // (`Invisible<T>`, #1213), so take them off the value here, before the
+        // conversion below.
         let unwrap_marker = |call: TokenStream| -> TokenStream {
             let call =
-                crate::type_inspect::prepare_return_value(call, method.invisible, method.serialize);
+                crate::type_inspect::prepare_return_value(call, &method.markers, method.serialize);
             match &method.return_wrap {
                 Some(wrap) => wrap.prepare_value(call),
                 None => call,
@@ -622,12 +623,12 @@ fn generate_concrete_vtable_shims(
         // A failed `IntoR` is a classed `result_err` condition (#2272).
         let result_conversion = if has_return {
             crate::c_wrapper_builder::return_conversion(
-                &quote::quote!(result),
+                &quote::quote!(__mx_result),
                 &quote::quote!(::core::option::Option::None),
             )
         } else {
             quote::quote! {
-                let _ = result;
+                let _ = __mx_result;
                 unsafe { ::miniextendr_api::trait_abi::nil() }
             }
         };
@@ -655,7 +656,7 @@ fn generate_concrete_vtable_shims(
                     #(#self_borrows)*
                     #(#external_borrows)*
                     #receiver
-                    let result = #invocation;
+                    let __mx_result = #invocation;
                     #result_conversion
                 })
             }
@@ -918,11 +919,11 @@ pub(super) fn extract_methods(
             // (#2134). Apply the names *after* rekeying the impl's options:
             // the impl may use a declared name for another parameter and
             // write `_` for the one that must convert. Apply them after the
-            // impl's inline options too, so `convert` can coexist with either
+            // impl's inline options too, so the converter can coexist with either
             // spelling on the impl.
             if let Some(inherited) = inherited {
                 for (name, param) in inherited.per_param {
-                    if param.convert {
+                    if param.conversion.explicit_coerce() {
                         attrs.per_param.entry(name).or_default().convert = true;
                     }
                 }
@@ -937,6 +938,7 @@ pub(super) fn extract_methods(
                 &sig.inputs,
                 &[],
                 &attrs.defaults,
+                attrs.coerce,
                 attrs.per_param_span.unwrap_or(span),
             )?;
             check_trait_method_defaults(
@@ -966,15 +968,16 @@ pub(super) fn extract_methods(
                 doc_tags = crate::roxygen::declaration_roxygen_tags(&declared.attrs);
             }
 
-            // Validate and peel a return-visibility marker (#1213): the
-            // codegen sees the inner type, `.0` unwraps the value.
-            if let syn::ReturnType::Type(_, ty) = &method.sig.output
-                && let Some(err) = crate::type_inspect::visibility_marker_error(ty, "return")
-            {
-                return Err(err);
-            }
-            let (invisible, output) =
-                crate::type_inspect::peel_return_visibility(&method.sig.output);
+            // Validate and peel the return markers (#1213): the codegen sees
+            // the inner type.
+            let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&method.sig.output)?;
+            let unwrap_in_r =
+                markers.unwrap_in_r(attrs.unwrap_in_r, attrs.serialize.then_some("serialize"))?;
+            let lifecycle = crate::lifecycle::LifecycleSpec::resolve(
+                markers.lifecycle,
+                attrs.lifecycle,
+                &method.attrs,
+            )?;
             crate::conversion_policy::strict_return(&output, attrs.serialize, true)?;
             let (return_wrap, output) = crate::return_wrap::resolve(&output, attrs.wrap)?;
             if return_wrap
@@ -986,7 +989,7 @@ pub(super) fn extract_methods(
                     "ConvertTo/ConvertFrom require an inherent S7 impl method",
                 ));
             }
-            if return_wrap.is_some() && (attrs.serialize || attrs.unwrap_in_r) {
+            if return_wrap.is_some() && (attrs.serialize || unwrap_in_r) {
                 return Err(syn::Error::new_spanned(
                     &method.sig.output,
                     "explicit class wrapping cannot be combined with serialize or unwrap_in_r",
@@ -998,13 +1001,13 @@ pub(super) fn extract_methods(
                 inherited_signature: false,
                 ident: method.sig.ident.clone(),
                 sig,
-                invisible,
+                markers,
                 has_self,
                 is_mut,
                 coerce: attrs.coerce,
                 check_interrupt: attrs.check_interrupt,
                 rng: attrs.rng,
-                unwrap_in_r: attrs.unwrap_in_r,
+                unwrap_in_r,
                 serialize: attrs.serialize,
                 return_wrap,
                 param_defaults: attrs.defaults,
@@ -1012,7 +1015,7 @@ pub(super) fn extract_methods(
                 skip: attrs.skip,
                 r_name: attrs.r_name,
                 strict: attrs.strict,
-                lifecycle: attrs.lifecycle,
+                lifecycle,
                 r_entry: attrs.r_entry,
                 r_post_checks: attrs.r_post_checks,
                 r_on_exit: attrs.r_on_exit,
@@ -1256,6 +1259,9 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
             } else if meta.path.is_ident("no_shortcut") {
                 no_shortcut = true;
             } else if meta.path.is_ident("r_name") {
+                if meta.input.peek(syn::token::Paren) {
+                    return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
+                }
                 let value: syn::LitStr = meta.value()?.parse()?;
                 r_name = Some(value.value());
             } else if meta.path.is_ident("strict") {
@@ -1291,45 +1297,7 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                     Ok(())
                 })?;
             } else if meta.path.is_ident("lifecycle") {
-                if meta.input.peek(syn::Token![=]) {
-                    // lifecycle = "stage"
-                    let _: syn::Token![=] = meta.input.parse()?;
-                    let value: syn::LitStr = meta.input.parse()?;
-                    let stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                        .ok_or_else(|| {
-                            syn::Error::new(
-                                value.span(),
-                                "invalid lifecycle stage; expected one of: experimental, stable, superseded, soft-deprecated, deprecated, defunct",
-                            )
-                        })?;
-                    lifecycle = Some(crate::lifecycle::LifecycleSpec::new(stage));
-                } else {
-                    // lifecycle(stage = "deprecated", when = "0.4.0", ...)
-                    let mut spec = crate::lifecycle::LifecycleSpec::default();
-                    meta.parse_nested_meta(|inner| {
-                        let key = inner.path.get_ident()
-                            .ok_or_else(|| inner.error("expected identifier"))?
-                            .to_string();
-                        let _: syn::Token![=] = inner.input.parse()?;
-                        let value: syn::LitStr = inner.input.parse()?;
-                        match key.as_str() {
-                            "stage" => {
-                                spec.stage = crate::lifecycle::LifecycleStage::from_str(&value.value())
-                                    .ok_or_else(|| syn::Error::new(value.span(), "invalid lifecycle stage"))?;
-                            }
-                            "when" => spec.when = Some(value.value()),
-                            "what" => spec.what = Some(value.value()),
-                            "with" => spec.with = Some(value.value()),
-                            "details" => spec.details = Some(value.value()),
-                            "id" => spec.id = Some(value.value()),
-                            _ => return Err(inner.error(
-                                "unknown lifecycle option; expected: stage, when, what, with, details, id"
-                            )),
-                        }
-                        Ok(())
-                    })?;
-                    lifecycle = Some(spec);
-                }
+                lifecycle = Some(crate::lifecycle::LifecycleSpec::parse_nested(&meta)?);
             } else if meta.path.is_ident("r_entry") {
                 let _: syn::Token![=] = meta.input.parse()?;
                 let value: syn::LitStr = meta.input.parse()?;
@@ -1441,9 +1409,6 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 } else {
                     preconditions = Some(keep);
                 }
-            } else if meta.path.is_ident("convert") {
-                per_param_span.get_or_insert(meta.path.span());
-                crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)?;
             } else if meta.path.is_ident("no_na") {
                 per_param_span.get_or_insert(meta.path.span());
                 // `no_na(p, q(message = "..."))` — R-side `!anyNA(p)` checks.
@@ -1454,8 +1419,6 @@ fn parse_trait_method_attrs(attrs: &[syn::Attribute]) -> syn::Result<TraitMethod
                 // R-side `inherits(p, c(...))` checks; `not_inherits(...)` the
                 // same shape, `!inherits(p, c(...))`.
                 crate::miniextendr_fn::parse_method_class_check(&meta, &mut per_param, check)?;
-            } else if meta.path.is_ident("formal") {
-                return Err(meta.error(crate::miniextendr_fn::TRAIT_FORMAL_UNSUPPORTED));
             } else {
                 return Err(meta.error(
                     "unknown #[miniextendr] option on trait impl method; expected one of: \
@@ -1638,7 +1601,7 @@ pub(super) fn generate_trait_method_c_wrapper(
             )
         })
         .collect();
-    let self_ptr = syn::Ident::new("self_ptr", proc_macro2::Span::mixed_site());
+    let self_ptr = syn::Ident::new("__mx_self_ptr", proc_macro2::Span::mixed_site());
     let receiver = method.has_self.then(|| {
         (
             quote::quote!(#self_ptr.as_ptr().cast::<::core::ffi::c_void>()),
@@ -1652,7 +1615,7 @@ pub(super) fn generate_trait_method_c_wrapper(
     if method.has_self {
         let self_sexp = crate::naming::self_sexp_ident();
         let owner = syn::Ident::new("__mx_owner", proc_macro2::Span::mixed_site());
-        let self_ref = syn::Ident::new("self_ref", proc_macro2::Span::mixed_site());
+        let self_ref = syn::Ident::new("__mx_self_ref", proc_macro2::Span::mixed_site());
         let guard = syn::Ident::new("__mx_guard", proc_macro2::Span::mixed_site());
         let trait_method_name = format!("{}::{}()", trait_name, method.r_method_name());
         let self_extraction = quote::quote! {
@@ -1661,13 +1624,13 @@ pub(super) fn generate_trait_method_c_wrapper(
             let #self_ptr = match unsafe {
                 ::miniextendr_api::ExternalPtr::<#type_ident>::wrap_sexp(#owner.get())
             } {
-                ::core::option::Option::Some(handle) => handle,
+                ::core::option::Option::Some(__mx_some) => __mx_some,
                 ::core::option::Option::None => {
-                    let erased = unsafe {
+                    let __mx_erased = unsafe {
                         ::miniextendr_api::externalptr::ErasedExternalPtr::from_sexp(#owner.get())
                     };
                     ::miniextendr_api::externalptr::handle_downcast_failed_in::<#type_ident>(
-                        &erased, #trait_method_name,
+                        &__mx_erased, #trait_method_name,
                     )
                 }
             };
@@ -1700,12 +1663,9 @@ pub(super) fn generate_trait_method_c_wrapper(
         let call_expr = quote::quote! {
             <#type_ident as #trait_path>::#method_ident(#self_ref, #(#call_args),*)
         };
-        // Unwrap a visibility-marker newtype (#1213); the output type is peeled.
-        let call_expr = crate::type_inspect::prepare_return_value(
-            call_expr,
-            method.invisible,
-            method.serialize,
-        );
+        // Take the return markers off (#1213); the output type is peeled.
+        let call_expr =
+            crate::type_inspect::prepare_return_value(call_expr, &method.markers, method.serialize);
         let call_expr = match &method.return_wrap {
             Some(wrap) => wrap.prepare_value(call_expr),
             None => call_expr,
@@ -1720,11 +1680,8 @@ pub(super) fn generate_trait_method_c_wrapper(
         let call_expr = quote::quote! {
             <#type_ident as #trait_path>::#method_ident(#(#call_args),*)
         };
-        let call_expr = crate::type_inspect::prepare_return_value(
-            call_expr,
-            method.invisible,
-            method.serialize,
-        );
+        let call_expr =
+            crate::type_inspect::prepare_return_value(call_expr, &method.markers, method.serialize);
         let call_expr = match &method.return_wrap {
             Some(wrap) => wrap.prepare_value(call_expr),
             None => call_expr,

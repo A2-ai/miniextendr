@@ -1,8 +1,8 @@
 # Receiver formals of generated wrappers (#1677). Fixture:
 # src/rust/receiver_formals_tests.rs. Env methods, Env/R6 trait namespace
 # functions and S7 shortcuts bind their receiver as `.mx_self`, so arguments
-# named `self`, `x`, `private` and `obj` reach the method. S3/S4 methods on another
-# package's generic take that generic's receiver formal and attach to it.
+# named `self`, `x`, `private` and `obj` reach the method. S3/S4/S7 methods on
+# another package's generic take that generic's receiver formal and attach to it.
 
 FormalsEnv <- miniextendr:::FormalsEnv
 FormalsR6 <- miniextendr:::FormalsR6
@@ -112,4 +112,40 @@ test_that("S4 trait methods attach to show", {
   expect_identical(names(formals(methods::getMethod("show", "FormalsS4Trait"))), "object")
   methods::show(t)
   expect_identical(s4_reports(t), 1L)
+})
+
+test_that("S3 methods named like base generics take their receiver formal", {
+  o <- miniextendr:::BaseGenericsS3$new(2)
+  first_formal <- function(generic) names(formals(getS3method(generic, "BaseGenericsS3")))[[1L]]
+  for (generic in c("summary", "close", "solve", "transform", "predict")) {
+    own <- names(formals(get(generic, mode = "function")))[[1L]]
+    expect_identical(first_formal(generic), own, info = generic)
+  }
+  expect_identical(first_formal("is_closed_s3"), "x")
+
+  # The receiver by name: with `x` in its place each of these failed with
+  # `argument "x" is missing`.
+  expect_identical(summary(object = o, digits = 3), c(2, 3))
+  expect_identical(solve(a = o, b = 6), 3)
+  expect_identical(predict(object = o, x = 4), 8)
+  expect_identical(transform(`_data` = o, x = c(1, NA)), c(2, NA))
+  expect_identical(transform(o, x = 1), 2)
+  expect_false(miniextendr:::is_closed_s3(o))
+  # A void method returns the receiver.
+  expect_identical(close(con = o), o)
+  expect_true(miniextendr:::is_closed_s3(o))
+  # An argument error names the generic's call.
+  err <- expect_error(solve(o, b = "a"), "'b' must be")
+  expect_identical(conditionCall(err), quote(solve(o, b = "a")))
+})
+
+test_that("S4 and S7 methods on R's own generics take their receiver formal", {
+  m <- miniextendr:::BaseGenericsS4()
+  expect_identical(names(formals(methods::getMethod("show", "BaseGenericsS4"))), "object")
+  methods::show(m)
+  expect_identical(labels(object = m), 1L)
+
+  s <- miniextendr:::BaseGenericsS7(5L)
+  expect_identical(summary(object = s), 5L)
+  expect_identical(summary(s), 5L)
 })

@@ -127,13 +127,13 @@ struct TraitMethod {
     inherited_signature: bool,
     /// Rust method identifier (e.g., `value`, `increment`).
     ident: syn::Ident,
-    /// Full method signature including self receiver and all parameters. A
-    /// return-visibility marker is already peeled (see `invisible`).
+    /// Full method signature including self receiver and all parameters. The
+    /// return markers are already peeled (see `markers`).
     sig: syn::Signature,
-    /// Return-type visibility marker (#1213): `Some(true)` for
-    /// `-> Invisible<T>`, `Some(false)` for `-> Visible<T>`, stripped from
-    /// `sig.output`. The C wrapper unwraps the newtype before conversion.
-    invisible: Option<bool>,
+    /// The return-type markers (`-> Invisible<T>`, #1213, and its siblings),
+    /// stripped from `sig.output`. The C wrapper unwraps the value before
+    /// conversion.
+    markers: crate::type_inspect::ReturnMarkers,
     /// Whether the method has a receiver (`&self`, `&mut self`).
     /// False for static/associated methods.
     has_self: bool,
@@ -217,6 +217,25 @@ impl TraitMethod {
             .unwrap_or_else(|| crate::naming::ident_name(&self.ident))
     }
 
+    /// The R name of an instance method's receiver in an S3 or S4 trait impl:
+    /// the rule of
+    /// [`ParsedMethod::receiver`](crate::miniextendr_impl::ParsedMethod::receiver).
+    fn receiver(&self, class_system: ClassSystem) -> std::borrow::Cow<'_, str> {
+        if let Some(receiver) = &self.receiver {
+            return receiver.into();
+        }
+        match (&self.generic, class_system) {
+            (Some(generic), ClassSystem::S3) => crate::naming::generic_receiver(generic).into(),
+            (Some(generic), ClassSystem::S4) if !self.owns_s4_generic => {
+                crate::naming::generic_receiver(generic).into()
+            }
+            (None, ClassSystem::S3) => {
+                crate::naming::generic_receiver(&self.r_method_name()).into()
+            }
+            _ => "x".into(),
+        }
+    }
+
     /// Generates the C wrapper function identifier: `C_{crate}_{Type}__{Trait}__{method}`.
     ///
     /// This is the symbol name registered with R via `R_CallMethodDef` for `.Call()` access.
@@ -239,7 +258,7 @@ impl TraitMethod {
     /// (#1213): set by an `Invisible<T>` return-type marker on the method.
     /// Trait methods are visible by default, void ones included.
     fn is_invisible(&self) -> bool {
-        self.invisible == Some(true)
+        self.markers.invisible == Some(true)
     }
 
     /// Returns true if this method has no return type (returns unit `()`).
@@ -420,7 +439,9 @@ pub fn expand_miniextendr_impl_trait(
     // Ask the declaration for its R metadata before generating wrappers.
     // Rust imports/re-exports the metadata macro beside the trait itself.
     let mut macro_path = trait_path;
-    macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
+    if let Some(segment) = macro_path.segments.last_mut() {
+        segment.arguments = syn::PathArguments::None;
+    }
     quote::quote! {
         #macro_path! { @impl { #attr_tokens } { #impl_item } }
     }
@@ -851,7 +872,7 @@ fn rewrite_self_type(ty: &syn::Type, concrete_type: &syn::Type) -> syn::Type {
 /// When a type passes through a `macro_rules!` pattern like `$concrete_type:ty`,
 /// the compiler wraps it in a `Group` with invisible delimiters. This function
 /// recursively unwraps those groups to get the underlying type.
-fn unwrap_group_type(ty: &syn::Type) -> syn::Type {
+pub(crate) fn unwrap_group_type(ty: &syn::Type) -> syn::Type {
     match ty {
         syn::Type::Group(g) => unwrap_group_type(&g.elem),
         _ => ty.clone(),
@@ -916,25 +937,28 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 }
             });
 
-            // Peel a return-visibility marker (#1213) so the return-shape
-            // predicates and the C wrapper see the inner type.
-            let (invisible, sig) = {
-                let (marker, output) = crate::type_inspect::peel_return_visibility(&sig.output);
-                let mut sig = sig;
-                sig.output = output;
-                (marker, sig)
-            };
+            // Peel the return markers (#1213) so the return-shape predicates
+            // and the C wrapper see the inner type.
+            let (markers, output) = crate::type_inspect::ReturnMarkers::peel(&sig.output)
+                .expect("the declaration validated its return markers");
+            sig.output = output;
+            let unwrap_in_r = markers
+                .unwrap_in_r(false, None)
+                .expect("an empty impl has no option to contradict `AsResult`");
+            let lifecycle = markers
+                .lifecycle
+                .map(|(stage, _)| crate::lifecycle::LifecycleSpec::new(stage));
             TraitMethod {
                 inherited_signature: true,
                 ident: sig.ident.clone(),
                 sig,
-                invisible,
+                markers,
                 has_self,
                 is_mut,
                 coerce: false,
                 check_interrupt: false,
                 rng: false,
-                unwrap_in_r: false,
+                unwrap_in_r,
                 serialize: false,
                 return_wrap: None,
                 param_defaults: Default::default(),
@@ -942,7 +966,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 doc_tags: crate::roxygen::declaration_roxygen_tags(&tm.docs),
                 skip: false,
                 strict: false,
-                lifecycle: None,
+                lifecycle,
                 r_entry: None,
                 r_post_checks: None,
                 r_on_exit: None,
@@ -952,15 +976,21 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
                 no_dispatch_dots: false,
                 dots_policy: None,
                 owns_s4_generic: false,
-                // The declaration's `convert(...)` list (#2134), the one
+                // The declaration's `coerce(...)` list (#2134), the one
                 // option the metadata carries per parameter.
                 per_param: {
                     let mut per_param = std::collections::HashMap::new();
                     for attr in tm.docs.iter().filter(|a| a.path().is_ident("miniextendr")) {
                         attr.parse_nested_meta(|meta| {
-                            crate::miniextendr_fn::parse_method_convert(&meta, &mut per_param)
+                            meta.parse_nested_meta(|entry| {
+                                let name = crate::miniextendr_fn::method_check_param(&entry)?;
+                                let attrs: &mut crate::miniextendr_fn::ParamAttrs =
+                                    per_param.entry(name).or_default();
+                                attrs.convert = true;
+                                Ok(())
+                            })
                         })
-                        .expect("the declaration validated its convert(...) list");
+                        .expect("the declaration validated its coerce(...) list");
                     }
                     per_param
                 },
@@ -1115,6 +1145,7 @@ fn trait_impl_registration(
                     r6_generator_binding: #r6_generator_binding,
                     default_topic: ::core::stringify!(#type_ident),
                     wrapper: &#wrapper,
+                    coercion: ::core::option::Option::None,
                 };
         };
     }
@@ -1134,7 +1165,9 @@ fn generate_tpie_invocation(
     // Resolve metadata through the same path as the trait. The declaration
     // exports both in separate Rust namespaces.
     let mut macro_path = trait_path.clone();
-    macro_path.segments.last_mut().unwrap().arguments = syn::PathArguments::None;
+    if let Some(segment) = macro_path.segments.last_mut() {
+        segment.arguments = syn::PathArguments::None;
+    }
     let class_system = attrs.class_system.to_ident();
     let internal = attrs.internal;
     let noexport = attrs.noexport;

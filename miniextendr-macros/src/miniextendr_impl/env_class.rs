@@ -20,9 +20,10 @@ use super::ParsedImpl;
 /// The generated code includes:
 /// - Class environment: `ClassName <- new.env(parent = emptyenv())`
 /// - Constructor: `ClassName$new(...)` that calls the Rust `new` function, sets
-///   `class(self) <- "ClassName"`, and returns the ExternalPtr as `self`
-/// - Instance methods: `ClassName$method(...)` whose bodies read a free `self`,
-///   which `$` dispatch binds in a fresh environment over the method's own
+///   the class on the ExternalPtr and returns it
+/// - Instance methods: `ClassName$method(...)` whose bodies read a free
+///   `.mx_self`, which `$` dispatch binds in a fresh environment over the
+///   method's own
 /// - Static methods: `ClassName$method(...)` that call Rust directly
 /// - `$.ClassName` S3 method: dispatches `obj$method(...)` by looking up the method
 ///   in the class environment, binding `.mx_self` for instance methods, and supporting
@@ -93,9 +94,8 @@ pub fn generate_env_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         }
         lines.push(format!("  .val <- {}", ctx.static_call()));
         lines.extend(ctx.condition_check_lines("  "));
-        lines.push("  self <- .val".to_string());
-        lines.push(format!("  class(self) <- \"{}\"", class_name));
-        lines.push("  self".to_string());
+        lines.push(format!("  class(.val) <- \"{}\"", class_name));
+        lines.push("  .val".to_string());
         lines.push("}".to_string());
         lines.push(String::new());
     }
@@ -252,11 +252,11 @@ pub fn generate_env_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     }
     let method_lookup = format!(".miniextendr_env_method(self, name, {class_name})");
     if fields {
-        lookup.push(format!("  obj <- {method_lookup}"));
-        lookup.push("  if (is.null(obj)) {".to_string());
+        lookup.push(format!("  .mx_member <- {method_lookup}"));
+        lookup.push("  if (is.null(.mx_member)) {".to_string());
         lookup.extend(super::field_syntax::env_unknown_name_check(parsed_impl));
         lookup.push("  }".to_string());
-        lookup.push("  obj".to_string());
+        lookup.push("  .mx_member".to_string());
     } else {
         lookup.push(format!("  {method_lookup}"));
     }

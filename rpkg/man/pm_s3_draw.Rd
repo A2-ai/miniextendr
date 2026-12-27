@@ -3,6 +3,9 @@
 \name{pm_s3_draw}
 \alias{pm_s3_draw}
 \title{The \code{pm_s3_draw()} generic}
+\usage{
+pm_s3_draw(x, ...)
+}
 \arguments{
 \item{x}{An object.}
 

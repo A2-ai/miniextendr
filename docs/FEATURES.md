@@ -15,7 +15,7 @@ Only `default` features are enabled automatically.
 | [`tokio`](#tokio) | Async functions and inherent methods with interruptible waits | tokio (rt, time) |
 | `connections` | Experimental custom R connection framework | (none) |
 | `indicatif` | Progress bars via R connections / console | indicatif (implies `connections`, `nonapi`) |
-| `vctrs` | vctrs C API + `#[derive(Vctrs)]` macro | (forwarded to miniextendr-macros) |
+| `vctrs` | vctrs class construction + `#[derive(Vctrs)]` macro | (forwarded to miniextendr-macros) |
 | **Error reports** | | |
 | `rootcause` | `rootcause::Report` as an R error with causes and visible attachments | rootcause 0.13 (Rust 1.89 or later) |
 | `exn` | `exn::Exn<E>` as an R error with causes and frame locations | exn 0.3 |
@@ -26,9 +26,10 @@ Only `default` features are enabled automatically.
 | **Matrix / Array** | | |
 | `ndarray` | N-dimensional array conversions (`Array1`..`Array6`, views) | ndarray |
 | `nalgebra` | Linear algebra types (`DVector`, `DMatrix`, `SVector`, `SMatrix`) | nalgebra 0.35 (Rust 1.89 or later) |
-| `blas-lapack` | Matrix products, linear solves and symmetric eigenproblems with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
+| `blas-lapack` | Matrix products, linear solves, factorisations, SVD and eigenvalues with R's BLAS/LAPACK | (none; links R's `libRblas` / `libRlapack`) |
 | **Numeric Types** | | |
 | `num-bigint` | Arbitrary-precision integers and exact arithmetic (`BigInt`, `BigUint`) | num-bigint, num-integer |
+| `num-rational` | Exact fractions (`Ratio<i32>`, `Ratio<i64>`; `BigRational` with `num-bigint`) | num-rational |
 | `rust_decimal` | Fixed-point decimals (`Decimal`) | rust_decimal |
 | `ordered-float` | Order or reject NaN values (`OrderedFloat`, `NotNan`) | ordered-float |
 | `num-complex` | Complex numbers (`Complex<f64>`) | num-complex |
@@ -60,7 +61,7 @@ Only `default` features are enabled automatically.
 | **Binary Data** | | |
 | `raw_conversions` | POD types via bytemuck (`Raw<T>`, `RawVec<T>`) | bytemuck (with `derive`) |
 | `sha2` | SHA-256/SHA-512 hashing helpers | sha2 |
-| `blake3` | BLAKE3 hashing helpers (hex + 32-byte digest) | blake3 (default-features off) |
+| `blake3` | BLAKE3 hashing (hex + 32-byte digest), keyed hashing, key derivation | blake3 (default-features off) |
 | `md5` | MD5 hashing helpers (interop only — broken crypto) | md5 |
 | `zstd` | Buffer and stream compression, bounded decompression | zstd (bundled C via zstd-sys) |
 | **Temporary storage** | | |
@@ -248,14 +249,11 @@ See [PROGRESS.md](PROGRESS.md) for the full guide with examples.
 
 ### `vctrs`
 
-Access to the vctrs R package's maturing C API, plus the `#[derive(Vctrs)]` proc macro
-for defining custom vctrs-compatible classes.
+The `#[derive(Vctrs)]` proc macro for defining custom vctrs-compatible classes, and the
+functions that build their objects.
 
-**C API wrappers:**
-- `init_vctrs()` -- load function pointers via `R_GetCCallable`
-- `obj_is_vector()` -- check if object is a vctrs vector
-- `short_vec_size()` -- get vector size
-- `short_vec_recycle()` -- recycle to target size
+**Construction helpers:**
+- `new_vctr()`, `new_rcrd()`, `new_list_of()` -- the Rust counterparts of the vctrs functions
 
 **Derive macro:**
 - `#[derive(Vctrs)]` with `Vctr`, `Rcrd`, `ListOf` kinds
@@ -281,6 +279,7 @@ types such as `HashMap` and `HashSet`.
 **Provides:**
 - `RSerializeNative` / `RDeserializeNative` traits
 - `AsSerialize<T>` wrapper for returning `Serialize` types from `#[miniextendr]` functions
+- `Exact<T>` marker for arguments and return values that come back unchanged, 128-bit integers and maps with non-string keys included
 
 **Type mappings:** structs become named lists, `Vec<primitive>` becomes atomic vectors,
 `Option::None` becomes `NULL` (the type's `NA` in a field under an `as_*` helper).
@@ -292,12 +291,116 @@ JSON string serialization via `serde_json`. Implies `serde`.
 
 **Provides:**
 - `RSerialize` / `RDeserialize` traits (JSON-based)
-- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling` configuration
+- `JsonOptions`, `NaHandling`, `FactorHandling`, `SpecialFloatHandling`, `WholeNumberHandling`, `DataFrameHandling` configuration ([below](#json-options))
 - `json_from_sexp()`, `json_into_sexp()` and variants (strict, permissive, custom)
 - `JsonValue` / `RJsonValueOps` for working with JSON values
+- `serde_json::Map<String, JsonValue>` as an argument and a return type for a
+  named list ([conversion table](CONVERSION_MATRIX.md#json-values-and-objects-feature-gated)), and `json_object_from_sexp_with()` to read one with options
 - `RJsonBridge` converts serializable structs to native R values and back.
   Use `value.to_r_list()?` to propagate serialization errors, including
   unsupported map keys. Both directions return the error message as a string.
+  R has no scalars, so `from_r_list` reads a vector of length one as a single
+  JSON value, and a `Vec` field refuses it. `serde::from_r` reads both.
+
+#### JSON options
+
+`json_from_sexp_with(sexp, &opts)` gives a `JsonValue` and
+`json_object_from_sexp_with(sexp, &opts)` a `Map`. The conversions of arguments
+use the defaults.
+
+| Option | Applies to | Default | Other choices |
+|---|---|---|---|
+| `na` | `NA` | `NaHandling::Null` | `Error`, `String("NA".into())` |
+| `nan` | `NaN` | `SpecialFloatHandling::Error` | `Null`, `String` (`"NaN"`) |
+| `inf` | `Inf`, `-Inf` | `SpecialFloatHandling::Error` | `Null`, `String` (`"Infinity"`, `"-Infinity"`) |
+| `factor` | factors | `FactorHandling::Label` | `Index` (the 1-based code), `Error` |
+| `whole_number` | whole doubles such as `5` | `WholeNumberHandling::Float` (`5.0`) | `Integer` (`5`) |
+| `data_frame` | data frames | `DataFrameHandling::Columns` (`{"id":["a","b"]}`) | `Rows` (`[{"id":"a"},{"id":"b"}]`) |
+
+`JsonOptions::strict()` makes `NA` an error too, and `permissive()` makes `NaN`
+and the infinities `null`. Both keep the other defaults.
+
+R has no scalars, so a vector of length one is a single value: `"a"` is `"a"`,
+and `c("a", "b")` is `["a","b"]`. `I()` marks a vector that is an array for any
+length, as in jsonlite: `I("a")` is `["a"]`. The columns of a data frame are
+always arrays, for one row too.
+
+An error inside a list or a data frame says where the value is, the way R code
+reaches it:
+
+```text
+entry 'visits[[2]]$dose': NA is not allowed
+entry 'subjects$weight': NA is not allowed (elements 2, 5)
+```
+
+These options read a configuration of any shape, such as a plan whose fields
+only the engine behind the package knows. Tables become lists of records, and
+what the plan cannot hold is refused with its place:
+
+```rust
+use miniextendr_api::from_r::SexpError;
+use miniextendr_api::serde_impl::{
+    DataFrameHandling, FactorHandling, JsonOptions, json_object_from_sexp_with, serde_json,
+};
+use miniextendr_api::{SEXP, miniextendr};
+
+#[miniextendr]
+pub fn plan_json(plan: SEXP) -> Result<String, SexpError> {
+    let opts = JsonOptions::strict()
+        .factor(FactorHandling::Error)
+        .data_frame(DataFrameHandling::Rows);
+    let plan = json_object_from_sexp_with(plan, &opts)?;
+    Ok(serde_json::Value::Object(plan).to_string())
+}
+```
+
+```r
+plan_json(list(times = I(0), arms = data.frame(id = c("a", "b"), dose = c(1, 2))))
+#> [1] "{\"arms\":[{\"dose\":1.0,\"id\":\"a\"},{\"dose\":2.0,\"id\":\"b\"}],\"times\":[0.0]}"
+```
+
+A number typed in R without `L` is a double, so by default an R user's `5`
+reaches JSON code as `5.0`: `value.as_u64()` is `None`, and
+`serde_json::from_value()` refuses it for an integer field.
+`WholeNumberHandling::Integer` writes such a number as an integer:
+
+```rust
+use miniextendr_api::serde_impl::{
+    JsonOptions, JsonValue, WholeNumberHandling, json_object_from_sexp_with, serde_json,
+};
+use miniextendr_api::{SEXP, miniextendr};
+
+#[derive(serde::Deserialize)]
+struct Run { seed: u64, sizes: Vec<u32> }
+
+#[miniextendr]
+pub fn total(settings: SEXP) -> Result<f64, String> {
+    let opts = JsonOptions::new().whole_number(WholeNumberHandling::Integer);
+    let object = json_object_from_sexp_with(settings, &opts).map_err(|e| e.to_string())?;
+    let run: Run =
+        serde_json::from_value(JsonValue::Object(object)).map_err(|e| e.to_string())?;
+    Ok(run.seed as f64 + f64::from(run.sizes.iter().sum::<u32>()))
+}
+```
+
+```r
+total(list(seed = 42, sizes = c(10, 20)))
+#> [1] 72
+```
+
+- Only an exact conversion counts: no fractional part and a magnitude below
+  2^53. `2.5`, `1e300` and `-0.0` stay floats.
+- Each element of a vector is decided on its own, so `c(1, 2.5)` is `[1, 2.5]`.
+  A JSON array has no element type, and a count doesn't turn back into a float
+  because another element has a fraction or is `NA`.
+- The class of a double vector is not read. A `Date` is its number of days, a
+  `POSIXct` its number of seconds: whole seconds become integers, a time with a
+  fraction of a second stays a float.
+- Going back to R, an integer becomes an R integer when it fits, so `5` returns
+  as `5L`.
+
+When the target is a Rust type and not JSON, the native serde path needs no
+option for most fields; see [SERDE_R.md](SERDE_R.md#whole-numbers).
 
 The JSON and TOML adapters return `Option<usize>` from `array_len()`.
 An empty array gives `Some(0)`. Other shapes give `None`. Returning the
@@ -306,6 +409,16 @@ length to R uses an integer when it fits and a double for a longer array.
 ### `toml`
 
 TOML value conversions between R lists/strings and TOML.
+
+| Rust Type | From R | To R |
+|-----------|--------|------|
+| `toml::Value` (`TomlValue`) | One string holding a TOML document; NA is refused | A named list. Integers past the `i32` range become doubles, date-times become strings, an empty array becomes `list()` |
+| `Option<toml::Value>` | NULL -> `None` | `None` -> NULL |
+| `Vec<toml::Value>` | A character vector, one document per element; NA is refused | A list of named lists |
+| `Vec<Option<toml::Value>>` | NA -> `None` | A list with NULL for `None` |
+
+The two directions are not inverses: text comes in and R data goes out. Return
+`toml_to_string()` to give R the text.
 
 **Provides:**
 - `TomlValue` / `RTomlOps` type and adapter trait
@@ -324,6 +437,9 @@ N-dimensional array conversions between R vectors/matrices and the `ndarray` cra
 - Views: `ArrayView0`..`ArrayView6`, `ArrayViewD`
 - Mutable views: `ArrayViewMut0`..`ArrayViewMut6`, `ArrayViewMutD`
 - Shared: `ArcArray1`, `ArcArray2`
+- R memory: `RndVec<T>` and `RndMat<T>` own a root on an R vector or matrix and
+  give `view()` and `view_mut()` over its data, without a copy in either
+  direction
 
 **Adapter traits:** `RNdArrayOps`, `RNdIndex`, `RNdSlice`, `RNdSlice2D`
 
@@ -333,26 +449,77 @@ The `nalgebra` feature converts R vectors and matrices to and from nalgebra 0.35
 
 **Supported types:**
 - Dynamic: `DVector`, `DMatrix`
-- Static: `SVector<T, N>`, `SMatrix<T, R, C>`
+- Static: `SVector<T, N>`, `SMatrix<T, R, C>`. The R matrix must have exactly `R` rows and `C` columns
+- Optional: `Option<SMatrix<T, R, C>>`, where `None` is `NULL` in both directions
+- R memory: `RDVector<T>` and `RDMatrix<T>` are nalgebra matrices whose storage,
+  `RVecStorage`, is an R vector. They take and return it without a copy, and
+  `RVecStorage::new_vector` / `new_matrix` allocate a new one
+
+A static vector is a column: it reads a plain vector or a one-column matrix and
+returns a one-column matrix. Return a `DVector` for a plain vector.
 
 **Adapter traits:** `RVectorOps`, `RMatrixOps`
 
 ### `blas-lapack`
 
-The raw bindings `sys::dgemm_`, `sys::dgesv_` and `sys::dsyev_` call the BLAS
-and LAPACK that R uses. Each CHARACTER argument has a hidden length passed
-as `sys::FC_LEN_T` (`usize`). The safe adapters handle those arguments and
-validate the matrix sizes.
-- `linalg::matrix_product(m, n, k, a, b)` and `linalg::solve(n, nrhs, a, b)`:
-  safe adapters over column-major `&[f64]` that copy their inputs, check
-  every length and dimension (no overflow), never pass a zero-size problem to
-  Fortran, and report a singular matrix as `LinalgError::Singular { index }`.
-- `linalg::symmetric_eigen(n, a, vectors)` accepts a finite, exactly symmetric
-  column-major square matrix. It returns all values in ascending order.
-  With `vectors = true`, column `i` of the returned matrix corresponds to
-  `values[i]`. R's `eigen(symmetric = TRUE)` lists values in reverse order.
-  A nonconvergent solve returns `LinalgError::NonConvergence` and discards
-  partial results.
+Dense linear algebra with the BLAS and LAPACK that R itself uses, so a package
+gets R's numbers without a second copy of either library.
+The functions in `linalg` take column-major `&[f64]` buffers and return owned
+results:
+
+| Function | Computes | In base R |
+|---|---|---|
+| `matrix_product(m, n, k, a, b)` | `A B` | `%*%` |
+| `matrix_vector_product(m, n, a, x, transpose)` | `A x` or `A' x` | `%*%`, `crossprod()` |
+| `crossprod(m, n, a)`, `tcrossprod(m, n, a)` | `A' A`, `A A'` | `crossprod()`, `tcrossprod()` |
+| `solve(n, nrhs, a, b, tol)` | `X` in `A X = B` | `solve()` |
+| `reciprocal_condition(n, a, norm)` | The reciprocal condition number | `rcond()` |
+| `triangular_solve(n, nrhs, a, b, triangle, transpose)` | `X` for a triangular `A` | `backsolve()`, `forwardsolve()` |
+| `cholesky(n, a, triangle)` | `U` in `A = U' U`, or `L` in `A = L L'` | `chol()` |
+| `cholesky_solve(n, nrhs, factor, b, triangle)`, `cholesky_inverse(n, factor, triangle)` | `X`, or the inverse of `A`, from its factor | `chol2inv()` |
+| `pivoted_qr(m, n, a)` | A `PivotedQr` with `q()`, `r()`, `pivot()`, `rank(tol)`, `multiply_q()` and `least_squares(nrhs, b, tol)` | `qr(LAPACK = TRUE)` and the `qr.*()` functions |
+| `svd(m, n, a, vectors)` | Singular values, and `U` and `V'` | `La.svd()` |
+| `symmetric_eigen(n, a, vectors)` | Ascending eigenvalues, and orthonormal eigenvectors | `eigen(symmetric = TRUE)`, which is descending |
+| `general_eigen(n, a, vectors)` | Complex eigenvalues and eigenvectors, unsorted | `eigen(symmetric = FALSE)` |
+
+```rust
+use miniextendr_api::linalg::{LinalgError, pivoted_qr};
+use miniextendr_api::miniextendr;
+
+/// Least squares coefficients of `y` on the columns of `x` (`n` rows).
+#[miniextendr]
+fn fit(n: i32, x: &[f64], y: &[f64]) -> Result<Vec<f64>, String> {
+    let rows = usize::try_from(n).map_err(|e| e.to_string())?;
+    let qr = pivoted_qr(rows, x.len() / rows.max(1), x).map_err(|e| e.to_string())?;
+    match qr.least_squares(1, y, 1e-7) {
+        Err(LinalgError::RankDeficient { rank, .. }) => {
+            Err(format!("only columns {:?} are independent", &qr.pivot()[..rank]))
+        }
+        other => other.map_err(|e| e.to_string()),
+    }
+}
+```
+
+- The inputs are never modified. Every length and dimension is checked without
+  overflow before Fortran is called, and a zero-size problem is answered
+  without calling it.
+- A problem without an answer is a `LinalgError` that says why: `Singular`,
+  `ComputationallySingular` (below the `tol` of `solve`, as in base R),
+  `NotPositiveDefinite`, `RankDeficient` or `NonConvergence`. Nothing falls
+  back to a pseudoinverse or a regularised problem.
+- The factorisations, eigenvalues, condition numbers and `solve` with a `tol`
+  refuse NaN and infinite values. Products and solves from a factor or a
+  triangle let them through, but a BLAS may skip a term whose multiplier is
+  zero.
+- `general_eigen` returns `Rcomplex`, which converts to an R complex vector.
+  With the `num-complex` feature, `num_complex_impl::from_rcomplex` turns one
+  into a `Complex<f64>`.
+- Complex matrices are not covered.
+
+The raw routines are in `sys`, under their Fortran names with an underscore
+(`sys::dgemm_`, `sys::dgesv_`). Each CHARACTER argument has a hidden length
+passed as `sys::FC_LEN_T` (`usize`). Besides the routines behind the functions
+above, `sys` has `ddot_`, `daxpy_`, `dscal_`, `dnrm2_`, `dtrsm_` and `dsyevr_`.
 
 Linking is not automatic for R packages: declare a package feature that
 forwards to `miniextendr-api/blas-lapack`, which `configure` turns into
@@ -421,6 +588,61 @@ bigint_choose("100", "50")
 #> [1] "100891344545564193334812497256"
 ```
 
+### `num-rational`
+
+Exact fractions as text.
+
+| Rust Type | R Type | Conversion |
+|-----------|--------|------------|
+| `Ratio<i32>`, `Ratio<i64>` | `character(1)` | `"p/q"`, or `"p"` for a whole number |
+| `BigRational` (`Ratio<BigInt>`, also needs `num-bigint`) | `character(1)` | Same, of any size |
+
+`Option<T>`, `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>` and `[T; N]` convert too,
+with `NA` as `None`. A returned fraction is always character, in lowest terms
+as the arithmetic of `num-rational` leaves it. Text is read as `"p/q"` or
+`"p"` and reduced. Integers and whole doubles are read as `p/1`. A fractional
+double is refused, because `1/3` computed in R is not exactly a third: write
+`"1/3"`. A zero denominator, and a fraction whose reduced form does not fit the
+integer type, are argument errors.
+
+The feature adds conversions only. Use `num_rational`'s own methods for the
+arithmetic; `Ratio<i64>` arithmetic overflows as `i64` does, and `BigRational`
+doesn't.
+
+#### Example
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::prelude::*;
+
+#[miniextendr]
+pub fn add_fractions(a: Ratio<i64>, b: Ratio<i64>) -> Ratio<i64> {
+    a + b
+}
+
+#[miniextendr]
+pub fn total(x: Vec<BigRational>) -> Option<BigRational> {
+    x.into_iter().reduce(|a, b| a + b)
+}
+```
+
+In R:
+
+```r
+add_fractions("1/3", "1/6")
+#> [1] "1/2"
+
+add_fractions("1/3", 1L)
+#> [1] "4/3"
+
+add_fractions("1/3", 0.5)
+# Error: 'b' must be a single whole number or "p/q" string: not a whole number,
+#   write a fraction as text such as "1/3"
+
+total(c("1/2", "1/3", "1/6"))
+#> [1] "1"
+```
+
 ### `rust_decimal`
 
 Fixed-point decimal numbers via character string representation.
@@ -467,8 +689,11 @@ and vectors and return R doubles.
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
 | `OrderedFloat<f64>`, `OrderedFloat<f32>` | `numeric` | NaN sorts after all other values |
+| `Option<OrderedFloat<f64>>` | `numeric` | NA and `NULL` are `None`; `None` returns as `NA_real_` |
+| `Vec<Option<OrderedFloat<f64>>>` | `numeric` | NA is `None` in both directions |
 | `NotNan<f64>` | `numeric` | Rejects NA and NaN, accepts both infinities |
 | `NotNan<f32>` | `numeric` | Also requires exact representation as an f32 |
+| `Vec<NotNan<f64>>` | `numeric` | Rejects NA and NaN in any element |
 | `Vec<Option<NotNan<f64>>>` | `numeric` | Preserves NA positions, rejects NaN |
 
 Use `Option<NotNan<f64>>` for a scalar that may be missing. The same optional
@@ -515,7 +740,10 @@ Complex number support using R's native `CPLXSXP`.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `Complex<f64>` | `complex` | Native R complex type |
+| `Complex<f64>` | `complex` | Native R complex type; NA is refused |
+| `Option<Complex<f64>>` | `complex` | NA and `NULL` are `None`; `None` returns as `NA_complex_` |
+| `Vec<Complex<f64>>` | `complex` | NA is refused, naming the elements |
+| `Vec<Option<Complex<f64>>>` | `complex` | NA is `None` in both directions |
 
 **Adapter trait:** `RComplexOps`
 
@@ -873,11 +1101,14 @@ macro features.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `OffsetDateTime` | `POSIXct` | Timezone-aware datetime |
+| `OffsetDateTime` | `POSIXct` | Read and returned in UTC |
 | `Date` | `Date` | Calendar date |
-| `Duration` | `difftime` | Time duration |
+| `Duration` | `difftime` | Signed nanosecond-precision duration, read in its `units` and returned in seconds |
 
-**Types:** `RDateTimeFormat`, `RDuration`
+**Adapter traits:** `RDateTimeFormat`, `RDuration`
+
+`std::time::Duration` converts to and from a `difftime` without a feature (see
+[Durations](CONVERSION_MATRIX.md#durations-difftime)).
 
 ---
 
@@ -892,7 +1123,7 @@ is required.
 | `Timestamp` | `POSIXct` (UTC) | Nanosecond-precision Unix timestamp |
 | `Zoned` | `POSIXct` + `tzone` attr | Preserves IANA timezone identity |
 | `civil::Date` | `Date` | Calendar date (no timezone) |
-| `SignedDuration` | `difftime` (secs) | Signed nanosecond-precision duration |
+| `SignedDuration` | `difftime` | Signed nanosecond-precision duration, read in its `units` and returned in seconds |
 
 **Adapter traits** (for `ExternalPtr` wrapping):
 `RTimestamp`, `RDate`, `RZoned`, `RSignedDuration`, `RSpan`, `RDateTime`, `RTime`
@@ -981,7 +1212,10 @@ Small-vector optimization types that avoid heap allocation for small collections
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
 | `TinyVec<[T; N]>` | vector | Inline up to N, then spills to heap |
-| `ArrayVec<[T; N]>` | vector | Fixed capacity N, never allocates |
+| `ArrayVec<[T; N]>` | vector | Fixed capacity N, never allocates; a longer R vector is refused |
+| `Option<TinyVec<[T; N]>>`, `Option<ArrayVec<[T; N]>>` | vector or `NULL` | `None` is `NULL` in both directions |
+
+NA passes through as `T`'s own bit pattern, as in `Vec<T>`.
 
 ---
 
@@ -1033,7 +1267,9 @@ Choose how to handle missing values when packing an R logical vector.
 
 | Rust Type | R Type | Notes |
 |-----------|--------|-------|
-| `RBitVec` | `logical` | One bit per value. Rejects any `NA`. |
+| `RBitVec` (`BitVec<u8, Lsb0>`) | `logical` | One bit per value. Rejects any `NA`. |
+| `BitVec<u8, Msb0>` | `logical` | The same, filling each byte from its highest bit. |
+| `Option<RBitVec>`, `Option<BitVec<u8, Msb0>>` | `logical` or `NULL` | `None` is `NULL` in both directions. A lone `NA` is refused. |
 | `RBitVecNA` | `logical` | One value bit and one missingness bit per element. |
 | `Option<RBitVecNA>` | `logical` or `NULL` | Only `NULL` means the vector is absent. |
 
@@ -1110,11 +1346,23 @@ Fast cryptographic hashing (SIMD-accelerated, 32-byte digests).
 - `blake3_str(s) -> String` -- BLAKE3 of a string, as 64-char hex
 - `blake3_hex(data) -> String` -- BLAKE3 of bytes, as 64-char hex
 - `blake3_bytes(data) -> Vec<u8>` -- BLAKE3 of bytes, raw 32-byte digest
+- `blake3_keyed_str(key, s) -> Result<String, String>` -- keyed hash (MAC) of a string, as 64-char hex
+- `blake3_keyed_hex(key, data) -> Result<String, String>` -- keyed hash of bytes, as 64-char hex
+- `blake3_keyed_bytes(key, data) -> Result<Vec<u8>, String>` -- keyed hash of bytes, raw 32-byte digest
+- `blake3_derive_key(context, key_material) -> Vec<u8>` -- 32-byte key derived from key material
+
+The key of a keyed hash must be exactly 32 bytes; any other length is an `Err`
+that names the length. It must be secret and random (or derived), not a password.
+
+BLAKE3 requires the `context` of `blake3_derive_key` to be a hard-coded, globally
+unique, application-specific string. Write it as a literal in the Rust source, for
+example `"mypackage 2026-01-15 cache authentication key"`, and never take it from an
+R argument. Data that varies goes in `key_material`.
 
 #### Example
 
 ```rust
-use miniextendr_api::blake3_impl::{blake3_str, blake3_bytes};
+use miniextendr_api::blake3_impl::{blake3_bytes, blake3_keyed_str, blake3_str};
 
 #[miniextendr]
 fn hash_string(s: String) -> String {
@@ -1124,6 +1372,11 @@ fn hash_string(s: String) -> String {
 #[miniextendr]
 fn hash_raw(data: Vec<u8>) -> Vec<u8> {
     blake3_bytes(&data)
+}
+
+#[miniextendr]
+fn sign(key: Vec<u8>, message: String) -> Result<String, String> {
+    blake3_keyed_str(&key, &message)
 }
 ```
 
@@ -1218,10 +1471,14 @@ identical(unserialize(zstd_decompress_bounded(compressed, length(data))), mtcars
 
 Table formatting for producing ASCII/Unicode tables from data.
 
+A `tabled::Table` returned from Rust becomes one string, the text it renders
+to. It has no conversion from R.
+
 **Provides:**
 - `table_to_string()`, `table_to_string_styled()`, `table_to_string_opts()`
 - `table_from_vecs()`, `builder_to_string()`
-- Re-exports: `Table`, `Tabled`, `Builder`
+- Re-exports: `Table`, `Tabled`, `Builder`, and in `tabled_impl` the settings
+  `Alignment`, `Columns`, `Concat`, `Modify`, `Span`, `Style` and `Width`
 
 #### Example
 
@@ -1262,9 +1519,14 @@ Foundation for DataFusion and other Arrow-based tools.
 
 **Supported types (zero-copy where R memory layout matches Arrow):**
 - Scalar arrays: `Float64Array`, `Int32Array`, `BooleanArray`, `StringArray`, etc.
-- `RecordBatch` -- round-trips R data.frames column by column. On return to R,
-  `try_into_sexp()` reports an `RError` before converting columns if the row count
-  exceeds `i32::MAX`, the limit for compact row names.
+- `RecordBatch` -- round-trips R data.frames column by column. Dates, times,
+  factors, decimals, binary, list and struct columns convert too. On return to R,
+  `try_into_sexp()` reports an `RError` if the row count exceeds `i32::MAX`, the
+  limit for compact row names, or if columns have an Arrow type without an R
+  equivalent, naming each of them.
+- `RecordBatches` -- returns any number of batches as one data.frame. It reads
+  every `RecordBatchReader`, such as those of the `parquet`, `arrow-ipc` and
+  `arrow-csv` crates, and converts to and from the stream of a C library.
 
 See [ARROW.md](ARROW.md) for the full guide.
 
@@ -1322,6 +1584,10 @@ pub fn process_data(n: i32) -> i32 {
 }
 ```
 
+`log::LevelFilter` converts as a choice string in both directions: `"off"`,
+`"error"`, `"warn"`, `"info"`, `"debug"` or `"trace"`. From R, a unique prefix
+matches, `NULL` selects the first choice (`"off"`) and `NA` is refused.
+
 ---
 
 ## Diagnostic Features
@@ -1366,7 +1632,7 @@ See [FEATURE_DEFAULTS.md](FEATURE_DEFAULTS.md) for the full guide with examples.
 |---------|--------|---------|
 | `strict-default` | Strict checked conversions for lossy types | `no_strict` |
 | `coerce-default` | Auto-coerce parameters | `no_coerce` |
-| `no-preconditions-default` | Drop the R-side type checks from every wrapper | `preconditions` |
+| `no-preconditions-default` | Drop the type guards that wrappers run in R ([which ones](ARGUMENT_CHECKS.md#guards-that-stay-in-r)) | `preconditions` |
 | `r6-default` | R6 class system for impl blocks | `env`, `s7`, etc. |
 | `s7-default` | S7 class system for impl blocks | `env`, `r6`, etc. |
 

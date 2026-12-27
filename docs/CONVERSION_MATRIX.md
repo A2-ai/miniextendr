@@ -10,11 +10,11 @@ This document describes R-to-Rust (`TryFromSexp`) and Rust-to-R (`IntoR`) conver
 
 ### Normal Mode (default)
 
-Native Rust types use their corresponding R storage: `i32` accepts a non-factor `INTSXP`, `f64` accepts `REALSXP`, and `bool` accepts `LGLSXP`. The generated R precondition says the same (`is.integer()` for `i32` / `Vec<i32>`, `is.double()` for `f64` / `Vec<f64>`; a borrowed scalar such as `&i32` or `&mut f64` is checked as the scalar is), so `f(3)` on an `i32` parameter fails at the R boundary with "'x' must be integer" rather than inside Rust with "expected INTSXP, got REALSXP". A non-optional numeric vector (`Vec<i64>`, `Vec<f32>`, ...) rejects `NA` at its index; bind `Vec<Option<T>>` when the caller may pass NA. Non-native numeric types (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`) and their `Vec<T>` forms already accept integer, double, logical, and raw inputs through checked conversion. No attribute is needed.
+Native Rust types use their corresponding R storage: `i32` accepts a non-factor `INTSXP`, `f64` accepts `REALSXP`, and `bool` accepts `LGLSXP`. The argument's type check says the same (a borrowed scalar such as `&i32` or `&mut f64` is checked as the scalar is) and runs before the next argument is evaluated, so `f(3)` on an `i32` parameter fails with "'x' must be a single integer: got numeric". A wrapper that keeps [R guards](ARGUMENT_CHECKS.md#guards-that-stay-in-r) tests `is.integer()` for `i32` / `Vec<i32>` and `is.double()` for `f64` / `Vec<f64>`, and says "'x' must be integer". A non-optional numeric vector (`Vec<i64>`, `Vec<f32>`, ...) rejects `NA` at its index; bind `Vec<Option<T>>` when the caller may pass NA. Non-native numeric types (`i8`, `i16`, `u16`, `u32`, `i64`, `u64`, `isize`, `usize`, `f32`) and their `Vec<T>` forms already accept integer, double, logical, and raw inputs through checked conversion. No attribute is needed.
 
 ### Coerce Mode (`#[miniextendr(coerce)]`)
 
-Coercion preserves every input type accepted in normal mode. Non-native numeric scalars and vectors use the same checked multi-source converters. The native `i32` / `Vec<i32>` additionally accept whole-number doubles, logicals, and raws (`3` reaches an `i32` parameter as `3L`; `3.5`, `NA`, and out-of-range values are errors), and the native `f64` / `Vec<f64>` additionally accept integers, logicals, and raws. NA follows `as.integer()` / `as.numeric()`: it propagates where the declared type can carry it (`f64` and `Vec<f64>` receive `NA_real_` for an integer or logical `NA`; `Vec<i32>` receives `NA_integer_` for `NA_real_` or a logical `NA`), while a scalar `i32` keeps rejecting `NA` as it does without coerce. A free function taking one signed integer vector can let Rust check plain doubles for fractional values while converting them. For example, a coerced `Vec<i32>` reports both the fractional value and the out-of-range value in `c(1, 2.5, 2^31)`. Classed inputs retain R's whole-number predicate, including its method dispatch. The wrapper also keeps the scan when another argument, a hook, RNG setup or a subsequent check could change which error comes first. Borrowed slices (`&[i32]`, `&[f64]`) stay single-type because they cannot allocate a converted copy. `bool` and `Vec<bool>` additionally accept integer `0` and `1`, while retaining logical inputs; NA and other integers are errors. Vector conversion reports all failing indices in one diagnostic.
+Coercion preserves every input type accepted in normal mode. Non-native numeric scalars and vectors use the same checked multi-source converters. The native `i32` / `Vec<i32>` additionally accept whole-number doubles, logicals, and raws (`3` reaches an `i32` parameter as `3L`; `3.5`, `NA`, and out-of-range values are errors), and the native `f64` / `Vec<f64>` additionally accept integers, logicals, and raws. NA follows `as.integer()` / `as.numeric()`: it propagates where the declared type can carry it (`f64` and `Vec<f64>` receive `NA_real_` for an integer or logical `NA`; `Vec<i32>` receives `NA_integer_` for `NA_real_` or a logical `NA`), while a scalar `i32` keeps rejecting `NA` as it does without coerce. A free function taking one signed integer vector can let Rust check plain doubles for fractional values while converting them. For example, a coerced `Vec<i32>` reports both the fractional value and the out-of-range value in `c(1, 2.5, 2^31)`. Classed inputs retain R's whole-number predicate, including its method dispatch. The wrapper also keeps the scan when another argument, a hook, RNG setup or a subsequent check could change which error comes first. Borrowed slices (`&[i32]`, `&[f64]`) stay single-type because they cannot allocate a converted copy. `bool` and `Vec<bool>` additionally accept integer `0` and `1`, while retaining logical inputs; NA and other integers are errors. Eager vector conversion reports all failing indices in one diagnostic.
 
 The NA-carrying forms widen the same way (#2274). `Option<i32>`, `Option<f64>` and `Option<bool>` read `NULL` as `None`, convert any other value as their plain coerced type does, and read an `NA` of any accepted R type as `None`: `NA_real_` or a logical `NA` into `Option<i32>`, an integer `NA` into `Option<bool>`. `NaN` stays an error for `Option<i32>` and a value for `Option<f64>`, as without coerce. `Vec<Option<i32>>`, `Vec<Option<f64>>` and `Vec<Option<bool>>` convert element-wise, read each `NA` element as `None`, and report every failing element in one diagnostic; like `Vec<T>`, they refuse `NULL`. The R precondition of an `Option<T>` is its scalar's widened check behind `is.null()` and the plain-`NA` test of every optional scalar ("must be NULL or integer or whole-number numeric"), that of a `Vec<Option<T>>` its vector's. The `Option<T>` and `Vec<Option<T>>` forms of the non-native numeric types already read every numeric source, so `coerce` keeps their conversion.
 
@@ -27,6 +27,13 @@ The NA-carrying forms widen the same way (#2274). `Option<i32>`, `Option<f64>` a
 | `Vec<Option<f64>>` | double, integer, logical, raw vector | each `NA` element |
 | `Vec<Option<bool>>` | logical vector, integer vector of `0`, `1` and `NA` | each `NA` element |
 
+For `i32`, `f64` and `bool`, `RVector<T>` and `RVector<Option<T>>` accept the
+same storage types as the corresponding `Vec` forms, but validate individual
+values [on access](TYPE_CONVERSIONS.md#coercion-on-access). For example,
+`RVector<Option<i32>>` can read `-2147483648` as `Some(i32::MIN)` and an
+adjacent `NA_real_` as `None` without checking an unrelated fractional value.
+Returning this vector to R preserves the checks, not the original attributes.
+
 `Missing<T>` of any coerced form (`Missing<i32>`, `Missing<Vec<f64>>`, `Missing<Option<bool>>`, ...) reads an absent argument as `Missing::Absent` and converts a supplied one as `T` does under coerce. Like every `Missing<T>`, it has no R type precondition, so the coerced conversion is its only check.
 
 `no_na` on a coerced parameter checks the argument with `anyNA()`'s rules before the coerced conversion runs, in the C wrapper as well as in the R guard, and raises the guard's condition ("'x' must not be NA", `e$param`). A `.Call()` that skips the R wrapper therefore cannot pass an `NA` that an `Option<T>` or `Vec<Option<T>>` form would read as `None`.
@@ -35,7 +42,7 @@ The option can apply to a function, one parameter, or every function through `co
 
 ### Strict Mode (`#[miniextendr(strict)]`)
 
-Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected, by the R wrapper's guard before later arguments are evaluated and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
+Only `INTSXP` and `REALSXP` are accepted. `RAWSXP` and `LGLSXP` are rejected before later arguments are evaluated, whether [Rust or an R guard](ARGUMENT_CHECKS.md) makes the check, and by the Rust reader. A `REALSXP` object (a `Date`, `POSIXct`, `difftime`, any classed double) is read only when R's `is.numeric()` returns `TRUE`. Additionally, wide integer outputs (`i64`, `u64`, `isize`, `usize`) outside R's integer range cause a panic (R error) instead of silently widening to `REALSXP` (`f64`).
 
 ---
 
@@ -70,17 +77,17 @@ These types require an exact R type match. Length must be 1.
 | `Option<bool>` | LGLSXP | `None` | `None` (it is the logical NA) | `None` |
 | `Option<Rboolean>` | LGLSXP | `None` | `None` (it is the logical NA) | `None` |
 | `Option<String>` | STRSXP | `None` | `None` | `None` |
+| `Option<Cow<str>>` | STRSXP | `None` | `None` | `None` |
 
 A plain `NA` is R's untyped missing value: a logical vector of length one
 holding `NA`, which `c(NA, 1L)` turns into `NA_integer_`. R users write `f(NA)`
 to mean "no value", so an optional scalar reads it as `None`, as it reads
-`NULL` (#2305). The R-side check passes it next to `NULL`, by type and length
-only (`is.null(x) || (is.logical(x) && length(x) == 1L && is.na(x)) ||
-is.integer(x)`, attributes not looked at), and the conversion reads it as
-`None` too, so a `.Call()` that skips the wrapper agrees. Every other value
+`NULL` (#2305). The type check passes it next to `NULL` (as `is.logical(x) &&
+length(x) == 1L && is.na(x)`, attributes not looked at), and the conversion
+reads it as `None` too, so a `.Call()` that skips the wrapper agrees. Every other value
 keeps its check, and the messages keep naming the type: a double for an
-`Option<i32>` is still refused without `coerce` (`'x' must be NULL or
-integer`), and so are `c(NA, NA)` and `TRUE`. The same holds for the other
+`Option<i32>` is still refused without `coerce` (`'x' must be NULL or a single
+integer: got numeric`), and so are `c(NA, NA)` and `TRUE`. The same holds for the other
 optional scalars: the multi-source numerics (`Option<i64>`, `Option<u32>`,
 `Option<f32>`, ...), the other string forms (`Option<&str>`,
 `Option<Box<str>>`, `Option<PathBuf>`, `Option<OsString>`, the
@@ -109,7 +116,7 @@ or an integer vector`) and `Option<Vec<Option<bool>>>` reads it as
 | Rust Type | On NULL | Otherwise | On failure |
 |-----------|---------|-----------|------------|
 | `Option<Vec<T>>`, `Option<HashMap<String, V>>`, `Option<BTreeMap<String, V>>`, `Option<HashSet<T>>`, `Option<BTreeSet<T>>` | `None` | `Some(..)` of the inner conversion | The inner error |
-| `Option<DataFrame>` | `None` | `Some(DataFrame)`: a view of the same object, so class, attributes, row names and `NA` cells are untouched | `DataFrame`'s error: `'x' must be NULL or a data frame: got numeric` |
+| `Option<DataFrame>` | `None` | `Some(DataFrame)`: a rooted handle to the same object, so class, attributes, row names and `NA` cells are untouched | `DataFrame`'s error: `'x' must be NULL or a data frame: got numeric` |
 | `Option<Either<L, R>>` (feature `either`) | `None`, before either arm is tried | `Some(Either)`: `L` first, then `R`, exactly as `Either<L, R>` | `Either`'s error, both arms' reasons: `'x' must be NULL or a single double or a single string: got integer` |
 
 Neither `DataFrame` nor `Either` has an R-side type check, so neither optional
@@ -146,16 +153,44 @@ These types accept `INTSXP`, `REALSXP`, `RAWSXP`, and `LGLSXP`:
 
 ### Strict Mode Scalar Types
 
-Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected. The R guard refuses them (`'x' must be numeric`); a rejected value is an argument error (`kind = "conversion"`), not a panic:
+Only `INTSXP` and `REALSXP` accepted; `RAWSXP` and `LGLSXP` are rejected. They are refused before the next argument is evaluated (`'x' must be a single whole number: got logical`); a rejected value is an argument error (`kind = "conversion"`), not a panic:
 
 | Rust Type | INTSXP | REALSXP | RAWSXP | LGLSXP |
 |-----------|--------|---------|--------|--------|
-| `i64` (strict) | Widen i32->i64 | f64->i64 (reject frac/NaN) | **Rejected in R** | **Rejected in R** |
-| `u64` (strict) | i32->u64 (reject neg) | f64->u64 (reject frac/neg) | **Rejected in R** | **Rejected in R** |
-| `isize` (strict) | Delegates to i64 | Delegates to i64 | **Rejected in R** | **Rejected in R** |
-| `usize` (strict) | Delegates to u64 | Delegates to u64 | **Rejected in R** | **Rejected in R** |
+| `i64` (strict) | Widen i32->i64 | f64->i64 (reject frac/NaN) | **Rejected** | **Rejected** |
+| `u64` (strict) | i32->u64 (reject neg) | f64->u64 (reject frac/neg) | **Rejected** | **Rejected** |
+| `isize` (strict) | Delegates to i64 | Delegates to i64 | **Rejected** | **Rejected** |
+| `usize` (strict) | Delegates to u64 | Delegates to u64 | **Rejected** | **Rejected** |
 
-An explicitly strict `Option<T>` (`Strict<Option<T>>`, or `strict` on the parameter) reads `NULL` and a plain `NA` as `None` and rejects every other logical in R too.
+An explicitly strict `Option<T>` (`Strict<Option<T>>`, or `strict` on the parameter) reads `NULL` and a plain `NA` as `None` and rejects every other logical.
+
+### 128-Bit Integers
+
+R has no type for `i128` and `u128`, so they travel as decimal text (`character`), and no feature is needed. Reading takes that text, or whole numbers under the rules of the strict `i64` and `u64` readers above:
+
+| Rust Type | STRSXP | INTSXP | REALSXP | RAWSXP | LGLSXP |
+|-----------|--------|--------|---------|--------|--------|
+| `i128` | Decimal digits with an optional sign, in the type's range | Widen i32->i128 | f64->i128 (reject frac/NaN/Inf) | Error | Error |
+| `u128` | As `i128`, without a minus sign | i32->u128 (reject neg) | f64->u128 (reject frac/neg/NaN/Inf) | Error | Error |
+
+A double is read as the integer it is, as for `i64`: above 2^53 it may already have been rounded in R, so pass text there. A factor is refused, and so is a double object for which R's `is.numeric()` returns `FALSE`, such as a `Date`.
+
+`Option<T>` reads `NULL`, a plain `NA` and an `NA` of any of the three accepted types as `None`. `Vec<T>` refuses `NA`, `Vec<Option<T>>` reads it as `None`, and both list every failing element in one error (`invalid integer: invalid digit found in string (elements 2, 4); NA is not allowed (element 3)`). `Box<[T]>` and `[T; N]` read as `Vec<T>` does.
+
+`strict` and `coerce` on a function change nothing for these types: the reader already refuses logical and raw input, and the output is exact. On the parameter itself both are compile errors.
+
+### Fractions (`num-rational`)
+
+`Ratio<i32>`, `Ratio<i64>` and, with `num-bigint`, `BigRational` read as the 128-bit integers do, in the same shapes and from the same R types, with this text:
+
+| Input | Read as |
+|-------|---------|
+| `"6/-4"` | `-3/2`: reduced, with a positive denominator |
+| `"5"`, `5L`, `5` | `5/1` |
+| `0.5` | Error: `not a whole number, write a fraction as text such as "1/3"` |
+| `"1/0"` | Error: `invalid fraction: zero denominator` |
+| `"1/-9223372036854775808"` into `Ratio<i64>` | Error: `invalid fraction: value out of range`, since the reduced denominator is 2^63 |
+| `"0.5"`, `"1 / 2"`, `""` | Error: `invalid fraction: expected "p/q" or "p" with whole numbers` |
 
 ### Vector Types
 
@@ -168,6 +203,11 @@ Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
 | `Vec<u8>` / `&[u8]` | RAWSXP only | Direct memcpy |
 | `Vec<bool>` | LGLSXP only | Each logical->bool; NA causes error |
 | `Vec<String>` | STRSXP only | Each CHARSXP->String; NA becomes `""` (lossy) |
+| `Vec<Box<str>>` / `Vec<Rc<str>>` / `Vec<Arc<str>>` / `Vec<PathBuf>` / `Vec<OsString>` | STRSXP only | As `Vec<String>`: NA becomes `""` |
+| `Vec<Option<Box<str>>>` / `Vec<Option<Rc<str>>>` / `Vec<Option<Arc<str>>>` / `Vec<Option<PathBuf>>` / `Vec<Option<OsString>>` | STRSXP only | NA_character_ -> None |
+| `Vec<HashMap<String, V>>` / `Vec<BTreeMap<String, V>>` | VECSXP only | Each element is a named list; a duplicate name is refused |
+| `Vec<&T>` / `Vec<Option<&mut T>>` (`T` a native type) | VECSXP only | Each element is a length-one vector of `T`'s own type, borrowed in place; under `Option` a NULL element -> None. Two mutable elements may not share storage |
+| `Vec<Option<&mut [T]>>` (`T` a native type) | VECSXP only | Each element is a vector of `T`'s own type, borrowed in place; a NULL element -> None |
 | `Vec<Option<i32>>` | INTSXP only | NA_integer_ -> None |
 | `Vec<Option<f64>>` | REALSXP only | NA_real_ -> None |
 | `Vec<Option<bool>>` | LGLSXP only | NA_logical -> None |
@@ -185,8 +225,8 @@ Vector conversions (`Vec<T>`) follow the same source-type rules as scalars:
 | `Vec<Option<List>>` | VECSXP only | NULL element -> None; any other element as for `Vec<List>` |
 | `NamedVec<T>` | What `Vec<T>` accepts, without a `dim` or `class` attribute | Values as `Vec<T>` reads them, so NA follows `T`; names in order, duplicates and `""` kept, `None` without a `names` attribute, an NA name refused with every position listed. A matrix or array and a classed object (factor, `Date`, ...) are refused, saying why (#1945). Returned, it gives the values with their names |
 | `Option<NamedVec<T>>` | The same, or NULL | NULL -> None; anything else as for `NamedVec<T>` |
-| `RFunction` | CLOSXP, BUILTINSXP, SPECIALSXP (what `is.function()` accepts) | A view of the function, no copy, not rooted past the call (#1947). Refused otherwise: R check `'f' must be a function`, conversion `'f' must be a function: got integer`. Returned, it is the function |
-| `Option<RFunction>` | A function or NULL | NULL -> None; a plain `NA` is refused (`'f' must be NULL or a function`) |
+| `RFunction` | CLOSXP, BUILTINSXP, SPECIALSXP (what `is.function()` accepts) | A view of the function, no copy, not rooted past the call (#1947). Refused otherwise: `'f' must be a function: got integer`. Returned, it is the function |
+| `Option<RFunction>` | A function or NULL | NULL -> None; a plain `NA` is refused (`'f' must be NULL or a function: got logical`) |
 
 ### Parsing and Reading Markers
 
@@ -242,18 +282,16 @@ conversion, so `c("bad", "")` reports `"bad"` and `c("1", "")` reports the
 missing value. `Option<AsDenseNumericVec>` accepts `NULL` as `None` and
 `no_na(message = "...")` customizes the refusal.
 
-The generated R type check for `AsNumeric` / `AsNumericVec` / `AsDenseNumericVec` (and
-`AsInteger` / `AsIntegerVec`, which read the same inputs) is
-`is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)` ("'x' must
-be numeric, logical, character, or factor"; plus length 1 for `AsNumeric` and `AsInteger`, and
+The type check for `AsNumeric` / `AsNumericVec` / `AsDenseNumericVec` (and
+`AsInteger` / `AsIntegerVec`, which read the same inputs) is that of
+`is.numeric(x) || is.logical(x) || is.character(x) || is.factor(x)` (plus length 1 for `AsNumeric` and `AsInteger`, and
 `is.null(x) ||` under `Option<…>`, which for `AsNumeric` also passes a plain
 `NA`, #2305: `Option<AsNumeric>` reads it as `Some(AsNumeric(None))`, the
-marker's own `NA`). For `AsCharacter` / `AsCharacterVec` it is
-`is.atomic(x)` ("'x' must be atomic", base R's own wording; plus length 1 for
-`AsCharacter`), which refuses lists and data frames before `.Call`. `AsFromStr` /
-`AsFromStrVec` have no R precondition; their errors come from the conversion.
-Either way the argument error is the same condition (#1591); a conversion
-failure reads `'dv' must be numeric: non-numeric value(s): "BLQ" (element 2)`
+marker's own `NA`). For `AsCharacter` / `AsCharacterVec` it is that of
+`is.atomic(x)` (plus length 1 for `AsCharacter`), which refuses lists and data
+frames. `AsFromStr` / `AsFromStrVec` have no type check; their errors come from
+the conversion. Either way the argument error is the same condition (#1591); a
+conversion failure reads `'dv' must be numeric: non-numeric value(s): "BLQ" (element 2)`
 (`a single number` for `AsNumeric`; `integer` / `a single whole number` for
 `AsIntegerVec` / `AsInteger`), with the Rust type in `e$rust_type`
 ([ERROR_HANDLING.md](ERROR_HANDLING.md#type-conversion-errors)).
@@ -327,7 +365,8 @@ each field name once, from the first refusal that has it.
 | `String` / `&str` | STRSXP | UTF-8 encoding via `Rf_mkCharLenCE` |
 | `char` | STRSXP | Single UTF-8 character as string |
 | `()` | NILSXP | Returns R NULL |
-| `PathBuf` / `OsString` | STRSXP | Lossy UTF-8 conversion (`to_string_lossy`) |
+| `PathBuf` / `OsString` / `&Path` / `&OsStr` | STRSXP | Lossy UTF-8 conversion (`to_string_lossy`). The two references are return-only |
+| `Box<str>` / `Rc<str>` / `Arc<str>` | STRSXP | As `String` |
 
 ### Widening Scalar Types
 
@@ -350,6 +389,26 @@ These types use a **smart** conversion strategy: fit in i32 -> INTSXP, otherwise
 | `usize` | Delegates to u64 | INTSXP or REALSXP | Same rules as u64 |
 
 **Why `i32::MIN` is excluded from INTSXP**: In R, `i32::MIN` (`-2147483648`) is `NA_integer_`. Returning it as INTSXP would create an unintended NA value.
+
+### 128-Bit Integers (Text)
+
+`i128` and `u128` are always STRSXP: decimal digits, whatever the value, so the R type doesn't depend on the data. `Option<T>` gives `NA_character_` for `None`, and `Vec<T>`, `Vec<Option<T>>`, `Box<[T]>`, `[T; N]` and `&[T]` give a character vector.
+
+```rust
+#[miniextendr]
+fn factorial(n: u32) -> Option<u128> {
+    (1..=u128::from(n)).try_fold(1u128, u128::checked_mul)
+}
+```
+
+```r
+factorial(20)
+#> [1] "2432902008176640000"
+factorial(35)
+#> [1] NA
+```
+
+`Ratio<i32>`, `Ratio<i64>` and `BigRational` (`num-rational`) return the same way, as `"p/q"`, or `"p"` when the denominator is one.
 
 ### Strict Output Conversion
 
@@ -389,8 +448,11 @@ the moment it sees `NULL` instead.
 | `Option<i32>` / `Option<f64>` / `Option<bool>` / `Option<Rboolean>` / `Option<RLogical>` / `Option<Rcomplex>` / `Option<String>` / coerced scalars (`i8`, `i16`, `u16`, `u32`, `f32`, `i64`, `u64`, `isize`, `usize`) | `NA_<type>_` | `is.na(x)` | Owned scalar — R has a native NA sentinel for each of these types |
 | `Option<T>` with `#[derive(RFactor)]` or `#[as_factor]` | Length-one factor with an NA code | `is.na(x)` | Retains all levels |
 | `Option<T>` with `#[derive(MatchArg)]` | `NA_character_` | `is.na(x)` | Each choice is a string |
+| `Option<Box<str>>` / `Option<Rc<str>>` / `Option<Arc<str>>` | `NA_character_` | `is.na(x)` | As `Option<String>` |
 | `Option<T>` with `#[derive(IntoR)]` on a newtype | As `Option<Inner>` | As for the inner type | Forwards the whole optional conversion |
 | `Option<PathBuf>` / `Option<OsString>` | `NA_character_` | `is.na(x)` | Lossy-string family; follows the same convention as owned scalars |
+| `Option<i128>` / `Option<u128>` / `Option<Ratio<T>>` | `NA_character_` | `is.na(x)` | The value is text |
+| `Option<Cow<str>>` | `NA_character_` | `is.na(x)` | Borrowed or owned, it follows `Option<String>` |
 | `Option<&str>` | `NA_character_` | `is.na(x)` | **Exception** to the `Option<&T>` row below: `str` is unsized, so it cannot use the generic `Copy`-bounded blanket impl. It has a hand-written impl instead that deliberately mirrors `Option<String>`. |
 | `Option<&T>` where `T: Copy` (e.g. `Option<&i32>`, `Option<&f64>`, `Option<&bool>`) | `NULL` | `is.null(x)` | A borrowed reference has nothing to copy on `None` — there is no NA representation for "no reference" |
 | `Option<Vec<T>>` / `Option<Box<[T]>>` (any `T` with `Vec<T>: IntoR`) / `Option<[T; N]>` (any `T` with `&[T]: IntoR`) / `Option<HashMap<String, V>>` / `Option<BTreeMap<String, V>>` / `Option<HashSet<T>>` / `Option<BTreeSet<T>>` | `NULL` | `is.null(x)` | No container type has a native R NA sentinel |
@@ -438,6 +500,8 @@ vector rather than a `list(NULL, NULL, ...)`.
 | `Vec<u8>` / `&[u8]` | RAWSXP | Bulk memcpy |
 | `Vec<bool>` / `&[bool]` | LGLSXP | Element-wise `bool as i32` |
 | `Vec<String>` | STRSXP | Element-wise CHARSXP creation |
+| `&[String]` / `[String; N]` | STRSXP | As `Vec<String>`; return-only |
+| `Vec<Box<str>>` / `Vec<Rc<str>>` / `Vec<Arc<str>>` / `Vec<PathBuf>` / `Vec<OsString>` | STRSXP | As `Vec<String>`; with `Option` elements, None -> NA_character_ |
 | `Vec<Option<i32>>` | INTSXP or REALSXP | Any `Some(i32::MIN)` widens the whole vector. `None` gives the NA of the resulting type |
 | `Vec<Option<f64>>` | REALSXP | None -> NA_real_ |
 | `Vec<Option<bool>>` | LGLSXP | None -> NA_logical |
@@ -447,8 +511,8 @@ vector rather than a `list(NULL, NULL, ...)`.
 `Vec<Option<scalar>>` lands as a typed R vector with NA sentinels. `Vec<Option<C>>` for collection element types lands as a list-column with `NULL` for `None` (see [Collection Types](#collection-types) below).
 
 Fixed-size array returns `[T; N]` delegate to `&[T]`: native, smart-integer,
-coerced numeric, `String`, `&str`, `bool` and `Rboolean` elements keep their
-slice representation and error type. Arrays with `#[derive(RFactor)]` or
+128-bit integer, coerced numeric, `String`, `&str`, `bool` and `Rboolean`
+elements keep their slice representation and error type. Arrays with `#[derive(RFactor)]` or
 `#[as_factor]` return factors. Arrays with `#[derive(MatchArg)]`
 return character vectors. Both conversions also accept input
 of exactly `N` elements (see [enum conversions](ENUMS_AND_FACTORS.md)).
@@ -476,11 +540,11 @@ stay integer, and an empty row is `integer(0)`.
 
 | Rust Type | R Output Type |
 |-----------|--------------|
-| `HashMap<String, V>` | Named list (VECSXP) |
-| `BTreeMap<String, V>` | Named list (VECSXP) |
-| `HashSet<T>` / `BTreeSet<T>` | Vector (order may vary for HashSet) |
-| `VecDeque<T>` | Vector (converted to Vec first) |
-| `BinaryHeap<T>` | Vector (arbitrary order) |
+| `HashMap<String, V>` / `BTreeMap<String, V>` / `IndexMap<String, V>` | Named list (VECSXP), in the map's iteration order |
+| `NamedVector<map>` | Named atomic vector, in the map's iteration order |
+| `VecDeque<T>` / `LinkedList<T>` / `HashSet<T>` / `BTreeSet<T>` (any `T` with `Vec<T>: IntoR`) | The vector `Vec<T>` produces, in iteration order (it varies between runs for `HashSet`) |
+| `BinaryHeap<T>` (any `T` with `Vec<T>: IntoR`) | The vector `Vec<T>` produces, in the heap's backing order (not sorted) |
+| `Altrep<C>` or `prefer = "lazy"` on any of these | The same R value, read on demand: see [Standard collections](ALTREP.md#standard-collections) |
 | `Vec<Vec<T>>` (any `T` with `Vec<T>: IntoR`) | List of vectors (VECSXP); each row is exactly what `Vec<T>` produces |
 | `Vec<Box<[T]>>` / `Vec<[T; N]>` (any `T` with `Vec<T>: IntoR`) | List of vectors (VECSXP), as `Vec<Vec<T>>` |
 | `Vec<&[T]>` (any `T` with `&[T]: IntoR`) | List of vectors (VECSXP), borrowed slices copied into fresh vectors |
@@ -489,6 +553,8 @@ stay integer, and an empty row is `integer(0)`.
 | `Vec<(A, B, ...)>` / `Vec<Option<(A, B, ...)>>` | List of positional lists; missing optional rows are NULL |
 | `Option<List>` / `Option<ListMut>` | `Some(list)` → the list (VECSXP), `None` → NULL; the inverse of their `TryFromSexp` impls |
 | `Vec<List>` / `Vec<Option<List>>` | List of the lists (VECSXP), `None` → NULL; the lists must be rooted by the caller (arguments are), since the result is allocated first. A `#[derive(IntoR)]` newtype over `List` returns its `Vec` / `Vec<Option>` the same way |
+| `Vec<HashMap<String, V>>` / `Vec<BTreeMap<String, V>>` | List of named lists; round-trips via `TryFromSexp` |
+| `Vec<HashSet<T>>` / `Vec<BTreeSet<T>>` | List of vectors (return-only) |
 
 Tuple `try_into_sexp` conversions return `IntoRError::Elements` when fields
 fail, with all failing field positions collected in one diagnostic and each
@@ -506,7 +572,7 @@ fields that is the batched message, the class they all share (else only
 (#2282; see
 [ERROR_HANDLING.md](ERROR_HANDLING.md#failed-elements-of-a-tuple)).
 
-Tuples with 1–12 fields also implement `IntoList` and `TryFromList`, using
+Tuples with 1–12 fields also implement `IntoList` and `TryFrom<List>`, using
 these same positional conversions and batched field errors. Element-wise
 `Coerce` covers all twelve arities, including the singleton; the existing
 blanket supplies its infallible `TryCoerce`. `()` remains R NULL. Fields that
@@ -539,7 +605,7 @@ or missing-value sentinel, so they do not implement `RNativeType` or `IsNA`.
 > `<field>_keys` / `<field>_values` columns by `DataFrameRow` derive. No new `IntoR` impls
 > are required beyond those already present.
 
-For the six [datetime column types](DATAFRAME.md#datetime-columns),
+For the [datetime column types](DATAFRAME.md#datetime-columns),
 `Vec<Option<Vec<T>>>` also reads the list back. A `NULL` cell means
 `None` and a typed empty cell means `Some(Vec::new())`. Conversion failures
 identify all invalid rows.
@@ -571,7 +637,7 @@ completely different rule depending on the error type and the
 | `Result<T, E>` (default, `E != ()`) | `T::into_sexp()` | Raises [an R condition](ERROR_HANDLING.md#classed-errors-for-r-handlers) using `RConditionData`, the serde representation when available, or `Debug`. Catch it with `tryCatch` |
 | `Result<(), E>` (default, `E != ()`) | `NULL`, invisibly | Same as above — raises |
 | `Result<SEXP, E>` (default, `E != ()`) | The `SEXP` directly | Same as above — raises |
-| `Result<T, E: Display>` (`#[miniextendr(unwrap_in_r)]`, `E != ()`) | `T::into_sexp()` | `list(error = e.to_string())` — **not** `NULL`, **not** `NA`; test with `is.list(x) && !is.null(x$error)`, since `$` on an atomic `Ok` value is an R error |
+| `AsResult<T, E: Display>`, or `Result<T, E: Display>` with `#[miniextendr(unwrap_in_r)]` (`E != ()`) | `T::into_sexp()` | `list(error = e.to_string())` — **not** `NULL`, **not** `NA`; test with `is.list(x) && !is.null(x$error)`, since `$` on an atomic `Ok` value is an R error |
 | `Result<T, ()>` (any `T`, with or without `unwrap_in_r`) | `T::into_sexp()` | `NULL` (`R_NilValue`); test with `is.null(x)` |
 | `Result<(), ()>` | `NULL`, invisibly | `NULL`, invisibly (indistinguishable from `Ok`) |
 
@@ -610,7 +676,33 @@ reads back unchanged when `T::from_str(&t.to_string()) == t`.
 
 ---
 
-## Date / Time Conversions (Feature-Gated)
+## Date / Time Conversions
+
+### Durations (`difftime`)
+
+`std::time::Duration` converts without a feature, `time::Duration` with the
+`time` feature and `jiff::SignedDuration` with the `jiff` feature. All three
+read the same input and return the same object:
+
+| Rust Type | R Input | On NA or NaN | R Output |
+|-----------|---------|--------------|----------|
+| `T`, `[T; N]`, `Vec<T>`, `Box<[T]>` | `difftime` or an unclassed number, integer or double | Error, with every position for a vector | double `difftime` in seconds |
+| `Option<T>` | The same, or `NULL` or a plain `NA` | `None` | The same; `None` is `NA` |
+| `Vec<Option<T>>` | As `Vec<T>` | `None` element | The same; `None` is `NA` |
+
+A `difftime` is read in the unit its `units` attribute names: `"secs"`,
+`"mins"`, `"hours"`, `"days"` or `"weeks"`, so `as.difftime(5, units = "mins")`
+is 300 seconds. Any other `units` is an error. A number without a class counts
+seconds. An object of another class (`Date`, `POSIXct`, `factor`, ...) is an
+error, because its number counts something else. The value is rounded to the
+nearest nanosecond. Infinite values and values outside the type's range are
+errors.
+
+`std::time::Duration` has no sign, so a negative value is an error (`difftime
+must not be negative, got -300 seconds`). The other two are signed.
+
+A duration always returns in seconds. Change the unit in R with
+`units(x) <- "mins"`.
 
 ### `time` feature
 
@@ -620,9 +712,10 @@ Enabled with `features = ["time"]`.
 |-----------|--------|-------|
 | `OffsetDateTime` | `POSIXct` | UTC only; tzone attr set to `"UTC"` |
 | `Date` | `Date` | Days since 1970-01-01 |
+| `Duration` | `difftime` | Signed, nanosecond precision (see [Durations](#durations-difftime)) |
 
-`time::Duration` has no R conversion; the `RDuration` adapter trait exposes
-its methods through an `ExternalPtr`.
+The `RDuration` adapter trait exposes the methods of a `Duration` kept in an
+`ExternalPtr`.
 
 ### `jiff` feature
 
@@ -633,7 +726,7 @@ Enabled with `features = ["jiff"]`. Bundles IANA timezone database (`tzdb-bundle
 | `Timestamp` | `POSIXct` (UTC) | Nanosecond precision; floor-based fractional-second split for correctness on negative timestamps |
 | `Zoned` | `POSIXct` + `tzone` attr | IANA timezone name preserved; unknown tz on input → error (no UTC fallback) |
 | `civil::Date` | `Date` | Days since 1970-01-01 via `Span::try_days` |
-| `SignedDuration` | `difftime` (secs) | Nanosecond-precision duration stored as f64 seconds |
+| `SignedDuration` | `difftime` | Signed, nanosecond precision (see [Durations](#durations-difftime)) |
 | `Vec<Timestamp>` (ALTREP) | `POSIXct` | `JiffTimestampVec`; elements materialized on access from its `Vec<Timestamp>` |
 | `Vec<Zoned>` (ALTREP, single-tz strict) | `POSIXct` + `tzone` attr | `JiffZonedVec`; construction-time check rejects heterogeneous timezones |
 
@@ -679,6 +772,76 @@ convert in both directions. Read-only views (`ArrayView1`, `ArrayView2`,
 `ArrayView3`, `ArrayViewD`) and shared arrays (`ArcArray1`, `ArcArray2`)
 convert Rust-to-R only. String conversions read each element directly from
 the source, including strided views. No owned copy of the Rust strings is needed.
+
+| Shape | R to Rust | Rust to R |
+|-------|-----------|-----------|
+| `Array0<T>` | A vector of length 1, otherwise a length error | A length-one vector without `dim` |
+| `Array1<T>` | A vector | A vector without `dim` |
+| `Array2<T>` | A matrix, or a plain vector as one column | A matrix |
+| `Array3<T>`, `Array4<T>`, `Array5<T>`, `Array6<T>` | An array with exactly that many dimensions, otherwise a length error (`expected 3, got 2`) | An array with that many dimensions |
+| `ArrayD<T>` | An array of any number of dimensions | An array with the same dimensions |
+| `ArrayView1<T>`, `ArrayView2<T>`, `ArrayView3<T>`, `ArrayViewD<T>` | None (return-only) | As the owned array of the same shape, whatever the view's strides |
+| `ArcArray1<T>`, `ArcArray2<T>` | None (return-only) | As `Array1<T>` and `Array2<T>` |
+
+Every shape takes the native element types, `String` and `Option<String>`, for
+example `Array4<Option<String>>`. An axis of length 0 is kept in both
+directions.
+
+---
+
+## JSON Values and Objects (Feature-Gated)
+
+With the `serde_json` feature, `serde_json::Value` (re-exported as `JsonValue`)
+and `serde_json::Map<String, Value>` are argument and return types.
+
+| Rust Type | Accepted R Type(s) | Notes |
+|-----------|--------------------|-------|
+| `JsonValue` | NULL, logical, integer, double, character, factor, list | A vector of length one is a scalar, any other vector an array; a list with names is an object, one without an array. An `NA` name becomes `V` plus its position, `""` stays a key |
+| `Map<String, JsonValue>` | A list whose elements all have a name; any empty list | Refuses `NULL`, atomic vectors, a list without names, and an `NA` or `""` name, listing their positions. A data frame is an object of its columns |
+| `Option<..>` of either | The same, or NULL | NULL -> `None` |
+| `Vec<..>` of either | VECSXP only | Each element converts by itself; all failing elements are in one error |
+| `Vec<Option<..>>` of either | VECSXP only | NULL element -> `None` |
+
+Both refuse a repeated name (`duplicate name 'a'`), since the object could keep
+only one of the elements.
+
+An object returns as a named list, an empty one as `structure(list(), names =
+character())`. Its elements convert as those of `JsonValue` do: `null` is
+`NULL`, an array of numbers, strings or booleans is a vector, any other array a
+list. A number is an R integer when it is written as one and fits, else a
+double. `None` is `NULL`.
+
+serde_json sorts an object's keys (by UTF-8 bytes, so `"B"` comes before
+`"a"`). A named list that goes through `JsonValue` or `Map` therefore comes back
+with its elements sorted by name. To keep the order of the list, enable
+serde_json's `preserve_order` feature in the package's own `Cargo.toml`. Cargo
+builds one serde_json for all crates, so another dependency can enable it too:
+don't rely on the sorted order either.
+
+An R double becomes a JSON float, also when it is whole: `5` is `5.0` and `5L`
+is `5`. A vector of length one is a single value, unless `I()` marks it, and a
+data frame is an object with an array per column.
+[`JsonOptions`](FEATURES.md#json-options) has other choices for
+`json_from_sexp_with()` and `json_object_from_sexp_with()`, data frames by rows
+among them.
+
+---
+
+## Arrow Conversions (Feature-Gated)
+
+Enabled with `features = ["arrow"]`. [Arrow](ARROW.md#which-array-each-r-type-gives)
+has the full tables.
+
+| Rust Type | From R | To R |
+|-----------|--------|------|
+| `Float64Array`, `Int32Array`, `UInt8Array` | double, integer, raw, without a copy | The same vector when the buffer is still R's, otherwise a copy |
+| `BooleanArray`, `StringArray` | logical, character | logical, character |
+| `StringDictionaryArray` | factor | factor; an error when the dictionary's values are not strings |
+| `Date32Array` | `Date`, double or integer: the floor of a fractional day; an infinite or out-of-range date is an error | `Date` |
+| `TimestampSecondArray`, `TimestampMillisecondArray`, `TimestampMicrosecondArray`, `TimestampNanosecondArray` | None; `posixct_to_timestamp()` reads a `POSIXct` into a `TimestampMicrosecondArray` | `POSIXct`, the time zone as `tzone` |
+| `ArrayRef` | double, integer, logical, character or raw; a factor, `Date`, `POSIXct`, `difftime` or bit64 `integer64` by its class, as a dictionary, `Date32`, `Timestamp(Microsecond)`, `Duration(Microsecond)` or `Int64` array | By its Arrow type; an error for a type without an R equivalent |
+| `RecordBatch` | data frame or named list, each column as an `ArrayRef` | data frame; one error names every column whose Arrow type has no R equivalent |
+| `RecordBatches` | None | One data frame of all batches, zero rows with typed columns when there is none. `RecordBatches::try_from_reader()` reads any `RecordBatchReader` (Parquet, Arrow IPC, CSV), and `RecordBatches` converts to and from the C stream `FFI_ArrowArrayStream`. `Vec<RecordBatch>` has no conversion, since an empty one has no schema |
 
 ---
 
@@ -732,6 +895,8 @@ fn flexible_input(x: i64) -> i64 {
     x * 2  // works with integer(1) or numeric(1) from R
 }
 ```
+
+For integers past 2^53, take `i128` or `u128`, which also read decimal text such as `"18446744073709551616"`.
 
 Or use `#[miniextendr(strict)]` to only accept INTSXP and REALSXP (no raw/logical):
 

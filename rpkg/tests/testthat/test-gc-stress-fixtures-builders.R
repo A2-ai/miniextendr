@@ -87,8 +87,8 @@ test_that("gc_stress_altrep_string_cache keeps cached strings under gctorture", 
 
 test_that("gc_stress_altrep_string_cache returns the written values", {
   x <- miniextendr:::gc_stress_altrep_string_cache()
-  expected <- sprintf("cache-%d", 0:23)
-  expected[0:23 %% 5 == 0] <- NA
+  expected <- sprintf("cache-%d", 0:255)
+  expected[0:255 %% 5 == 0] <- NA
   expected[1:2] <- c("written", NA)
   expect_identical(x, expected)
 })

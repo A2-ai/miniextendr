@@ -1,0 +1,48 @@
+[package]
+name = "pigworld"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Make this a standalone workspace (prevents inheriting from parent)
+[workspace]
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[features]
+# use_r_system_deps() adds the selected libraries' features and bindings.
+# Explicit opt-in for the existing dependency graph:
+r-system-libs = []
+default = []
+nonapi = ["miniextendr-api/nonapi"]
+connections = ["miniextendr-api/connections"]
+
+[dependencies]
+miniextendr-api = { git = "https://github.com/A2-ai/miniextendr" }
+itertools = "0.14"
+rand = "0.10"
+rand_distr = "0.6"
+rayon = "1.10"
+
+[build-dependencies]
+miniextendr-lint = { git = "https://github.com/A2-ai/miniextendr" }
+
+[profile.dev]
+debug = 0
+
+# Keep native linkme registrations in the same archive member as the
+# referenced code in each crate. The bridge registers package exports and
+# miniextendr-api registers built-in ALTREP classes. wasm32 uses the snapshot.
+[profile.dev.package."pigworld"]
+codegen-units = 1
+
+[profile.dev.package."miniextendr-api"]
+codegen-units = 1
+
+[profile.release.package."pigworld"]
+codegen-units = 1
+
+[profile.release.package."miniextendr-api"]
+codegen-units = 1

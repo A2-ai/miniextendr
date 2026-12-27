@@ -74,7 +74,7 @@ R6:
   means they compose directly under R's native pipe: `b <- new_builder() |>
   builder_set_name("World") |> builder_set_loud(TRUE)`. S4 method names are
   auto-prefixed (`add` → `s4_add`; naming the Rust method `s4_*` yourself
-  trips MXL111). S7 names are **not** auto-prefixed, so fixtures write
+  is a compile error). S7 names are **not** auto-prefixed, so fixtures write
   `s7_add`/`s7_total` explicitly to keep the generated generics in a clean
   namespace.
 - A terminal step normally takes `&self` (not `self`) and returns a
@@ -118,14 +118,19 @@ dependencies must come first:
 |---|---|---|
 | 0 (first) | `Sidecar` | `#[r_data]` getter/setter accessors — must precede class definitions |
 | 1 | `Class` | Class definitions (all six impl-block systems) |
-| 2 | `Function` | Standalone `#[miniextendr]` functions |
-| 3 | `TraitImpl` | Trait impl wrappers (`impl Trait for Type`) |
-| 4 (last) | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
+| 2 | `S7Conversion` | `S7::convert()` registrations, which name two class objects (#3023) |
+| 3 | `Function` | Standalone `#[miniextendr]` functions |
+| 4 | `TraitImpl` | Trait impl wrappers (`impl Trait for Type`) |
+| 5 | `Vctrs` | Vctrs S3 method wrappers from `#[derive(Vctrs)]` |
+| 6 (last) | `Reexport` | `reexport!` blocks |
 
 Within the `Class` priority group, S7 class definitions are topologically sorted
-by `sort_s7_classes` (in `miniextendr-api/src/registry.rs` around L584) to ensure
-parents are defined before children. S7's `parent = X` argument requires `X` to
-already exist in the R session.
+by `sort_s7_classes` (in `miniextendr-api/src/registry.rs`) so that a class
+follows its parent and the classes of its properties, by their R names: one
+renamed with `class = "..."` sorts too. R evaluates `parent = X` and a property's
+`class = X` when it defines the class. A cycle of properties gives one of them
+`S7::class_any`. Only a class that waits for another moves. R6 classes aren't
+sorted: `R6Class()` evaluates `inherit = X` when it makes an object.
 
 ### Export control
 
@@ -210,6 +215,9 @@ S3 generates:
 - Constructor: `new_<class>(...)` (lowercase class name). Returns `structure(.val, class = "<Class>")`.
 - S3 generics: `if (!exists("generic", mode = "function")) { generic <- function(x, ...) UseMethod("generic") }` for each instance method.
 - S3 methods: `generic.<Class> <- function(x, ...) { ... }` dispatching via `.Call`.
+- The receiver of an S3, S4 or S7 method is its generic's first formal: `x`,
+  another one for R's own generics (`summary(object, ...)`;
+  `naming::generic_receiver`), or a declared `receiver` / `s7(dispatch)`.
 - Static methods: `<Class>_<method>(...)`.
 
 The conditional generic guard uses `if (!exists(...))` to avoid clobbering
@@ -224,7 +232,7 @@ for `Type$new()` syntax and trait namespaces (`Type$Trait`). With a constructor
 it is the block's tail, before `Type$new`. Without one, and on every vctrs
 class (renamed ones included, named by the R class), it is the block's
 `ClassBlockEntry::env` part, which the wrappers writer keeps only when a trait
-impl registered a `TraitNamespaceEntry` for the type (`MX_TRAIT_NAMESPACES`,
+impl registered a `TraitImplEntry` with `binds_namespace` for the type (`MX_TRAIT_IMPLS`,
 #2264, #2289), so such a class exports no empty environment.
 
 ### S4 class
@@ -286,7 +294,10 @@ S7 generates:
 
 **Topological ordering**: S7's `parent = X` requires `X` to already be defined.
 `collect_r_wrappers()` topologically sorts all S7 class fragments so parents
-appear before children in `R/miniextendr-wrappers.R`. If you are working with
+and property classes come first in `R/miniextendr-wrappers.R`. An `S7::convert()`
+registration goes to `ClassWrapper::conversions`, written after every class; its
+help section stays with the class, on a `NULL`. New S7 code that names a second
+class while the package loads needs one of the two. If you are working with
 manually written S7 wrappers alongside generated ones, ensure the same ordering.
 
 The `DotCallBuilder` uses `.null_call_attribution()` for S7 property
@@ -300,16 +311,23 @@ Vctrs generates an S3-based class compatible with the vctrs type system:
 
 - Constructor: `new_<class>(...)` wrapping with `vctrs::new_vctr()`,
   `vctrs::new_rcrd()`, or `vctrs::new_list_of()` depending on the `VctrsKind`.
+- `kind`, `base` and `ptype` come from the attribute or, left out, from the type
+  the constructor returns (the field, for `#[derive(Vctrs)]`), through
+  `miniextendr_api::VctrsPayload`. The macro can't see through a type's name, so
+  `miniextendr-macros/src/vctrs_payload.rs` renders the class definition once per
+  payload and a `const` (`__MX_PAYLOAD`) picks one when the crate compiles. An
+  attribute the type contradicts is a const panic at its literal. An impl block
+  without a constructor reads the constant through the hidden
+  `ConstructorPayload` that the constructor's block implements.
 - Protocol boilerplate: `vec_ptype_abbr.<class>`, `vec_ptype2.<class>.<class>`,
   `vec_cast.<class>.<class>`.
 - S3 generics and methods for instance methods.
 
 The vctrs generator emits `@importFrom vctrs new_vctr new_rcrd new_list_of
-vec_ptype2 vec_cast vec_ptype_abbr` at the class level. This forces the vctrs
-DLL to load before the importing package, which is required because
-`R_GetCCallable("vctrs", ...)` throws an R error (longjmp, not NULL) if vctrs
-is not loaded. Always verify this `importFrom` line is present in `NAMESPACE`
-when debugging vctrs dispatch failures.
+vec_ptype2 vec_cast vec_ptype_abbr` at the class level. The import loads vctrs
+with the package, so `S3method(vec_ptype2, ...)` finds the generics to register
+on. Always verify this `importFrom` line is present in `NAMESPACE` when debugging
+vctrs dispatch failures. The Rust side calls no vctrs C API.
 
 For `#[derive(Vctrs)]` (struct-level derive, not impl block), the output appears
 at `RWrapperPriority::Vctrs` (last).
@@ -322,6 +340,21 @@ are already declared by `#[miniextendr]` on the trait definition itself (in
 `miniextendr_trait.rs`). The impl block generates vtable registration in
 `MX_TRAIT_DISPATCH` and emits R-side trait wrappers at
 `RWrapperPriority::TraitImpl`. The wrapper shape is class-system-specific.
+
+The `RCoerce*` traits (`miniextendr_api::r_coerce`) are the exception:
+`#[miniextendr] impl RCoerceCharacter for Person` is the trait form of
+`#[miniextendr(as = "character")]` and writes `as.character.Person`, not a trait
+namespace. Both forms go through `generate_as_coercion_methods` in
+`miniextendr-macros/src/miniextendr_impl.rs`; the trait form starts in
+`miniextendr-macros/src/coercion.rs`, which also holds the table of targets. The
+impl can't see its class, so it registers three renderings (documented, `@noRd`,
+`noexport`) in `MX_TRAIT_IMPLS`, and `merge_class_blocks` in
+`miniextendr-api/src/registry.rs` picks one, fills in the class name and refuses
+two methods for one generic.
+
+Every registered S3 method of an S7 class, whatever wrote it, gets a second
+`S3method()` entry under `pkg::Class`, the class attribute of its objects
+(`register_s3_methods_of_s7_classes` in `miniextendr-api/src/registry.rs`).
 
 True dual calling — a trait method callable *both* as `Type$Trait$method(obj)`
 and as `obj$Trait$method()` — is available only for the Env class system. For Env:
@@ -405,7 +438,7 @@ Start with the intended R API surface:
 1. Write `#[miniextendr(r6)] impl MyStruct { ... }` in your Rust crate.
 2. Ensure the impl block is in a module reachable from `lib.rs`.
 3. Include a `pub fn new(...) -> Self` or `pub fn new(...) -> ExternalPtr<Self>`
-   method, mark one with `#[miniextendr(r6(constructor))]`, or have one receiver-less method
+   method, mark one with `#[miniextendr(constructor)]`, or have one receiver-less method
    returning `Self` (it is inferred as the constructor; a constructor not named
    `new` is also a static method under its own name). Without any, the class
    has no constructor and its objects come from static factories returning
@@ -415,7 +448,7 @@ Start with the intended R API surface:
 
 The generated class is named after the Rust type by default. Override with
 `#[miniextendr(r6, class = "OverrideName")]`. Other expansions that name the
-class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`) emit a
+class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`, `RSubclass`) emit a
 `.__MX_CLASS_REF_*` placeholder that the wrappers writer resolves to the
 override through `MX_CLASS_NAMES` (#2265, #2266), and so do the names a trait
 impl builds from the class (`Override_Trait_member()`, `Override_method()`,
@@ -523,6 +556,15 @@ later, unpredictably.
   `s7(parent = "pkg::Base", parent_args = "label = 'child', source = .ptr")`.
   This supplies the complete R argument list. Only the pointer is available
   from the child, including when wrapping a returned `Self`. Keep S7 >= 1.0.0.
+- **A parent named by type** (`impl RSubclass for Child { type Parent = Base; }`,
+  `miniextendr-api/src/subclass.rs`): the trait impl is another item, so
+  `generate_class_wrapper` renders an R6 or S7 block that names no parent twice,
+  and a `match __MX_PARENT` in the block's `ClassBlockEntry` picks one when it
+  compiles (only that text is in the binary). The text names the parent
+  `__mx_parent` (`PARENT_TYPE`); `merge_class_blocks` finds the type by
+  `ClassBlockEntry::parent_type` and writes its Rust name there, so everything
+  after it sees what the attribute writes. It also refuses a parent without a
+  class of the same system, and an attribute that names another parent.
 - **Unregistered class references**: a bare `s7(parent = ...)` /
   `r6(inherit = ...)` name no Rust type registers is written as is; the
   wrappers writer (`write_r_wrappers_to_file`) warns unless a top-level
@@ -530,10 +572,9 @@ later, unpredictably.
 
 - **S3 `@export` on conditional generic**: `if (!exists("generic", mode = "function")) { generic <- function(x, ...) UseMethod("generic") }` is not introspectable by roxygen2. Adding `#' @export` directly above it causes roxygen to drift the export onto the next function. Use `#' @export generic_name` (explicit target) instead. The macro generator handles this correctly.
 
-- **Vctrs DLL not loaded**: `R_GetCCallable("vctrs", ...)` longjmps (throws R
-  error) if the vctrs DLL is not loaded. `@importFrom vctrs ...` in NAMESPACE
-  forces load order. Verify the `importFrom vctrs` line exists in `NAMESPACE`
-  when debugging vctrs dispatch failures.
+- **vctrs methods not registered**: `@importFrom vctrs ...` makes the generics
+  available to `NAMESPACE`'s `S3method()` lines. Verify the `importFrom vctrs`
+  line exists there when debugging vctrs dispatch failures.
 
 - **S4 helpers need `methods` namespace**: `slot()` and `slot<-()` live in the
   `methods` package, not `R_BaseEnv`. Access via `getNamespace("methods")`. The
@@ -549,9 +590,10 @@ later, unpredictably.
   reference them. This ordering is automatic when using `collect_r_wrappers()`.
   It becomes a risk only if wrapper fragments are assembled manually.
 
-- **MXL111 — `s4_` prefix on S4 method names**: a method named `s4_something` on
-  a `#[miniextendr(s4)]` impl block generates `s4_s4_something` in R (the lint
-  fires). Drop the `s4_` prefix from the Rust method name.
+- **`s4_` prefix on S4 method names**: the default generic is `s4_` plus the R
+  method name, so an instance method `s4_something` on a `#[miniextendr(s4)]`
+  impl block would get `s4_s4_something`. The macro refuses it
+  (`check_s4_generics`). Drop the prefix, or set `s4(generic = "...")`.
 
 - **`DotCallBuilder` vs sidecar wrappers**: `DotCallBuilder` (in `r_wrapper_builder.rs`)
   emits `.call = sys.call()`. Sidecar accessors from `externalptr_derive.rs` do
@@ -577,4 +619,4 @@ later, unpredictably.
 - `miniextendr-ffi` — `#[r_ffi_checked]`, `_unchecked` variants, MXL301.
 - `miniextendr-altrep` — for compute-on-access vectors; separate from impl-block
   class systems.
-- `miniextendr-lint` — MXL111 (s4 prefix) and other rules that affect class codegen.
+- `miniextendr-lint` — MXL121 (a class R code can never create) and the crate-wide rules.

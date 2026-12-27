@@ -710,14 +710,16 @@ impl<I: Iterator> RIterator for std::cell::RefCell<I> {
     }
 
     fn collect_n(&self, n: i32) -> Vec<Self::Item> {
-        let n = usize::try_from(n.max(0)).expect("nonnegative i32 fits usize");
+        // A negative count takes nothing.
+        let n = usize::try_from(n).unwrap_or(0);
         self.borrow_mut().by_ref().take(n).collect()
     }
 
     fn skip(&self, n: i32) -> i32 {
-        let n = usize::try_from(n.max(0)).expect("nonnegative i32 fits usize");
+        // A negative count takes nothing.
+        let n = usize::try_from(n).unwrap_or(0);
         i32::try_from(self.borrow_mut().by_ref().take(n).count())
-            .expect("skipped count is bounded by n")
+            .expect("at most n elements were skipped")
     }
 
     fn nth(&self, n: i32) -> Nullable<Self::Item> {

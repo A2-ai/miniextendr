@@ -8,6 +8,9 @@ use crate::coerce::TryCoerce;
 use crate::from_r::try_charsxp_to_str;
 use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// Decode an integral R double with the same bounds as the runtime coercions.
 pub(super) fn integer_from_real<T>(value: f64) -> Result<T, RSerdeError>
@@ -45,11 +48,11 @@ pub(super) fn i32_from_real(value: f64) -> Result<i32, RSerdeError> {
 /// | R Type | Rust Type |
 /// |--------|-----------|
 /// | `logical(1)` | `bool` |
-/// | `integer(1)` or an in-range integral double | `i32` |
+/// | `integer(1)`, or a double without a fraction | any integer type that holds the value |
 /// | `numeric(1)` | `f64` |
 /// | `character(1)` | `String` |
 /// | NA values | `Option<T>::None` |
-/// | atomic vectors | `Vec<primitive>` or `Box<[primitive]>` |
+/// | atomic vectors | `Vec<primitive>` or `Box<[primitive]>`, each element read as a scalar is |
 /// | lists | `Vec<T>` or struct |
 /// | named lists | struct or `HashMap<String, T>` |
 /// | NULL | `()` or `Option<T>::None` |
@@ -115,6 +118,18 @@ impl RDeserializer {
     }
 }
 
+/// The `deserialize_*` methods of the integer types, through the type's own
+/// `integer` method.
+macro_rules! integers {
+    ($($method:ident => $visit:ident),* $(,)?) => {
+        $(
+            fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+                visitor.$visit(self.integer()?)
+            }
+        )*
+    };
+}
+
 impl<'de> de::Deserializer<'de> for RDeserializer {
     type Error = RSerdeError;
 
@@ -169,7 +184,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
             | SEXPTYPE::RAWSXP => visitor.visit_seq(VectorSeqAccess::new(self.sexp)),
             // Named list -> map
             SEXPTYPE::VECSXP if self.has_names() => {
-                visitor.visit_map(NamedListMapAccess::new(self.sexp)?)
+                visitor.visit_map(NamedListMapAccess::new(self.sexp)?.unique()?)
             }
             // Unnamed list -> seq
             SEXPTYPE::VECSXP => visitor.visit_seq(ListSeqAccess::new(self.sexp)),
@@ -195,150 +210,18 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
         visitor.visit_bool(val != 0)
     }
 
-    fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let val = self.deserialize_i32_inner()?;
-        if val < i8::MIN as i32 || val > i8::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "i8",
-            });
-        }
-        visitor.visit_i8(val as i8)
-    }
-
-    fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let val = self.deserialize_i32_inner()?;
-        if val < i16::MIN as i32 || val > i16::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "i16",
-            });
-        }
-        visitor.visit_i16(val as i16)
-    }
-
-    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        if self.sexp_type() == SEXPTYPE::REALSXP && self.len() == 1 {
-            return visitor.visit_i32(i32_from_real(self.sexp.real_elt(0))?);
-        }
-        visitor.visit_i32(self.deserialize_i32_inner()?)
-    }
-
-    fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        // Try integer first, then numeric
-        let sexp_type = self.sexp_type();
-        if self.len() != 1 {
-            return Err(RSerdeError::TypeMismatch {
-                expected: "scalar",
-                actual: self.type_name(),
-            });
-        }
-
-        match sexp_type {
-            SEXPTYPE::INTSXP => {
-                let val = self.sexp.integer_elt(0);
-                if val.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                visitor.visit_i64(val as i64)
-            }
-            SEXPTYPE::REALSXP => visitor.visit_i64(integer_from_real(self.sexp.real_elt(0))?),
-            _ => Err(RSerdeError::TypeMismatch {
-                expected: "integer or numeric",
-                actual: self.type_name(),
-            }),
-        }
+    integers! {
+        deserialize_i8 => visit_i8, deserialize_i16 => visit_i16,
+        deserialize_i32 => visit_i32, deserialize_i64 => visit_i64,
+        deserialize_u16 => visit_u16, deserialize_u32 => visit_u32,
+        deserialize_u64 => visit_u64,
     }
 
     fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        // First try raw vector
         if self.sexp_type() == SEXPTYPE::RAWSXP && self.len() == 1 {
-            let val = self.sexp.raw_elt(0);
-            return visitor.visit_u8(val);
+            return visitor.visit_u8(self.sexp.raw_elt(0));
         }
-        // Fall back to integer
-        let val = self.deserialize_i32_inner()?;
-        if val < 0 || val > u8::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "u8",
-            });
-        }
-        visitor.visit_u8(val as u8)
-    }
-
-    fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let val = self.deserialize_i32_inner()?;
-        if val < 0 || val > u16::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "u16",
-            });
-        }
-        visitor.visit_u16(val as u16)
-    }
-
-    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        // Try integer first, then numeric
-        let sexp_type = self.sexp_type();
-        if self.len() != 1 {
-            return Err(RSerdeError::TypeMismatch {
-                expected: "scalar",
-                actual: self.type_name(),
-            });
-        }
-
-        match sexp_type {
-            SEXPTYPE::INTSXP => {
-                let val = self.sexp.integer_elt(0);
-                if val.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if val < 0 {
-                    return Err(RSerdeError::Overflow {
-                        from: "i32",
-                        to: "u32",
-                    });
-                }
-                visitor.visit_u32(val as u32)
-            }
-            SEXPTYPE::REALSXP => visitor.visit_u32(integer_from_real(self.sexp.real_elt(0))?),
-            _ => Err(RSerdeError::TypeMismatch {
-                expected: "integer or numeric",
-                actual: self.type_name(),
-            }),
-        }
-    }
-
-    fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let sexp_type = self.sexp_type();
-        if self.len() != 1 {
-            return Err(RSerdeError::TypeMismatch {
-                expected: "scalar",
-                actual: self.type_name(),
-            });
-        }
-
-        match sexp_type {
-            SEXPTYPE::INTSXP => {
-                let val = self.sexp.integer_elt(0);
-                if val.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if val < 0 {
-                    return Err(RSerdeError::Overflow {
-                        from: "i32",
-                        to: "u64",
-                    });
-                }
-                visitor.visit_u64(val as u64)
-            }
-            SEXPTYPE::REALSXP => visitor.visit_u64(integer_from_real(self.sexp.real_elt(0))?),
-            _ => Err(RSerdeError::TypeMismatch {
-                expected: "integer or numeric",
-                actual: self.type_name(),
-            }),
-        }
+        visitor.visit_u8(self.integer()?)
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -517,7 +400,7 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
                 actual: self.type_name(),
             });
         }
-        visitor.visit_map(NamedListMapAccess::new(self.sexp)?)
+        visitor.visit_map(NamedListMapAccess::new(self.sexp)?.unique()?)
     }
 
     fn deserialize_struct<V: Visitor<'de>>(
@@ -586,20 +469,27 @@ impl<'de> de::Deserializer<'de> for RDeserializer {
 }
 
 impl RDeserializer {
-    fn deserialize_i32_inner(&self) -> Result<i32, RSerdeError> {
-        let sexp_type = self.sexp_type();
-        if sexp_type != SEXPTYPE::INTSXP || self.len() != 1 {
+    /// This scalar as an integer type, read as a vector's element is.
+    fn integer<T: TryFrom<i128>>(&self) -> Result<T, RSerdeError> {
+        if self.len() != 1 {
             return Err(RSerdeError::TypeMismatch {
-                expected: "integer(1)",
+                expected: "scalar",
                 actual: self.type_name(),
             });
         }
-
-        let val = self.sexp.integer_elt(0);
-        if val.is_na() {
-            return Err(RSerdeError::UnexpectedNa);
+        let sexp_type = self.sexp_type();
+        if !matches!(sexp_type, SEXPTYPE::INTSXP | SEXPTYPE::REALSXP) {
+            return Err(RSerdeError::TypeMismatch {
+                expected: "integer or numeric",
+                actual: self.type_name(),
+            });
         }
-        Ok(val)
+        let element = VectorElementDeserializer {
+            sexp: self.sexp,
+            sexp_type,
+            index: 0,
+        };
+        element.integer()
     }
 
     fn deserialize_f64_inner(&self) -> Result<f64, RSerdeError> {
@@ -724,6 +614,51 @@ impl VectorElementDeserializer {
             _ => false,
         }
     }
+
+    /// The element as the integer type a field asks for: an integer, a double
+    /// without a fraction or a raw element's byte, in the range of `T`.
+    fn integer<T: TryFrom<i128>>(&self) -> Result<T, RSerdeError> {
+        let i = self.index as isize;
+        let (value, whole) = match self.sexp_type {
+            SEXPTYPE::INTSXP => {
+                let value = self.sexp.integer_elt(i);
+                if value.is_na() {
+                    return Err(RSerdeError::UnexpectedNa);
+                }
+                (f64::from(value), Some(i128::from(value)))
+            }
+            SEXPTYPE::REALSXP => {
+                let value = self.sexp.real_elt(i);
+                if value.is_na() {
+                    return Err(RSerdeError::UnexpectedNa);
+                }
+                let whole = if value < 0.0 {
+                    integer_from_real::<i64>(value).map(i128::from)
+                } else {
+                    integer_from_real::<u64>(value).map(i128::from)
+                };
+                (value, whole.ok())
+            }
+            SEXPTYPE::RAWSXP => {
+                let value = self.sexp.raw_elt(i);
+                (f64::from(value), Some(i128::from(value)))
+            }
+            _ if self.is_na() => return Err(RSerdeError::UnexpectedNa),
+            _ => {
+                return Err(RSerdeError::TypeMismatch {
+                    expected: "integer or numeric",
+                    actual: crate::typed_list::sexptype_name(self.sexp_type),
+                });
+            }
+        };
+        whole
+            .and_then(|whole| T::try_from(whole).ok())
+            .ok_or_else(|| RSerdeError::NotInteger {
+                value,
+                to: std::any::type_name::<T>(),
+                element: (self.sexp.len() > 1).then_some(self.index + 1),
+            })
+    }
 }
 
 /// Generates the bare scalar `deserialize_*` methods for
@@ -837,27 +772,33 @@ impl<'de> de::Deserializer<'de> for VectorElementDeserializer {
         }
     }
 
-    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        if self.sexp_type == SEXPTYPE::REALSXP {
-            let i = isize::try_from(self.index).expect("index fits R vector length");
-            return visitor.visit_i32(i32_from_real(self.sexp.real_elt(i))?);
-        }
-        if self.is_na() {
-            return Err(RSerdeError::UnexpectedNa);
-        }
-        self.deserialize_any(visitor)
+    integers! {
+        deserialize_i8 => visit_i8, deserialize_i16 => visit_i16,
+        deserialize_i32 => visit_i32, deserialize_i64 => visit_i64,
+        deserialize_u8 => visit_u8, deserialize_u16 => visit_u16,
+        deserialize_u32 => visit_u32, deserialize_u64 => visit_u64,
     }
 
     vector_element_scalar_na_errors! {
         deserialize_bool
-        deserialize_i8 deserialize_i16 deserialize_i64
-        deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64
         deserialize_f32 deserialize_f64
         deserialize_char deserialize_str deserialize_string
     }
 
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        // An `RObject` is a whole R object, never an element of a vector.
+        if name == super::robject::MARKER {
+            return self.deserialize_any(visitor);
+        }
+        visitor.visit_newtype_struct(self)
+    }
+
     serde::forward_to_deserialize_any! {
-        bytes byte_buf unit unit_struct newtype_struct map struct
+        bytes byte_buf unit unit_struct map struct
         enum identifier ignored_any
     }
 }
@@ -955,6 +896,10 @@ impl<'de> SeqAccess<'de> for ListSeqAccess {
 // region: MapAccess implementation
 
 /// Access named list as a map/struct.
+///
+/// Repeated names reach a struct as they are: a derived visitor refuses a
+/// repeated field, and one it ignores loses nothing. A map would keep the last
+/// of them, so its readers go through [`unique`](Self::unique).
 struct NamedListMapAccess {
     names: SEXP,
     cursor: VecsxpCursor,
@@ -984,6 +929,42 @@ impl NamedListMapAccess {
         }
         Ok(NamedListMapAccess { names, cursor })
     }
+
+    /// The key of the element at `index`: its name, or `V` plus its position
+    /// for an `NA` name, as the `serde_json` feature names it.
+    fn key(&self, index: usize) -> Result<Cow<'static, str>, RSerdeError> {
+        let name = self.names.string_elt(index as isize);
+        if name == SEXP::na_string() {
+            return Ok(Cow::Owned(format!("V{}", index + 1)));
+        }
+        unsafe { try_charsxp_to_str(name) }
+            .map(Cow::Borrowed)
+            .map_err(RSerdeError::not_text)
+    }
+
+    /// Refuse a list with repeated keys, naming each of them once.
+    fn unique(self) -> Result<Self, RSerdeError> {
+        // Whether each key seen so far is in `repeated` already.
+        let mut seen = HashMap::with_capacity(self.cursor.len);
+        let mut repeated = Vec::new();
+        for index in 0..self.cursor.len {
+            match seen.entry(self.key(index)?) {
+                Entry::Vacant(slot) => {
+                    slot.insert(false);
+                }
+                Entry::Occupied(mut slot) => {
+                    if !slot.insert(true) {
+                        repeated.push(slot.key().to_string());
+                    }
+                }
+            }
+        }
+        if repeated.is_empty() {
+            Ok(self)
+        } else {
+            Err(RSerdeError::DuplicateNames(repeated))
+        }
+    }
 }
 
 impl<'de> MapAccess<'de> for NamedListMapAccess {
@@ -997,11 +978,9 @@ impl<'de> MapAccess<'de> for NamedListMapAccess {
             return Ok(None);
         };
 
-        let name_charsxp = self.names.string_elt(index as isize);
-        let name = unsafe { try_charsxp_to_str(name_charsxp) }.map_err(RSerdeError::not_text)?;
-
+        let key = self.key(index)?;
         // Create a string deserializer for the key
-        seed.deserialize(StrDeserializer { s: name }).map(Some)
+        seed.deserialize(StrDeserializer { s: &key }).map(Some)
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(
@@ -1147,11 +1126,11 @@ impl<'de> de::VariantAccess<'de> for DataVariantDeserializer {
 
     fn struct_variant<V: Visitor<'de>>(
         self,
-        _fields: &'static [&'static str],
+        fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
         let de = RDeserializer::from_sexp(self.value);
-        de.deserialize_map(visitor)
+        de.deserialize_struct("", fields, visitor)
     }
 }
 // endregion

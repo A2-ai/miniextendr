@@ -1,21 +1,27 @@
 //! Precondition markers: [`Checked<T>`] and [`Unchecked<T>`].
 //!
-//! A generated R wrapper checks each argument's R type before the `.Call()`
-//! (`is.integer(n)`, `length(n) == 1L`, ...), one guard per check, so a
-//! wrong argument fails in R with a message naming it. These are the
-//! *type-derived* checks: they come from the parameter's Rust type. Without
-//! them the Rust conversion still refuses bad input, with the same
-//! argument-error condition (`e$param`, `e$rust_type`, `kind =
-//! "conversion"`); only the message is the conversion's. Dropping them saves
-//! one guard per check on a hot path.
+//! Every argument's R type and length are checked before the next argument is
+//! evaluated. These are the *type-derived* checks: they come from the
+//! parameter's Rust type. In a standalone function whose wrapper passes its
+//! frame they run in Rust ([`crate::frame`]), for a few nanoseconds, and
+//! always. The other wrappers (methods, trait methods, and functions with
+//! `...`, `call = caller` or a check only R can make) run them as R guards
+//! before the `.Call()` (`is.integer(n)`, `length(n) == 1L`, ...), which cost
+//! a few hundred nanoseconds per argument.
 //!
-//! Whether a parameter keeps them is decided per parameter, the most specific
-//! spelling first:
+//! The switches below drop those **R guards**, and change nothing in a
+//! function without one. A dropped guard leaves the refusal to the Rust
+//! conversion, with the same argument-error condition (`e$param`,
+//! `e$rust_type`, `kind = "conversion"`) in the conversion's words, after
+//! every argument is evaluated.
+//!
+//! Whether a parameter keeps its guards is decided per parameter, the most
+//! specific spelling first:
 //!
 //! | rank | spelling | where |
 //! |------|----------|-------|
 //! | 1 | `x: Checked<T>` / `x: Unchecked<T>` | a parameter of a function or inherent-impl method |
-//! | 1 | `#[miniextendr(preconditions)]` / `#[miniextendr(no_preconditions)]` on the parameter | a function parameter |
+//! | 1 | `#[miniextendr(preconditions)]` / `#[miniextendr(no_preconditions)]` on the parameter | a function or impl method parameter |
 //! | 1 | `preconditions(x, y)` / `no_preconditions(x)` | a method attribute (inherent and trait impls) |
 //! | 2 | `preconditions` / `no_preconditions` | the function or method attribute |
 //! | 3 | `preconditions` / `no_preconditions` | the impl-block attribute |
@@ -27,18 +33,18 @@
 //! use miniextendr_api::{Checked, List, Unchecked, miniextendr};
 //!
 //! /// `n_iter` keeps its guards; the function's `no_preconditions` drops
-//! /// those of `data` and `tol`.
-//! #[miniextendr(no_preconditions)]
+//! /// those of `data` and `tol`. (`call = caller` is why it has any.)
+//! #[miniextendr(noexport, call = caller, no_preconditions)]
 //! pub fn fit(data: List, n_iter: Checked<i32>, tol: f64) -> f64 {
-//!     let n = *n_iter; // or n_iter.into_inner()
+//!     let n = *n_iter;
 //!     // ...
 //! #   let _ = (data, n, tol); 0.0
 //! }
 //!
 //! /// `xs` skips `is.double(xs)`; `factor` keeps its guards.
-//! #[miniextendr]
+//! #[miniextendr(noexport, call = caller)]
 //! pub fn scale_by(factor: f64, xs: Unchecked<Vec<f64>>) -> Vec<f64> {
-//!     xs.into_inner().into_iter().map(|x| x * factor).collect()
+//!     xs.0.into_iter().map(|x| x * factor).collect()
 //! }
 //! ```
 //!
@@ -63,7 +69,7 @@
 //! The guards are R text the macro writes before any type is resolved, so
 //! only the syntax `Checked<..>` / `Unchecked<..>` on the parameter selects
 //! them. The markers therefore implement neither `TryFromSexp` nor `IntoR`:
-//! the macro converts the inner `T` and wraps it (`__mx_from_inner`) before the
+//! the macro converts the inner `T` and uses the tuple constructor before the
 //! call. A type alias (`type N = Checked<i32>`) or a rename is not seen as a
 //! marker, and fails to compile (E0277, no `TryFromSexp`) instead of silently
 //! following the crate default. The return-visibility markers
@@ -76,39 +82,22 @@
 //! overflow-checked conversion, and not the thread-checked FFI variants
 //! (`#[r_ffi_checked]`).
 
-/// Parameter marker: keep this parameter's type-derived R-side checks,
-/// whatever the function, impl or crate default says. Transparent over `T`;
-/// see the [module docs](self).
+/// Parameter marker: keep this parameter's type-derived R guards, where the
+/// wrapper has them, whatever the function, impl or crate default says.
+/// Transparent over `T`; see the [module docs](self).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Checked<T>(pub T);
 
-/// Parameter marker: drop this parameter's type-derived R-side checks, and
-/// let the Rust conversion word a bad argument. Transparent over `T`; see the
-/// [module docs](self).
+/// Parameter marker: drop this parameter's type-derived R guards, where the
+/// wrapper has them, and let the Rust conversion word a bad argument.
+/// Transparent over `T`; see the [module docs](self).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Unchecked<T>(pub T);
 
 macro_rules! precondition_marker_impls {
     ($name:ident) => {
-        impl<T> $name<T> {
-            /// Wrap a converted argument. Generated code calls this after the
-            /// conversion of the inner `T`; user code can build the marker
-            /// directly (`Checked(x)`).
-            #[doc(hidden)]
-            #[inline]
-            pub const fn __mx_from_inner(value: T) -> Self {
-                $name(value)
-            }
-
-            /// The wrapped value.
-            #[inline]
-            pub fn into_inner(self) -> T {
-                self.0
-            }
-        }
-
         impl<T> ::std::ops::Deref for $name<T> {
             type Target = T;
 
