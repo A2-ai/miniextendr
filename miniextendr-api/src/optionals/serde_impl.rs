@@ -118,7 +118,21 @@ pub enum WholeNumberHandling {
     Integer,
 }
 
-/// Options for converting R objects to JSON.
+/// What a JSON array becomes in R.
+#[derive(Debug, Clone, Default)]
+pub enum ArrayHandling {
+    /// A vector when its elements are all numbers, all strings or all booleans,
+    /// else a list (default): `[1, 2]` is `c(1L, 2L)` and `[1, "a"]` is
+    /// `list(1L, "a")`.
+    #[default]
+    Vector,
+    /// Always a list, so that the type in R does not depend on the values:
+    /// `[1, 2]` is `list(1L, 2L)`.
+    List,
+}
+
+/// Options for converting R objects to JSON, and with
+/// [`json_into_sexp_with`] for the way back.
 ///
 /// # Example
 ///
@@ -182,6 +196,9 @@ pub struct JsonOptions {
     pub whole_number: WholeNumberHandling,
     /// How to write data frames.
     pub data_frame: DataFrameHandling,
+    /// What an array becomes in R. The one option of [`json_into_sexp_with`],
+    /// which reads none of the others.
+    pub array: ArrayHandling,
 }
 
 impl JsonOptions {
@@ -200,6 +217,7 @@ impl JsonOptions {
             factor: FactorHandling::Label,
             whole_number: WholeNumberHandling::Float,
             data_frame: DataFrameHandling::Columns,
+            array: ArrayHandling::Vector,
         }
     }
 
@@ -212,6 +230,7 @@ impl JsonOptions {
             factor: FactorHandling::Label,
             whole_number: WholeNumberHandling::Float,
             data_frame: DataFrameHandling::Columns,
+            array: ArrayHandling::Vector,
         }
     }
 
@@ -236,6 +255,12 @@ impl JsonOptions {
     /// Set data frame handling.
     pub fn data_frame(mut self, handling: DataFrameHandling) -> Self {
         self.data_frame = handling;
+        self
+    }
+
+    /// Set what an array becomes in R.
+    pub fn array(mut self, handling: ArrayHandling) -> Self {
+        self.array = handling;
         self
     }
 
@@ -809,7 +834,7 @@ impl IntoR for JsonValue {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        json_value_to_sexp(&self)
+        json_into_sexp(&self)
     }
 }
 
@@ -824,7 +849,7 @@ impl IntoR for Option<JsonValue> {
     }
     fn into_sexp(self) -> SEXP {
         match self {
-            Some(value) => json_value_to_sexp(&value),
+            Some(value) => json_into_sexp(&value),
             None => crate::SEXP::nil(),
         }
     }
@@ -850,7 +875,7 @@ impl IntoR for Vec<JsonValue> {
         for (i, value) in self.iter().enumerate() {
             sexp.get().set_vector_elt(
                 isize::try_from(i).expect("index overflow"),
-                json_value_to_sexp(value),
+                json_into_sexp(value),
             )
         }
         // Return the SEXP - guard drops and unprotects
@@ -877,7 +902,7 @@ impl IntoR for Vec<Option<JsonValue>> {
         };
         for (i, value) in self.iter().enumerate() {
             let elem = match value {
-                Some(v) => json_value_to_sexp(v),
+                Some(v) => json_into_sexp(v),
                 None => crate::SEXP::nil(),
             };
             sexp.get()
@@ -925,9 +950,10 @@ impl IntoR for Vec<Option<serde_json::Map<String, JsonValue>>> {
     }
 }
 
-/// Convert a JSON value to an R object.
+/// Convert a JSON value to an R object. An array whose elements are all numbers,
+/// all strings or all booleans becomes a vector, any other array a list.
 pub fn json_into_sexp(value: &JsonValue) -> SEXP {
-    json_value_to_sexp(value)
+    json_into_sexp_with(value, &JsonOptions::default())
 }
 
 /// Check if a JSON number fits in an R integer (i32, excluding NA_integer_).
@@ -940,7 +966,9 @@ fn json_number_fits_i32(n: &serde_json::Number) -> bool {
     }
 }
 
-fn json_value_to_sexp(value: &JsonValue) -> SEXP {
+/// [`json_into_sexp`] with [`JsonOptions::array`], the option that applies in
+/// this direction.
+pub fn json_into_sexp_with(value: &JsonValue, opts: &JsonOptions) -> SEXP {
     match value {
         JsonValue::Null => crate::SEXP::nil(),
         JsonValue::Bool(b) => {
@@ -966,7 +994,7 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
             sexp
         }
         JsonValue::String(s) => s.as_str().into_sexp(),
-        JsonValue::Array(arr) => json_array_to_sexp(arr),
+        JsonValue::Array(arr) => json_array_to_sexp(arr, opts),
         JsonValue::Object(map) => {
             let len = map.len();
             // Protect both sexp and names before recursive calls that may trigger GC
@@ -991,7 +1019,7 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
 
                 sexp.get().set_vector_elt(
                     isize::try_from(i).expect("index overflow"),
-                    json_value_to_sexp(val),
+                    json_into_sexp_with(val, opts),
                 );
             }
 
@@ -1010,14 +1038,17 @@ fn json_value_to_sexp(value: &JsonValue) -> SEXP {
 /// - All numbers -> REALSXP (numeric vector)
 /// - All strings -> STRSXP (character vector)
 ///
-/// Mixed-type or nested arrays fall back to VECSXP (R list).
-fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
+/// Mixed-type or nested arrays fall back to VECSXP (R list), and so does every
+/// array with [`ArrayHandling::List`].
+fn json_array_to_sexp(arr: &[JsonValue], opts: &JsonOptions) -> SEXP {
     if arr.is_empty() {
         return unsafe { Rf_allocVector(SEXPTYPE::VECSXP, 0) };
     }
 
     let kind = std::mem::discriminant(&arr[0]);
-    if arr[1..].iter().all(|v| std::mem::discriminant(v) == kind) {
+    if matches!(opts.array, ArrayHandling::Vector)
+        && arr[1..].iter().all(|v| std::mem::discriminant(v) == kind)
+    {
         match &arr[0] {
             JsonValue::Bool(_) => {
                 let sexp = unsafe {
@@ -1090,7 +1121,7 @@ fn json_array_to_sexp(arr: &[JsonValue]) -> SEXP {
     for (i, elem) in arr.iter().enumerate() {
         sexp.get().set_vector_elt(
             isize::try_from(i).expect("index overflow"),
-            json_value_to_sexp(elem),
+            json_into_sexp_with(elem, opts),
         )
     }
     sexp.get()
@@ -1250,7 +1281,7 @@ pub trait RJsonBridge: Serialize + for<'de> Deserialize<'de> {
 impl<T: Serialize + for<'de> Deserialize<'de>> RJsonBridge for T {
     fn to_r_list(&self) -> Result<SEXP, String> {
         let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
-        Ok(json_value_to_sexp(&value))
+        Ok(json_into_sexp(&value))
     }
 
     fn from_r_list(sexp: SEXP) -> Result<Self, String> {
