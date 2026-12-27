@@ -2390,7 +2390,7 @@ pub struct Obs {
 
 #[miniextendr]
 pub fn make_obs() -> ObsDataFrame {  // companion type
-    Obs::to_dataframe(vec![
+    ObsDataFrame::from(vec![
         Obs { id: 1, score: 0.5 },
         Obs { id: 2, score: 0.8 },
     ])

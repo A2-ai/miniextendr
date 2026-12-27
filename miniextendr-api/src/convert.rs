@@ -503,7 +503,7 @@ where
 /// Wrap a value and convert it to an R `data.frame` via [`IntoDataFrame`](crate::dataframe::IntoDataFrame) when returned.
 ///
 /// The inner `T` is typically a `Vec<Row>` where `Row` derives
-/// [`DataFrameRow`](crate::markers::DataFrameRow). To return a frame directly,
+/// [`DataFrameRow`](crate::dataframe::DataFrameRow). To return a frame directly,
 /// return the generated `{Row}DataFrame` companion or build a
 /// [`DataFrame`](crate::dataframe::DataFrame) with `IntoDataFrame`.
 ///

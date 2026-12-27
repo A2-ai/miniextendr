@@ -499,7 +499,7 @@ pub enum Reading {
 #[miniextendr]
 pub fn samples(frame: SEXP) -> SampleDataFrame {
     let rows = Sample::try_from_dataframe(frame).unwrap_or_default();
-    Sample::to_dataframe(rows)
+    SampleDataFrame::from(rows)
 }
 
 #[miniextendr]

@@ -1,7 +1,7 @@
 //! End-to-end fixtures for the unified DataFrame surface: the public verbs
 //! [`IntoDataFrame::into_dataframe`] (`rows.into_dataframe()?`) and
 //! [`FromDataFrame::from_dataframe`] (`Vec::<Row>::from_dataframe(&df)?`), which
-//! `#[derive(DataFrameRow)]` wires up via the local `DataFrameRowConvert` marker
+//! `#[derive(DataFrameRow)]` wires up via the `DataFrameRow` trait
 //! and the `miniextendr_api` blanket impls (orphan-rule bridge).
 //!
 //! The round-trip fixtures take a `SEXP` argument so they run on the R main

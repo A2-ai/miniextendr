@@ -1,7 +1,7 @@
 //! Borrowed rows → R `data.frame`: `IntoDataFrame` for `&[Row]` and `&Vec<Row>`.
 //!
 //! `#[derive(DataFrameRow)]` implements [`DataFrameRowBorrow`] on the row type
-//! next to [`DataFrameRowConvert`](super::DataFrameRowConvert). The generated
+//! next to [`DataFrameRow`](super::DataFrameRow). The generated
 //! fill walks the rows once and uses the owned conversion's column assembly.
 //! String payloads borrow the row's bytes, including expanded elements and
 //! map entries. Flattened rows run their own borrowed fill recursively.
@@ -17,7 +17,7 @@ use crate::list::List;
 /// Borrowed rows → `data.frame` column list, emitted by `#[derive(DataFrameRow)]`
 /// on the **row type**.
 ///
-/// The same orphan-rule bridge as [`DataFrameRowConvert`](super::DataFrameRowConvert):
+/// The same orphan-rule bridge as [`DataFrameRow`](super::DataFrameRow):
 /// the derive implements this trait on the local row type, and
 /// `miniextendr_api` carries the blanket [`IntoDataFrame`] impls for `&[T]` and
 /// `&Vec<T>` below. Users call `rows.as_slice().into_dataframe()?` or

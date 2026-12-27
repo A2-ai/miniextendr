@@ -683,8 +683,9 @@ pub mod dataframe;
 #[cfg(feature = "rayon")]
 pub use dataframe::ColumnarFrame;
 pub use dataframe::{
-    DataFrame, DataFrameError, DataFrameShape, FromDataFrame, GroupDeclaration, GroupKey,
-    GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults, group_rows,
+    DataFrame, DataFrameError, DataFrameRow, DataFrameShape, FromDataFrame, GroupDeclaration,
+    GroupKey, GroupedDataFrame, IntoDataFrame, IntoDataFrameSplit, RealKey, SplitResults,
+    group_rows,
 };
 
 // Closure-per-column DataFrame builder (parallel fill with `rayon`, serial

@@ -2,7 +2,7 @@ use super::super::*;
 
 #[test]
 fn test_struct_flatten_align_located_rows_have_values() {
-    let df = StructFlattenEvent::to_dataframe(vec![
+    let df = StructFlattenEventDataFrame::from(vec![
         StructFlattenEvent::Located {
             id: 1,
             origin: Point { x: 1.0, y: 2.0 },
@@ -22,7 +22,7 @@ fn test_struct_flatten_align_located_rows_have_values() {
 
 #[test]
 fn test_struct_list_align_origin_is_some() {
-    let df = StructListEvent::to_dataframe(vec![
+    let df = StructListEventDataFrame::from(vec![
         StructListEvent::Located {
             id: 1,
             origin: Point { x: 1.0, y: 2.0 },

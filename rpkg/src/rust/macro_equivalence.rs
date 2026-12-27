@@ -90,7 +90,7 @@ pub struct MxObs {
 /// Test creating an MxObs dataframe with two sample rows.
 #[miniextendr]
 pub fn mx_obs_create() -> MxObsDataFrame {
-    MxObs::to_dataframe(vec![
+    MxObsDataFrame::from(vec![
         MxObs { id: 1, score: 0.5 },
         MxObs { id: 2, score: 0.8 },
     ])
