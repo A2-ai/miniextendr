@@ -10216,7 +10216,8 @@ fn s3_field_methods() {
 
 /// The liveness check every S3 reader starts with under `restored(refuse =
 /// "every_read")` (#1901, #1919), on a pointer, list or environment receiver.
-const S3_EVERY_READ_CHECK: &str = "  if (.rdata_every_read_Engine && typeof(x) %in% c(\"externalptr\", \"list\", \"environment\")";
+const S3_EVERY_READ_CHECK: &str =
+    ".__MX_IF_LIVE__\n  if (typeof(x) %in% c(\"externalptr\", \"list\", \"environment\")";
 
 /// The first line of the S3 `[[`'s bare-pointer branch (#2174): `dots =
 /// empty`'s check over the formals `x, i, ..., exact = TRUE`, on the
@@ -10279,7 +10280,7 @@ fn assert_s3_readers(wrapper: &str, class: &str) {
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("  }\n  if (typeof(x) != \"externalptr\") return(NextMethod())\n  .rdata_fields_Engine\n}\n"),
+        wrapper.contains("  }\n.__MX_END__\n  if (typeof(x) != \"externalptr\") return(NextMethod())\n  .rdata_fields_Engine\n}\n"),
         "{wrapper}"
     );
     assert!(
@@ -10289,20 +10290,20 @@ fn assert_s3_readers(wrapper: &str, class: &str) {
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("  }\n  if (is.environment(x)) return(as.list.environment(x, ...))\n  if (typeof(x) != \"externalptr\") return(NextMethod())\n  if (...length()) .miniextendr_check_dots(...names(), ...length(), \"x\", class = .rdata_error_class_Engine, call = environment())\n  .bulk <- .rdata_list_Engine\n  if (!is.null(.bulk)) {\n    .val <- .bulk(x)\n"),
+        wrapper.contains("  }\n.__MX_END__\n  if (is.environment(x)) return(as.list.environment(x, ...))\n  if (typeof(x) != \"externalptr\") return(NextMethod())\n  if (...length()) .miniextendr_check_dots(...names(), ...length(), \"x\", class = .rdata_error_class_Engine, call = environment())\n.__MX_IF_BULK__\n  .val <- .rdata_list_Engine(x)\n"),
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("    names(.val) <- .rdata_fields_Engine\n    return(.val)\n  }\n  .out <- vector(\"list\", length(.rdata_fields_Engine))\n  names(.out) <- .rdata_fields_Engine\n  for (.k in seq_along(.rdata_fields_Engine)) {\n    .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])\n"),
+        wrapper.contains("  names(.val) <- .rdata_fields_Engine\n  .val\n.__MX_ELSE__\n  .out <- vector(\"list\", length(.rdata_fields_Engine))\n  names(.out) <- .rdata_fields_Engine\n  for (.k in seq_along(.rdata_fields_Engine)) {\n    .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])\n"),
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("    .out[.k] <- list(.val)\n  }\n  .out\n}\n"),
+        wrapper.contains("    .out[.k] <- list(.val)\n  }\n  .out\n.__MX_END__\n}\n"),
         "{wrapper}"
     );
     assert!(
         wrapper.contains(&format!(
-            "#' @exportS3Method utils::.DollarNames\n.DollarNames.{class} <- function(x, pattern = \"\") {{\n  if (.rdata_every_read_Engine && !.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n  grep(pattern, c(.rdata_fields_Engine, if (typeof(x) != \"externalptr\") names(x)), value = TRUE)\n}}\n"
+            "#' @exportS3Method utils::.DollarNames\n.DollarNames.{class} <- function(x, pattern = \"\") {{\n.__MX_IF_LIVE__\n  if (!.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n.__MX_END__\n  grep(pattern, c(.rdata_fields_Engine, if (typeof(x) != \"externalptr\") names(x)), value = TRUE)\n}}\n"
         )),
         "{wrapper}"
     );
@@ -10414,7 +10415,7 @@ fn s3_field_methods_list_methods() {
         let name = crate::naming::r_def_name(&format!("{generic}.Engine"));
         assert!(
             wrapper.contains(&format!(
-                "#' @method {generic} Engine\n#' @export\n{name} <- function({formals}) {{\n  if (.rdata_every_read_Engine && typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\")) {{\n    .val <- .rdata_live_Engine({receiver}, TRUE)\n"
+                "#' @method {generic} Engine\n#' @export\n{name} <- function({formals}) {{\n.__MX_IF_LIVE__\n  if (typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\")) {{\n    .val <- .rdata_live_Engine({receiver}, TRUE)\n"
             )),
             "{generic}: {wrapper}"
         );
@@ -11022,7 +11023,7 @@ fn s3_field_methods_with_a_fallback() {
     let names_entry = crate::naming::sidecar_fallback_names_c_name("Engine");
     assert!(
         wrapper.contains(&format!(
-            ".DollarNames.Engine <- function(x, pattern = \"\") {{\n  if (.rdata_every_read_Engine && !.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n  .val <- if (typeof(x) == \"externalptr\") .Call({names_entry}, x) else names(x)\n  if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, .val)), value = TRUE)\n}}\n"
+            ".DollarNames.Engine <- function(x, pattern = \"\") {{\n.__MX_IF_LIVE__\n  if (!.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n.__MX_END__\n  .val <- if (typeof(x) == \"externalptr\") .Call({names_entry}, x) else names(x)\n  if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n  grep(pattern, unique(c(.rdata_fields_Engine, .val)), value = TRUE)\n}}\n"
         )),
         "{wrapper}"
     );
@@ -11093,7 +11094,7 @@ fn s4_field_methods_with_a_fallback() {
         "s4(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
     let dollar = format!(
-        "  if (is.na(match(name, .rdata_fields_Engine))) {{\n    if (.rdata_every_read_Engine) {{\n      .val <- .rdata_live_Engine(x@ptr, TRUE)\n      if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n    }}\n{}    .rdata_no_field_Engine(name, environment(), \"Engine\")\n  }}\n",
+        "  if (is.na(match(name, .rdata_fields_Engine))) {{\n.__MX_IF_LIVE__\n    .val <- .rdata_live_Engine(x@ptr, TRUE)\n    if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n.__MX_END__\n{}    .rdata_no_field_Engine(name, environment(), \"Engine\")\n  }}\n",
         fallback_read("x@ptr", "name", "    ")
     );
     assert!(wrapper.contains(&dollar), "{wrapper}");
@@ -11123,7 +11124,7 @@ fn env_field_methods_with_a_fallback() {
         "env(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
     let lookup = format!(
-        "  .mx_member <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(.mx_member)) {{\n    if (.rdata_every_read_Engine) {{\n      .val <- .rdata_live_Engine(self, TRUE)\n      if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n    }}\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  .mx_member\n}}\n",
+        "  .mx_member <- .miniextendr_env_method(self, name, Engine)\n  if (is.null(.mx_member)) {{\n.__MX_IF_LIVE__\n    .val <- .rdata_live_Engine(self, TRUE)\n    if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))\n.__MX_END__\n    if (typeof(self) == \"externalptr\") {{\n{}    }}\n  }}\n  .mx_member\n}}\n",
         fallback_read("self", "name", "      ")
     );
     assert!(wrapper.contains(&lookup), "{wrapper}");

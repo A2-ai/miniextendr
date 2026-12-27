@@ -1,3 +1,18 @@
+impl super::FieldHelpers {
+    /// Inspect all fragments produced by the derive before class selection.
+    fn render(self) -> String {
+        [
+            self.common,
+            self.set,
+            self.no_field,
+            self.read_only,
+            self.list,
+            self.live,
+        ]
+        .concat()
+    }
+}
+
 use super::{ClassSystem, generate_class_integration_r_code, generate_r_wrapper_for_slot};
 
 const ALL_CLASS_SYSTEMS: [ClassSystem; 6] = [
@@ -231,13 +246,9 @@ fn r_data_name_renames_the_r_field_only() {
     assert_eq!(info.slots[1].r_name, "n.rows");
     let pub_slots: Vec<_> = info.slots.iter().collect();
 
-    let helpers = super::generate_field_syntax_helpers(
-        "Engine",
-        &pub_slots,
-        &Default::default(),
-        false,
-        true,
-    );
+    let helpers =
+        super::generate_field_syntax_helpers("Engine", &pub_slots, &Default::default(), false)
+            .render();
     assert!(
         helpers.contains(".rdata_fields_Engine <- c(\"keys\", \"n.rows\")\n"),
         "{helpers}"
@@ -401,13 +412,9 @@ fn computed_fields_get_a_getter_and_a_read_only_setter_arm() {
     );
 
     let pub_slots: Vec<_> = info.slots.iter().collect();
-    let helpers = super::generate_field_syntax_helpers(
-        "Engine",
-        &pub_slots,
-        &Default::default(),
-        false,
-        true,
-    );
+    let helpers =
+        super::generate_field_syntax_helpers("Engine", &pub_slots, &Default::default(), false)
+            .render();
     assert!(
         helpers
             .contains(".rdata_fields_Engine <- c(\"group_by\", \"keys\", \"n_rows\", \"base\")\n"),
@@ -833,7 +840,7 @@ fn field_error_and_every_read_options() {
         )),
         "{out}"
     );
-    assert!(out.contains(".rdata_every_read_Engine <- TRUE"), "{out}");
+    assert!(!out.contains(".rdata_every_read_Engine"), "{out}");
 
     let out = super::derive_external_ptr(
         syn::parse_str(
@@ -846,11 +853,7 @@ fn field_error_and_every_read_options() {
     assert!(!out.contains("FIELD_ERROR_CLASS"), "{out}");
     assert!(!out.contains("mx_rdata_live_"), "{out}");
     assert!(out.contains(".rdata_error_class_Engine <- NULL"), "{out}");
-    assert!(out.contains(".rdata_every_read_Engine <- FALSE"), "{out}");
-    assert!(
-        out.contains(".rdata_live_Engine <- function(x, raise) TRUE"),
-        "{out}"
-    );
+    assert!(!out.contains(".rdata_live_Engine"), "{out}");
 }
 
 /// The standalone accessors go to a `SidecarAccessorsEntry` in two
@@ -1158,8 +1161,8 @@ fn field_syntax_helpers_switch_over_the_accessors() {
         &[&keys, &reserved],
         &Default::default(),
         false,
-        true,
-    );
+    )
+    .render();
     assert!(
         out.contains(".rdata_fields_Engine <- c(\"keys\", \"for\")\n"),
         "{out}"
@@ -1198,8 +1201,8 @@ fn field_syntax_helpers_switch_over_the_accessors() {
             ..Default::default()
         },
         false,
-        true,
-    );
+    )
+    .render();
     assert!(
         out.contains(
             "  paste0(sprintf(\"`%s` is not a field of `%s`; its fields are `keys`\", name, cls), \". \", \
@@ -1264,7 +1267,8 @@ fn read_only_fields_get_a_getter_and_a_refusing_setter_arm() {
         read_only_hint: Some("Use `set_%s()` (100% Rust).".to_string()),
         ..Default::default()
     };
-    let helpers = super::generate_field_syntax_helpers("Engine", &pub_slots, &options, false, true);
+    let helpers =
+        super::generate_field_syntax_helpers("Engine", &pub_slots, &options, false).render();
     assert!(
         helpers.contains(
             ".rdata_set_Engine <- function(x, name, value) switch(name,\n  \
@@ -1298,13 +1302,9 @@ fn read_only_fields_get_a_getter_and_a_refusing_setter_arm() {
     );
 
     // Without a hint the message is the sentence alone.
-    let helpers = super::generate_field_syntax_helpers(
-        "Engine",
-        &pub_slots,
-        &Default::default(),
-        false,
-        true,
-    );
+    let helpers =
+        super::generate_field_syntax_helpers("Engine", &pub_slots, &Default::default(), false)
+            .render();
     assert!(
         helpers.contains(
             "  sprintf(\"`%s` of `%s` %s\", name, if (is.null(oldClass(x))) \"Engine\" else \
@@ -1348,11 +1348,10 @@ fn standalone_accessors_come_without_setters_for_the_read_only_form() {
         out.contains(&crate::naming::sidecar_setter_c_name("Engine", "base")),
         "{out}"
     );
-    // Both internal renderings carry the field-syntax helpers; only the
-    // writing one has the setter `switch()`.
+    // The optional helpers are shared by both internal renderings.
     assert_eq!(
         out.matches(".rdata_read_only_Engine <- function(").count(),
-        2
+        1
     );
     assert_eq!(out.matches(".rdata_set_Engine <- function(").count(), 1);
     assert_eq!(out.matches(".rdata_get_Engine <- function(").count(), 2);
@@ -1854,6 +1853,6 @@ fn s3_bulk_reader_projects_only_public_sidecars_in_order() {
     ] {
         let out = expand(&source.replace("#[r_data(read_only)] pub extra: Sidecar<SEXP>", other));
         assert!(!out.contains(&entry), "{out}");
-        assert!(out.contains(".rdata_list_Projected <- NULL"), "{out}");
+        assert!(!out.contains(".rdata_list_Projected"), "{out}");
     }
 }

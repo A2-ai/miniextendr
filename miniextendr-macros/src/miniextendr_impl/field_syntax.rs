@@ -97,11 +97,7 @@ struct Helpers {
     /// The classes in front of the methods' own errors (#1899), `NULL`
     /// without `field_error(...)`.
     error_class: String,
-    /// `TRUE` under `restored(refuse = "every_read")` (#1901): it gates the
-    /// calls of `live`.
-    every_read: String,
-    /// The liveness check of `restored(refuse = "every_read")` (#1901), a
-    /// stub that is never called without it.
+    /// Only referenced inside a live-check template section.
     live: String,
     /// The `.Call` entry of the impl's `fallback = "..."` (#2150), for a
     /// name no field has ([`fallback_c_entries`]).
@@ -122,7 +118,6 @@ impl Helpers {
             no_field: rdata_helper_name(RDataHelper::NoField, &type_name),
             read_only: rdata_helper_name(RDataHelper::ReadOnly, &type_name),
             error_class: rdata_helper_name(RDataHelper::ErrorClass, &type_name),
-            every_read: rdata_helper_name(RDataHelper::EveryRead, &type_name),
             live: rdata_helper_name(RDataHelper::Live, &type_name),
             fallback: parsed_impl
                 .field_fallback
@@ -196,12 +191,14 @@ impl Helpers {
     /// Under `restored(refuse = "every_read")` (#1901), the check a read
     /// that reaches no accessor makes first on the bare pointer `receiver`:
     /// a pointer without its Rust value raises the type's restored error. A
-    /// type without the option skips it (its flag is `FALSE`).
+    /// type without the option emits none of these lines.
     fn live_check(&self, receiver: &str, indent: &str) -> Vec<String> {
-        let mut lines = vec![format!("{indent}if ({}) {{", self.every_read)];
-        lines.push(format!("{indent}  .val <- {}({receiver}, TRUE)", self.live));
-        lines.extend(guard(&format!("{indent}  ")));
-        lines.push(format!("{indent}}}"));
+        let mut lines = vec![
+            ".__MX_IF_LIVE__".to_string(),
+            format!("{indent}.val <- {}({receiver}, TRUE)", self.live),
+        ];
+        lines.extend(guard(indent));
+        lines.push(".__MX_END__".to_string());
         lines
     }
 
@@ -229,13 +226,16 @@ impl Helpers {
         let skip = delegated.map_or_else(String::new, |test| {
             format!(" &&\n      !(typeof({receiver}) == \"externalptr\" && {test})")
         });
-        let mut lines = vec![format!(
-            "  if ({} && typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\"){skip}) {{",
-            self.every_read
-        )];
+        let mut lines = vec![
+            ".__MX_IF_LIVE__".to_string(),
+            format!(
+                "  if (typeof({receiver}) %in% c(\"externalptr\", \"list\", \"environment\"){skip}) {{",
+            ),
+        ];
         lines.push(format!("    .val <- {}({receiver}, TRUE)", self.live));
         lines.extend(guard("    "));
         lines.push("  }".to_string());
+        lines.push(".__MX_END__".to_string());
         lines
     }
 
@@ -251,8 +251,7 @@ impl Helpers {
     /// guard.
     fn dollar_names_guard(&self) -> String {
         format!(
-            "  if ({every_read} && !{live}(x, FALSE)) return(grep(pattern, {fields}, value = TRUE))",
-            every_read = self.every_read,
+            ".__MX_IF_LIVE__\n  if (!{live}(x, FALSE)) return(grep(pattern, {fields}, value = TRUE))\n.__MX_END__",
             live = self.live,
             fields = self.fields,
         )
@@ -727,15 +726,13 @@ pub(super) fn s3_field_methods(
     lines.push("  if (is.environment(x)) return(as.list.environment(x, ...))".to_string());
     lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
     lines.push(dots_check(AS_LIST_FORMALS, Some(&h.error_class), "  "));
-    // A local binding may be NULL for a mixed type. Calling the global
-    // binding as a function there would give an R CMD check note.
-    lines.push(format!("  .bulk <- {}", h.list));
-    lines.push("  if (!is.null(.bulk)) {".to_string());
-    lines.push("    .val <- .bulk(x)".to_string());
-    lines.extend(guard("    "));
-    lines.push(format!("    names(.val) <- {}", h.fields));
-    lines.push("    return(.val)".to_string());
-    lines.push("  }".to_string());
+    // The derive knows whether the projection consists only of direct slots.
+    lines.push(".__MX_IF_BULK__".to_string());
+    lines.push(format!("  .val <- {}(x)", h.list));
+    lines.extend(guard("  "));
+    lines.push(format!("  names(.val) <- {}", h.fields));
+    lines.push("  .val".to_string());
+    lines.push(".__MX_ELSE__".to_string());
     lines.push(format!("  .out <- vector(\"list\", length({}))", h.fields));
     lines.push(format!("  names(.out) <- {}", h.fields));
     lines.push(format!("  for (.k in seq_along({})) {{", h.fields));
@@ -744,6 +741,7 @@ pub(super) fn s3_field_methods(
     lines.push("    .out[.k] <- list(.val)".to_string());
     lines.push("  }".to_string());
     lines.push("  .out".to_string());
+    lines.push(".__MX_END__".to_string());
     lines.push("}".to_string());
     lines.push(String::new());
 

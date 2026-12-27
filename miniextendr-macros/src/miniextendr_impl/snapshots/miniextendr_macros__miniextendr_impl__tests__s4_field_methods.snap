@@ -1,6 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 10800
+assertion_line: 10801
 expression: wrapper
 ---
 #' @title Engine S4 Class
@@ -32,10 +32,10 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 #' @exportMethod $
 methods::setMethod("$", "Engine", function(x, name) {
   if (is.na(match(name, .rdata_fields_Engine))) {
-    if (.rdata_every_read_Engine) {
-      .val <- .rdata_live_Engine(x@ptr, TRUE)
-      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
-    }
+.__MX_IF_LIVE__
+    .val <- .rdata_live_Engine(x@ptr, TRUE)
+    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
+.__MX_END__
     .rdata_no_field_Engine(name, environment(), "Engine")
   }
   .val <- .rdata_get_Engine(x@ptr, name)
@@ -49,10 +49,10 @@ methods::setMethod("$", "Engine", function(x, name) {
 #' @param ... Only `exact` is accepted on reads. Names always match exactly.
 #' @exportMethod [[
 methods::setMethod("[[", "Engine", function(x, i, j, ...) {
-  if (.rdata_every_read_Engine) {
-    .val <- .rdata_live_Engine(x@ptr, TRUE)
-    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
-  }
+.__MX_IF_LIVE__
+  .val <- .rdata_live_Engine(x@ptr, TRUE)
+  if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
+.__MX_END__
   if (...length() || !missing(j) || nargs() > 2L) {
     .extra <- ...names()
     if (is.null(.extra)) .extra <- character(...length())
