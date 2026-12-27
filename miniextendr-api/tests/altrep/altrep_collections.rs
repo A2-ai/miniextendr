@@ -403,7 +403,7 @@ fn owned_documents_convert_when_read() {
 #[test]
 fn owned_values_of_the_other_crates_convert_when_read() {
     use either::Either;
-    use miniextendr_api::{RBitVec, RFlags, Raw, RawSliceTagged};
+    use miniextendr_api::{RBitVec, RFlags, Raw, RawVecTagged};
     bitflags::bitflags! {
         #[derive(Clone, Copy, Debug, PartialEq)]
         struct Access: i32 { const READ = 1; const WRITE = 2; }
@@ -416,7 +416,7 @@ fn owned_values_of_the_other_crates_convert_when_read() {
         compare_child(bytes::BytesMut::from(&b"ab"[..]));
         compare_child(Either::<i32, String>::Right("x".into()));
         compare_child(Raw(258_u16));
-        compare_child(RawSliceTagged(vec![1_u32, 2]));
+        compare_child(RawVecTagged(vec![1_u32, 2]));
         let zoned: jiff::Zoned = "2026-12-25T10:00:00+01:00[Europe/Copenhagen]"
             .parse()
             .unwrap();
