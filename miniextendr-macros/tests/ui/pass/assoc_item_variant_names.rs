@@ -125,7 +125,7 @@ pub fn unit_status() -> UnitStatus {
 
 #[miniextendr]
 pub fn events() -> EventDataFrame {
-    Event::to_dataframe(vec![
+    EventDataFrame::from(vec![
         Event::Error { code: 1 },
         Event::Value { value: 2.0 },
         Event::Output {

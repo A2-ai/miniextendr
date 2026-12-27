@@ -1580,8 +1580,15 @@ macro_rules! __dataframe_row_when_rayon {
 /// `#[derive(DataFrameRow)]` implements it; it is not implemented by hand. A
 /// `Vec<Row>` that has no data.frame conversion means `Row` lacks the derive.
 pub trait DataFrameRowConvert: Sized {
+    /// The companion struct that holds the rows as columns: `<Row>DataFrame`,
+    /// unless `#[dataframe(name = "...")]` renames it. A row that nests this
+    /// one builds the companion through this type, whatever its name.
+    type Companion: ColumnSource + From<Vec<Self>>;
+
     /// Build a [`DataFrame`] from a row vector (sequential).
-    fn rows_into_dataframe(rows: Vec<Self>) -> Result<DataFrame, DataFrameError>;
+    fn rows_into_dataframe(rows: Vec<Self>) -> Result<DataFrame, DataFrameError> {
+        Self::Companion::from(rows).into_dataframe()
+    }
 
     /// Build a [`DataFrame`] from a row vector (parallel; defaults to sequential).
     #[cfg(feature = "rayon")]

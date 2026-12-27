@@ -1105,7 +1105,7 @@ pub fn preferred(a: f64, season: FactorMode, way: ChoiceMode) -> PreferredList {
 
 #[miniextendr]
 pub fn frame_mode() -> FrameModeDataFrame {
-    FrameMode::to_dataframe(::std::vec::Vec::new())
+    FrameModeDataFrame::from(::std::vec::Vec::new())
 }
 
 fn function_like() -> SEXP {

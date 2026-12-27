@@ -1,7 +1,7 @@
 //! Cardinality × payload-shape matrix for enum-derived data frames.
 //!
 //! For each currently-supported payload shape, exercise four cardinality cells
-//! against both `to_dataframe` (align/NA-fill) and `into_dataframe_split`
+//! against both `into_dataframe` (align/NA-fill) and `into_dataframe_split`
 //! (per-variant partition, from the `IntoDataFrameSplit` trait):
 //!   - 1v1r: one variant, one row  → split returns a 1-row data.frame in that
 //!     variant's slot, and a 0-row data.frame in every other slot

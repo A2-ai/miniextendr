@@ -46,10 +46,8 @@ use std::collections::HashMap;
 /// (`IntoDataFrame`), `rows.into_dataframe_split()`
 /// (`IntoDataFrameSplit`), `Vec::<Row>::from_dataframe(&df)?`
 /// (`FromDataFrame`) or the one-call `Row::try_from_dataframe(sexp)` reader, and the
-/// companion's `From<Vec<Enum>>` / `from_rows_par`. The row type keeps two `#[doc(hidden)]`
-/// helpers: `to_dataframe(rows) -> companion` for the nested-companion write path
-/// (`Inner::to_dataframe(..)` without naming the inner companion type) and
-/// `to_dataframe_split(rows)`, the body holder behind the `DataFrameRowSplit` bridge.
+/// companion's `From<Vec<Enum>>` / `from_rows_par`. The row type keeps one `#[doc(hidden)]`
+/// helper, `to_dataframe_split(rows)`, the body holder behind the `DataFrameRowSplit` bridge.
 ///
 /// # Variant support
 ///
@@ -1862,17 +1860,10 @@ pub(super) fn derive_enum_dataframe(
     // region: Generate associated methods
     let (enum_reader_methods, reader_override) =
         build_enum_reader(row_name, &variant_infos, &columns, attrs, &names).unwrap_or_default();
-    // The documented rows→companion verb is `From<Vec<Row>>`.
-    // `to_dataframe` is retained `#[doc(hidden)]` because the struct-flatten / nested-enum
-    // write paths build a nested companion via `Inner::to_dataframe(..)` without naming the
-    // inner companion type. The enum readers ride here too (when reader-capable).
+    // The row type carries the one-call readers (when reader-capable). The
+    // rows→companion verb is `From<Vec<Row>>`.
     let row_methods = quote! {
         impl #impl_generics #row_name #ty_generics #where_clause {
-            #[doc(hidden)]
-            pub fn to_dataframe(rows: ::std::vec::Vec<Self>) -> #df_name #ty_generics {
-                ::core::convert::Into::into(rows)
-            }
-
             #enum_reader_methods
         }
     };
@@ -2082,37 +2073,11 @@ pub(super) fn derive_enum_dataframe(
     // marker on the local enum `Row`, and miniextendr_api's blanket provides the public
     // `Vec<Row>: IntoDataFrame`. Tagged enum shapes with reader-capable fields get a
     // `rows_from_dataframe` override; other shapes keep the trait default (`None`).
-    // The build delegates to the companion engine via `ColumnSource::into_dataframe`;
+    // The trait's default builds the sequential frame from `Companion`;
     // the parallel path uses the #777 scatter-write builder when one was generated
     // for this shape, else the sequential transposition.
-    let has_par_builder = !from_rows_par_method.is_empty();
-    let rows_into_dataframe_par_body = if has_par_builder {
+    let par_override = (!from_rows_par_method.is_empty()).then(|| {
         quote! {
-            ::miniextendr_api::convert::ColumnSource::into_dataframe(
-                <#df_name #ty_generics as ::miniextendr_api::dataframe::ColumnarFrame<
-                    #row_name #ty_generics,
-                >>::from_rows_par(rows),
-            )
-        }
-    } else {
-        quote! { Self::rows_into_dataframe(rows) }
-    };
-
-    let datarow_convert_impl = quote! {
-        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
-            for #row_name #ty_generics #where_clause
-        {
-            fn rows_into_dataframe(
-                rows: ::std::vec::Vec<Self>,
-            ) -> ::core::result::Result<
-                ::miniextendr_api::dataframe::DataFrame,
-                ::miniextendr_api::dataframe::DataFrameError,
-            > {
-                ::miniextendr_api::convert::ColumnSource::into_dataframe(
-                    <#row_name #ty_generics>::to_dataframe(rows),
-                )
-            }
-
             ::miniextendr_api::__dataframe_row_when_rayon! {
                 fn rows_into_dataframe_par(
                     rows: ::std::vec::Vec<Self>,
@@ -2120,9 +2085,23 @@ pub(super) fn derive_enum_dataframe(
                     ::miniextendr_api::dataframe::DataFrame,
                     ::miniextendr_api::dataframe::DataFrameError,
                 > {
-                    #rows_into_dataframe_par_body
+                    ::miniextendr_api::convert::ColumnSource::into_dataframe(
+                        <#df_name #ty_generics as ::miniextendr_api::dataframe::ColumnarFrame<
+                            #row_name #ty_generics,
+                        >>::from_rows_par(rows),
+                    )
                 }
             }
+        }
+    });
+
+    let datarow_convert_impl = quote! {
+        impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowConvert
+            for #row_name #ty_generics #where_clause
+        {
+            type Companion = #df_name #ty_generics;
+
+            #par_override
 
             #reader_override
         }
@@ -2353,8 +2332,7 @@ fn generate_split_method(
         impl #impl_generics #row_name #ty_generics #where_clause {
             // The documented split verb is `IntoDataFrameSplit::into_dataframe_split`
             // (via the `DataFrameRowSplit` bridge below); this inherent holds the
-            // body and stays `pub` off the documented surface, mirroring the hidden
-            // `to_dataframe(rows)` companion helper.
+            // body and stays `pub` off the documented surface.
             #[doc(hidden)]
             pub fn to_dataframe_split(
                 rows: ::std::vec::Vec<Self>,

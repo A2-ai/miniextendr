@@ -70,10 +70,12 @@ changing the API or result type.
 
 The orphan rule forbids the derive from writing `impl IntoDataFrame for Vec<Row>`
 in your crate (`IntoDataFrame` and `Vec` are both foreign there). Instead the
-derive implements the `#[doc(hidden)]` local marker `DataFrameRowConvert` on your
-local `Row` type, and `miniextendr_api` carries the blanket
+derive implements the trait `DataFrameRowConvert` on your local `Row` type, and
+`miniextendr_api` carries the blanket
 `impl<T: DataFrameRowConvert> IntoDataFrame for Vec<T>`. You still call the public
-verbs — the indirection is invisible.
+verbs. The trait's associated type `Companion` is the generated column struct
+(`RowDataFrame`, or the name given with `#[dataframe(name = "...")]`), which
+`From<Vec<Row>>` builds.
 
 `FromDataFrame` is emitted for every **struct** row shape: simple scalar fields,
 `as_factor` fields (the factor's levels are checked, and `NA` is an error),
@@ -135,8 +137,8 @@ let rows = SerdeRows::<Row>::from_dataframe(&df)?.into_inner();
 | four conversion error types | one `DataFrameError` |
 
 The redundant public types above have been **removed** (#781) — there is no
-backwards-compat shim. The row type's `to_dataframe` and
-`try_from_dataframe` remain as the internal engine the trait impls delegate to.
+backwards-compat shim. The row type's `try_from_dataframe` remains as the reader
+the trait impls delegate to.
 The serde columnar assembler has been aligned with the façade (#783): there is
 no separate columnar frame type, and all serde column helpers return
 `DataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired

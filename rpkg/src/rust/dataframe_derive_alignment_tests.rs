@@ -18,7 +18,7 @@ pub struct StandaloneRow {
 /// the companion type has IntoR.
 #[miniextendr]
 pub fn standalone_dataframe_roundtrip() -> StandaloneRowDataFrame {
-    StandaloneRow::to_dataframe(vec![
+    StandaloneRowDataFrame::from(vec![
         StandaloneRow {
             name: "a".into(),
             value: 1.0,

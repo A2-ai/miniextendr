@@ -59,7 +59,7 @@ pub struct FlatSubInner {
 }
 
 /// Middle type for the nested-struct test — itself contains a struct field.
-/// After the fix, `FlatInner::to_dataframe` should produce columns
+/// After the fix, `FlatInnerDataFrame` should produce columns
 /// `a` + `sub_depth` (flattening cascades).
 #[derive(Clone, Debug, DataFrameRow)]
 pub struct FlatInner {
@@ -406,7 +406,7 @@ pub fn gc_stress_struct_flatten() -> List {
             },
         })
         .collect();
-    let df = FlatLocated::to_dataframe(rows);
+    let df = FlatLocatedDataFrame::from(rows);
     use miniextendr_api::convert::ColumnSource as _;
     df.into_column_list()
 }
@@ -425,7 +425,7 @@ pub fn gc_stress_struct_flatten_nested() -> List {
             },
         })
         .collect();
-    let df = FlatNested::to_dataframe(rows);
+    let df = FlatNestedDataFrame::from(rows);
     use miniextendr_api::convert::ColumnSource as _;
     df.into_column_list()
 }
@@ -434,10 +434,9 @@ pub fn gc_stress_struct_flatten_nested() -> List {
 
 // region: Rust-level compile-time shape assertions
 //
-// Companion struct holds the inner type itself (`Vec<Inner>`) — the same type
-// users already pass into `to_dataframe(vec![...])`. R-side columns flatten
-// via `into_data_frame()`; no `*DataFrame` type names leak into user-facing
-// construction.
+// Companion struct holds the inner type itself (`Vec<Inner>`), the same type
+// users have in their rows. R-side columns flatten in `into_column_list()`, so
+// the inner row's companion never appears in a field of the outer one.
 //
 // These constructors don't run — they fail to *compile* if the macro emits
 // the wrong companion shape, which is exactly the regression we want to
