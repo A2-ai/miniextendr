@@ -731,7 +731,7 @@ column types in both cases, use the [`DataFrameRow` derive](DATAFRAME.md#serde-r
 which also accepts borrowed rows.
 
 ```rust
-use miniextendr_api::dataframe::BuiltDataFrame;
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::serde::vec_to_dataframe;
 
 #[derive(Serialize)]
@@ -743,7 +743,7 @@ struct Row {
 }
 
 #[miniextendr]
-pub fn rows_as_df(rows: Vec<Row>) -> BuiltDataFrame {
+pub fn rows_as_df(rows: Vec<Row>) -> DataFrame {
     vec_to_dataframe(&rows).unwrap()
         .rename("point_x", "x")
         .rename("point_y", "y")
@@ -751,7 +751,7 @@ pub fn rows_as_df(rows: Vec<Row>) -> BuiltDataFrame {
 }
 ```
 
-`BuiltDataFrame` implements `IntoR`, so return it directly from a
+`DataFrame` implements `IntoR`, so return it directly from a
 `#[miniextendr]` function. No explicit `.build()` or `into_sexp()` call is
 needed. The handle keeps every constructor/editing chain GC-rooted until the
 SEXP is handed to R.
@@ -774,23 +774,53 @@ let mut builder = SerdeRowBuilder::<Row>::with_schema(
 ).grow_schema();
 
 builder.push(row)?;
-let df: BuiltDataFrame = builder.finish();
+let df: DataFrame = builder.finish();
 ```
 
-`finish()` returns a rooted `BuiltDataFrame`, including for the empty
+`finish()` returns a rooted `DataFrame`, including for the empty
 0-row/0-column case.
 
 Without `grow_schema()`, the first row fixes the schema and a later row with a
 field it lacks, nested or not, is an error. With it, a new top-level field is
 appended as the last column and a new nested field joins its parent's columns.
 
-### Rows that borrow from the frame
+### Rows and the frame they come from
 
-A row type with `&str` fields can read a character column without copying it,
-as long as the frame stays reachable. `with_dataframe_rows(df, |rows| ...)`
-lends the rows to a closure. `dataframe_to_vec_borrowed(df)` returns them as
-`BorrowedRows<'_, Row>`, a `Vec<Row>` that keeps the frame rooted and that the
-rows can't outlive.
+Rows own their data: a `String` field copies its cell. `dataframe_to_vec(df)`
+returns the rows, `with_dataframe_rows(df, |rows| ...)` lends them to a closure,
+and `dataframe_to_vec_borrowed(df)` returns them as `BorrowedRows<'_, Row>`, a
+`Vec<Row>` that also keeps the frame rooted.
+
+A `Deserialize` impl that needs a string only while it reads the row can take a
+character cell or a factor label as `&str`, without a copy:
+
+```rust
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
+
+/// The dose of a code such as "A-10".
+struct Dose(f64);
+
+impl<'de> Deserialize<'de> for Dose {
+    fn deserialize<D: Deserializer<'de>>(row: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Cells<'a> {
+            code: &'a str,
+            scale: f64,
+        }
+        let Cells { code, scale } = Cells::deserialize(row)?;
+        let (_, dose) = code
+            .split_once('-')
+            .ok_or_else(|| D::Error::custom("no dose"))?;
+        let dose: f64 = dose.parse().map_err(D::Error::custom)?;
+        Ok(Dose(dose * scale))
+    }
+}
+```
+
+The string is valid until the row has been read, also when a later cell of the
+row runs an ALTREP callback that changes the frame. All rows are read from the
+columns and factor levels the frame had when the conversion began.
 
 ### Results and enum output shapes
 
@@ -822,7 +852,7 @@ fn results_df(rows: Vec<Result<Row, ErrorRow>>) -> Result<DataFrameShape, String
 }
 ```
 
-Every frame inside `DataFrameShape` is a rooted `BuiltDataFrame`. The `results`
+Every frame inside `DataFrameShape` is a rooted `DataFrame`. The `results`
 slot of a split is a `SplitResults`: `Some(frame)`, or `None(sentinel)` when
 every row is an error and the caller supplied a value for that case. The shape
 keeps the sentinel alive in a `Preserved` handle until `IntoR` consumes the
@@ -950,7 +980,7 @@ that already links miniextendr.
   │ #[derive(Serialize, │  path  │ + satellite (path dep)            │
   │   Deserialize)]     │◄───────│                                   │
   │ struct Reading {…}  │  dep   │ #[miniextendr]                    │
-  │                     │        │ fn readings_df() -> BuiltDataFrame {
+  │                     │        │ fn readings_df() -> DataFrame {
   │ NO miniextendr,     │        │   vec_to_dataframe(&readings())   │
   │ NO FFI, NO R        │        │ }   // the ONLY bridge code        │
   └────────────────────┘        └──────────────────────────────────┘
@@ -1029,12 +1059,12 @@ shim:
 
 ```rust
 use miniextendr_api::{miniextendr, SEXP};
-use miniextendr_api::dataframe::BuiltDataFrame;
+use miniextendr_api::dataframe::DataFrame;
 use miniextendr_api::serde::{AsSerialize, from_r, vec_to_dataframe};
 
 // Vec<struct> → columnar data.frame (nested structs flatten, Option → NA).
 #[miniextendr]
-fn readings_df() -> Result<BuiltDataFrame, String> {
+fn readings_df() -> Result<DataFrame, String> {
     vec_to_dataframe(&satellite::sample_readings()).map_err(|e| e.to_string())
 }
 
@@ -1258,10 +1288,9 @@ comment before each conversion for its R help page. The second invocation
 uses `satellite::Station` with `list(noexport)` and `from_r(noexport)` to
 keep those two functions internal.
 
-The frame conversion returns a rooted `BuiltDataFrame`. The `DataFrame`
-type is a borrowed view. For [#1067](https://github.com/A2-ai/miniextendr/issues/1067)
+The frame conversion returns a rooted `DataFrame`. For [#1067](https://github.com/A2-ai/miniextendr/issues/1067)
 we tested `rows.try_into()` with the satellite readings. A pair of
-`TryFrom<&[T]>` and `TryFrom<Vec<T>>` implementations for `BuiltDataFrame`
+`TryFrom<&[T]>` and `TryFrom<Vec<T>>` implementations for `DataFrame`
 compiled in the API crate with `T: Serialize`. In the package crate both
 hit Rust’s orphan rule (E0117). A blanket `TryFrom<T>` in the API crate
 conflicted with the standard library’s conversion from `Into` (E0119).

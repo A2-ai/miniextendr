@@ -4,10 +4,7 @@
 //! (ExternalPtr, IntoList, RNativeType) to ensure the wrapper forces the
 //! desired representation.
 
-use miniextendr_api::convert::{
-    AsDataFrame, AsDataFrameExt, AsExternalPtr, AsExternalPtrExt, AsList, AsListExt, AsRNative,
-    AsRNativeExt,
-};
+use miniextendr_api::convert::{AsExternalPtr, AsList, AsRNative};
 use miniextendr_api::miniextendr;
 
 #[repr(transparent)]
@@ -164,13 +161,31 @@ pub fn struct_prefer_native(x: i32) -> StructPreferNative {
     value
 }
 
-// Note: `#[miniextendr(prefer = "list")]` on a function returning `Option<T>` used to be
-// a silent no-op (auto-detection produces `OptionIntoR`, which passed through
-// `apply_return_pref` unchanged). It is now a hard compile error — see
-// `miniextendr-macros/tests/ui/fn_prefer_option_return.rs` for the compile-fail
-// regression test (BUG4).
+// A Hybrid defaults to an external pointer. Each preference below must
+// select the payload writer without changing how None and Err are returned.
+#[miniextendr(prefer = "list")]
+/// @rdname convert_pref_tests
+pub fn pref_optional_list(x: i32) -> Option<Hybrid> {
+    (x >= 0).then_some(Hybrid(x))
+}
 
-// region: AsDataFrame call-site wrapper
+#[miniextendr(prefer = "native")]
+/// @rdname convert_pref_tests
+pub fn pref_checked_native(x: i32) -> Result<Hybrid, &'static str> {
+    if x < 0 {
+        Err("negative input")
+    } else {
+        Ok(Hybrid(x))
+    }
+}
+
+#[miniextendr(prefer = "externalptr")]
+/// @rdname convert_pref_tests
+pub fn pref_optional_ptr(x: i32) -> Option<StructPreferNative> {
+    (x >= 0).then_some(StructPreferNative(x))
+}
+
+// region: Data frame return preference
 
 #[derive(miniextendr_api::DataFrameRow, miniextendr_api::IntoList)]
 pub struct PrefRow {
@@ -178,15 +193,15 @@ pub struct PrefRow {
     label: String,
 }
 
-#[miniextendr]
-/// @title Force data.frame conversion at the call site
+#[miniextendr(prefer = "dataframe")]
+/// @title Return rows as a data.frame
 /// @rdname convert_pref_tests
-/// @description Wraps a `Vec<Row>` in `AsDataFrame` to force a `data.frame` return without making
+/// @description Returns rows as a `data.frame` without making
 ///   that the row type's default representation. A build failure surfaces in R as an error.
 /// @examples
 /// pref_rows_as_data_frame()
-pub fn pref_rows_as_data_frame() -> AsDataFrame<Vec<PrefRow>> {
-    AsDataFrame(vec![
+pub fn pref_rows_as_data_frame() -> Vec<PrefRow> {
+    vec![
         PrefRow {
             id: 1,
             label: "a".to_string(),
@@ -195,62 +210,13 @@ pub fn pref_rows_as_data_frame() -> AsDataFrame<Vec<PrefRow>> {
             id: 2,
             label: "b".to_string(),
         },
-    ])
+    ]
 }
 // endregion
 
-// region: extension methods (`value.wrap_list()` for `AsList(value)`)
-
-#[miniextendr]
-/// @title Wrap a value with an extension method
-/// @rdname convert_pref_tests
-/// @description `value.wrap_list()` is `AsList(value)`.
-/// @examples
-/// wrapped_as_list(1L)
-pub fn wrapped_as_list(x: i32) -> AsList<Hybrid> {
-    Hybrid(x).wrap_list()
-}
-
-#[miniextendr]
-/// @title Wrap a value with an extension method
-/// @rdname convert_pref_tests
-/// @description `value.wrap_external_ptr()` is `AsExternalPtr(value)`.
-/// @examples
-/// wrapped_as_ptr(1L)
-pub fn wrapped_as_ptr(x: i32) -> AsExternalPtr<Hybrid> {
-    Hybrid(x).wrap_external_ptr()
-}
-
-#[miniextendr]
-/// @title Wrap a value with an extension method
-/// @rdname convert_pref_tests
-/// @description `value.wrap_r_native()` is `AsRNative(value)`.
-/// @examples
-/// wrapped_as_native(1L)
-pub fn wrapped_as_native(x: i32) -> AsRNative<Hybrid> {
-    Hybrid(x).wrap_r_native()
-}
-
-/// Read the value behind a `Hybrid` pointer, however it was wrapped.
-/// @param ptr Pointer from `hybrid_as_ptr()` or `wrapped_as_ptr()`.
+/// Read the value behind a `Hybrid` pointer.
+/// @param ptr Pointer from `hybrid_as_ptr()`.
 #[miniextendr]
 pub fn hybrid_ptr_value(ptr: &Hybrid) -> i32 {
     ptr.0
 }
-
-#[miniextendr]
-/// @title Wrap rows with an extension method
-/// @rdname convert_pref_tests
-/// @description `rows.wrap_data_frame()` is `AsDataFrame(rows)`.
-/// @param id Integer column.
-/// @param label Character column.
-/// @examples
-/// wrapped_as_data_frame(1:2, c("a", "b"))
-pub fn wrapped_as_data_frame(id: Vec<i32>, label: Vec<String>) -> AsDataFrame<Vec<PrefRow>> {
-    id.into_iter()
-        .zip(label)
-        .map(|(id, label)| PrefRow { id, label })
-        .collect::<Vec<_>>()
-        .wrap_data_frame()
-}
-// endregion

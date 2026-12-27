@@ -34,8 +34,7 @@ use std::sync::OnceLock;
 
 use crate::altrep_traits::NA_INTEGER;
 use crate::from_r::{
-    BatchedErrors, SexpError, SexpLengthError, SexpNaError, SexpTypeError, TryFromSexp,
-    charsxp_to_cow_lossy,
+    SexpError, SexpLengthError, SexpNaError, SexpTypeError, TryFromSexp, charsxp_to_cow_lossy,
 };
 use crate::gc_protect::OwnedProtect;
 use crate::into_r::IntoR;
@@ -120,17 +119,25 @@ pub fn build_levels_sexp_cached(levels: &[&str]) -> SEXP {
 
 /// Build a factor SEXP from indices and a levels STRSXP.
 ///
-/// The caller must keep `levels` rooted across this call. The factor is rooted
-/// during construction; the returned SEXP must be protected or returned to R.
+/// The levels and payload are rooted during construction; the returned SEXP
+/// must be protected or returned to R.
 pub fn build_factor(indices: &[i32], levels: SEXP) -> SEXP {
+    let levels = unsafe { OwnedProtect::new(levels) };
+    encode_factor(indices, &levels, |&code| code)
+}
+
+/// The input slice fixes the exact output length. Write straight into the
+/// final integer vector, even for nullable columns and non-Copy enums.
+fn encode_factor<T>(values: &[T], levels: &OwnedProtect, code: impl Fn(&T) -> i32) -> SEXP {
     unsafe {
-        let (sexp, dst) = crate::into_r::alloc_r_vector::<i32>(indices.len());
-        // Attribute assignment and the cold class-cache initializer allocate.
+        let (sexp, dst) = crate::into_r::alloc_r_vector::<i32>(values.len());
+        // A hand-written encoder may itself allocate or reenter R. The
+        // payload is rooted, but unpublished until every slot is initialized.
         let sexp = OwnedProtect::new(sexp);
-        for (slot, &index) in dst.iter_mut().zip(indices) {
-            slot.write(index);
+        for (slot, value) in dst.iter_mut().zip(values) {
+            slot.write(code(value));
         }
-        sexp.set_levels(levels);
+        sexp.set_levels(levels.get());
         sexp.set_class(factor_class_sexp());
         sexp.get()
     }
@@ -138,7 +145,7 @@ pub fn build_factor(indices: &[i32], levels: SEXP) -> SEXP {
 
 /// Build a factor SEXP from indices and level names in a single call.
 ///
-/// Keeps the levels STRSXP rooted from allocation through [`build_factor`],
+/// Keeps the levels STRSXP rooted from allocation through the final fill,
 /// so callers don't need to manage
 /// the levels protection themselves. The returned factor SEXP is **not**
 /// protected — caller must protect or return it.
@@ -152,7 +159,7 @@ pub fn build_factor(indices: &[i32], levels: SEXP) -> SEXP {
 /// payload are rooted while being built.
 pub fn build_factor_with_levels(indices: &[i32], level_names: &[&str]) -> SEXP {
     let levels = build_levels_sexp_protected(level_names);
-    build_factor(indices, levels.get())
+    encode_factor(indices, &levels, |&code| code)
 }
 // endregion
 
@@ -164,7 +171,8 @@ pub(crate) fn validate_factor_levels(sexp: SEXP, expected: &[&str]) -> Result<()
         return Err(SexpError::InvalidValue("expected a factor".into()));
     }
 
-    let levels = sexp.get_levels();
+    // An ALTREP label callback can detach the levels it is reading.
+    let levels = unsafe { OwnedProtect::new(sexp.get_levels()) };
     if levels.type_of() != SEXPTYPE::STRSXP {
         return Err(SexpError::InvalidValue("levels is not STRSXP".into()));
     }
@@ -178,8 +186,10 @@ pub(crate) fn validate_factor_levels(sexp: SEXP, expected: &[&str]) -> Result<()
         )));
     }
 
+    let lazy = levels.is_altrep();
     for (i, exp) in expected.iter().enumerate() {
-        let charsxp = levels.string_elt(i as isize);
+        let charsxp = levels.string_elt(isize::try_from(i).expect("index below XLENGTH"));
+        let _child = lazy.then(|| unsafe { OwnedProtect::new(charsxp) });
         let actual = unsafe { charsxp_to_cow_lossy(charsxp) };
         if actual != *exp {
             return Err(SexpError::InvalidValue(format!(
@@ -218,80 +228,69 @@ impl TryFromSexp for FactorCodes {
             }
             .into());
         }
-        let copy_codes = || {
-            // SAFETY: the input is an integer vector. All R calls finish
-            // before the copy starts and the slice never leaves this closure.
+        // Physical codes need no level validation. For ordinary storage the
+        // copy invokes no callbacks and the slice never escapes.
+        if !sexp.is_altrep() {
             let codes = unsafe { sexp.as_slice::<i32>() };
-            Self(
+            return Ok(Self(
                 codes
                     .iter()
                     .map(|&code| (!code.is_na()).then_some(code))
                     .collect(),
-            )
-        };
-        if sexp.is_altrep() {
-            // SAFETY: keep the input rooted through materialization and the
-            // copy. No Rust allocation is live if Length or Dataptr raises.
-            let _root = unsafe { OwnedProtect::new(sexp) };
-            Ok(unsafe { crate::unwind_protect::call_r_callback(copy_codes)? })
-        } else {
-            Ok(copy_codes())
+            ));
         }
+        let _root = unsafe { OwnedProtect::new(sexp) };
+        let len = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
+        crate::rvector::decode_blocks(sexp, 0..len, 1, |code: i32| {
+            Ok((!code.is_na()).then_some(code))
+        })
+        .map(Self)
     }
 }
 
 // region: Conversion helpers (used by derive macro)
 
-/// The reason a factor code does not name one of the levels (a malformed
-/// factor: [`validate_factor_levels`] has already checked the level set).
-fn code_not_a_level(code: i32) -> String {
-    format!("code {code} is not a level of the factor")
+/// Decode only after the ordered level set was checked at admission.
+pub(crate) fn decode_code<T>(
+    code: i32,
+    decode: fn(i32) -> Option<T>,
+) -> Result<Option<T>, SexpError> {
+    if code.is_na() {
+        return Ok(None);
+    }
+    decode(code)
+        .map(Some)
+        .ok_or_else(|| SexpError::InvalidValue(format!("code {code} is not a level of the factor")))
 }
 
-/// Read every code of a factor through `elt`, batching every failing element
-/// (its reason and 1-based position) into one error instead of stopping at
-/// the first.
-fn read_factor_codes<U>(
-    sexp: SEXP,
-    elt: impl Fn(i32) -> Result<U, String>,
-) -> Result<Vec<U>, SexpError> {
-    let len = sexp.len();
-    let mut result = Vec::with_capacity(len);
-    let mut errors = BatchedErrors::default();
-    for i in 0..len {
-        match elt(sexp.integer_elt(i as isize)) {
-            Ok(v) => result.push(v),
-            Err(reason) => errors.push(i, || reason),
+pub(crate) fn required_code<T>(code: i32, decode: fn(i32) -> Option<T>) -> Result<T, SexpError> {
+    decode_code(code, decode)?.ok_or_else(|| {
+        SexpNaError {
+            sexp_type: SEXPTYPE::INTSXP,
         }
-    }
-    if errors.is_empty() {
-        Ok(result)
-    } else {
-        Err(errors.into_element_error())
-    }
+        .into()
+    })
 }
 
 /// Read a length-one factor of `T`: its value, or `None` for `NA`.
 fn factor_scalar_from_sexp<T: RFactor>(sexp: SEXP) -> Result<Option<T>, SexpError> {
-    validate_factor_levels(sexp, T::CHOICES)?;
-
-    let len = sexp.len();
-    if len != 1 {
-        return Err(SexpLengthError {
-            expected: 1,
-            actual: len,
-        }
-        .into());
-    }
-
-    let idx = sexp.integer_elt(0);
-    if idx.is_na() {
-        return Ok(None);
-    }
-
-    T::from_level_index(idx)
-        .map(Some)
-        .ok_or_else(|| SexpError::InvalidValue(code_not_a_level(idx)))
+    let _root = unsafe { OwnedProtect::new(sexp) };
+    // Class and level attributes may themselves be lazy, even for an
+    // ordinary integer vector. Finish all R calls before decoding the enum.
+    let code = unsafe {
+        crate::unwind_protect::call_r_callback(|| {
+            validate_factor_levels(sexp, T::CHOICES)?;
+            let len = sexp.len();
+            if len != 1 {
+                return Err(SexpError::from(SexpLengthError {
+                    expected: 1,
+                    actual: len,
+                }));
+            }
+            Ok(sexp.integer_elt(0))
+        })??
+    };
+    decode_code(code, T::from_level_index)
 }
 
 /// Convert an R factor SEXP to a single enum value.
@@ -305,55 +304,6 @@ pub fn factor_from_sexp<T: RFactor>(sexp: SEXP) -> Result<T, SexpError> {
     })
 }
 
-/// Convert an R factor SEXP to a Vec of enum values. Every `NA` and every
-/// code outside the levels is reported, with its position.
-#[inline]
-pub(crate) fn factor_vec_from_sexp<T: UnitEnumFactor>(sexp: SEXP) -> Result<Vec<T>, SexpError> {
-    validate_factor_levels(sexp, T::FACTOR_LEVELS)?;
-    read_factor_codes(sexp, |idx| {
-        if idx.is_na() {
-            return Err("NA is not allowed".to_string());
-        }
-        T::from_factor_index(idx).ok_or_else(|| code_not_a_level(idx))
-    })
-}
-
-/// Convert an R factor SEXP to a Vec of Option enum values (NA → None).
-#[inline]
-pub(crate) fn factor_option_vec_from_sexp<T: RFactor>(
-    sexp: SEXP,
-) -> Result<Vec<Option<T>>, SexpError> {
-    validate_factor_levels(sexp, T::CHOICES)?;
-    read_factor_codes(sexp, |idx| {
-        if idx.is_na() {
-            return Ok(None);
-        }
-        T::from_level_index(idx)
-            .map(Some)
-            .ok_or_else(|| code_not_a_level(idx))
-    })
-}
-
-/// Convert an R factor SEXP to a `Vec<Option<T>>` using [`UnitEnumFactor`] (NA → `None`).
-///
-/// Used by the enum DataFrame reader to reconstruct `as_factor` columns.
-/// Unlike `factor_option_vec_from_sexp` (which requires `RFactor + MatchArg`),
-/// this accepts any `UnitEnumFactor` — including `#[derive(DataFrameRow)]`
-/// unit-only enums that do not implement `RFactor`.
-#[inline]
-pub fn unit_factor_option_vec_from_sexp<T: UnitEnumFactor>(
-    sexp: SEXP,
-) -> Result<Vec<Option<T>>, SexpError> {
-    validate_factor_levels(sexp, T::FACTOR_LEVELS)?;
-    read_factor_codes(sexp, |idx| {
-        if idx.is_na() {
-            return Ok(None);
-        }
-        T::from_factor_index(idx)
-            .map(Some)
-            .ok_or_else(|| code_not_a_level(idx))
-    })
-}
 // endregion
 
 // region: Newtype wrappers (for orphan rule workaround)
@@ -398,6 +348,7 @@ impl<T> std::ops::DerefMut for FactorVec<T> {
 
 impl<T: UnitEnumFactor> IntoR for FactorVec<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -405,21 +356,14 @@ impl<T: UnitEnumFactor> IntoR for FactorVec<T> {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        factor_elements_into_sexp(&self.0)
+        T::write_factor_column(&self.0)
     }
-}
-
-/// The factor writer shared by owned vectors and borrowed slices.
-#[doc(hidden)]
-pub fn factor_elements_into_sexp<T: UnitEnumFactor>(values: &[T]) -> SEXP {
-    let indices: Vec<i32> = values.iter().map(T::to_factor_index).collect();
-    build_factor_with_levels(&indices, T::FACTOR_LEVELS)
 }
 
 /// The array reader shares the vector's level validation and batched errors.
 #[doc(hidden)]
 pub fn factor_array_from_sexp<T: RFactor, const N: usize>(sexp: SEXP) -> Result<[T; N], SexpError> {
-    crate::from_r::array_from_values(factor_vec_from_sexp::<T>(sexp)?)
+    crate::from_r::array_from_values(T::read_factor_column(sexp)?)
 }
 
 impl<T: UnitEnumFactor> TryFromSexp for FactorVec<T> {
@@ -427,7 +371,7 @@ impl<T: UnitEnumFactor> TryFromSexp for FactorVec<T> {
     const CHARACTER_ONLY: bool = true;
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        factor_vec_from_sexp(sexp).map(FactorVec)
+        T::read_factor_column(sexp).map(FactorVec)
     }
 }
 
@@ -477,12 +421,12 @@ impl<T: RFactor> UnitEnumFactor for T {
     }
 }
 
-impl<T: RFactor> TryFromSexp for FactorOptionVec<T> {
+impl<T: UnitEnumFactor> TryFromSexp for FactorOptionVec<T> {
     type Error = SexpError;
     const CHARACTER_ONLY: bool = true;
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        factor_option_vec_from_sexp(sexp).map(FactorOptionVec)
+        T::read_optional_factor_column(sexp).map(FactorOptionVec)
     }
 }
 
@@ -496,8 +440,8 @@ impl<T: RFactor> TryFromSexp for FactorOptionVec<T> {
 /// that only need to participate as factor columns in data frames.
 ///
 /// Implemented automatically by `#[derive(DataFrameRow)]` on unit-only enums.
-/// `FactorVec<T>` and `FactorOptionVec<T>` provide the SEXP conversion used by the
-/// companion struct's `into_data_frame` method.
+/// The derive and the `FactorVec<T>` / `FactorOptionVec<T>` wrappers share
+/// these column conversions.
 ///
 /// # Safety contract
 ///
@@ -516,10 +460,51 @@ pub trait UnitEnumFactor: Sized {
     /// from an R factor column. The default blanket impl delegates to the
     /// underlying `RFactor::from_level_index`.
     fn from_factor_index(idx: i32) -> Option<Self>;
+
+    /// Check the levels and report every missing or invalid code with its position.
+    fn read_factor_column(sexp: SEXP) -> Result<Vec<Self>, SexpError> {
+        let _root = unsafe { OwnedProtect::new(sexp) };
+        let len = unsafe {
+            crate::unwind_protect::call_r_callback(|| {
+                validate_factor_levels(sexp, Self::FACTOR_LEVELS).map(|()| sexp.len())
+            })??
+        };
+        crate::rvector::decode_blocks(sexp, 0..len, 1, |idx| {
+            required_code(idx, Self::from_factor_index)
+        })
+    }
+
+    /// Check the levels and all codes, preserving each missing value as `None`.
+    fn read_optional_factor_column(sexp: SEXP) -> Result<Vec<Option<Self>>, SexpError> {
+        let _root = unsafe { OwnedProtect::new(sexp) };
+        let len = unsafe {
+            crate::unwind_protect::call_r_callback(|| {
+                validate_factor_levels(sexp, Self::FACTOR_LEVELS).map(|()| sexp.len())
+            })??
+        };
+        crate::rvector::decode_blocks(sexp, 0..len, 1, |idx| {
+            decode_code(idx, Self::from_factor_index)
+        })
+    }
+
+    /// Encode a nullable column without cloning the levels' Rust values.
+    fn write_optional_factor_column(values: &[Option<Self>]) -> SEXP {
+        let levels = build_levels_sexp_protected(Self::FACTOR_LEVELS);
+        encode_factor(values, &levels, |value| {
+            value.as_ref().map_or(NA_INTEGER, Self::to_factor_index)
+        })
+    }
+
+    /// Encode a borrowed column without cloning the levels' Rust values.
+    fn write_factor_column(values: &[Self]) -> SEXP {
+        let levels = build_levels_sexp_protected(Self::FACTOR_LEVELS);
+        encode_factor(values, &levels, Self::to_factor_index)
+    }
 }
 
 impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<crate::SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -527,18 +512,7 @@ impl<T: UnitEnumFactor> IntoR for FactorOptionVec<T> {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        // Generic statics aren't allowed in Rust, so levels are built per call.
-        // build_factor_with_levels protects the levels STRSXP across the
-        // build_factor allocation — see "PROTECT discipline against R-devel GC".
-        let indices: Vec<i32> = self
-            .0
-            .into_iter()
-            .map(|opt| match opt {
-                None => NA_INTEGER,
-                Some(v) => v.to_factor_index(),
-            })
-            .collect();
-        build_factor_with_levels(&indices, T::FACTOR_LEVELS)
+        T::write_optional_factor_column(&self.0)
     }
 }
 // endregion: UnitEnumFactor
@@ -562,7 +536,7 @@ impl<T: RFactor> TryFromSexp for Vec<FactorValue<T>> {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Ok(factor_vec_from_sexp::<T>(sexp)?
+        Ok(T::read_factor_column(sexp)?
             .into_iter()
             .map(FactorValue)
             .collect())
@@ -592,7 +566,7 @@ impl<T: RFactor> TryFromSexp for Vec<Option<FactorValue<T>>> {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        Ok(factor_option_vec_from_sexp::<T>(sexp)?
+        Ok(T::read_optional_factor_column(sexp)?
             .into_iter()
             .map(|value| value.map(FactorValue))
             .collect())
@@ -602,6 +576,7 @@ impl<T: RFactor> TryFromSexp for Vec<Option<FactorValue<T>>> {
 /// A length-one factor with all of `T`'s levels, even for an absent value.
 impl<T: RFactor> IntoR for Option<FactorValue<T>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
 
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         let code = self.map_or(NA_INTEGER, |value| value.0.to_level_index());
@@ -612,6 +587,7 @@ impl<T: RFactor> IntoR for Option<FactorValue<T>> {
 /// A factor of `T`'s levels, `None` → `NA`.
 impl<T: RFactor> IntoR for Vec<Option<FactorValue<T>>> {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = true;
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {
         Ok(self.into_sexp())
     }
@@ -619,12 +595,12 @@ impl<T: RFactor> IntoR for Vec<Option<FactorValue<T>>> {
         self.try_into_sexp()
     }
     fn into_sexp(self) -> SEXP {
-        FactorOptionVec(
-            self.into_iter()
-                .map(|value| value.map(|value| value.0))
-                .collect(),
-        )
-        .into_sexp()
+        let levels = build_levels_sexp_protected(T::CHOICES);
+        encode_factor(&self, &levels, |value| {
+            value
+                .as_ref()
+                .map_or(NA_INTEGER, |value| value.0.to_level_index())
+        })
     }
 }
 // endregion

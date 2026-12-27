@@ -65,6 +65,16 @@ use std::{
 
 use crate::thread::WorkerNotification;
 
+// ALTREP callbacks must return a physical value. Unwind to their guard
+// before signalling a returned Err in R, without invoking the panic hook.
+// This private payload cannot be confused with a panic from user code.
+struct ReturnedError(crate::condition::ErrParts);
+
+#[cold]
+pub(crate) fn return_altrep_error(parts: crate::condition::ErrParts) -> ! {
+    std::panic::resume_unwind(Box::new(ReturnedError(parts)))
+}
+
 // region: raise_rust_condition_via_stop — Approach 3 for ALTREP RUnwind path
 
 /// Raise the R condition for a tagged condition value by evaluating the
@@ -956,7 +966,7 @@ where
     // Preserve the original panic site before condition handlers can re-enter
     // Rust and overwrite the panic hook's thread-local location.
     let panic_message = outcome.as_ref().err().and_then(|payload| {
-        (!payload.is::<crate::condition::RCondition>())
+        (!payload.is::<crate::condition::RCondition>() && !payload.is::<ReturnedError>())
             .then(|| panic_message_with_location(payload.as_ref()))
     });
     let queued = crate::deferred_condition::take_pending(deferred_mark);
@@ -980,7 +990,7 @@ where
     }
 }
 
-// Keep the three condition builders out of the generic guard. Otherwise each
+// Keep the condition builders out of the generic guard. Otherwise each
 // callback type gets its own copies of the builders and their raising code.
 #[cold]
 fn raise_guard_error(
@@ -989,7 +999,17 @@ fn raise_guard_error(
     call: Option<SEXP>,
     source: crate::panic_telemetry::PanicSource,
 ) -> ! {
-    if payload.is::<crate::condition::RCondition>() {
+    if payload.is::<ReturnedError>() {
+        let ReturnedError(parts) = *payload.downcast::<ReturnedError>().unwrap();
+        // SAFETY: the provider and all of its guards have dropped. Move
+        // the parts into the builder so they drop before R raises.
+        unsafe {
+            raise_rust_condition_via_stop(
+                move || crate::error_value::result_err_condition_value(parts, call),
+                call,
+            )
+        }
+    } else if payload.is::<crate::condition::RCondition>() {
         // Take ownership so the payload's parts move into the tagged
         // value without cloning — same idiom as `with_r_unwind_protect_shim`.
         let cond = *payload

@@ -32,7 +32,7 @@ The build script prints every diagnostic as a cargo warning
 
 | Code | Description | Fix |
 |------|-------------|-----|
-| **MXL121** | R code can never create the type: no impl block of it has a constructor, no `#[miniextendr]` function or method returns it (`T`, `Self`, `ExternalPtr<T>`, bare or in `Result` / `Option`), and the crate builds no `ExternalPtr<T>` itself (`ExternalPtr::new(T { .. })` / `ExternalPtr::new(T(..))`, also of a local bound earlier in the same function by `let x = T { .. }` or `let x: T = ..`, or `ExternalPtr<T>` written as a type or turbofish anywhere outside a parameter, as in a wrapper whose hand-written `IntoR` builds the pointer); vctrs classes are skipped | Mark a constructor with `#[miniextendr(<system>(constructor))]`, or add a `#[miniextendr]` function returning the type. A factory the lint cannot see (one returning a bare `SEXP` without naming `ExternalPtr<T>`, or `ExternalPtr::new(value)` of a value from a call whose type isn't written, as in `let record = make_record(inner); ExternalPtr::new(record)`, or code inside a macro call such as `vec![..]`) is the case for `let value: T = ...` or `// mxl::allow(MXL121)` on the impl |
+| **MXL121** | R code can never create the type: no impl block of it has a constructor, no `#[miniextendr]` function or method returns it (`T`, `Self`, `ExternalPtr<T>`, bare or in `Result` / `Option`), and the crate builds no `ExternalPtr<T>` itself (`ExternalPtr::new(T { .. })` / `ExternalPtr::new(T(..))`, also of a local bound earlier in the same function by `let x = T { .. }` or `let x: T = ..`, or `ExternalPtr<T>` written as a type or turbofish anywhere outside a parameter, as in a wrapper whose hand-written `IntoR` builds the pointer); vctrs classes are skipped | Mark a constructor with `#[miniextendr(constructor)]`, or add a `#[miniextendr]` function returning the type. A factory the lint cannot see (one returning a bare `SEXP` without naming `ExternalPtr<T>`, or `ExternalPtr::new(value)` of a value from a call whose type isn't written, as in `let record = make_record(inner); ExternalPtr::new(record)`, or code inside a macro call such as `vec![..]`) is the case for `let value: T = ...` or `// mxl::allow(MXL121)` on the impl |
 
 ### Warnings (P1: important)
 
@@ -268,6 +268,15 @@ blocks of a type break a rule of
 - ``the impl blocks of `MyType` disagree on the class settings``: spell the same
   class system and options, `class = "..."`, `internal` / `noexport` and
   `@noRd` / `@keywords internal` on every block. The message shows both sides.
+- ``the impl blocks of `MyType` disagree on the parent class``: the blocks name
+  different parents, or only some name one. Name the same one on every block, or
+  once with `impl RSubclass for MyType { type Parent = ...; }`.
+- `` `MyType` has two parents ``: `s7(parent = "...")` or `r6(inherit = "...")`
+  names another class than the type's `RSubclass` impl. Keep one of them.
+- `` `impl RSubclass for MyType` makes `Base` the parent of the class ``: the
+  message goes on to say that `Base` has no impl block, or that it uses another
+  class system. Give `Base` a `#[miniextendr]` impl block of the same system as
+  `MyType`'s.
 - ``two impl blocks of `MyType` define ...``: two methods get one R member name
   (an env or R6 member, an R6 static method, an S4 or S7 method). Rename one
   with `r_name = "..."`.
@@ -301,6 +310,34 @@ impl MyType { /* ... */ }
 #[miniextendr]  // An env-style trait impl on an s7 type; write #[miniextendr(s7)] or (s3)
 impl Display for MyType { /* ... */ }
 ```
+
+### Two `as.<class>()` methods for one generic
+
+A class has one method per R generic. `#[miniextendr(as = "character")]` and
+`#[miniextendr] impl RCoerceCharacter` for one type are both
+`as.character.<Class>`, so rustc reports "conflicting implementations of trait
+`RCoerceCharacter`" and points at both. If the attribute's method has a shape the
+trait doesn't (further parameters, another error type), the install stops
+instead, with "the R class of `Person` has 2 `as.character()` methods" and the
+two places. Remove one. `"numeric"`, `"double"` and `RCoerceNumeric` are all
+`as.double()`.
+
+### "`r6` cannot be set on an `RCoerceCharacter` impl"
+
+The impl block that defines the class decides its class system, its name and
+`internal`, so an `RCoerce*` impl takes a plain `#[miniextendr]`:
+
+```rust
+#[miniextendr(r6)]
+impl Person { /* ... */ }
+
+#[miniextendr]
+impl RCoerceCharacter for Person { /* ... */ }
+```
+
+Without such a block the type has no R class, and the install stops with "no
+`#[miniextendr]` impl block gives `Person` an R class to write it for". See
+[R_COERCE.md](R_COERCE.md).
 
 ### "`MyType` is not a type an `ExternalPtr` stores"
 
@@ -357,7 +394,7 @@ A shared view also declares its access mode. See
 
 ### "takes `self` and is marked `constructor`"
 
-`#[miniextendr(<system>(constructor))]` describes a receiverless `fn new(...) ->
+`#[miniextendr(constructor)]` describes a receiverless `fn new(...) ->
 Self`. A consuming builder step needs no marker: `fn step(self, ...) -> Self`
 writes its result back into the same R object, `-> Result<Self, E>` /
 `Option<Self>` run on a clone and overwrite on success (the type must be
@@ -366,7 +403,7 @@ writes its result back into the same R object, `-> Result<Self, E>` /
 
 ### "`MyType` has several methods that could be its constructor, and none is declared"
 
-Without a declared constructor (`#[miniextendr(<system>(constructor))]`, or a
+Without a declared constructor (`#[miniextendr(constructor)]`, or a
 receiver-less `new` returning `Self` or `ExternalPtr<Self>`), a type's one
 receiver-less method returning bare `Self` is its constructor
 ([Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)). With several,
@@ -377,7 +414,7 @@ error naming each with its block when they are in several.
 ```rust
 #[miniextendr(r6)]
 impl Shape {
-    #[miniextendr(r6(constructor))]   // Shape$new(radius), and Shape$circle(radius); `square` stays Shape$square(side)
+    #[miniextendr(constructor)]   // Shape$new(radius), and Shape$circle(radius); `square` stays Shape$square(side)
     pub fn circle(radius: f64) -> Self { /* ... */ }
     pub fn square(side: f64) -> Self { /* ... */ }
 }
@@ -386,7 +423,7 @@ impl Shape {
 Mark one, or name it `new`: the others stay static methods. A marked method
 keeps its own name as a static method too.
 
-### "`a` and `b` are both marked `#[miniextendr(<system>(constructor))]`; a class has one constructor"
+### "`a` and `b` are both marked `#[miniextendr(constructor)]`; a class has one constructor"
 
 Drop the marker from one; it becomes a static method.
 
@@ -400,7 +437,7 @@ leave `MyType$new` `NULL` (R's "attempt to apply non-function"), and S4 and
 vctrs define no `MyType()` or `new_mytype()` (#2069). Call a factory instead:
 a static method returning `Result<Self, E>` or `Option<Self>`, or another
 function returning the type. To give the type a constructor, name one method
-`new` or mark it `#[miniextendr(<system>(constructor))]`
+`new` or mark it `#[miniextendr(constructor)]`
 ([Constructor Patterns](CLASS_SYSTEMS.md#constructor-patterns)). When nothing
 returns the type at all and the crate builds no `ExternalPtr` of it, the build
 warns with MXL121.
@@ -476,6 +513,34 @@ plain functions, such as `Gauge_s4_level()`, and take any name.
 A vctrs object is an R vector with a class. The constructor returns the
 vector itself, such as `Vec<f64>`. See
 [Constructors and static methods only](VCTRS.md#constructors-and-static-methods-only).
+
+### "`base = "double"` contradicts the type of the value `new` returns"
+
+The Rust type and the attribute name different R vectors: here `new` returns a
+`Vec<i32>`, an integer vector. Leave `base` out and the type decides, or return
+the vector the attribute names. `kind` and `ptype` are checked in the same way,
+and so are `base` and `ptype` of `#[derive(Vctrs)]`, against the field.
+
+### "`Vec<i64>` doesn't say which R vector the vctrs class holds"
+
+Without `base` (and `kind`, on an impl block), a vctrs class reads its base from
+the Rust type. This type has none: a `Vec<i64>` becomes integers or doubles
+depending on the values, and `SEXP` or `List` can be anything. Write the options,
+as in `vctrs(kind = "vctr", base = "double")` or `#[vctrs(base = "double")]`, or
+return a type with one R type. In a struct with several fields, which is a
+record, mark a field that is not part of the vector `#[vctrs(skip)]`. See
+[The Base Vector](VCTRS.md#the-base-vector-type-or-attribute).
+
+"the vctrs class `Amounts` has no constructor to read `base` from" is the same for
+a type without a constructor in any impl block. "type annotations needed", with a
+note about `one_constructor_or_write_base`, means that two impl blocks have a
+constructor each: keep one.
+
+### "`base = "double"` makes a vector of one field, but `Money` has 2 that aren't skipped"
+
+Every field of a `#[derive(Vctrs)]` struct is part of the vector unless it is marked
+`#[vctrs(skip)]`, and several fields are a record. Skip the others, or write
+`base = "record"`.
 
 ### "vctrs impl method `m` uses a `&self` receiver"
 
@@ -968,6 +1033,45 @@ marker) and `` `Invisible<T>` / `Visible<T>` mark the return type only ``
 (a marker as a parameter type). See
 [MINIEXTENDR_ATTRIBUTE.md](MINIEXTENDR_ATTRIBUTE.md#return-visibility-markers-and-defaults).
 
+### A type of your own with the name of a return marker
+
+"`Experimental<f64>` has the name of a miniextendr return marker, but is another
+type". A macro sees the text of a type and not the type. `#[miniextendr]` reads these names
+in a return type as its own markers, around the whole type or around the value of a
+`Result`, `Option` or `Nullable`: `Invisible`, `Visible`, `Experimental`,
+`Superseded`, `SoftDeprecated`, `Defunct` (with one type argument) and `AsResult`
+(with two). A type of your own with one of these names is taken for the marker. Name
+it through an alias, which the macro doesn't look into, or rename it:
+
+```rust
+type Trial = crate::Experimental<f64>;
+
+#[miniextendr]
+pub fn trial() -> Trial { /* ... */ }
+```
+
+As a parameter type the names are free, apart from `Invisible<T>` and `Visible<T>`.
+
+### "the return type says this function is experimental, and its `lifecycle` option that it is superseded"
+
+The [stage marker](LIFECYCLE.md#when-two-places-name-a-stage) and the attribute name two
+stages. Remove one, or make them agree. The same family: `` a function has one
+lifecycle stage, and the return type names experimental and superseded `` (two
+markers), and `` `#[deprecated]` says this item is deprecated, and its return type
+that it is experimental `` (also for the `lifecycle` option, and for superseded).
+
+### "`lifecycle(...)` names no stage, so its details have nothing to describe"
+
+`lifecycle(when = "0.4.0", with = "new_fn()")` gives a version and a replacement, but
+the function doesn't say which stage they belong to. Add `stage = "..."`, return a
+marker such as `SoftDeprecated<T>`, or put `#[deprecated]` on the function.
+
+### "`AsResult<T, E>` returns the `Result` to R as a value and raises nothing, so it cannot be combined with `serialize`"
+
+`AsResult<T, E>` is the return-type form of `unwrap_in_r`, and refuses the same
+options: `serialize` converts the whole `Result` itself, and `serde_error(...)` classes
+a condition that is never raised.
+
 ### "`f` defines the `$<-` method of `Class`, which `s3(r_data_accessors)` generates for the `#[r_data]` fields"
 
 Both `s3(r_data_accessors)` and `s4(r_data_accessors)` generate `$`, `[[`, `$<-`
@@ -1133,6 +1237,12 @@ The seed contract gives the result a `seed` attribute, and a function
 returning `()` (or `Result<(), E>`, `Option<()>`, `Invisible<()>`) returns
 `NULL`. Return the simulated values, or use plain `rng`. Reported with the
 other `rng(seed = ..)` problems of the function at once.
+
+### "a `&RngGuard` parameter makes the wrapper load R's RNG state, and `rng = false` says not to"
+
+The parameter is the type form of the `rng` option, so the two contradict each
+other. Drop `rng = false` to draw from the guard, or the parameter if the
+function doesn't draw.
 
 ### "`rng(seed = ..)` is for standalone functions and their `s3(...)` methods, not an impl method"
 

@@ -591,6 +591,14 @@ pub enum SexpError {
         /// Every failing position in input order.
         index: Vec<usize>,
     },
+    /// An entry of a named list failed to convert. The message names the
+    /// entry: `entry 'rate': expected numeric, got character`.
+    Entry {
+        /// The entry's name in the list.
+        name: String,
+        /// Why its value was refused.
+        error: Box<SexpError>,
+    },
     /// A required field was missing from a named list.
     MissingField(String),
     /// A named list has duplicate non-empty names.
@@ -904,6 +912,7 @@ impl SexpError {
     /// | length | no | `expected length 1, got length 2` |
     /// | NA | either | `NA is not allowed` |
     /// | invalid value | either | the value's own text, without `invalid value: ` |
+    /// | list entry | either | `entry 'x': expected numeric, got character` |
     /// | missing field / duplicate name | either | `missing field 'x'` / `duplicate name 'x'` |
     /// | `match_arg` | yes | `got "zzz"`, `got numeric`, `got length 2`, `NA is not allowed` |
     /// | `match_arg` | no | `expected one of "a", "b", got "zzz"` |
@@ -932,6 +941,9 @@ impl SexpError {
             SexpError::Na(_) => "NA is not allowed".to_string(),
             SexpError::InvalidValue(msg) => msg.clone(),
             SexpError::Elements { error, .. } => error.r_reason(expected_known),
+            SexpError::Entry { name, error } => {
+                format!("entry '{name}': {}", error.r_reason(false))
+            }
             SexpError::MissingField(name) => format!("missing field '{name}'"),
             SexpError::DuplicateName(name) => format!("duplicate name '{name}'"),
             SexpError::MatchArg(e) => e.r_reason(expected_known),
@@ -958,6 +970,19 @@ impl SexpError {
                     if l == r { l } else { format!("{l}; {r}") }
                 }
             }
+        }
+    }
+
+    /// The refusal of an object whose class says it is no number (R's
+    /// `is.numeric()` is not `TRUE`): `got an object of class "Date"`. The
+    /// frame entry's check and the strict readers share it.
+    pub(crate) fn object_of_class(object: SEXP) -> Self {
+        match <Vec<String>>::try_from_sexp(object.get_class()) {
+            Ok(classes) => {
+                let classes: Vec<_> = classes.iter().map(|c| format!("\"{c}\"")).collect();
+                SexpError::InvalidValue(format!("got an object of class {}", classes.join(", ")))
+            }
+            Err(error) => error,
         }
     }
 
@@ -1000,7 +1025,9 @@ impl SexpError {
     pub(crate) fn reported_conditions(&self) -> Vec<&crate::condition::RError> {
         match self {
             SexpError::Condition(e) => vec![e],
-            SexpError::Elements { error, .. } => error.reported_conditions(),
+            SexpError::Elements { error, .. } | SexpError::Entry { error, .. } => {
+                error.reported_conditions()
+            }
             #[cfg(feature = "either")]
             SexpError::EitherConversion {
                 left_error,
@@ -1043,6 +1070,9 @@ impl std::fmt::Display for SexpError {
             SexpError::Na(e) => write!(f, "{}", e),
             SexpError::Elements { error, .. } => write!(f, "{error}"),
             SexpError::InvalidValue(msg) => write!(f, "invalid value: {}", msg),
+            // R words for the reason: this is the error a function returns to
+            // R for a list it reads itself.
+            SexpError::Entry { .. } => f.write_str(&self.r_reason(false)),
             SexpError::MissingField(name) => write!(f, "missing field: {}", name),
             SexpError::DuplicateName(name) => write!(f, "duplicate name in list: {:?}", name),
             SexpError::MatchArg(e) => write!(f, "{}", e),
@@ -1062,20 +1092,13 @@ impl std::fmt::Display for SexpError {
 
 impl std::error::Error for SexpError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // `Display` already prints the whole error a variant holds. As a source
+        // it would print again, as a `caused by:` line, in an `RError` made
+        // from this error with `?`. What that error was caused by is new.
         match self {
-            SexpError::Type(e) => Some(e),
-            SexpError::Class(e) => Some(e),
-            SexpError::Length(e) => Some(e),
-            SexpError::Na(e) => Some(e),
-            SexpError::InvalidValue(_) => None,
-            SexpError::Elements { error, .. } => Some(error.as_ref()),
-            SexpError::MissingField(_) => None,
-            SexpError::DuplicateName(_) => None,
-            SexpError::MatchArg(e) => Some(e),
-            // `RError` does not implement `Error` (see its docs).
-            SexpError::Condition(_) => None,
-            #[cfg(feature = "either")]
-            SexpError::EitherConversion { .. } => None,
+            SexpError::Elements { error, .. } => error.source(),
+            SexpError::MatchArg(e) => e.source(),
+            _ => None,
         }
     }
 }
@@ -1717,7 +1740,7 @@ impl TryFromSexp for Option<SEXP> {
 mod logical;
 
 mod coerced_scalars;
-pub(crate) use coerced_scalars::{coerce_real_value, coerce_value};
+pub(crate) use coerced_scalars::{coerce_integer_value, coerce_real_value, coerce_value};
 
 pub mod access;
 mod references;
@@ -2242,7 +2265,7 @@ macro_rules! list_element_conversions {
             sexp: $crate::SEXP,
             check: &$crate::from_r::ElementCheck<'_>,
         ) -> Result<Self, $crate::from_r::SexpError> {
-            $crate::from_r::map_vecsxp_batched_as(sexp, $position, |elem| {
+            $crate::from_r::map_vecsxp_batched_as(sexp, $position, Vec::with_capacity, |elem| {
                 if !$nullable || !elem.is_nil() {
                     check(elem)?;
                 }
@@ -2255,7 +2278,7 @@ macro_rules! list_element_conversions {
             sexp: $crate::SEXP,
             check: &$crate::from_r::ElementCheck<'_>,
         ) -> Result<Self, $crate::from_r::SexpError> {
-            $crate::from_r::map_vecsxp_batched_as(sexp, $position, |elem| {
+            $crate::from_r::map_vecsxp_batched_as(sexp, $position, Vec::with_capacity, |elem| {
                 if !$nullable || !elem.is_nil() {
                     check(elem)?;
                 }
@@ -2398,8 +2421,8 @@ impl_coerced_vec!(RLogical, RLogical, |item| item);
 
 /// The conversion `#[miniextendr(coerce)]` gives a parameter of a native
 /// type (`bool`, `i32`, `f64`) whose plain [`TryFromSexp`] reads one R type,
-/// in each shape the macro maps: `T`, `Vec<T>`, `Option<T>` and
-/// `Vec<Option<T>>` (a `Nullable<T>` reads as `Option<T>`, a `Missing<..>`
+/// eagerly for `T`, `Vec<T>`, `Option<T>` and `Vec<Option<T>>`, on demand
+/// for `RVector<T>` and `RVector<Option<T>>` (a `Nullable<T>` reads as `Option<T>`, a `Missing<..>`
 /// as its inner type). The other numeric types already read every numeric
 /// source through `TryFromSexp`, so `coerce` keeps that for them.
 #[doc(hidden)]
@@ -2425,9 +2448,7 @@ impl TryFromSexpCoerced for bool {
 impl TryFromSexpCoerced for Vec<bool> {
     fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
         if sexp.type_of() == SEXPTYPE::INTSXP {
-            // SAFETY: the slice is consumed locally while the input is live.
-            let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
-            coerce_slice_to_vec(slice)
+            numeric_slots::<i32, _>(sexp, coerce_value)
         } else {
             Vec::<bool>::try_from_sexp(sexp)
         }
@@ -2610,14 +2631,29 @@ impl TryFromSexpCoerced for Option<bool> {
     }
 }
 
+/// #2722: an optional integer vector widens when a *present* value equals R's
+/// integer sentinel. Preserve NA and reject fractional data.
+pub(crate) fn optional_i32_from_real(n: f64) -> Result<Option<i32>, SexpError> {
+    if n.is_na() {
+        Ok(None)
+    } else if n == f64::from(i32::MIN) {
+        Ok(Some(i32::MIN))
+    } else {
+        coerce_value(n).map(Some)
+    }
+}
+
 /// Convert a `coerce` `Option<i32>` parameter.
 ///
-/// `NULL` and an integer, double, or logical `NA` read `None`. Any other input
-/// converts as the `i32` conversion does: whole-valued doubles,
+/// `NULL` and an integer, double, or logical `NA` read `None`. A double
+/// `-2147483648` reads `Some(i32::MIN)`. Otherwise whole-valued doubles,
 /// logicals, and raws widen, while `NaN`, `3.5`, and out-of-range values are
 /// errors.
 impl TryFromSexpCoerced for Option<i32> {
     fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
+        if sexp.type_of() == SEXPTYPE::REALSXP {
+            return optional_i32_from_real(f64::try_from_sexp(sexp)?);
+        }
         coerced_option(sexp, <i32 as TryFromSexpCoerced>::try_from_sexp_coerced)
     }
 }
@@ -2645,42 +2681,29 @@ impl TryFromSexpCoerced for Vec<Option<bool>> {
         if sexp.type_of() != SEXPTYPE::INTSXP {
             return Vec::<Option<bool>>::try_from_sexp(sexp);
         }
-        // SAFETY: the slice is consumed locally while the input is live.
-        let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
-        collect_coerced(
-            slice.len(),
-            slice.iter().map(|&v| {
-                if v.is_na() {
-                    Ok(None)
-                } else {
-                    coerced_scalars::coerce_value(v).map(Some)
-                }
-            }),
-        )
+        numeric_slots(sexp, |v: i32| {
+            if v.is_na() {
+                Ok(None)
+            } else {
+                coerce_value(v).map(Some)
+            }
+        })
     }
 }
 
 /// Convert a `coerce` `Vec<Option<i32>>` parameter.
 ///
 /// An integer vector takes the bare conversion (`NA_integer_` reads `None`).
-/// Whole-valued doubles, logicals, and raws widen element-wise; `NA_real_` and
+/// Whole-valued doubles (including `-2147483648`), logicals, and raws
+/// convert element-wise; `NA_real_` and
 /// a logical `NA` read `None`, and every `NaN`, fractional, or out-of-range
 /// double is reported in one batched diagnostic.
 impl TryFromSexpCoerced for Vec<Option<i32>> {
     fn try_from_sexp_coerced(sexp: SEXP) -> Result<Self, SexpError> {
-        if sexp.type_of() == SEXPTYPE::INTSXP {
-            return Vec::<Option<i32>>::try_from_sexp(sexp);
-        }
         from_numeric_vec_with(
             sexp,
             |v: i32| Ok(if v.is_na() { None } else { Some(v) }),
-            |v: f64| {
-                if v.is_na() {
-                    Ok(None)
-                } else {
-                    coerced_scalars::coerce_value(v).map(Some)
-                }
-            },
+            optional_i32_from_real,
             |v: u8| Ok(Some(i32::from(v))),
             |v: RLogical| Ok(if v.is_na() { None } else { Some(v.to_i32()) }),
         )
@@ -2721,37 +2744,28 @@ impl TryFromSexpCoerced for Vec<Option<f64>> {
 // but can be coerced from one. This mirrors the `impl_into_r_via_coerce!` pattern
 // in into_r.rs for the reverse direction.
 
-/// Helper to coerce a slice element-wise into a Vec.
-///
-/// Walks the whole slice, accumulating every per-element coercion failure into
-/// one [`SexpError::Elements`] via [`BatchedErrors`]
-/// (`value out of range (elements 2, 3)`) instead of bailing on the first
-/// `Err`. The happy path allocates nothing for diagnostics, and a large
-/// all-failing slice never builds more than [`BATCHED_ERROR_CAP`] messages.
+/// Read one admitted numeric storage type. Only built-in slot decoders run
+/// here: user-defined coercions must use owned inputs (`impl_coerced_vec`).
 #[inline]
-fn coerce_slice_to_vec<R, T>(slice: &[R]) -> Result<Vec<T>, SexpError>
-where
-    R: Copy + TryCoerce<T>,
-    <R as TryCoerce<T>>::Error: std::fmt::Display,
-{
-    let mut result = Vec::with_capacity(slice.len());
-    let mut errors = BatchedErrors::default();
-    for (i, v) in slice.iter().copied().enumerate() {
-        match v.try_coerce() {
-            Ok(x) => result.push(x),
-            Err(e) => errors.push(i, || e.to_string()),
-        }
+fn numeric_slots<S: crate::RNativeType, T>(
+    sexp: SEXP,
+    decode: impl Fn(S) -> Result<T, SexpError>,
+) -> Result<Vec<T>, SexpError> {
+    native_slice_type::<S>(sexp)?;
+    if sexp.is_altrep() {
+        let _root = unsafe { crate::OwnedProtect::new(sexp) };
+        let len = unsafe { crate::unwind_protect::call_r_callback(|| sexp.len())? };
+        return crate::rvector::decode_blocks(sexp, 0..len, 1, decode);
     }
-    if errors.is_empty() {
-        Ok(result)
-    } else {
-        Err(errors.into_element_error())
-    }
+    // SAFETY: ordinary vectors have contiguous storage; no reference escapes
+    // this conversion or crosses a user callback. r_slice handles empty inputs.
+    let slots = unsafe { r_slice(S::dataptr_or_null(sexp), sexp.len()) };
+    collect_coerced(slots.len(), slots.iter().copied().map(decode))
 }
 
 /// Drive a per-element coercion, batching every failure into one diagnostic.
 ///
-/// Backs [`from_numeric_vec_with`]'s four SEXP-type branches: successes go into
+/// On ordinary storage, [`numeric_slots`] sends successes into
 /// the output `Vec`, failures accumulate by reason and position via
 /// [`BatchedErrors`] (`value out of range (elements 2, 3)`, the grammar of
 /// `Vec<T>` for a string-parsed type, see [`ParsedRStr`]). Each failure's reason is
@@ -2789,10 +2803,10 @@ pub(crate) fn collect_coerced<U>(
 ///
 /// Per-element coercion failures are accumulated (not short-circuited) and
 /// reported as one batched diagnostic, by reason and 1-based position (see
-/// [`collect_coerced`]). Any other SEXPTYPE is a type error naming `numeric`,
+/// [`numeric_slots`]). Any other SEXPTYPE is a type error naming `numeric`,
 /// as the `AsNumeric` markers do.
 #[inline]
-pub(crate) fn from_numeric_vec_with<U, FI, FD, FR, FL>(
+fn from_numeric_vec_with<U, FI, FD, FR, FL>(
     sexp: SEXP,
     map_i32: FI,
     map_f64: FD,
@@ -2807,23 +2821,10 @@ where
 {
     let actual = sexp.type_of();
     match actual {
-        SEXPTYPE::INTSXP => {
-            // SAFETY: the slice is consumed locally while the input is live.
-            let slice: &[i32] = unsafe { TryFromSexp::__mx_read(sexp)? };
-            collect_coerced(slice.len(), slice.iter().copied().map(map_i32))
-        }
-        SEXPTYPE::REALSXP => {
-            let slice: &[f64] = unsafe { sexp.as_slice() };
-            collect_coerced(slice.len(), slice.iter().copied().map(map_f64))
-        }
-        SEXPTYPE::RAWSXP => {
-            let slice: &[u8] = unsafe { sexp.as_slice() };
-            collect_coerced(slice.len(), slice.iter().copied().map(map_u8))
-        }
-        SEXPTYPE::LGLSXP => {
-            let slice: &[RLogical] = unsafe { sexp.as_slice() };
-            collect_coerced(slice.len(), slice.iter().copied().map(map_lgl))
-        }
+        SEXPTYPE::INTSXP => numeric_slots(sexp, map_i32),
+        SEXPTYPE::REALSXP => numeric_slots(sexp, map_f64),
+        SEXPTYPE::RAWSXP => numeric_slots(sexp, map_u8),
+        SEXPTYPE::LGLSXP => numeric_slots(sexp, map_lgl),
         _ => Err(SexpTypeError {
             expected: SEXPTYPE::REALSXP,
             actual,
@@ -2863,6 +2864,10 @@ pub(crate) fn map_strsxp_with<U>(
             actual,
         }
         .into());
+    }
+
+    if sexp.is_altrep() {
+        return collect_lazy_children(sexp, "element", Vec::with_capacity, map);
     }
 
     let len = sexp.len();
@@ -2993,16 +2998,7 @@ where
 {
     from_numeric_vec_with(
         sexp,
-        |v: i32| {
-            if v.is_na() {
-                Err(SexpNaError {
-                    sexp_type: SEXPTYPE::INTSXP,
-                }
-                .into())
-            } else {
-                coerce_value(v)
-            }
-        },
+        coerce_integer_value,
         // `NA_real_` fails an integer target's coercion as NaN; say NA, as for
         // the other storages. (A float target keeps it, as NaN.)
         coerce_real_value,
@@ -3031,10 +3027,6 @@ macro_rules! impl_vec_try_from_sexp_numeric {
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
                 try_from_sexp_numeric_vec(sexp)
             }
-
-            unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-                try_from_sexp_numeric_vec(sexp)
-            }
         }
     };
 }
@@ -3056,43 +3048,12 @@ impl TryFromSexp for Vec<bool> {
 
     crate::owned_sexp!();
     fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-        let actual = sexp.type_of();
-        if actual != SEXPTYPE::LGLSXP {
-            return Err(SexpTypeError {
-                expected: SEXPTYPE::LGLSXP,
-                actual,
-            }
-            .into());
-        }
-        let slice: &[RLogical] = unsafe { sexp.as_slice() };
-        coerce_slice_to_vec(slice)
-    }
-
-    unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-        Self::try_from_sexp(sexp)
+        numeric_slots::<RLogical, _>(sexp, coerce_value)
     }
 }
 // endregion
 
 // region: Direct HashSet / BTreeSet coercion conversions
-
-/// Convert numeric/logical/raw vectors to a set type with element-wise coercion.
-///
-/// Inherits [`try_from_sexp_numeric_vec`]'s batching.
-#[inline]
-fn try_from_sexp_numeric_set<T, S>(sexp: SEXP) -> Result<S, SexpError>
-where
-    S: std::iter::FromIterator<T>,
-    i32: TryCoerce<T>,
-    f64: TryCoerce<T>,
-    u8: TryCoerce<T>,
-    <i32 as TryCoerce<T>>::Error: std::fmt::Display,
-    <f64 as TryCoerce<T>>::Error: std::fmt::Display,
-    <u8 as TryCoerce<T>>::Error: std::fmt::Display,
-{
-    let vec = try_from_sexp_numeric_vec(sexp)?;
-    Ok(vec.into_iter().collect())
-}
 
 macro_rules! impl_set_try_from_sexp_numeric {
     ($set_ty:ident, $target:ty) => {
@@ -3103,11 +3064,7 @@ macro_rules! impl_set_try_from_sexp_numeric {
 
             crate::owned_sexp!();
             fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                try_from_sexp_numeric_set(sexp)
-            }
-
-            unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-                try_from_sexp_numeric_set(sexp)
+                Ok(Vec::<$target>::try_from_sexp(sexp)?.into_iter().collect())
             }
         }
     };
@@ -3131,27 +3088,8 @@ impl_set_try_from_sexp_numeric!(BTreeSet, u32);
 impl_set_try_from_sexp_numeric!(BTreeSet, u64);
 impl_set_try_from_sexp_numeric!(BTreeSet, usize);
 
-macro_rules! impl_set_try_from_sexp_bool {
-    ($set_ty:ident) => {
-        impl TryFromSexp for $set_ty<bool> {
-            const R_EXPECTATION: Option<&'static str> = <Vec<bool> as TryFromSexp>::R_EXPECTATION;
-            type Error = SexpError;
-
-            crate::owned_sexp!();
-            fn try_from_sexp(sexp: SEXP) -> Result<Self, Self::Error> {
-                let vec: Vec<bool> = TryFromSexp::try_from_sexp(sexp)?;
-                Ok(vec.into_iter().collect())
-            }
-
-            unsafe fn try_from_sexp_unchecked(sexp: SEXP) -> Result<Self, Self::Error> {
-                Self::try_from_sexp(sexp)
-            }
-        }
-    };
-}
-
-impl_set_try_from_sexp_bool!(HashSet);
-impl_set_try_from_sexp_bool!(BTreeSet);
+impl_set_try_from_sexp_numeric!(HashSet, bool);
+impl_set_try_from_sexp_numeric!(BTreeSet, bool);
 // endregion
 
 // region: ExternalPtr conversions
@@ -3618,7 +3556,7 @@ pub(crate) const BATCHED_ERROR_CAP: usize = 10;
 /// Backs every vector conversion that walks its input: `Vec<T>` /
 /// `Vec<Option<T>>` for a string-parsed type ([`ParsedRStr`], #1143), the
 /// numeric-coercion vector shells [`from_numeric_vec_with`] /
-/// [`collect_coerced`] / [`coerce_slice_to_vec`] (#1192), tuples, factors,
+/// [`collect_coerced`] / [`numeric_slots`] (#1192), tuples, factors,
 /// the `As*Vec` markers and the optional integrations. Instead of bailing on
 /// the first NA or failing element, they walk the whole vector and record
 /// each failure here with its 0-based index; the message says where each one
@@ -3698,7 +3636,7 @@ impl BatchedErrors {
         self.position_message("element")
     }
 
-    fn position_message(&self, position: &str) -> String {
+    pub(crate) fn position_message(&self, position: &str) -> String {
         debug_assert!(!self.index.is_empty(), "batching zero conversion errors");
         let mut groups: Vec<(&str, Vec<usize>)> = Vec::new();
         for (index, reason) in self.index.iter().zip(&self.listed) {
@@ -3730,6 +3668,14 @@ impl BatchedErrors {
     pub fn into_value_error(self, what: &str) -> SexpError {
         let message = self.value_message(what);
         self.finish(SexpError::InvalidValue(message))
+    }
+
+    /// Switch a value-only batch to reason-based reporting when a later
+    /// read fails before producing a value. Only the displayed prefix changes.
+    pub(crate) fn describe_values(&mut self, what: &str) {
+        for value in &mut self.listed {
+            *value = format!("{what} value(s): {value:?}");
+        }
     }
 
     /// The message behind [`into_value_error`](Self::into_value_error).
@@ -3845,15 +3791,18 @@ pub(crate) fn map_vecsxp_batched<U>(
     sexp: SEXP,
     read: impl FnMut(SEXP) -> Result<U, SexpError>,
 ) -> Result<Vec<U>, SexpError> {
-    map_vecsxp_batched_as(sexp, "element", read)
+    map_vecsxp_batched_as(sexp, "element", Vec::with_capacity, read)
 }
 
 /// Name the outer positions as rows when the elements have positions of their own.
-pub(crate) fn map_vecsxp_batched_as<U>(
+/// Build the requested collection directly, reserving for the full input
+/// even though filtering out failures removes the iterator's lower bound.
+pub(crate) fn map_vecsxp_batched_as<U, C: Extend<U>>(
     sexp: SEXP,
     position: &str,
+    make: impl FnOnce(usize) -> C,
     mut read: impl FnMut(SEXP) -> Result<U, SexpError>,
-) -> Result<Vec<U>, SexpError> {
+) -> Result<C, SexpError> {
     let actual = sexp.type_of();
     if actual != SEXPTYPE::VECSXP {
         return Err(SexpTypeError {
@@ -3862,16 +3811,149 @@ pub(crate) fn map_vecsxp_batched_as<U>(
         }
         .into());
     }
+    if sexp.is_altrep() {
+        return collect_lazy_children(sexp, position, make, |child, _| read(child));
+    }
     let indices = 0..sexp.xlength();
-    let mut values = Vec::with_capacity(indices.len());
+    let mut values = make(indices.len());
     let mut errors = ElementErrors::default();
-    for (i, index) in indices.enumerate() {
+    values.extend(indices.enumerate().filter_map(|(i, index)| {
         match read(sexp.vector_elt(index)) {
-            Ok(value) => values.push(value),
+            Ok(value) => Some(value),
+            Err(e) => {
+                errors.push(i, e);
+                None
+            }
+        }
+    }));
+    errors.into_result(values, position)
+}
+
+/// Convert each child of a lazy character vector or list, whose source can
+/// refuse one element. A reader that returns a borrow retains its own root in
+/// the caller's scope.
+fn collect_lazy_children<U, C: Extend<U>>(
+    sexp: SEXP,
+    position: &str,
+    make: impl FnOnce(usize) -> C,
+    mut read: impl FnMut(SEXP, usize) -> Result<U, SexpError>,
+) -> Result<C, SexpError> {
+    // SAFETY: a conversion's live argument, on R's thread.
+    let scope = unsafe { crate::gc_protect::ProtectScope::new() };
+    let children = LazyChildren::open(&scope, sexp)?;
+    let mut values = make(children.len());
+    let mut errors = ElementErrors::default();
+    children.visit(|i, child| {
+        match child
+            .map_err(SexpError::InvalidValue)
+            .and_then(|child| read(child, i))
+        {
+            Ok(value) => values.extend(Some(value)),
             Err(e) => errors.push(i, e),
         }
-    }
+    })?;
     errors.into_result(values, position)
+}
+
+/// The children of a lazy character vector or list, read in order. An R exit
+/// from the source unwinds the walk; one of our own lazy vectors can refuse one
+/// element instead.
+///
+/// Every callback into R has a boundary, which costs more than reading a
+/// string. Text from any other source (R's `as.character(1:n)` is lazy too)
+/// can't refuse one element, so it is read in blocks, one boundary each. The
+/// first comes with the length.
+pub(crate) struct LazyChildren<'a> {
+    sexp: SEXP,
+    len: crate::R_xlen_t,
+    /// Roots the block, or the child being visited.
+    slot: crate::gc_protect::ReprotectSlot<'a>,
+    block: Option<SEXP>,
+}
+
+impl<'a> LazyChildren<'a> {
+    const BLOCK: crate::R_xlen_t = 256;
+
+    /// `scope` keeps `sexp` rooted, which must be live.
+    pub(crate) fn open(
+        scope: &'a crate::gc_protect::ProtectScope,
+        sexp: SEXP,
+    ) -> Result<Self, SexpError> {
+        let text = sexp.type_of() == SEXPTYPE::STRSXP;
+        // SAFETY: the source and one replaceable slot are protected, and the
+        // block is in the slot before anything else allocates.
+        unsafe {
+            scope.protect_raw(sexp);
+            let slot = scope.protect_with_index(SEXP::nil());
+            let (len, block) = crate::unwind_protect::call_r_callback(|| {
+                let len = sexp.xlength();
+                let block = (text && len > 0 && !crate::rvector::refuses_elements(sexp))
+                    .then(|| slot.set(SEXP::alloc_strsxp(len.min(Self::BLOCK))));
+                if let Some(block) = block {
+                    Self::fill(block, sexp, 0..len.min(Self::BLOCK));
+                }
+                (len, block)
+            })?;
+            Ok(Self {
+                sexp,
+                len,
+                slot,
+                block,
+            })
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        (0..self.len).len()
+    }
+
+    /// SAFETY: inside an R exit boundary, with both vectors rooted, the range
+    /// in bounds and no longer than the block.
+    unsafe fn fill(block: SEXP, sexp: SEXP, range: std::ops::Range<crate::R_xlen_t>) {
+        for (k, index) in range.enumerate() {
+            unsafe {
+                block.set_string_elt_unchecked(k.cast_signed(), sexp.string_elt_unchecked(index));
+            }
+        }
+    }
+
+    /// Hand every child to `visit`, or the reason why the source refused it.
+    /// A child stays rooted until `visit` returns.
+    pub(crate) fn visit(
+        self,
+        mut visit: impl FnMut(usize, Result<SEXP, String>),
+    ) -> Result<(), SexpError> {
+        use crate::unwind_protect::call_r_callback;
+
+        let Self {
+            sexp,
+            len,
+            slot,
+            block,
+        } = self;
+        for (i, index) in (0..len).enumerate() {
+            let child = if let Some(block) = block {
+                let k = index % Self::BLOCK;
+                // SAFETY: as in `open`; the block has every slot below `k`.
+                unsafe {
+                    if k == 0 && index > 0 {
+                        let range = index..len.min(index + Self::BLOCK);
+                        call_r_callback(|| Self::fill(block, sexp, range.start..range.end))?;
+                    }
+                    Ok(block.string_elt_unchecked(k))
+                }
+            } else {
+                // SAFETY: as in `open`, and the index is in bounds.
+                unsafe {
+                    call_r_callback(|| {
+                        crate::rvector::child(sexp, index, true).map(|child| slot.set(child))
+                    })?
+                }
+            };
+            visit(i, child);
+        }
+        Ok(())
+    }
 }
 
 /// ` (element <k>)` for one 0-based `index`: the position suffix of a single

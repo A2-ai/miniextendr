@@ -178,13 +178,6 @@ impl FieldSkip {
     }
 }
 
-/// `ty: Default`, the bound a field that is not read puts on
-/// `TryFromList`, spanned at `ty` so a type without `Default` is reported at
-/// the field.
-fn default_bound(ty: &syn::Type) -> syn::WherePredicate {
-    syn::parse_quote_spanned! {ty.span()=> #ty: ::core::default::Default }
-}
-
 /// Derive `IntoList` for structs (Rust -> R).
 ///
 /// Generates an `impl IntoList for T` that converts the struct into an R list:
@@ -195,6 +188,9 @@ fn default_bound(ty: &syn::Type) -> syn::WherePredicate {
 /// Fields marked with `#[list(skip)]` or `#[list(skip_write)]` are excluded from the list.
 /// Each written field's type must implement `IntoR` (enforced via where-clause bounds).
 /// `#[into_list(class = ...)]` on the struct sets the list's `class` attribute.
+///
+/// A struct of two or more named fields is also a `VctrsPayload`: the record a
+/// `#[miniextendr(vctrs)]` constructor returns.
 ///
 /// Returns `Err` if applied to a non-struct type or if an unknown attribute is found.
 pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
@@ -220,12 +216,14 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
     let row = syn::Ident::new("__mx_row", proc_macro2::Span::mixed_site());
     let mut names = Vec::new();
     let mut values = Vec::new();
+    let mut types = Vec::new();
     for (index, field) in struct_data.fields.iter().enumerate() {
         if FieldSkip::of(field)?.write {
             continue;
         }
         let ty = &field.ty;
         bounds.push(parse_quote!(#ty: ::miniextendr_api::into_r::IntoR));
+        types.push(ty);
         let member = if let Some(name) = &field.ident {
             names.push(crate::naming::ident_name(name));
             quote! { #name }
@@ -246,29 +244,48 @@ pub fn derive_into_list(input: DeriveInput) -> syn::Result<TokenStream> {
         where_clause.predicates.push(b);
     }
 
+    // Several named fields make a record of a vctrs class. A struct of one field
+    // may have `#[derive(IntoR)]`, whose newtypes have their field's payload.
+    let user_where_clause = &input.generics.where_clause;
+    let payload = (names.is_some() && struct_data.fields.len() > 1).then(|| {
+        quote! {
+            impl #impl_generics ::miniextendr_api::VctrsPayload for #name #ty_generics #user_where_clause {
+                const BASE: ::miniextendr_api::VctrsBase = ::miniextendr_api::VctrsBase::Record;
+            }
+        }
+    });
+
     let setup = quote! { let #row = self; };
     let list = crate::list_macro::fixed_list(setup, &values, names, classes.as_deref());
     Ok(quote! {
         impl #impl_generics ::miniextendr_api::list::IntoList for #name #ty_generics #where_clause {
+            const OUTLIVES_CALL: bool =
+                true #(&& <#types as ::miniextendr_api::into_r::IntoR>::OUTLIVES_CALL)*;
+
             fn into_list(self) -> ::miniextendr_api::list::List {
                 #list
             }
         }
+        #payload
     })
 }
 
 /// Derive `TryFromList` for structs (R -> Rust).
 ///
-/// Generates an `impl TryFromList for T` that extracts struct fields from an R list:
+/// Generates an `impl TryFrom<List> for T` that extracts struct fields from an R list:
 /// - Named structs: extract by field name from a named R list. A field whose
 ///   name appears more than once in the list is a `SexpError::DuplicateName`
-///   error; other names, repeated or not, are ignored.
+///   error; other names, repeated or not, are ignored. An absent field is a
+///   `SexpError::MissingField` error, unless its type is written `Option<T>`
+///   or `Nullable<T>`, which read it as `NULL`. A refused value is a
+///   `SexpError::Entry` with the field's name.
 /// - Tuple structs: extract by position (index 0, 1, 2, ...), counting only
 ///   the fields that are read
 /// - Unit structs: accept any list (no extraction needed)
 ///
 /// Fields marked with `#[list(skip)]` or `#[list(skip_read)]` are filled with
-/// `Default::default()`. Each read field's type must implement `TryFromSexp` (enforced via where-clause bounds).
+/// `Default::default()`. Each read field must implement `TryFromSexp` with
+/// raw-readable access.
 /// The list's class is not checked: `#[into_list(class = ...)]` is validated,
 /// then only `IntoList` uses it.
 ///
@@ -286,37 +303,43 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
     };
 
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let mut generics = input.generics;
+    // Each field is read from a bare child SEXP. The resulting struct must
+    // not retain a borrow, even if a generic field supports borrowed reads.
+    let mut fields = Vec::with_capacity(struct_data.fields.len());
+    for field in &struct_data.fields {
+        let ty = &field.ty;
+        let skipped = FieldSkip::of(field)?.read;
+        let bounds = &mut generics.make_where_clause().predicates;
+        if skipped {
+            bounds.push(syn::parse_quote_spanned! {ty.span()=> #ty: ::core::default::Default });
+        } else {
+            bounds.push(parse_quote!(#ty: ::miniextendr_api::TryFromSexp<Access: ::miniextendr_api::from_r::access::RawReadable>));
+            // A field such as Vec<f64> returns SexpTypeError, not SexpError (#861).
+            bounds.push(parse_quote!(::miniextendr_api::from_r::SexpError: ::core::convert::From<<#ty as ::miniextendr_api::TryFromSexp>::Error>));
+        }
+        fields.push((field, skipped));
+    }
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
-    let mut bounds: Vec<syn::WherePredicate> = Vec::new();
-
+    // A user field must never shadow the list or offsets for later fields.
+    let list = syn::Ident::new("__mx_list", proc_macro2::Span::mixed_site());
+    let positions_ident = syn::Ident::new("__mx_positions", proc_macro2::Span::mixed_site());
     let from_list_body = match &struct_data.fields {
         // Named struct: extract by field name
-        Fields::Named(fields) => {
+        Fields::Named(_) => {
             // (field ident, field type, R name) of every field read from the list.
             let mut read_fields: Vec<(syn::Ident, &syn::Type, String)> = Vec::new();
             let mut field_inits: Vec<proc_macro2::TokenStream> = Vec::new();
 
-            for f in fields.named.iter() {
+            for (f, skipped) in fields {
                 let ident = f.ident.clone().expect("a named field has a name");
                 let ty = &f.ty;
 
-                if FieldSkip::of(f)?.read {
-                    bounds.push(default_bound(ty));
+                if skipped {
                     field_inits.push(quote! { #ident: ::core::default::Default::default() });
                     continue;
                 }
-
-                // Bound on `TryFromSexp` only — not the associated `Error`
-                // type — and require the field's error convert into `SexpError`
-                // (the trait's error). Pinning `Error = SexpError` rejected any
-                // field whose error is `SexpTypeError` etc. — e.g. `Vec<f64>`
-                // (#861). The `?`/`map_err` below performs the conversion.
-                // `try_from_sexp` also asks that the result holds no reference
-                // into the list, which a type parameter doesn't say by itself.
-                bounds.push(parse_quote!(#ty: ::miniextendr_api::from_r::TryFromSexp));
-                bounds.push(parse_quote!(<#ty as ::miniextendr_api::from_r::TryFromSexp>::Access: ::miniextendr_api::from_r::access::RawReadable));
-                bounds.push(parse_quote!(::miniextendr_api::from_r::SexpError: ::core::convert::From<<#ty as ::miniextendr_api::from_r::TryFromSexp>::Error>));
 
                 let name_str = crate::naming::ident_name(&ident);
                 field_inits.push(quote! { #ident });
@@ -333,20 +356,31 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 read_fields.iter().map(|(_, _, n)| n.as_str()).collect();
             sorted_names.sort_unstable();
 
-            // Fetch the raw element, then convert — so a present-but-wrong-type
-            // field reports the real conversion error instead of being
-            // misreported as a missing field.
+            // Fetch the raw element, then convert, so a present field of the
+            // wrong type reports its own conversion error, with the field's
+            // name, and not a missing field. An absent `Option` / `Nullable`
+            // field reads `NULL`, which is what R gives for `x$field` there.
             let field_extractions = read_fields.iter().map(|(ident, ty, name_str)| {
                 let slot = sorted_names
                     .binary_search(&name_str.as_str())
                     .expect("the sorted list has every field name");
+                let absent = if crate::type_inspect::is_optional_type(ty) {
+                    quote! { .unwrap_or(::miniextendr_api::SEXP::nil()) }
+                } else {
+                    quote! {
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?
+                    }
+                };
                 quote! {
                     let #ident: #ty = {
-                        let __elem = __mx_positions[#slot]
-                            .and_then(|__i| __mx_list.get(__i))
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::MissingField(::std::string::String::from(#name_str)))?;
+                        let __elem = #positions_ident[#slot]
+                            .and_then(|__i| #list.get(__i))
+                            #absent;
                         <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
+                            .map_err(|__e| ::miniextendr_api::from_r::SexpError::Entry {
+                                name: ::std::string::String::from(#name_str),
+                                error: ::std::boxed::Box::new(::miniextendr_api::from_r::SexpError::from(__e)),
+                            })?
                     };
                 }
             });
@@ -355,7 +389,7 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
                 quote! {}
             } else {
                 quote! {
-                    let __mx_positions = __mx_list.__mx_field_positions([#(#sorted_names),*])?;
+                    let #positions_ident = #list.__mx_field_positions([#(#sorted_names),*])?;
                 }
             };
 
@@ -367,49 +401,30 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
         }
 
         // Tuple struct: extract by position
-        Fields::Unnamed(fields) => {
-            let mut field_extractions: Vec<proc_macro2::TokenStream> = Vec::new();
-            let mut ctor_args: Vec<proc_macro2::TokenStream> = Vec::new();
-            let mut skipped_fields: Vec<bool> = Vec::with_capacity(fields.unnamed.len());
-            for f in fields.unnamed.iter() {
-                skipped_fields.push(FieldSkip::of(f)?.read);
-            }
-            let input_fields: usize = skipped_fields.iter().filter(|&&b| !b).count();
-            let mut input_idx: usize = 0;
-
-            for (idx, f) in fields.unnamed.iter().enumerate() {
+        Fields::Unnamed(_) => {
+            let mut field_extractions = Vec::new();
+            let mut ctor_args = Vec::new();
+            let input_fields = fields.iter().filter(|(_, skipped)| !skipped).count();
+            for (idx, (f, skipped)) in fields.into_iter().enumerate() {
                 let ty = &f.ty;
-
-                if skipped_fields[idx] {
-                    bounds.push(default_bound(ty));
+                if skipped {
                     ctor_args.push(quote! { ::core::default::Default::default() });
                     continue;
                 }
 
                 let ident = syn::Ident::new(&format!("_field{idx}"), f.span());
-                // See the named-struct branch: bound `TryFromSexp` plus a
-                // convertibility bound into `SexpError`, not `Error = SexpError`
-                // (#861).
-                bounds.push(parse_quote!(#ty: ::miniextendr_api::from_r::TryFromSexp));
-                bounds.push(parse_quote!(<#ty as ::miniextendr_api::from_r::TryFromSexp>::Access: ::miniextendr_api::from_r::access::RawReadable));
-                bounds.push(parse_quote!(::miniextendr_api::from_r::SexpError: ::core::convert::From<<#ty as ::miniextendr_api::from_r::TryFromSexp>::Error>));
-
-                let idx_isize = input_idx as isize;
+                let idx_isize =
+                    isize::try_from(field_extractions.len()).expect("field index fits in isize");
                 field_extractions.push(quote! {
-                    let #ident: #ty = {
-                        let __elem = __mx_list.get(#idx_isize)
-                            .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
-                                ::miniextendr_api::from_r::SexpLengthError {
-                                    expected: #input_fields,
-                                    actual: __mx_list.len() as usize,
-                                }
-                            ))?;
-                        <#ty as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elem)
-                            .map_err(::miniextendr_api::from_r::SexpError::from)?
-                    };
+                    let #ident: #ty = #list.get_index::<#ty>(#idx_isize)?
+                        .ok_or_else(|| ::miniextendr_api::from_r::SexpError::Length(
+                            ::miniextendr_api::from_r::SexpLengthError {
+                                expected: #input_fields,
+                                actual: ::miniextendr_api::SexpExt::len(&#list.as_sexp()),
+                            }
+                        ))?;
                 });
                 ctor_args.push(quote! { #ident });
-                input_idx += 1;
             }
 
             quote! {
@@ -424,20 +439,11 @@ pub fn derive_try_from_list(input: DeriveInput) -> syn::Result<TokenStream> {
         }
     };
 
-    // Extend where-clause with bounds
-    let mut where_clause = where_clause.cloned().unwrap_or_else(|| syn::WhereClause {
-        where_token: <syn::Token![where]>::default(),
-        predicates: syn::punctuated::Punctuated::new(),
-    });
-    for b in bounds {
-        where_clause.predicates.push(b);
-    }
-
     let expand = quote! {
-        impl #impl_generics ::miniextendr_api::list::TryFromList for #name #ty_generics #where_clause {
+        impl #impl_generics ::core::convert::TryFrom<::miniextendr_api::list::List> for #name #ty_generics #where_clause {
             type Error = ::miniextendr_api::from_r::SexpError;
 
-            fn try_from_list(__mx_list: ::miniextendr_api::list::List) -> ::core::result::Result<Self, ::miniextendr_api::from_r::SexpError> {
+            fn try_from(#list: ::miniextendr_api::list::List) -> ::core::result::Result<Self, ::miniextendr_api::from_r::SexpError> {
                 #from_list_body
             }
         }
@@ -490,12 +496,19 @@ fn prefer_conflict_marker(input: &DeriveInput) -> TokenStream {
 /// `IntoR::Error` is `Infallible` (list conversion is infallible for valid structs).
 pub fn derive_prefer_list(input: DeriveInput) -> TokenStream {
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let mut generics = input.generics.clone();
+    generics
+        .make_where_clause()
+        .predicates
+        .push(syn::parse_quote!(Self: ::miniextendr_api::list::IntoList));
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
     let conflict_marker = prefer_conflict_marker(&input);
 
     let expand = quote! {
         impl #impl_generics ::miniextendr_api::into_r::IntoR for #name #ty_generics #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool =
+                <Self as ::miniextendr_api::list::IntoList>::OUTLIVES_CALL;
 
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {
@@ -533,6 +546,7 @@ pub fn derive_prefer_externalptr(input: DeriveInput) -> TokenStream {
     let expand = quote! {
         impl #impl_generics ::miniextendr_api::into_r::IntoR for #name #ty_generics #where_clause {
             type Error = ::core::convert::Infallible;
+            const OUTLIVES_CALL: bool = true;
 
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, ::core::convert::Infallible> {

@@ -34,14 +34,17 @@ fn struct_columns() {
             rows.clone().into_dataframe_par().unwrap(),
         ] {
             assert_eq!(
-                frame.column::<Vec<Option<String>>>("balance").unwrap(),
+                frame
+                    .column::<Vec<Option<String>>>("balance")
+                    .unwrap()
+                    .unwrap(),
                 [Some(i128::MIN.to_string()), None]
             );
             assert_eq!(
-                frame.column::<Vec<String>>("limits_2").unwrap(),
+                frame.column::<Vec<String>>("limits_2").unwrap().unwrap(),
                 [i128::MAX.to_string(), "1".to_string()]
             );
-            assert_eq!(Vec::<Account>::from_dataframe(*frame).unwrap(), rows);
+            assert_eq!(Vec::<Account>::from_dataframe(&frame).unwrap(), rows);
         }
     });
 }
@@ -64,13 +67,19 @@ fn enum_columns_fill_absent_variants_with_na() {
         ];
         let frame = rows.clone().into_dataframe().unwrap();
         assert_eq!(
-            frame.column::<Vec<Option<u128>>>("amount").unwrap(),
+            frame
+                .column::<Vec<Option<u128>>>("amount")
+                .unwrap()
+                .unwrap(),
             [Some(u128::MAX), None]
         );
         assert_eq!(
-            frame.column::<Vec<Option<String>>>("amount").unwrap(),
+            frame
+                .column::<Vec<Option<String>>>("amount")
+                .unwrap()
+                .unwrap(),
             [Some(u128::MAX.to_string()), None]
         );
-        assert_eq!(Vec::<Event>::from_dataframe(*frame).unwrap(), rows);
+        assert_eq!(Vec::<Event>::from_dataframe(&frame).unwrap(), rows);
     });
 }

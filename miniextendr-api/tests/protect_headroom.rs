@@ -13,7 +13,6 @@ use std::ffi::c_void;
 use std::os::raw::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use miniextendr_api::convert::AsNamedList;
 use miniextendr_api::dataframe::{DataFrame, DataFrameShape, IntoDataFrame, IntoDataFrameSplit};
 use miniextendr_api::expression::{RCall, eval_with_handlers, r_eval_str_global};
 use miniextendr_api::from_r::TryFromSexp;
@@ -25,7 +24,10 @@ use miniextendr_api::protect_headroom::{
 use miniextendr_api::rcall_value::RCallValue;
 use miniextendr_api::rvalue::RValue;
 use miniextendr_api::unwind_protect::with_r_unwind_protect_or_raise;
-use miniextendr_api::{DataFrameRow, IntoList, List, NamedListBuilder, Preserved, SEXP, sys};
+use miniextendr_api::{
+    Altrep, BuiltList, DataFrameRow, IntoList, List, NamedList, NamedListBuilder, OwnedProtect,
+    Preserved, SEXP, sys,
+};
 
 // region: R setup and error capture
 
@@ -241,6 +243,22 @@ fn an_r_error_from_evaluated_code_reaches_the_caller_unchanged() {
 
 // region: Builders of one container from n inputs
 
+#[test]
+fn projected_fields_share_row_ownership_without_protecting_every_column() {
+    with_r(|| {
+        let rows = std::rc::Rc::new(vec![(42_i32,)]);
+        let frame = with_protect_headroom(1_000, || {
+            let mut columns = miniextendr_api::NamedListBuilder::new();
+            for i in 0..5_000 {
+                columns.push_field(format!("x{i}"), &rows, |row| &row.0);
+            }
+            columns.into_data_frame().unwrap()
+        });
+        assert_eq!((frame.nrow(), frame.ncol()), (1, 5_000));
+        assert_eq!(frame.column::<Vec<i32>>("x4999").unwrap().unwrap(), [42]);
+    });
+}
+
 /// Elements per input: five times what 1 000 free entries hold.
 const N: usize = 5_000;
 
@@ -261,6 +279,174 @@ fn ints() -> Vec<i32> {
 
 fn named_ints() -> Vec<(String, i32)> {
     ints().into_iter().map(|i| (format!("n{i}"), i)).collect()
+}
+
+#[test]
+fn duplicating_and_flattening_string_pages_uses_constant_protect_headroom() {
+    with_r(|| unsafe {
+        let values =
+            std::rc::Rc::<[String]>::from((0..N).map(|i| i.to_string()).collect::<Vec<_>>());
+        let x = OwnedProtect::new(Altrep(values).into_sexp());
+        under_headroom(|| {
+            for i in (0..x.get().xlength()).step_by(2) {
+                assert!(!x.get().string_elt(i).is_null_ptr());
+            }
+            let y = OwnedProtect::new(sys::Rf_duplicate(x.get()));
+            assert!(y.get().is_altrep());
+            assert!(!sys::DATAPTR_RO(y.get()).is_null());
+            assert_eq!(y.get().string_elt_str(4999), Some("4999"));
+            assert_eq!(x.get().string_elt_str(4998), Some("4998"));
+        });
+    });
+}
+
+#[test]
+fn collecting_strings_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let v: miniextendr_api::RVector<_> =
+                (0..N).filter(|_| true).map(|i| i.to_string()).collect();
+            v.get(N - 1).unwrap()
+        });
+        assert_eq!(last, "4999");
+    });
+}
+
+#[test]
+fn collecting_nullable_integers_widens_under_constant_headroom() {
+    with_r(|| {
+        let values = under_headroom(|| {
+            (0..N)
+                .map(|i| (i % 2 == 0).then_some(i32::MIN))
+                .collect::<miniextendr_api::RVector<_>>()
+        });
+        assert_eq!(values.get(N - 2).unwrap(), Some(i32::MIN));
+        assert_eq!(values.get(N - 1).unwrap(), None);
+    });
+}
+
+#[test]
+fn checked_altrep_handles_use_constant_protect_headroom() {
+    with_r(|| {
+        under_headroom(|| {
+            let mut handles: Vec<_> = (0..N)
+                .map(|i| {
+                    let value = i32::try_from(i).unwrap();
+                    miniextendr_api::AltrepSexp::try_from(Altrep(vec![value])).unwrap()
+                })
+                .collect();
+            // Release alternate roots, then read the surviving objects after GC.
+            handles.retain(|x| x.as_sexp().integer_elt(0) % 2 == 1);
+            unsafe { sys::R_gc() };
+            assert_eq!(handles.len(), N / 2);
+            for (i, x) in handles.iter().enumerate() {
+                assert_eq!(
+                    x.as_sexp().integer_elt(0),
+                    i32::try_from(2 * i + 1).unwrap()
+                );
+            }
+        });
+    });
+}
+
+#[test]
+fn direct_native_generation_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let v = (0..N)
+                .map(|i| i32::try_from(i).unwrap())
+                .collect::<miniextendr_api::RVector<_>>();
+            v.get(N - 1).unwrap()
+        });
+        assert_eq!(last, 4_999);
+    });
+}
+
+#[test]
+fn chained_native_maps_use_constant_protect_headroom() {
+    with_r(|| {
+        let input =
+            miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();
+        let mapped = input.map(f64::from).map(|v| v + 1.0);
+        let copy = under_headroom(|| {
+            mapped
+                .zip_map(&input, |a, b| a + f64::from(b))
+                .unwrap()
+                .try_copy_to_r(..)
+                .unwrap()
+        });
+        assert_eq!(copy.len(), N);
+        assert_eq!(
+            copy.get(N - 1).unwrap(),
+            2.0 * f64::from(input.get(N - 1).unwrap()) + 1.0
+        );
+    });
+}
+
+#[test]
+fn indexed_children_use_constant_protect_headroom() {
+    with_r(|| {
+        let x = miniextendr_api::RVector::indexed_fn(N, |i| format!("label{i}")).unwrap();
+        let lengths = x.map(|s| i32::try_from(s.len()).unwrap());
+        let copy = under_headroom(|| lengths.try_copy_to_r(..).unwrap());
+        assert_eq!(copy.get(N - 1).unwrap(), 9);
+        assert_eq!(x.get(N - 1).unwrap(), "label4999");
+        under_headroom(|| unsafe {
+            assert!(!miniextendr_api::sys::DATAPTR_RO(x.as_sexp()).is_null())
+        });
+        assert_eq!(x.get(4).unwrap(), "label4");
+    });
+}
+
+#[test]
+fn indexed_source_uses_constant_protect_headroom() {
+    with_r(|| {
+        let copy = under_headroom(|| {
+            miniextendr_api::RVector::indexed_fn(N, |i| i32::try_from(i).unwrap())
+                .unwrap()
+                .try_copy_to_r(..)
+                .unwrap()
+        });
+        assert_eq!(copy.len(), N);
+        assert_eq!(copy.get(N - 1).unwrap(), 4_999);
+    });
+}
+
+#[test]
+fn indexed_chain_copies_across_the_join_with_constant_headroom() {
+    with_r(|| {
+        let x = miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();
+        let y = x.map(|n| -n);
+        let copy = under_headroom(|| x.chain(&y).unwrap().try_copy_to_r(..).unwrap());
+        assert_eq!(copy.len(), 2 * N);
+        assert_eq!(copy.get(N - 1).unwrap(), x.get(N - 1).unwrap());
+        assert_eq!(copy.get(N + 1).unwrap(), -x.get(1).unwrap());
+    });
+}
+
+#[test]
+fn detached_native_range_uses_constant_protect_headroom() {
+    with_r(|| {
+        let input =
+            miniextendr_api::RVector::<i32>::try_from_sexp(Altrep(ints()).into_sexp()).unwrap();
+        let copy = under_headroom(|| input.try_copy_to_r(..).unwrap());
+        assert_eq!(copy.len(), N);
+        assert_eq!(copy.get(N - 1).unwrap(), input.get(N - 1).unwrap());
+    });
+}
+
+#[test]
+fn generated_matrix_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let m = miniextendr_api::RMatrix::from_fn([100, 50], |[row, col]| {
+                i32::try_from(row + 100 * col).unwrap()
+            })
+            .unwrap();
+            m.get([99, 49]).unwrap()
+        });
+        assert_eq!(last, 4_999);
+    });
 }
 
 #[test]
@@ -295,7 +481,7 @@ fn list_from_values() {
     with_r(|| {
         let values = ints();
         assert_eq!(
-            under_headroom(|| List::from_values(values).len()),
+            under_headroom(|| values.into_iter().collect::<BuiltList>().len()),
             N as isize
         );
     });
@@ -305,13 +491,15 @@ fn list_from_values() {
 fn list_from_pairs() {
     with_r(|| {
         let pairs = named_ints();
-        assert_eq!(under_headroom(|| List::from_pairs(pairs).len()), N as isize);
+        assert_eq!(
+            under_headroom(|| pairs.into_iter().collect::<NamedList>().len()),
+            N as isize
+        );
     });
 }
 
 #[test]
 fn generated_list_inserts_each_child_directly() {
-    use miniextendr_api::BuiltList;
     use miniextendr_api::list::StaticStrings;
 
     static NAMES: StaticStrings = StaticStrings::new(&["value"; N]);
@@ -328,7 +516,7 @@ fn generated_list_inserts_each_child_directly() {
             assert_eq!(list.len(), isize::try_from(N).unwrap());
             assert_eq!(list.as_sexp().get_names().len(), N);
             assert_eq!(
-                list.get_index::<i32>(list.len() - 1),
+                list.get_index::<i32>(list.len() - 1).unwrap(),
                 Some(i32::try_from(N - 1).unwrap())
             );
         });
@@ -379,7 +567,7 @@ fn list_entries_can_extend_an_outer_scope_in_order() {
 fn list_from_raw_values_and_pairs() {
     with_r(|| {
         // The inputs are the elements of a list rooted outside the harness.
-        let source = Preserved::new(List::from_values(ints()));
+        let source = ints().into_iter().collect::<BuiltList>();
         let values: Vec<SEXP> = (0..N as isize)
             .map(|i| source.as_sexp().vector_elt(i))
             .collect();
@@ -485,12 +673,46 @@ fn into_r_for_collections() {
     });
 }
 
+/// A list whose children wait for a read.
 #[test]
-fn as_named_list() {
+fn lazy_named_lists() {
+    with_r(|| {
+        let waiting: BTreeMap<String, Vec<i32>> = named_ints()
+            .into_iter()
+            .map(|(name, value)| (name, vec![value]))
+            .collect();
+        let untouched = waiting.clone();
+        let count = under_headroom(|| unsafe {
+            let list = OwnedProtect::new(Altrep(untouched).into_sexp());
+            // Materializing a list before any element read must root every child
+            // in the list itself, not consume one protection slot per child.
+            let data = sys::DATAPTR_RO(list.get()).cast::<SEXP>();
+            std::slice::from_raw_parts(data, N)
+                .iter()
+                .filter(|x| x.len() == 1)
+                .count()
+        });
+        assert_eq!(count, N);
+        let read = under_headroom(|| {
+            let list = unsafe { OwnedProtect::new(Altrep(waiting).into_sexp()) };
+            let last = list.get().vector_elt(N.cast_signed() - 1);
+            let count = (0..N.cast_signed())
+                .filter(|&i| list.get().vector_elt(i).len() == 1)
+                .count();
+            let data = unsafe { sys::DATAPTR_RO(list.get()).cast::<SEXP>() };
+            assert_eq!(unsafe { *data.add(N - 1) }, last);
+            count
+        });
+        assert_eq!(read, N);
+    });
+}
+
+#[test]
+fn collect_borrowed_pairs() {
     with_r(|| {
         let pairs = named_ints();
         assert_eq!(
-            under_headroom(|| AsNamedList(pairs).into_sexp().xlength()),
+            under_headroom(|| pairs.iter().collect::<NamedList>().len()),
             N as isize
         );
     });
@@ -653,7 +875,7 @@ fn remote_rows_use_constant_headroom() {
         for frame in [borrowed, owned] {
             assert_eq!(frame.nrow(), N);
             assert_eq!(
-                frame.column::<Vec<String>>("end").unwrap()[N - 1],
+                frame.column::<Vec<String>>("end").unwrap().unwrap()[N - 1],
                 N.to_string()
             );
         }
@@ -690,6 +912,7 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
                     parallel
                         .column::<Vec<Option<String>>>("event_reason")
                         .unwrap()
+                        .unwrap()
                         .iter()
                         .flatten()
                         .count(),
@@ -699,7 +922,10 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
             under_headroom(|| rows.as_slice().into_dataframe().unwrap())
         };
         assert_eq!(frame.nrow(), N);
-        let reason = frame.column::<Vec<Option<String>>>("event_reason").unwrap();
+        let reason = frame
+            .column::<Vec<Option<String>>>("event_reason")
+            .unwrap()
+            .unwrap();
         assert_eq!(reason.iter().flatten().count(), N / 2);
     });
 }
@@ -868,3 +1094,157 @@ mod serde_paths {
 }
 
 // endregion
+
+#[test]
+fn array_dimnames_have_constant_protect_depth() {
+    with_r(|| {
+        let rows: Vec<_> = (0..5_000).map(|i| format!("row {i}")).collect();
+        let matrix: miniextendr_api::RMatrix<i32> = with_protect_headroom(1_000, || {
+            Altrep(0..5_000)
+                .with_dimnames([5_000, 1], [Some(rows.as_slice()), None])
+                .unwrap()
+        });
+        assert_eq!(matrix.get([4_999, 0]).unwrap(), 4_999);
+        let labels = with_protect_headroom(1_000, || matrix.axis_names(0).unwrap().unwrap());
+        drop(matrix);
+        assert_eq!(
+            Vec::try_from(miniextendr_api::RVector::<String>::try_from(&labels).unwrap()).unwrap(),
+            rows
+        );
+    });
+}
+
+#[test]
+fn updating_character_values_uses_constant_protect_headroom() {
+    with_r(|| {
+        let mut input = (0..N)
+            .map(|i| i.to_string())
+            .collect::<miniextendr_api::RVector<_>>();
+        under_headroom(|| {
+            input
+                .update(|mut s| {
+                    s.push('!');
+                    s
+                })
+                .unwrap()
+        });
+        assert_eq!(input.get(N - 1).unwrap(), "4999!");
+    });
+}
+
+#[test]
+fn rooted_strings_grow_the_pool_not_the_protect_stack() {
+    use miniextendr_api::{RString, RVector};
+    with_r(|| {
+        let input = (0..N).map(|i| i.to_string()).collect::<RVector<_>>();
+        let source = RVector::<RString>::try_from_sexp(input.as_sexp()).unwrap();
+        drop(input);
+        let out = under_headroom(move || {
+            let values = Vec::try_from(&source).unwrap();
+            drop(source);
+            unsafe { sys::R_gc() };
+            RVector::try_from_iter(values.into_iter().rev()).unwrap()
+        });
+        assert_eq!(&*out.get(0).unwrap(), "4999");
+        assert_eq!(&*out.get(N - 1).unwrap(), "0");
+    });
+}
+
+#[test]
+fn scoped_scans_reuse_one_slot_and_release_it_on_early_return() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        let text = (0..N).map(|i| Some(i.to_string())).collect::<RVector<_>>();
+        let items =
+            RVector::from_results((0..N).map(|_| RObject::try_from_sexp(SEXP::nil()))).unwrap();
+        under_headroom(|| {
+            let before = protect_stack_depth();
+            let mut n = 0;
+            text.try_for_each(|s| {
+                assert_eq!(protect_stack_depth(), before + 1);
+                assert_eq!(s.unwrap(), n.to_string());
+                n += 1;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(n, N);
+            assert_eq!(protect_stack_depth(), before);
+            items
+                .try_for_each(|child| {
+                    assert!(child.get().is_nil());
+                    assert_eq!(protect_stack_depth(), before + 1);
+                    Ok(())
+                })
+                .unwrap();
+            assert!(items.try_for_each(|_| Err("done".into())).is_err());
+            assert_eq!(protect_stack_depth(), before);
+        });
+    });
+}
+
+#[test]
+fn scoped_edits_use_bounded_headroom_for_both_pointer_vectors() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        let mut text = (0..N).map(|i| format!(" {i}")).collect::<RVector<_>>();
+        let mut items =
+            RVector::from_results((0..N).map(|_| RObject::try_from_sexp(SEXP::nil()))).unwrap();
+        under_headroom(|| {
+            let before = protect_stack_depth();
+            text.try_update_with(|s| Ok(s.trim().into())).unwrap();
+            items.try_update_with(|_| Ok(None)).unwrap();
+            assert_eq!(protect_stack_depth(), before);
+        });
+        assert_eq!(text.get(N - 1).unwrap(), (N - 1).to_string());
+        assert!(items.get(N - 1).unwrap().is_null());
+    });
+}
+
+#[test]
+fn one_pass_iterator_uses_constant_protect_headroom() {
+    with_r(|| {
+        let last = under_headroom(|| {
+            let x =
+                miniextendr_api::RVector::lazy((0..N).map(|i| i32::try_from(i).unwrap())).unwrap();
+            Vec::try_from(x.map(|i| i + 1)).unwrap()[N - 1]
+        });
+        assert_eq!(last, 5000);
+    });
+}
+
+#[test]
+fn lazy_pipeline_pointer_caches_use_constant_headroom() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        under_headroom(|| {
+            let s = RVector::lazy((0..N).map(|i| i.to_string())).unwrap();
+            let v = RVector::try_lazy(
+                (0..N).map(|i| RObject::try_from_sexp(i32::try_from(i).unwrap().into_sexp())),
+            )
+            .unwrap();
+            for i in [0, 8, 17, N - 1, 1] {
+                assert_eq!(s.get(i).unwrap(), i.to_string());
+                assert_eq!(
+                    v.get(i).unwrap().vector::<i32>().unwrap().get(0).unwrap(),
+                    i32::try_from(i).unwrap()
+                );
+            }
+        })
+    });
+}
+
+#[test]
+fn lazy_parse_constant_headroom() {
+    use miniextendr_api::{RObject, RVector};
+    with_r(|| {
+        let labels = RVector::indexed_fn(N, |i| i.to_string()).unwrap();
+        let source = RObject::from(labels);
+        let parsed = source.parse_integer().unwrap();
+        drop(source);
+        let values = under_headroom(|| parsed.try_copy(..).unwrap());
+        assert_eq!(values[N - 1], Some(4_999));
+        let native = RVector::<i32>::try_from(&parsed).unwrap();
+        let copy = under_headroom(|| native.try_copy_to_r(..).unwrap());
+        assert_eq!(copy.get(N - 1).unwrap(), 4_999);
+    });
+}

@@ -542,10 +542,10 @@ fn list_accumulator_exact_cap(n: usize) {
     divan::black_box(acc.into_sexp());
 }
 
-/// List::from_values from an iterator
+/// `collect::<BuiltList>()` from an iterator
 #[divan::bench(args = [10, 100, 1000])]
 fn from_values_iterator(n: usize) {
-    let list = List::from_values((0..n).map(|i| i as i32));
+    let list = (0..i32::try_from(n).unwrap()).collect::<miniextendr_api::BuiltList>();
     divan::black_box(list.as_sexp());
 }
 
@@ -554,7 +554,11 @@ fn from_values_iterator(n: usize) {
 fn from_values_many_small(n: usize) {
     let mut keep = ListAccumulator::new(n);
     for i in 0..n {
-        keep.push(List::from_values([i as i32, 0, 1]));
+        keep.push(
+            [i32::try_from(i).unwrap(), 0, 1]
+                .into_iter()
+                .collect::<miniextendr_api::BuiltList>(),
+        );
     }
     divan::black_box(keep.into_sexp());
 }
@@ -687,8 +691,8 @@ fn typed_vector_vs_list(n: usize) {
         let vec = scope1.collect((0..n).map(|i| i as i32));
         divan::black_box(vec.get());
 
-        // List (boxed scalars via List::from_values)
-        let list = List::from_values((0..n).map(|i| i as i32));
+        // List (boxed scalars via `collect::<BuiltList>()`)
+        let list = (0..i32::try_from(n).unwrap()).collect::<miniextendr_api::BuiltList>();
         divan::black_box(list.as_sexp());
     }
 }

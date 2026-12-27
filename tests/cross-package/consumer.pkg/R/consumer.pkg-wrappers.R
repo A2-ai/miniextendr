@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 9a24d2f10124a2c2
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: aff412b40a042588
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -323,8 +323,6 @@ consumer_get_class <- function(x) {
 #' @return TRUE if object has the specified class
 #' @export
 has_class <- function(x, class_name) {
-  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
-  if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   .Call(C_consumer_pkg__mx_frame_has_class, environment())
 }
 
@@ -336,8 +334,6 @@ has_class <- function(x, class_name) {
 #' @return An external pointer to the wrapped DoubleCounter
 #' @export
 new_double_counter <- function(initial) {
-  if (!is.integer(initial)) .miniextendr_arg_error("initial", "must be integer")
-  if (!isTRUE(length(initial) == 1L)) .miniextendr_arg_error("initial", "must have length 1")
   .Call(C_consumer_pkg__mx_frame_new_double_counter, environment())
 }
 
@@ -360,8 +356,6 @@ increment_twice <- function(counter_sexp) {
 #' @return The counter's value after adding n
 #' @export
 add_and_get <- function(counter_sexp, n) {
-  if (!is.integer(n)) .miniextendr_arg_error("n", "must be integer")
-  if (!isTRUE(length(n) == 1L)) .miniextendr_arg_error("n", "must have length 1")
   .Call(C_consumer_pkg__mx_frame_add_and_get, environment())
 }
 
@@ -517,8 +511,6 @@ view_value_after_gc <- function(make_counter) {
 #' @return The labels after the addition
 #' @export
 tagged_add_and_read <- function(obj, label) {
-  if (!is.character(label)) .miniextendr_arg_error("label", "must be character")
-  if (!isTRUE(length(label) == 1L)) .miniextendr_arg_error("label", "must have length 1")
   .Call(C_consumer_pkg__mx_frame_tagged_add_and_read, environment())
 }
 
@@ -606,8 +598,6 @@ counter_panic_plain <- function(counter_sexp) {
 #' @param class_name The class name to use with error!()
 #' @export
 counter_error_with_class <- function(counter_sexp, class_name) {
-  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
-  if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_error_with_class, environment())
   invisible(.val)
 }
@@ -623,8 +613,6 @@ counter_error_with_class <- function(counter_sexp, class_name) {
 #' @param msg The error message
 #' @export
 counter_raise_error <- function(counter_sexp, msg) {
-  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
-  if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_error, environment())
   invisible(.val)
 }
@@ -640,8 +628,6 @@ counter_raise_error <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning <- function(counter_sexp, msg) {
-  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
-  if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning, environment())
   invisible(.val)
 }
@@ -659,8 +645,6 @@ counter_raise_warning <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning_without_call <- function(counter_sexp, msg) {
-  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
-  if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_without_call, environment())
   invisible(.val)
 }
@@ -678,8 +662,6 @@ counter_raise_warning_without_call <- function(counter_sexp, msg) {
 #' @param msg The warning message
 #' @export
 counter_raise_warning_with_call <- function(counter_sexp, msg) {
-  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
-  if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_warning_with_call, environment())
   invisible(.val)
 }
@@ -696,8 +678,6 @@ counter_raise_warning_with_call <- function(counter_sexp, msg) {
 #' @param mode The value reported as a bad `mode` argument
 #' @export
 counter_raise_arg_error <- function(counter_sexp, mode) {
-  if (!is.character(mode)) .miniextendr_arg_error("mode", "must be character")
-  if (!isTRUE(length(mode) == 1L)) .miniextendr_arg_error("mode", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_arg_error, environment())
   invisible(.val)
 }
@@ -713,8 +693,6 @@ counter_raise_arg_error <- function(counter_sexp, mode) {
 #' @param msg The message body
 #' @export
 counter_raise_message <- function(counter_sexp, msg) {
-  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
-  if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_message, environment())
   invisible(.val)
 }
@@ -732,10 +710,6 @@ counter_raise_message <- function(counter_sexp, msg) {
 #' @param msg The condition message
 #' @export
 counter_raise_condition_classed <- function(counter_sexp, class_name, msg) {
-  if (!is.character(class_name)) .miniextendr_arg_error("class_name", "must be character")
-  if (!isTRUE(length(class_name) == 1L)) .miniextendr_arg_error("class_name", "must have length 1")
-  if (!is.character(msg)) .miniextendr_arg_error("msg", "must be character")
-  if (!isTRUE(length(msg) == 1L)) .miniextendr_arg_error("msg", "must have length 1")
   .val <- .Call(C_consumer_pkg__mx_frame_counter_raise_condition_classed, environment())
   invisible(.val)
 }
@@ -776,8 +750,6 @@ counter_raise_error_with_parents <- function(counter_sexp) {
 #' @return A greeting string
 #' @export
 consumer_greet <- function(name) {
-  if (!is.character(name)) .miniextendr_arg_error("name", "must be character")
-  if (!isTRUE(length(name) == 1L)) .miniextendr_arg_error("name", "must have length 1")
   .Call(C_consumer_pkg__mx_frame_consumer_greet, environment())
 }
 

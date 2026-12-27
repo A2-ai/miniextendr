@@ -405,6 +405,7 @@ where
     R: IntoR,
 {
     type Error = std::convert::Infallible;
+    const OUTLIVES_CALL: bool = L::OUTLIVES_CALL && R::OUTLIVES_CALL;
 
     #[inline]
     fn try_into_sexp(self) -> Result<SEXP, Self::Error> {

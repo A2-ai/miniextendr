@@ -21,7 +21,10 @@
 //!
 //! Direct Rust code on R's main thread can use [`TryFrom`] in both
 //! directions between [`crate::SEXP`] and `Strict<T>`,
-//! `Strict<Option<T>>`, `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
+//! `Strict<Option<T>>`, `Strict<Vec<T>>`, `Strict<Vec<Option<T>>>`,
+//! `Vec<Strict<T>>` or `Vec<Strict<Option<T>>>`.
+//! For output only, `SEXP::try_from` also accepts `Strict<Vec<Vec<T>>>`
+//! and `Strict<Vec<Option<Vec<T>>>>`; missing rows become `NULL`.
 //! Failures are [`crate::SexpError`] values. Direct calls have
 //! no parameter name. A generated wrapper adds the R argument's name.
 //!
@@ -29,7 +32,8 @@
 //! use miniextendr_api::prelude::*;
 //!
 //! fn checked(x: SEXP) -> Result<SEXP, miniextendr_api::SexpError> {
-//!     SEXP::try_from(Vec::<Strict<i64>>::try_from(x)?)
+//!     let Strict(values) = Strict::<Vec<i64>>::try_from(x)?;
+//!     SEXP::try_from(Strict(values))
 //! }
 //! ```
 //!
@@ -59,18 +63,6 @@ macro_rules! conversion_marker {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
         pub struct $name<T>(pub T);
 
-        impl<T> $name<T> {
-            /// Wrap the given value.
-            pub const fn new(value: T) -> Self {
-                Self(value)
-            }
-
-            /// Take the wrapped value.
-            pub fn into_inner(self) -> T {
-                self.0
-            }
-        }
-
         impl<T> std::ops::Deref for $name<T> {
             type Target = T;
 
@@ -89,17 +81,3 @@ conversion_marker!(
     /// Use the coercing conversion for this argument.
     Lax
 );
-
-impl<T> Strict<T> {
-    /// Rebind a checked input vector to the generated signature.
-    #[doc(hidden)]
-    pub fn __mx_wrap_elements(values: Vec<T>) -> Vec<Self> {
-        values.into_iter().map(Self).collect()
-    }
-
-    /// Hand a marked return vector to the same check as an outer marker.
-    #[doc(hidden)]
-    pub fn __mx_unwrap_elements(values: Vec<Self>) -> Vec<T> {
-        values.into_iter().map(Self::into_inner).collect()
-    }
-}

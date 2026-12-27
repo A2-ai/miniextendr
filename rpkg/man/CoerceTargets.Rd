@@ -3,6 +3,13 @@
 \name{CoerceTargets}
 \alias{CoerceTargets}
 \alias{CoerceTargets$new}
+\alias{CoerceTargets$as_data_frame}
+\alias{CoerceTargets$as_list}
+\alias{CoerceTargets$as_integer}
+\alias{CoerceTargets$as_array}
+\alias{CoerceTargets$as_ts}
+\alias{CoerceTargets$as_tibble}
+\alias{CoerceTargets$as_data_table}
 \alias{CoerceTargets$as_logical}
 \alias{CoerceTargets$as_double}
 \alias{CoerceTargets$as_character}
@@ -14,6 +21,13 @@
 \alias{CoerceTargets$as_raw}
 \alias{CoerceTargets$as_environment}
 \alias{CoerceTargets$as_function}
+\alias{as.data.frame.CoerceTargets}
+\alias{as.list.CoerceTargets}
+\alias{as.integer.CoerceTargets}
+\alias{as.array.CoerceTargets}
+\alias{as.ts.CoerceTargets}
+\alias{as_tibble.CoerceTargets}
+\alias{as.data.table.CoerceTargets}
 \alias{as.logical.CoerceTargets}
 \alias{as.double.CoerceTargets}
 \alias{as.character.CoerceTargets}
@@ -30,6 +44,20 @@
 \title{CoerceTargets Class}
 \usage{
 CoerceTargets
+
+\method{as.data.frame}{CoerceTargets}(x, ...)
+
+\method{as.list}{CoerceTargets}(x, ...)
+
+\method{as.integer}{CoerceTargets}(x, ...)
+
+\method{as.array}{CoerceTargets}(x, ...)
+
+\method{as.ts}{CoerceTargets}(x, ...)
+
+as_tibble.CoerceTargets(x, ...)
+
+as.data.table.CoerceTargets(x, ...)
 
 \method{as.logical}{CoerceTargets}(x, ...)
 
@@ -77,6 +105,20 @@ Targets of \verb{as.<class>()}.
 \item{\code{days}}{A whole number of days.}
 }
 
+\code{CoerceTargets$as_data_frame()}: One row of days and hours.
+
+\code{CoerceTargets$as_list()}: Days and hours in a list.
+
+\code{CoerceTargets$as_integer()}: The days.
+
+\code{CoerceTargets$as_array()}: Days and hours in three dimensions.
+
+\code{CoerceTargets$as_ts()}: Days and hours as a time series.
+
+\code{CoerceTargets$as_tibble()}: One row of days and hours.
+
+\code{CoerceTargets$as_data_table()}: One row of days and hours.
+
 \code{CoerceTargets$as_logical()}: Whether there are any days.
 
 \code{CoerceTargets$as_double()}: Days and hours, which \code{as.double()} reads as well.
@@ -98,6 +140,20 @@ Targets of \verb{as.<class>()}.
 \code{CoerceTargets$as_environment()}: An environment holding \code{days}.
 
 \code{CoerceTargets$as_function()}: A function that adds the days to its argument.
+
+One row of days and hours.
+
+Days and hours in a list.
+
+The days.
+
+Days and hours in three dimensions.
+
+Days and hours as a time series.
+
+One row of days and hours.
+
+One row of days and hours.
 
 Whether there are any days.
 

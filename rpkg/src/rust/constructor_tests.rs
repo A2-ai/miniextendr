@@ -5,7 +5,7 @@
 //!   `Result<Self, String>`, which does not make it a candidate: it stays a
 //!   static method.
 //! - `Marked*`: two methods return `Self`; the one marked
-//!   `#[miniextendr(<system>(constructor))]` is the constructor and `zero` is
+//!   `#[miniextendr(constructor)]` is the constructor and `zero` is
 //!   a static method.
 //! - `NoCtor*`: no method returns bare `Self` (`of` returns
 //!   `Result<Self, String>`, `parse` `Option<Self>`), so the class has no
@@ -81,7 +81,7 @@ pub struct MarkedEnv {
 impl MarkedEnv {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    #[miniextendr(env(constructor))]
+    #[miniextendr(constructor)]
     pub fn with_value(value: i32) -> Self {
         Self { value }
     }
@@ -196,7 +196,7 @@ pub struct MarkedR6 {
 impl MarkedR6 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    #[miniextendr(r6(constructor))]
+    #[miniextendr(constructor)]
     pub fn with_value(value: i32) -> Self {
         Self { value }
     }
@@ -311,7 +311,7 @@ pub struct MarkedS3 {
 impl MarkedS3 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    #[miniextendr(s3(constructor))]
+    #[miniextendr(constructor)]
     pub fn with_value(value: i32) -> Self {
         Self { value }
     }
@@ -491,7 +491,7 @@ pub struct MarkedS4 {
 impl MarkedS4 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    #[miniextendr(s4(constructor))]
+    #[miniextendr(constructor)]
     pub fn with_value(value: i32) -> Self {
         Self { value }
     }
@@ -606,7 +606,7 @@ pub struct MarkedS7 {
 impl MarkedS7 {
     /// Create an object holding `value`.
     /// @param value Starting value.
-    #[miniextendr(s7(constructor))]
+    #[miniextendr(constructor)]
     pub fn with_value(value: i32) -> Self {
         Self { value }
     }

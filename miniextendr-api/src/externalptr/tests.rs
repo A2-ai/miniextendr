@@ -1,6 +1,84 @@
 use super::{ExternalSlice, drop_catching_panic};
 
 #[test]
+fn direct_vector_fill_holds_one_pool_slot_until_failure_or_last_drop() {
+    use crate::{RVector, SexpError};
+    crate::tests::with_r_thread(|| {
+        let live =
+            || super::EXTPTR_ROOTS.with_borrow(|slot| slot.as_ref().map_or(0, |pool| pool.len()));
+        let before = live();
+        let values = (0usize..4)
+            .map(|_| {
+                assert_eq!(live(), before + 1);
+                42_i32
+            })
+            .collect::<RVector<_>>();
+        let clone = values.clone();
+        assert_eq!(live(), before + 1);
+        drop(values);
+        assert_eq!(clone.get(3).unwrap(), 42);
+        drop(clone);
+        assert_eq!(live(), before);
+
+        let result = RVector::from_results((0usize..4).map(|i| {
+            assert_eq!(live(), before + 1);
+            if i == 2 {
+                Err(SexpError::from("bad cell"))
+            } else {
+                Ok(42_i32)
+            }
+        }));
+        assert!(result.is_err());
+        assert_eq!(live(), before);
+        let outcome = std::panic::catch_unwind(|| {
+            RVector::try_from_iter((0usize..4).map(|i| {
+                assert_ne!(i, 2, "generator panic");
+                42_i32
+            }))
+        });
+        assert!(outcome.is_err());
+        assert_eq!(live(), before);
+    });
+}
+
+#[test]
+fn clones_share_a_pool_slot_until_the_last_one_drops() {
+    use super::PoolRoot;
+    use crate::{RString, SEXP, SexpExt};
+    crate::tests::with_r_thread(|| {
+        let live =
+            || super::EXTPTR_ROOTS.with_borrow(|slot| slot.as_ref().map_or(0, |pool| pool.len()));
+        let before = live();
+        // The second round reuses the slot, and must not see the first's count.
+        for _ in 0..2 {
+            let first = unsafe { PoolRoot::new(SEXP::scalar_integer(7)) };
+            let other = unsafe { PoolRoot::new(SEXP::scalar_integer(8)) };
+            let mut clones: Vec<_> = (0..100).map(|_| first.clone()).collect();
+            clones.push(clones[50].clone());
+            assert_eq!(live(), before + 2);
+            drop(first);
+            while let Some(clone) = clones.pop() {
+                unsafe { crate::sys::R_gc() };
+                assert_eq!(live(), before + 2);
+                assert_eq!(clone.get().integer_elt(0), 7);
+            }
+            assert_eq!(live(), before + 1);
+            assert_eq!(other.get().integer_elt(0), 8);
+            drop(other);
+            assert_eq!(live(), before);
+        }
+
+        let text = RString::new("caf\u{e9}").unwrap();
+        let clone = text.clone();
+        assert_eq!(live(), before + 1);
+        drop(text);
+        assert_eq!(&*clone, "caf\u{e9}");
+        drop(clone);
+        assert_eq!(live(), before);
+    });
+}
+
+#[test]
 fn external_slice_preserves_vec_allocation_and_drops_elements_once() {
     use std::rc::Rc;
 

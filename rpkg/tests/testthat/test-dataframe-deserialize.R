@@ -76,6 +76,19 @@ test_that("gc_stress_with_dataframe_rows — survives gctorture(TRUE)", {
 
 # endregion
 
+# region: gc_stress_serde_lazy_strings ----------------------------------------
+
+# The gctorture run is the no-arg sweep in test-gc-stress-fixtures.R.
+test_that("gc_stress_serde_lazy_strings keeps borrowed ALTREP strings for their row", {
+  skip_if_not(
+    exists("gc_stress_serde_lazy_strings", envir = getNamespace("miniextendr"), mode = "function", inherits = FALSE),
+    "gc_stress_serde_lazy_strings not compiled (serde feature missing)"
+  )
+  expect_equal(miniextendr:::gc_stress_serde_lazy_strings(), 8L)
+})
+
+# endregion
+
 # region: gc_stress_factor_labels (issue #689) ---------------------------------
 
 test_that("gc_stress_factor_labels — round-trips factor column to labels", {

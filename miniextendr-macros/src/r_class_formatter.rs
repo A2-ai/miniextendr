@@ -350,6 +350,8 @@ pub(crate) fn build_method_precondition_checks(
         coerce_all,
         strict_all,
         defer_integer_scan: false,
+        // A method has no frame entry yet (#2851, item 5).
+        frame: crate::r_preconditions::FrameEntry::None,
         conversions: per_param
             .iter()
             .filter(|(_, attrs)| attrs.conversion.is_set())

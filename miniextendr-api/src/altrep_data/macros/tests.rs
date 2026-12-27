@@ -124,20 +124,17 @@ pub(crate) fn test_vec_i32_min_max() {
 
     // With NA
     let v_na = vec![5, 2, i32::MIN, 1, 9];
-    assert_eq!(AltIntegerData::min(&v_na, false), None);
-    assert_eq!(AltIntegerData::max(&v_na, false), None);
+    assert_eq!(AltIntegerData::min(&v_na, false), Some(i32::MIN));
+    assert_eq!(AltIntegerData::max(&v_na, false), Some(i32::MIN));
     assert_eq!(AltIntegerData::min(&v_na, true), Some(1));
     assert_eq!(AltIntegerData::max(&v_na, true), Some(9));
 }
 
 #[test]
-pub(crate) fn test_vec_f64_sum() {
-    let v = vec![1.0, 2.0, 3.0];
-    assert_eq!(AltRealData::sum(&v, false), Some(6.0));
-
-    let v_nan = vec![1.0, f64::NAN, 3.0];
-    assert!(AltRealData::sum(&v_nan, false).unwrap().is_nan());
-    assert_eq!(AltRealData::sum(&v_nan, true), Some(4.0));
+pub(crate) fn real_sums_leave_precision_to_r() {
+    let v = vec![1e16, 1.0, -1e16];
+    assert_eq!(AltRealData::sum(&v, false), None);
+    assert_eq!(AltRealData::sum(&v, true), None);
 }
 
 #[test]
@@ -162,7 +159,7 @@ pub(crate) fn test_box_slice_f64() {
     let b: Box<[f64]> = vec![1.0, 2.0, 3.0].into_boxed_slice();
     assert_eq!(AltrepLen::altrep_len(&b), 3);
     assert_eq!(AltRealData::elt(&b, 1), 2.0);
-    assert_eq!(AltRealData::sum(&b, false), Some(6.0));
+    assert_eq!(AltRealData::sum(&b, false), None);
 }
 
 #[test]
@@ -233,7 +230,7 @@ pub(crate) fn test_static_slice_f64() {
     let s: &[f64] = &DATA;
 
     assert_eq!(AltrepLen::altrep_len(&s), 4);
-    assert_eq!(AltRealData::sum(&s, false), Some(12.0));
+    assert_eq!(AltRealData::sum(&s, false), None);
     assert_eq!(AltRealData::min(&s, false), Some(1.5));
     assert_eq!(AltRealData::max(&s, false), Some(4.5));
 }
@@ -540,4 +537,27 @@ pub(crate) fn test_iter_complex_basic() {
     let z2 = AltComplexData::elt(&data, 2);
     assert_eq!(z2.r, 2.0);
     assert_eq!(z2.i, 4.0);
+}
+
+#[test]
+fn iterator_text_borrows_survive_growth_and_short_sources_do_not_restart() {
+    use std::cell::Cell;
+    let calls = Cell::new(0);
+    let data = IterStringData::from_exact_iter(
+        (0..1000)
+            .inspect(|_| calls.set(calls.get() + 1))
+            .map(|i| i.to_string()),
+    );
+    let first = data.elt(0).unwrap();
+    assert_eq!(calls.get(), 1);
+    assert_eq!(data.elt(31), Some("31"));
+    assert_eq!(data.elt(30), Some("30"));
+    assert_eq!(calls.get(), 32);
+    assert_eq!(data.elt(999), Some("999"));
+    assert!(std::ptr::eq(first, data.elt(0).unwrap()));
+    assert_eq!(data.elt(1000), None);
+    let short = IterStringData::from_iter(std::iter::once("ok".to_owned()), usize::MAX);
+    assert_eq!(short.elt(0), Some("ok"));
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| short.elt(2))).is_err());
+    assert_eq!(short.elt(0), Some("ok"));
 }
