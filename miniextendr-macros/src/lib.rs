@@ -2040,6 +2040,18 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         roxygen_tags.insert(0, format!("@title {}", r_wrapper_ident_str));
     }
 
+    // An `@export` on a method of `pkg::generic` asks for its registration, the
+    // delayed one below or the author's `@exportS3Method pkg::generic`. Next to
+    // that, roxygen2 would also register the method when this package loads,
+    // which fails unless the generic is imported.
+    let delayed_registration = s3_qualified_registration.is_some()
+        || roxygen_tags.iter().any(|tag| {
+            crate::roxygen::roxygen_tag_name(tag) == Some("exportS3Method") && tag.contains("::")
+        });
+    if delayed_registration {
+        roxygen_tags.retain(|tag| crate::roxygen::forwarded_member_tag(tag));
+    }
+
     let roxygen_tags_str = crate::roxygen::format_roxygen_tags(&roxygen_tags);
     let has_export_tag = crate::roxygen::has_export_tag(&roxygen_tags);
     let has_internal_tag = crate::roxygen::has_roxygen_tag(&roxygen_tags, "keywords internal");

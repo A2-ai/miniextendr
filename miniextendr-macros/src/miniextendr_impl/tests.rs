@@ -1836,6 +1836,8 @@ fn s3_wrapper_package_qualified_generic() {
         impl Counter {
             pub fn new() -> Self { unimplemented!() }
 
+            /// Rebuild.
+            /// @export
             #[miniextendr(s3(generic = "dplyr::dplyr_reconstruct"))]
             pub fn reconstruct(&self, template: SEXP) -> SEXP { unimplemented!() }
 
@@ -1853,6 +1855,13 @@ fn s3_wrapper_package_qualified_generic() {
     assert!(wrapper.contains("vec_ptype2.Counter.Counter <- function(x, y, ...)"));
     assert!(wrapper.contains("#' @method vec_ptype2 Counter.Counter"));
     assert!(wrapper.contains("#' @exportS3Method vctrs::vec_ptype2 Counter.Counter"));
+    // The author's `@export` is this registration, not one of its own.
+    let block = wrapper
+        .split("dplyr_reconstruct.Counter <- function")
+        .next()
+        .and_then(|before| before.rsplit("\n\n").next())
+        .expect("the method's roxygen block");
+    assert!(!block.lines().any(|line| line == "#' @export"), "{block}");
     assert!(!wrapper.contains("dplyr::dplyr_reconstruct."), "{wrapper}");
     assert!(!wrapper.contains("UseMethod(\"dplyr_reconstruct\")"));
     assert!(!wrapper.contains("@importFrom"));

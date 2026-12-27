@@ -1283,9 +1283,10 @@ pub(crate) fn roxygen_tag_name(tag: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Whether a method block without `\usage` (an env method `Type$method`, a
-/// trait method `Type$Trait$method`) forwards the author tag `tag`: every tag
-/// but a bare `@export`. On such a block roxygen2's namespace roclet turns a
+/// Whether a method block forwards the author tag `tag`: every tag but a bare
+/// `@export`. That is a block without `\usage` (an env method `Type$method`, a
+/// trait method `Type$Trait$method`), or one with a delayed `@exportS3Method
+/// pkg::generic` (see [`has_export_tag`]). On the former roxygen2's namespace roclet turns a
 /// bare `@export` into `export("Type$method")`, and R refuses to load the
 /// namespace ("undefined exports"). The member is reachable through its
 /// exported class, so exporting it is never valid. An `@export <symbol>`
