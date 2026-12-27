@@ -1087,6 +1087,45 @@ fn parsed_fn_rejects_unparsable_r_formals() {
 /// An `@export` tag on a function that is not `pub` is refused, unless
 /// `export` asks for it (#1770). The wrappers of the accepted ones carry the
 /// tag as before.
+/// A method of `pkg::generic` with an `@export` tag is registered once, when
+/// `pkg` loads. roxygen2 would write a second, immediate registration for the
+/// tag, and the package would not load.
+#[test]
+fn export_tag_on_a_delayed_s3_method_is_its_registration() {
+    for (attr, tags) in [
+        (
+            quote::quote!(s3(generic = "generics::augment", class = "my_fit")),
+            quote::quote! {
+                /// Augment.
+                /// @export
+            },
+        ),
+        (
+            quote::quote!(r_name = "augment.my_fit"),
+            quote::quote! {
+                /// Augment.
+                /// @export
+                /// @exportS3Method generics::augment my_fit
+            },
+        ),
+    ] {
+        let expanded: proc_macro2::TokenStream = super::expand_fn(
+            attr.clone(),
+            quote::quote! { #tags pub fn augment_my_fit(x: SEXP, _dots: ...) -> SEXP { x } },
+        );
+        let wrapper = r_wrapper_text(expanded).expect("an R wrapper");
+        let exports: Vec<&str> = wrapper
+            .lines()
+            .filter(|line| line.starts_with("#' @export"))
+            .collect();
+        assert_eq!(
+            exports,
+            ["#' @exportS3Method generics::augment my_fit"],
+            "{attr}: {wrapper}"
+        );
+    }
+}
+
 #[test]
 fn export_tag_needs_pub_or_the_export_option() {
     let expand = |attr: proc_macro2::TokenStream, item: proc_macro2::TokenStream| {

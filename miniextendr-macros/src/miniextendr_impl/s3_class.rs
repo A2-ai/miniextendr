@@ -227,8 +227,20 @@ pub fn generate_s3_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             });
         } else {
             let mx_doc = ctx.choice_param_docs();
+            // An `@export` next to a delayed registration would register the
+            // method when this package loads as well, which fails unless the
+            // generic is imported.
+            let doc_tags: Vec<String> = ctx
+                .method
+                .doc_tags
+                .iter()
+                .filter(|tag| {
+                    generic_package.is_none() || crate::roxygen::forwarded_member_tag(tag)
+                })
+                .cloned()
+                .collect();
             let method_doc =
-                MethodDocBuilder::new(&class_name, generic_name, type_ident, &ctx.method.doc_tags)
+                MethodDocBuilder::new(&class_name, generic_name, type_ident, &doc_tags)
                     .with_source_method(&ctx.method.ident)
                     .with_r_params(&ctx.params)
                     .with_choice_param_docs(&mx_doc)

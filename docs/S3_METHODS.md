@@ -537,7 +537,9 @@ pub fn dplyr_reconstruct_my_rows(data: SEXP, template: SEXP) -> SEXP { /* … */
 The wrapper is still named `dplyr_reconstruct.my_rows`. In place of
 `@method` + `@export`, it carries `#' @exportS3Method dplyr::dplyr_reconstruct
 my_rows`, which roxygen2 turns into `S3method(dplyr::dplyr_reconstruct,
-my_rows)`. The same spelling works for an impl method,
+my_rows)`. An `@export` tag of your own on such a method means this registration
+too: beside it, roxygen2 would write a second one that R applies when your package
+loads. The same spelling works for an impl method,
 `#[miniextendr(s3(generic = "dplyr::dplyr_reconstruct"))]`, under the S3
 class system and in trait impls (#2154).
 
@@ -550,6 +552,11 @@ loading namespace".
 A bare vctrs generic (`vec_ptype2`, `vec_cast`, ...) gets an automatic
 `@importFrom vctrs <generic>`, so vctrs must be in Imports. Spell it
 `vctrs::vec_ptype2` to register lazily instead, with vctrs in Suggests.
+
+A package that only Rust code calls, through `RCall::namespaced("pkg", "fn")`, is
+invisible to `R CMD check`: with the package in Imports, it notes "Namespaces in
+Imports field not imported from". Import one function that you call, with a
+roxygen tag on any function: `/// @importFrom rlang enquo0`.
 
 The generic needs a valid R package name and one `::`; `pkg:::generic`,
 `a::b::c` and `::generic` are compile errors.
