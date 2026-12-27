@@ -13312,7 +13312,7 @@ fn many_arguments_are_allowed() {
         #[warn(clippy::too_many_arguments)]
         fn f(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32) {}
     };
-    crate::miniextendr_fn::allow_many_arguments(&mut item.attrs, &item.sig);
+    crate::miniextendr_fn::allow_interface_lints(&mut item.attrs, &item.sig);
     assert!(allow(&item.attrs));
     assert_eq!(item.attrs.len(), 2);
 }

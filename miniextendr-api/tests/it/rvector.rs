@@ -3988,6 +3988,96 @@ fn selection_visits_requested_positions_and_keeps_native_storage() {
     });
 }
 
+/// Whether `x`, an element of it or a label of it is ALTREP.
+fn holds_altrep(x: SEXP) -> bool {
+    let labels = [c"names", c"dimnames", c"row.names"].map(|name| {
+        // SAFETY: a symbol, on R's thread.
+        x.get_attr(unsafe { sys::Rf_install(name.as_ptr()) })
+    });
+    x.is_altrep()
+        || (x.type_of() == miniextendr_api::SEXPTYPE::VECSXP
+            && (0..x.xlength()).any(|i| holds_altrep(x.vector_elt(i))))
+        || labels.into_iter().any(|label| {
+            matches!(
+                label.type_of(),
+                miniextendr_api::SEXPTYPE::STRSXP | miniextendr_api::SEXPTYPE::VECSXP
+            ) && holds_altrep(label)
+        })
+}
+
+#[test]
+fn a_detached_frame_equals_the_selection_and_holds_no_view() {
+    r_test_utils::with_r_thread(|| {
+        let frame = DataFrame::try_from_sexp(
+            r("local({
+                 n <- 300L
+                 x <- data.frame(i = 1:n + 0L, d = c(NA, NaN, seq_len(n - 2L) / 2),
+                   l = rep(c(TRUE, NA, FALSE), 100), s = rep(c('a', NA, '\u{e5}'), 100),
+                   f = factor(rep(c('u', NA, 'v'), 100)), row.names = paste0('r', 1:n))
+                 x$z <- complex(real = 1:n, imaginary = 1)
+                 x$r <- as.raw(1:n %% 256)
+                 x$v <- rep(list(1L, NULL, c(a = 'x')), 100)
+                 x$m <- matrix(1:(2 * n), n, dimnames = list(paste0('m', 1:n), c('a', 'b')))
+                 x$t <- as.POSIXct(1:n, tz = 'UTC')
+                 x$named <- setNames(as.numeric(1:n), paste0('n', 1:n))
+                 x$nested <- data.frame(p = 1:n * 2L, q = letters[1:n %% 26 + 1])
+                 attr(x, 'note') <- 'kept'
+                 x
+               })")
+            .get(),
+        )
+        .unwrap();
+        for idx in [
+            vec![0, 1, 7, 299],
+            (10..200).collect(),
+            vec![5, 0, 5],
+            vec![],
+        ] {
+            let view = frame.select_rows(&idx);
+            let plain = view.detach().unwrap();
+            assert!(!holds_altrep(plain.as_sexp()), "{} rows", idx.len());
+            let same = unsafe {
+                RCall::new("identical")
+                    .arg(view.as_sexp())
+                    .arg(plain.as_sexp())
+                    .eval_base()
+                    .unwrap()
+            };
+            assert_eq!(same.as_logical(), Some(true), "{} rows", idx.len());
+        }
+        // Nothing lazy: the same object.
+        let plain = frame.select_rows(&[1, 2]).detach().unwrap();
+        assert_eq!(plain.detach().unwrap().as_sexp(), plain.as_sexp());
+    });
+}
+
+#[test]
+fn detaching_lets_the_source_go_and_reports_a_failed_element() {
+    r_test_utils::with_r_thread(|| {
+        let owner = std::rc::Rc::new(());
+        let held = owner.clone();
+        let lazy = RVector::try_from(0..10).unwrap().map(move |x: i32| {
+            let _held = &held;
+            f64::from(x)
+        });
+        let plain = lazy.select(&[1, 2, 7]).unwrap().detach().unwrap();
+        drop(lazy);
+        unsafe { sys::R_gc() };
+        assert_eq!(std::rc::Rc::strong_count(&owner), 1);
+        assert_eq!(Vec::try_from(&plain).unwrap(), [1.0, 2.0, 7.0]);
+
+        let failing = RVector::try_from(0..10).unwrap().try_map(|x: i32| {
+            if x == 3 {
+                Err("three")
+            } else {
+                Ok(f64::from(x))
+            }
+        });
+        let error = failing.detach().err().unwrap().to_string();
+        assert!(error.contains("three"), "{error}");
+    });
+}
+
 /// The iterator reads ordinary storage directly: the values, missing and refused
 /// ones included, are those of `get`, and an edit between two steps is seen.
 #[test]

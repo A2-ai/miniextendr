@@ -2,6 +2,7 @@
 //!
 //! [`RVector`] does not borrow a pointer. Its accessors read the R value,
 //! including edits made after a Rust producer handed off its storage.
+mod detach;
 mod lazy;
 mod map;
 mod scoped;
@@ -9,6 +10,7 @@ mod selection;
 mod string;
 #[cfg(all(test, not(miri)))]
 mod tests;
+pub(crate) use detach::detached;
 pub use lazy::LazyElement;
 pub(crate) use lazy::Provider;
 pub use map::MapElement;

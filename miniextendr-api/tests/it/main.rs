@@ -49,6 +49,7 @@ pub mod factor_levels;
 pub mod fixed_arrays;
 pub mod fresh_storage;
 pub mod gc_protect;
+pub mod handle_arguments;
 pub mod indexmap;
 pub mod is_na;
 pub mod jiff;
