@@ -104,7 +104,7 @@ pub use crate::{
 // region: DataFrame family
 //
 // The row/group-level data-frame surface: the owned type, its error, the
-// conversion trait pair, and the `#[derive(DataFrameRow)]` macro. Group-level
+// conversion trait pair, and the `DataFrameRow` trait and derive. Group-level
 // items (`GroupedDataFrame`, `GroupKey`, `RealKey`, `GroupDeclaration`,
 // `group_rows`) stay at the crate root
 // — `df.group_by(..)` returns them without the caller naming the types.

@@ -561,11 +561,9 @@ fn optional_struct_uses_the_inner_schema_and_nullable_companion() {
         }
     });
     assert!(code.contains("Option < geom :: Point >"));
-    assert!(
-        code.contains(
-            "< geom :: Point as :: miniextendr_api :: markers :: DataFramePayloadFields >"
-        )
-    );
+    assert!(code.contains(
+        "< geom :: Point as :: miniextendr_api :: dataframe :: DataFrameRow > :: COLUMNS"
+    ));
     assert!(code.contains("scatter_column"));
     assert!(code.contains("read_optional_rows"));
     assert!(code.contains("fn rows_from_dataframe ("));
@@ -716,7 +714,10 @@ fn explicit_datetime_uses_readers_for_imported_names() {
     ] {
         let code = expand(input);
         assert!(code.contains("fn try_from_dataframe"), "{code}");
-        assert!(!code.contains("_assert_inner_is_dataframe_row"), "{code}");
+        assert!(
+            !code.contains("< Timestamp as :: miniextendr_api :: dataframe :: DataFrameRow >"),
+            "{code}"
+        );
     }
     for attr in [
         quote!(as_list),
@@ -763,7 +764,11 @@ fn datetime_bare_names_keep_their_meaning() {
     let code = expand(syn::parse_quote! {
         struct Row { at: Option<Timestamp> }
     });
-    assert!(code.contains("_assert_inner_is_dataframe_row :: < Timestamp >"));
+    assert!(
+        code.contains(
+            "< Timestamp as :: miniextendr_api :: dataframe :: DataFrameRow > :: COLUMNS"
+        )
+    );
     assert!(code.contains("read_optional_rows"));
     assert!(!code.contains("DataFrameDateTime"));
 }

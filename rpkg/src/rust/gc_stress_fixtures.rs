@@ -13,8 +13,10 @@ use miniextendr_api::{IntoDataFrameSplit, IntoRAltrep, miniextendr};
 use miniextendr_api::{JiffZonedVec, Timestamp};
 
 use crate::dataframe_enum_payload_matrix::{
-    BTreeMapEvent, Direction, HashMapEvent, NestedFactorEvent, NestedFlattenEvent, NestedListEvent,
-    Point, Status, StructFlattenEvent, StructListEvent,
+    BTreeMapEvent, BTreeMapEventDataFrame, Direction, HashMapEvent, HashMapEventDataFrame,
+    NestedFactorEvent, NestedFactorEventDataFrame, NestedFlattenEvent, NestedFlattenEventDataFrame,
+    NestedListEvent, NestedListEventDataFrame, Point, Status, StructFlattenEvent,
+    StructFlattenEventDataFrame, StructListEvent, StructListEventDataFrame,
 };
 
 /// Allocate in R during iteration, then widen to distinguish the minimum from NA.
@@ -652,7 +654,7 @@ pub fn gc_stress_dataframe_optional_rows() {
 /// Exercise map-field `Vec<Vec<K>>` / `Vec<Vec<V>>` column codegen under GC pressure.
 ///
 /// Synthesizes realistic `HashMapEvent` and `BTreeMapEvent` rows and drives both
-/// `to_dataframe` (align) and `into_dataframe_split` (per-variant partition) paths.
+/// the companion's `From` (align) and `into_dataframe_split` (per-variant partition) paths.
 /// The generated list must keep each keys column rooted while the
 /// corresponding values column is converted.
 #[miniextendr(noexport)]
@@ -678,7 +680,7 @@ pub fn gc_stress_dataframe_map() {
         },
         HashMapEvent::Empty { label: "e".into() },
     ];
-    let _ = HashMapEvent::to_dataframe(hm_rows.clone());
+    let _ = HashMapEventDataFrame::from(hm_rows.clone());
     let _ = hm_rows.into_dataframe_split();
 
     // BTreeMap align path — same shape, sorted key order exercised.
@@ -702,14 +704,14 @@ pub fn gc_stress_dataframe_map() {
         },
         BTreeMapEvent::Empty { label: "e".into() },
     ];
-    let _ = BTreeMapEvent::to_dataframe(bt_rows.clone());
+    let _ = BTreeMapEventDataFrame::from(bt_rows.clone());
     let _ = bt_rows.into_dataframe_split();
 }
 
 /// Exercise struct-field DataFrameRow flatten + as_list paths under GC pressure.
 ///
 /// Allocates `StructFlattenEvent` and `StructListEvent` rows, calls both
-/// `to_dataframe` (align) and `into_dataframe_split`, and converts to SEXP,
+/// the companion's `From` (align) and `into_dataframe_split`, and converts to SEXP,
 /// verifying that `ProtectScope` keeps inner column SEXPs live across scatter
 /// allocations.  No arguments required — suitable for the fast gctorture sweep.
 #[miniextendr(noexport)]
@@ -729,7 +731,7 @@ pub fn gc_stress_dataframe_struct() {
         },
         StructFlattenEvent::Other { id: 4 },
     ];
-    let _ = StructFlattenEvent::to_dataframe(flatten_rows.clone()).into_sexp();
+    let _ = StructFlattenEventDataFrame::from(flatten_rows.clone()).into_sexp();
     let _ = flatten_rows.into_dataframe_split().into_sexp();
 
     // as_list path: struct-typed field kept as opaque list-column.
@@ -745,14 +747,14 @@ pub fn gc_stress_dataframe_struct() {
         },
         StructListEvent::Other { id: 4 },
     ];
-    let _ = StructListEvent::to_dataframe(list_rows.clone()).into_sexp();
+    let _ = StructListEventDataFrame::from(list_rows.clone()).into_sexp();
     let _ = list_rows.into_dataframe_split().into_sexp();
 }
 
 /// Exercise nested-enum field DataFrameRow flatten + as_factor + as_list paths
 /// under GC pressure.
 ///
-/// Drives both `to_dataframe` (align) and `into_dataframe_split` paths for all
+/// Drives both the companion's `From` (align) and `into_dataframe_split` paths for all
 /// three nested-enum field modes. No arguments — suitable for the fast gctorture
 /// sweep.
 #[miniextendr(noexport)]
@@ -773,7 +775,7 @@ pub fn gc_stress_dataframe_nested_enum() {
         },
         NestedFlattenEvent::Other { id: 4 },
     ];
-    let _ = NestedFlattenEvent::to_dataframe(flatten_rows.clone()).into_sexp();
+    let _ = NestedFlattenEventDataFrame::from(flatten_rows.clone()).into_sexp();
     let _ = flatten_rows.into_dataframe_split().into_sexp();
 
     // as_factor path: unit-only enum field stored as factor column.
@@ -789,7 +791,7 @@ pub fn gc_stress_dataframe_nested_enum() {
         },
         NestedFactorEvent::Stop { id: 4 },
     ];
-    let _ = NestedFactorEvent::to_dataframe(factor_rows.clone()).into_sexp();
+    let _ = NestedFactorEventDataFrame::from(factor_rows.clone()).into_sexp();
     let _ = factor_rows.into_dataframe_split().into_sexp();
 
     // as_list path: enum field kept as opaque list-column.
@@ -805,7 +807,7 @@ pub fn gc_stress_dataframe_nested_enum() {
         },
         NestedListEvent::Stop { id: 4 },
     ];
-    let _ = NestedListEvent::to_dataframe(list_rows.clone()).into_sexp();
+    let _ = NestedListEventDataFrame::from(list_rows.clone()).into_sexp();
     let _ = list_rows.into_dataframe_split().into_sexp();
 
     // Status is already exercised via NestedFlattenEvent above.
@@ -954,7 +956,7 @@ pub fn gc_stress_dataframe_split_nested_flatten() -> SEXP {
 
     // SAFETY: R main thread; each result is rooted before anything else allocates.
     let aligned =
-        unsafe { OwnedProtect::new(NestedFlattenEvent::to_dataframe(rows.clone()).into_sexp()) };
+        unsafe { OwnedProtect::new(NestedFlattenEventDataFrame::from(rows.clone()).into_sexp()) };
     let df = expect_data_frame(
         aligned.get(),
         "aligned frame",
@@ -1048,7 +1050,7 @@ pub fn gc_stress_dataframe_split_as_list() -> SEXP {
 
     // SAFETY: R main thread; each result is rooted before anything else allocates.
     let aligned =
-        unsafe { OwnedProtect::new(StructListEvent::to_dataframe(rows.clone()).into_sexp()) };
+        unsafe { OwnedProtect::new(StructListEventDataFrame::from(rows.clone()).into_sexp()) };
     let df = expect_data_frame(
         aligned.get(),
         "aligned frame",

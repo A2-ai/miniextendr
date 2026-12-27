@@ -106,8 +106,7 @@ R data frames. Each struct field becomes a column.
 **Rust:**
 
 ```rust
-use miniextendr_api::{DataFrameRow, IntoList};
-use miniextendr_api::convert::ToDataFrame;
+use miniextendr_api::{DataFrameRow, IntoList, miniextendr};
 
 #[derive(Clone, IntoList, DataFrameRow)]
 pub struct Person {
@@ -118,13 +117,13 @@ pub struct Person {
 }
 
 #[miniextendr]
-pub fn create_people_df() -> ToDataFrame<PersonDataFrame> {
+pub fn create_people_df() -> PersonDataFrame {
     let rows = vec![
         Person { name: "Alice".into(), age: 25, height: 165.5, is_student: true },
         Person { name: "Bob".into(), age: 30, height: 180.0, is_student: false },
         Person { name: "Charlie".into(), age: 28, height: 175.2, is_student: true },
     ];
-    ToDataFrame(Person::to_dataframe(rows))
+    PersonDataFrame::from(rows)
 }
 ```
 

@@ -56,8 +56,8 @@ error[E0277]: the trait bound `Inner: Clone` is not satisfied
 help: the following other types implement trait `IntoDataFrame`
   --> $WORKSPACE/miniextendr-api/src/dataframe.rs
    |
-   | impl<T: DataFrameRowConvert> IntoDataFrame for Vec<T> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<T>`
+   | impl<T: DataFrameRow> IntoDataFrame for Vec<T> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Vec<T>`
    |
   ::: $WORKSPACE/miniextendr-api/src/dataframe/borrowed.rs
    |
