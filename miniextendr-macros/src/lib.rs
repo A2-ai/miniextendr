@@ -4453,7 +4453,16 @@ pub fn miniextendr_init(input: proc_macro::TokenStream) -> proc_macro::TokenStre
     let conversion_error_class = crate::crate_config::conversion_error_class();
     let init_marker = crate::miniextendr_fn::init_marker_ident();
 
+    // The macros read `[package.metadata.miniextendr]` in the manifest, which is
+    // no input of the crate for Cargo or sccache: after an edit both would keep
+    // the old build. A file named in the expansion is one.
+    let settings_input = crate::crate_config::manifest_path().map(|manifest| {
+        quote::quote! { const _: &[u8] = ::core::include_bytes!(#manifest); }
+    });
+
     let expanded = quote::quote! {
+        #settings_input
+
         /// The crate's marker type. A `serde_error_shape!` declaration is an
         /// impl keyed by it, and the generated `Err` arms look the declaration
         /// up under it, so the macro must be called at the crate root.

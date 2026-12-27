@@ -380,3 +380,14 @@ fn native_return_threshold_is_an_opt_in_byte_count() {
             .contains("more than once")
     );
 }
+
+/// `miniextendr_init!` names this file, so that Cargo and sccache rebuild the
+/// crate when its settings change.
+#[test]
+fn the_manifest_is_the_one_cargo_builds() {
+    let manifest = manifest_path().expect("Cargo runs the tests");
+    assert!(
+        manifest.ends_with("/miniextendr-macros/Cargo.toml"),
+        "{manifest}"
+    );
+}
