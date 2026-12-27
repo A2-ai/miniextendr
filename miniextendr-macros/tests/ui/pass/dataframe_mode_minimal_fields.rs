@@ -1,7 +1,7 @@
 //! Dataframe shorthand must not require IntoList or row-field IntoR (#2026).
 #![allow(dead_code)]
 
-use miniextendr_api::{ColumnarFrame, DataFrameRow, IntoList, IntoR, miniextendr};
+use miniextendr_api::{DataFrameRow, IntoList, IntoR, miniextendr};
 
 #[derive(DataFrameRow)]
 struct Inner {
@@ -37,11 +37,11 @@ fn check_columns() {
     output::<PreferredDataFrame>();
     output::<BothDataFrame>();
     list_row::<Both>();
-    let _: OuterDataFrame = OuterDataFrame::from_rows(vec![Outer {
+    let _: OuterDataFrame = OuterDataFrame::from(vec![Outer {
         inner: Inner { value: 1 },
         cache: Cache,
     }]);
-    let _: PreferredDataFrame = PreferredDataFrame::from_rows(vec![Preferred {
+    let _: PreferredDataFrame = PreferredDataFrame::from(vec![Preferred {
         inner: Inner { value: 2 },
     }]);
 }

@@ -18,7 +18,7 @@ fn test_from_rows_par_struct_flatten_matches_sequential() {
             .collect()
     };
 
-    let df_seq = FlatLocatedDataFrame::from_rows(make_rows());
+    let df_seq = FlatLocatedDataFrame::from(make_rows());
     let df_par = FlatLocatedDataFrame::from_rows_par(make_rows());
 
     assert_eq!(df_seq.id, df_par.id);
@@ -47,7 +47,7 @@ fn test_from_rows_par_as_list_matches_sequential() {
             .collect()
     };
 
-    let df_seq = FlatAsListDataFrame::from_rows(make_rows());
+    let df_seq = FlatAsListDataFrame::from(make_rows());
     let df_par = FlatAsListDataFrame::from_rows_par(make_rows());
 
     assert_eq!(df_seq.id, df_par.id);

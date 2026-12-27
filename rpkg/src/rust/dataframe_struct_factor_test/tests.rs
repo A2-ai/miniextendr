@@ -1,10 +1,11 @@
 use super::*;
+#[cfg(feature = "rayon")]
 use miniextendr_api::ColumnarFrame;
 
 #[test]
 fn struct_factor_companion_preserves_owned_rows() {
-    let companion = FactorRowDataFrame::from_rows(factor_rows(false));
-    let rows = companion.into_rows();
+    let companion = FactorRowDataFrame::from(factor_rows(false));
+    let rows: Vec<_> = companion.into_iter().collect();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[1].id, 2);
     assert!(matches!(rows[1].level, ReadLevel::High));

@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(feature = "rayon")]
 use miniextendr_api::dataframe::ColumnarFrame;
 
 #[test]
@@ -18,8 +19,8 @@ fn test_vec_dataframe() {
     assert_eq!(df.ids.len(), 2);
     assert_eq!(df.names.len(), 2);
 
-    // Test round-trip (companion → rows via `ColumnarFrame::into_rows`)
-    let back: Vec<WithVec> = df.into_rows();
+    // Test round-trip (companion → rows via `IntoIterator`)
+    let back: Vec<WithVec> = df.into_iter().collect();
     assert_eq!(back.len(), 2);
 }
 
@@ -507,8 +508,8 @@ fn test_slice_pinned_width() {
 }
 
 #[test]
-fn test_from_rows_struct() {
-    // Test explicit from_rows (sequential)
+fn test_from_vec_struct() {
+    // Test `From<Vec<Row>>` (sequential)
     let rows: Vec<ParallelExpanded> = (0..10)
         .map(|i| ParallelExpanded {
             id: i,
@@ -518,7 +519,7 @@ fn test_from_rows_struct() {
         })
         .collect();
 
-    let df = ParallelExpandedDataFrame::from_rows(rows);
+    let df = ParallelExpandedDataFrame::from(rows);
     assert_eq!(df.id.len(), 10);
     assert_eq!(df.coords_1[0], 0.0);
     assert_eq!(df.tags_1[5], Some("a5".to_string()));
@@ -573,7 +574,7 @@ fn test_from_rows_par_struct_matches_sequential() {
             .collect()
     };
 
-    let df_seq = ParallelExpandedDataFrame::from_rows(make_rows());
+    let df_seq = ParallelExpandedDataFrame::from(make_rows());
     let df_par = ParallelExpandedDataFrame::from_rows_par(make_rows());
 
     assert_eq!(df_seq.id, df_par.id);
@@ -586,8 +587,8 @@ fn test_from_rows_par_struct_matches_sequential() {
 }
 
 #[test]
-fn test_from_rows_enum() {
-    // Test explicit from_rows (sequential) for enum
+fn test_from_vec_enum() {
+    // Test `From<Vec<Row>>` (sequential) for enum
     let rows = vec![
         ParallelExpandedEvent::Measurement {
             sensor: "temp".into(),
@@ -599,7 +600,7 @@ fn test_from_rows_enum() {
         },
     ];
 
-    let df = ParallelExpandedEventDataFrame::from_rows(rows);
+    let df = ParallelExpandedEventDataFrame::from(rows);
     assert_eq!(df._tag, vec!["Measurement", "Status"]);
     assert_eq!(
         df.sensor,

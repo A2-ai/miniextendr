@@ -3629,11 +3629,11 @@ pub fn derive_prefer_vctrs(input: proc_macro::TokenStream) -> proc_macro::TokenS
 ///   `Vec::<Row>::from_dataframe_par(&df)?`), from the `FromDataFrame` trait — or
 ///   the one-call `Row::try_from_dataframe(sexp)` reader on the row type.
 /// - **Rows ↔ the pure-Rust columnar companion** (`<Row>DataFrame`, `Vec`-columns,
-///   no R involved): the `ColumnarFrame` trait (in the prelude) —
-///   `<Row>DataFrame::from_rows(rows)` / `from_rows_par(rows)` (parallel build of
-///   the *companion*, which `into_dataframe_par` does not give you) and, for
-///   row-iterable companions, `companion.into_rows()`. `Vec<Row>: Into<companion>`
-///   and the companion's `IntoIterator` are the equivalent `std` verbs.
+///   no R involved): `<Row>DataFrame::from(rows)` and, for row-iterable
+///   companions, `companion.into_iter().collect::<Vec<_>>()`. With `rayon`,
+///   `<Row>DataFrame::from_rows_par(rows)` from the `ColumnarFrame` trait (in the
+///   prelude) builds the *companion* in parallel, which `into_dataframe_par` does
+///   not give you.
 /// - **Enum split representation**: `rows.into_dataframe_split()` returns one
 ///   `data.frame` per variant (only that variant's columns — no NA fill) as a
 ///   GC-rooted `DataFrameShape` — `Bare` for a single-variant enum,

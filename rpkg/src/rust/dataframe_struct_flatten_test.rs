@@ -36,7 +36,7 @@ use miniextendr_api::{DataFrameRow, IntoList, List, miniextendr};
 ///
 /// `IntoList` is derived so the `as_list` opt-out branch keeps compiling.
 /// `Default` lets the `#[dataframe(skip)]` fixture's companion iterate its
-/// rows (`into_rows` rebuilds the skipped field with `Default::default()`).
+/// rows (`IntoIterator` rebuilds the skipped field with `Default::default()`).
 #[derive(Clone, Debug, Default, DataFrameRow, IntoList)]
 pub struct FlatPoint {
     pub x: f64,

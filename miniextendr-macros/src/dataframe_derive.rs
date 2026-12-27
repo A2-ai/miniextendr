@@ -1620,16 +1620,16 @@ fn resolve_struct_field(
 /// For a struct `Measurement { time: f64, value: f64 }`:
 /// - Struct `MeasurementDataFrame { time: Vec<f64>, value: Vec<f64> }`
 /// - `impl IntoDataFrame for MeasurementDataFrame` (rows → R `data.frame`)
-/// - `impl ColumnarFrame for MeasurementDataFrame` (rows ↔ the pure-Rust companion)
-/// - `impl From<Vec<Measurement>> for MeasurementDataFrame`
-/// - `impl IntoIterator for MeasurementDataFrame`
+/// - `impl From<Vec<Measurement>> for MeasurementDataFrame` (rows → the pure-Rust companion)
+/// - `impl IntoIterator for MeasurementDataFrame` (companion → rows)
+/// - `impl ColumnarFrame for MeasurementDataFrame` (the parallel fill, with `rayon`)
 ///
 /// For an enum:
 /// - Companion struct with `Vec<Option<T>>` columns (field-name union)
 /// - Optional tag column for variant discrimination
 /// - `impl From<Vec<Enum>> for EnumDataFrame`
 /// - `impl IntoDataFrame for EnumDataFrame`
-/// - `impl ColumnarFrame for EnumDataFrame`
+/// - `impl ColumnarFrame for EnumDataFrame` (the parallel fill, with `rayon`)
 /// - `impl DataFrameRowSplit for Enum` (the split representation behind
 ///   `IntoDataFrameSplit`)
 ///
@@ -1639,9 +1639,9 @@ fn resolve_struct_field(
 ///   `AsDataFrame(rows)` for deferred conversion.
 /// - R `data.frame` → rows: `Vec::<Row>::from_dataframe(&df)?` (`/_par`) from
 ///   `FromDataFrame`, or the one-call `Row::try_from_dataframe(sexp)` reader.
-/// - Rows ↔ the pure-Rust columnar companion: the `ColumnarFrame` trait
-///   (`<Row>DataFrame::from_rows` / `from_rows_par` / `into_rows`), or the `std`
-///   `Vec<Row>: Into<companion>` / companion `IntoIterator`.
+/// - Rows ↔ the pure-Rust columnar companion: the `std` traits
+///   (`<Row>DataFrame::from(rows)`, `companion.into_iter().collect()`), and
+///   `ColumnarFrame::from_rows_par` for the parallel fill.
 /// - Enums: `rows.into_dataframe_split()` (one `data.frame` per variant) from
 ///   `IntoDataFrameSplit`, implemented via the hidden `DataFrameRowSplit` bridge
 ///   on the enum type.
@@ -1923,22 +1923,20 @@ pub(super) fn parallel_columns_impl(
 }
 
 /// The `from_rows_par` override of a companion's `ColumnarFrame` impl: the
-/// companion's `ParallelColumns` impl where it applies, `from_rows` otherwise
-/// (`miniextendr_api::dataframe::FromRowsParProbe`).
+/// companion's `ParallelColumns` impl where it applies, `From<Vec<Row>>`
+/// otherwise (`miniextendr_api::dataframe::FromRowsParProbe`).
 pub(super) fn from_rows_par_override(row_ty: TokenStream) -> TokenStream {
     quote! {
-        ::miniextendr_api::__dataframe_row_when_rayon! {
-            // The explicit borrow is what lets lookup fall back to the
-            // sequential arm; it is not needless.
-            #[allow(clippy::needless_borrow)]
-            fn from_rows_par(rows: ::std::vec::Vec<#row_ty>) -> Self {
-                #[allow(unused_imports)]
-                use ::miniextendr_api::dataframe::{
-                    FromRowsParParallel as _, FromRowsParSequential as _,
-                };
-                (&::miniextendr_api::dataframe::FromRowsParProbe::<Self, #row_ty>::new())
-                    .fill_columns(rows)
-            }
+        // The explicit borrow is what lets lookup fall back to the
+        // sequential arm; it is not needless.
+        #[allow(clippy::needless_borrow)]
+        fn from_rows_par(rows: ::std::vec::Vec<#row_ty>) -> Self {
+            #[allow(unused_imports)]
+            use ::miniextendr_api::dataframe::{
+                FromRowsParParallel as _, FromRowsParSequential as _,
+            };
+            (&::miniextendr_api::dataframe::FromRowsParProbe::<Self, #row_ty>::new())
+                .fill_columns(rows)
         }
     }
 }
@@ -3288,7 +3286,7 @@ fn derive_struct_dataframe(
     // What the fill needs of the field types (the rows `Send`, placeholder
     // columns `Default + Send`, pre-pass columns `Clone`) is the impl's
     // conditional `where` clause, so a row shape without it is not an error:
-    // `from_rows_par` falls back to `from_rows` (`from_rows_par_override`).
+    // `from_rows_par` falls back to `From<Vec<Row>>` (`from_rows_par_override`).
     let has_par_impl =
         !flat_cols.is_empty() || !auto_expand_cols.is_empty() || has_struct || has_into_list_struct;
     let (parallel_columns_item, from_rows_par_method) = if has_par_impl {
@@ -3694,8 +3692,7 @@ fn derive_struct_dataframe(
     // endregion
 
     // The companion→rows path (`from_dataframe`) is not an inherent method: it is the
-    // companion's `IntoIterator` impl, surfaced as the documented verb
-    // `ColumnarFrame::into_rows` (available for row-iterable companions).
+    // companion's `IntoIterator` impl (row-iterable companions only).
 
     // region: from-R readers (try_from_dataframe / try_from_dataframe_par, #738/#782)
     //
@@ -4189,29 +4186,26 @@ fn derive_struct_dataframe(
     };
     // endregion
 
-    // region: ColumnarFrame impl on the companion (from_rows / into_rows / from_rows_par)
+    // region: ColumnarFrame impl on the companion (from_rows_par, with `rayon`)
     //
-    // The pure-Rust columnar verbs live on the `ColumnarFrame` trait, not as inherent
-    // methods: `from_rows` (= the `From<Vec<Row>>` impl), `into_rows` (= the companion's
-    // `IntoIterator`, for row-iterable shapes) and the `from_rows_par` override, which
-    // picks the parallel fill where the row shape allows one.
+    // The sequential conversions are the companion's `From<Vec<Row>>` and `IntoIterator`.
+    // `from_rows_par` picks the parallel fill where the row shape allows one.
     let df_methods = quote! {
-        impl #impl_generics ::miniextendr_api::dataframe::ColumnarFrame<#row_name #ty_generics>
-            for #df_name #ty_generics #where_clause
-        {
-            fn from_rows(rows: ::std::vec::Vec<#row_name #ty_generics>) -> Self {
-                ::core::convert::Into::into(rows)
+        ::miniextendr_api::__dataframe_row_when_rayon! {
+            impl #impl_generics ::miniextendr_api::dataframe::ColumnarFrame<#row_name #ty_generics>
+                for #df_name #ty_generics #where_clause
+            {
+                #from_rows_par_method
             }
-
-            #from_rows_par_method
         }
     };
 
     // The row type carries the one-call SEXP readers (when reader-capable) plus a hidden
-    // `to_dataframe`. The documented rows↔companion verbs live on `ColumnarFrame` / `From` /
-    // `IntoIterator`; `to_dataframe` is retained `#[doc(hidden)]` because the struct-flatten
-    // write path builds a nested companion via `Inner::to_dataframe(..)` without naming the
-    // inner companion type (its name may be customised with `#[dataframe(name = ..)]`).
+    // `to_dataframe`. The documented rows↔companion verbs are `From`, `IntoIterator` and
+    // `ColumnarFrame::from_rows_par`; `to_dataframe` is retained `#[doc(hidden)]` because
+    // the struct-flatten write path builds a nested companion via `Inner::to_dataframe(..)`
+    // without naming the inner companion type (its name may be customised with
+    // `#[dataframe(name = ..)]`).
     let row_methods = quote! {
         impl #impl_generics #row_name #ty_generics #where_clause {
             #[doc(hidden)]
