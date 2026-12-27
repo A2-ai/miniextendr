@@ -6,8 +6,10 @@
 //! versa. The one place every expansion can see is the manifest. Cargo sets
 //! `CARGO_MANIFEST_DIR` for the crate being compiled and the proc macro runs
 //! inside that `rustc` process, so it can read `Cargo.toml` at expansion time.
-//! Cargo refingerprints a package when its manifest changes, so an edit takes
-//! effect on the next build with no stale expansions.
+//! An edit of the settings takes effect on the next build because
+//! `miniextendr_init!` names the manifest in its expansion
+//! ([`manifest_path`]). Cargo itself doesn't rebuild a crate for a change under
+//! `[package.metadata]`, and sccache would return the old build.
 //!
 //! Supported spelling (the table header; dotted keys under `[package]` or
 //! `[package.metadata]` are accepted too, inline tables are rejected):
@@ -134,6 +136,15 @@ pub(crate) fn crate_config() -> Result<CrateConfig, CrateConfigError> {
         return Ok(CrateConfig::default());
     };
     crate_config_for_dir(Path::new(&dir))
+}
+
+/// The manifest the settings are read from, when there is one: a crate built
+/// without Cargo has none.
+pub(crate) fn manifest_path() -> Option<String> {
+    let manifest = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR")?).join("Cargo.toml");
+    manifest
+        .is_file()
+        .then(|| manifest.to_str().map(str::to_owned))?
 }
 
 /// Whether generated roxygen blocks carry `@source` provenance tags.
