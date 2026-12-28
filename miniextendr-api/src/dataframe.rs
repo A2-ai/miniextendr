@@ -508,6 +508,65 @@ impl DataFrame {
         Ok(names.into_iter().map(Option::unwrap_or_default).collect())
     }
 
+    /// Project the child of a derived frame. Bare and optional children use
+    /// their schema to exclude siblings that happen to share the prefix.
+    #[doc(hidden)]
+    pub fn nested_frame(
+        &self,
+        prefix: &str,
+        schema: Option<&[crate::markers::FrameColumn<'_>]>,
+    ) -> Result<Self, String> {
+        let names = self.as_sexp().get_names();
+        let lazy = names.is_altrep();
+        let mut count = 0;
+        // Validate even unselected names, reporting all bad positions as
+        // `names()` does. Keep the decoded suffix only for selected columns.
+        let labels = crate::from_r::map_strsxp_with(names, |label, _| {
+            if label == SEXP::na_string() {
+                return Ok(None);
+            }
+            // SAFETY: the name walk roots the current CHARSXP. Ordinary names
+            // stay rooted by this frame. Copy any transient ALTREP text.
+            let name = unsafe { crate::from_r::try_charsxp_to_str(label) }?;
+            let Some(inner) = name.strip_prefix(prefix) else {
+                return Ok(None);
+            };
+            if schema.is_some_and(|fields| !crate::markers::is_frame_column(fields, inner)) {
+                return Ok(None);
+            }
+            count += 1;
+            Ok(Some(if lazy {
+                std::borrow::Cow::Owned(inner.to_owned())
+            } else {
+                std::borrow::Cow::Borrowed(inner)
+            }))
+        })
+        .map_err(|e| format!("the data.frame's column names: {e}"))?;
+
+        // `select` repeats the first match for duplicate names.
+        let mut first = std::collections::HashMap::with_capacity(count);
+        let mut indices = Vec::with_capacity(count);
+        for (i, label) in labels.iter().enumerate() {
+            if let Some(name) = label.as_deref() {
+                let index = isize::try_from(i).expect("index below XLENGTH");
+                indices.push(*first.entry(name).or_insert(index));
+            }
+        }
+        if prefix.is_empty() {
+            return Ok(self.project_columns(indices.into_iter(), |_| None));
+        }
+        // A rename must not restore a grouping key lost by the selection,
+        // even if both names refer to the same column object.
+        if is_grouped_frame(self.as_sexp()) {
+            return Ok(self
+                .project_columns(indices.into_iter(), |_| None)
+                .strip_prefix(prefix));
+        }
+        Ok(self.project_columns(indices.into_iter(), |from| {
+            labels[from.unsigned_abs()].as_deref()
+        }))
+    }
+
     /// Check whether a column name exists.
     #[inline]
     pub fn contains_column(&self, name: &str) -> bool {
@@ -624,7 +683,7 @@ impl DataFrame {
             return self.clone();
         };
         let n = self.as_sexp().xlength() - 1;
-        self.project_columns((0..n).map(|i| if i < skip { i } else { i + 1 }))
+        self.project_columns((0..n).map(|i| if i < skip { i } else { i + 1 }), |_| None)
     }
 
     /// Keep only the named columns, in the order given. Unknown names are skipped.
@@ -647,7 +706,7 @@ impl DataFrame {
         let mut names = self.as_list().text_names();
         if cols.len() <= 1 {
             let index = cols.first().and_then(|want| names.find(|(_, s)| s == want));
-            return self.project_columns(index.map(|(i, _)| i).into_iter());
+            return self.project_columns(index.map(|(i, _)| i).into_iter(), |_| None);
         }
 
         // Group equal requests without holding any R strings across ALTREP
@@ -670,12 +729,16 @@ impl DataFrame {
             }
         }
         indices.retain(|&i| i >= 0);
-        self.project_columns(indices.into_iter())
+        self.project_columns(indices.into_iter(), |_| None)
     }
 
-    // Both select and drop take positions from this frame's names. Preserve
-    // the original CHARSXPs (including their encodings) and share the columns.
-    fn project_columns(&self, indices: impl ExactSizeIterator<Item = isize>) -> Self {
+    // Only nested readers strip a prefix. Preserve the original CHARSXPs
+    // (including their encodings) for all other projections.
+    fn project_columns<'a>(
+        &self,
+        indices: impl ExactSizeIterator<Item = isize>,
+        rename: impl Fn(isize) -> Option<&'a str>,
+    ) -> Self {
         let n = isize::try_from(indices.len()).expect("ncol overflow");
         // SAFETY: the source frame is rooted, the positions are in bounds,
         // and both output vectors stay protected until the frame is rooted.
@@ -685,7 +748,11 @@ impl DataFrame {
             let labels = crate::OwnedProtect::new(SEXP::alloc_strsxp(n));
             for (to, from) in (0..n).zip(indices) {
                 out.set_vector_elt(to, self.as_sexp().vector_elt(from));
-                labels.set_string_elt(to, names.string_elt(from));
+                let label = match rename(from) {
+                    Some(name) => SEXP::charsxp(name),
+                    None => names.string_elt(from),
+                };
+                labels.set_string_elt(to, label);
             }
             out.set_names(*labels);
             copy_frame_attrs(self.as_sexp(), *out, true);
@@ -1077,6 +1144,10 @@ unsafe fn select_column_rows(col: SEXP, idx: &Rows) -> crate::OwnedProtect {
     }
 }
 
+fn is_grouped_frame(frame: SEXP) -> bool {
+    frame.inherits_class(c"grouped_df") || frame.inherits_class(c"rowwise_df")
+}
+
 /// Copy the frame attributes of `from` onto the new frame `to`.
 ///
 /// Every attribute except `names` is copied ([`SexpExt::copy_most_attrib`]), the rule
@@ -1100,8 +1171,7 @@ unsafe fn select_column_rows(col: SEXP, idx: &Rows) -> crate::OwnedProtect {
 unsafe fn copy_frame_attrs(from: SEXP, to: SEXP, same_rows: bool) {
     unsafe {
         to.copy_most_attrib(from);
-        let grouped = from.inherits_class(c"grouped_df") || from.inherits_class(c"rowwise_df");
-        if grouped && !(same_rows && grouping_columns_kept(from, to)) {
+        if is_grouped_frame(from) && !(same_rows && grouping_columns_kept(from, to)) {
             ungroup_frame(to);
         }
     }

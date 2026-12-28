@@ -4196,6 +4196,26 @@ fn frame_selection_stops_at_the_first_match_for_every_requested_name() {
 }
 
 #[test]
+fn nested_projection_keeps_lazy_suffixes_and_first_matches_after_gc() {
+    r_test_utils::with_r_thread(|| {
+        let frame = DataFrame::try_from_sexp(r("data.frame(a=1L,b=2L,c=3L,d=4L)").get()).unwrap();
+        let names = RVector::indexed_fn(4, |i| {
+            ["part_café", "spare", "part_café", "part_value"][i].to_owned()
+        })
+        .unwrap();
+        frame.as_sexp().set_names(names.as_sexp());
+        drop(names);
+        let child = frame.nested_frame("part_", None).unwrap();
+        drop(frame);
+        unsafe { sys::R_gc() };
+        assert_eq!(child.names().unwrap(), ["café", "café", "value"]);
+        for (i, expected) in [1, 1, 4].into_iter().enumerate() {
+            assert_eq!(child.column_index::<i32>(i).unwrap(), Some(expected));
+        }
+    });
+}
+
+#[test]
 fn selection_shares_positions_with_lazy_names_after_gc() {
     r_test_utils::with_r_thread(|| {
         use std::{cell::Cell, rc::Rc};

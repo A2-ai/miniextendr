@@ -1011,6 +1011,8 @@ fn borrowed_maps_and_nested_rows_use_constant_headroom() {
 
 #[test]
 fn wide_nested_columns_stream_under_constant_headroom() {
+    use miniextendr_api::dataframe::FromDataFrame;
+
     #[derive(DataFrameRow)]
     struct Parent {
         dense: Wide,
@@ -1040,6 +1042,12 @@ fn wide_nested_columns_stream_under_constant_headroom() {
         ] {
             assert_eq!(frame.ncol(), 2 * (N + 1));
             assert_eq!(frame.nrow(), 2);
+            let read = under_headroom(|| Vec::<Parent>::from_dataframe(&frame).unwrap());
+            assert_eq!(read.len(), 2);
+            assert_eq!(read[0].dense.values, values);
+            assert_eq!(read[1].dense.values, values);
+            assert!(read[0].sparse.is_none());
+            assert_eq!(read[1].sparse.as_ref().unwrap().values, values);
             for i in [0, N - 1] {
                 let name = format!("values_{}", i + 1);
                 assert_eq!(

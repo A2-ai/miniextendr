@@ -109,6 +109,22 @@ test_that("struct-flatten reader round-trips nested-DataFrameRow fields", {
   expect_equal(out$origin_y, df$origin_y)
 })
 
+test_that("nested projection keeps the first match and validates sibling names together", {
+  df <- structure(
+    list(1L, 2, 3, "ignored", 4),
+    names = c("id", "origin_x", "origin_y", "origin_x", NA_character_),
+    class = "data.frame", row.names = 1L
+  )
+  out <- reader_flatten_roundtrip(df)
+  expect_identical(out$origin_x, 2)
+  expect_identical(out$origin_y, 3)
+
+  bad <- rawToChar(as.raw(0xff))
+  Encoding(bad) <- "bytes"
+  names(df)[4:5] <- bad
+  expect_error(reader_flatten_roundtrip(df), "column names: .*marked as bytes.*elements 4, 5")
+})
+
 test_that("struct-flatten reader handles a non-numeric inner column", {
   df <- data.frame(
     id = c(1L, 2L),

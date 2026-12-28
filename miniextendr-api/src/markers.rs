@@ -135,8 +135,7 @@ pub const fn assert_flatten_columns(columns: &[FrameColumn<'_>]) {
 }
 
 /// Select only the nested type's columns, even when it shares the outer namespace.
-#[doc(hidden)]
-pub fn is_frame_column(columns: &[FrameColumn<'_>], name: &str) -> bool {
+pub(crate) fn is_frame_column(columns: &[FrameColumn<'_>], name: &str) -> bool {
     columns
         .iter()
         .any(|c| c.overlaps(FrameColumn::Name(name), 0, 0))
