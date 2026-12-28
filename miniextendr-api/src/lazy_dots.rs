@@ -131,12 +131,12 @@
 //! # Conditions
 //!
 //! [`force`](LazyDots::force) evaluates through
-//! [`eval_with_handlers`]: the caller's
+//! [`eval_with_handlers`](crate::expression::eval_with_handlers): the caller's
 //! `withCallingHandlers()` / `suppressWarnings()` see what forcing signals,
 //! and an error, or the exit of a `tryCatch()` handler, unwinds through the
 //! Rust frames (running their destructors) and carries on in R as the
 //! original condition. [`try_force`](LazyDots::try_force) evaluates through
-//! [`try_eval_with_handlers`]:
+//! [`try_eval_with_handlers`](crate::expression::try_eval_with_handlers):
 //! warnings and messages still reach the caller's handlers, and an R error
 //! comes back as `Err(`[`REvalError`]`)` for the body to handle. What
 //! `len`, `names`, `is_missing_arg` and `expr` call (see [R versions](#r-versions))
@@ -229,11 +229,12 @@ use std::ffi::CStr;
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
 
-use crate::expression::{RCall, REvalError, eval_with_handlers, try_eval_with_handlers};
+use crate::expression::{RCall, REvalError, try_eval_unwinding};
 use crate::from_r::charsxp_to_str_or_panic;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
 use crate::quoted::Quosure;
 use crate::sexp_ext::PairListExt;
+use crate::unwind_protect::eval_unwinding;
 use crate::{BuiltList, Preserved, SEXP, SEXPTYPE, SexpExt};
 
 mod element;
@@ -673,7 +674,7 @@ impl<'a> LazyDots<'a> {
     /// constant comes back as it is.
     ///
     /// Evaluated with
-    /// [`eval_with_handlers`]: the
+    /// [`eval_with_handlers`](crate::expression::eval_with_handlers): the
     /// caller's handlers see what forcing signals, and an R error unwinds as
     /// the original condition. An empty element raises
     /// `argument "..k" is missing, with no default`; check
@@ -689,15 +690,17 @@ impl<'a> LazyDots<'a> {
     /// When `i >= self.len()`, before anything is forced.
     pub fn force(&self, i: usize) -> SEXP {
         self.check_index(i);
-        // SAFETY: as in `len`; the symbol needs no root.
-        unsafe { eval_with_handlers(dot_symbol(i), self.env) }
+        // SAFETY: on R's main thread, which `dot_symbol` checks. A symbol is
+        // never collected; the frame is the wrapper's own, rooted for `'a` by
+        // the `.Call()` argument.
+        unsafe { eval_unwinding(dot_symbol(i), self.env) }
     }
 
     /// [`Self::force`], but an R error raised while forcing comes back as
     /// `Err(`[`REvalError`]`)` instead of unwinding.
     ///
     /// Evaluated with
-    /// [`try_eval_with_handlers`]:
+    /// [`try_eval_with_handlers`](crate::expression::try_eval_with_handlers):
     /// warnings and messages still reach the caller's handlers, and any other
     /// exit (a `tryCatch()` handler's, a restart) unwinds as under
     /// [`Self::force`]. An empty element is an `Err` with R's
@@ -709,7 +712,7 @@ impl<'a> LazyDots<'a> {
     pub fn try_force(&self, i: usize) -> Result<SEXP, REvalError> {
         self.check_index(i);
         // SAFETY: as in `force`.
-        unsafe { try_eval_with_handlers(dot_symbol(i), self.env) }
+        unsafe { try_eval_unwinding(dot_symbol(i), self.env) }
     }
 
     /// Evaluate `call` in the generated wrapper's frame with the dots passed
@@ -719,7 +722,7 @@ impl<'a> LazyDots<'a> {
     /// forced here; the callee forces what it reads, or evaluates the
     /// expressions against its own data (a data-masking function).
     ///
-    /// Evaluated with [`eval_with_handlers`], as `f(x, ...)` in the wrapper
+    /// Evaluated with [`eval_with_handlers`](crate::expression::eval_with_handlers), as `f(x, ...)` in the wrapper
     /// would be: the caller's handlers see the callee's conditions, and an R
     /// error unwinds through the Rust frames as the callee raised it.
     ///
@@ -741,7 +744,7 @@ impl<'a> LazyDots<'a> {
     /// [`Self::forward`], but an R error raised by the call comes back as
     /// `Err(`[`REvalError`]`)` instead of unwinding.
     ///
-    /// Evaluated with [`try_eval_with_handlers`]: warnings and messages still
+    /// Evaluated with [`try_eval_with_handlers`](crate::expression::try_eval_with_handlers): warnings and messages still
     /// reach the caller's handlers, and any other exit (a `tryCatch()`
     /// handler's, a restart) unwinds as under [`Self::forward`].
     pub fn try_forward(&self, call: RCall) -> Result<SEXP, REvalError> {
@@ -915,14 +918,17 @@ impl<'a> LazyDots<'a> {
     /// The result is unprotected.
     unsafe fn call_in_frame(&self, fun: &CStr, arg: Option<SEXP>) -> SEXP {
         unsafe {
+            // SAFETY: both evaluations get rooted inputs: a symbol, which is
+            // never collected, in the base environment; then `call`, held by
+            // its guard, in the wrapper's frame, which the `.Call()` argument
+            // roots for `'a`.
             // A base binding: base keeps the function for the session.
-            let fun =
-                eval_with_handlers(crate::sys::Rf_install(fun.as_ptr()), crate::sys::R_BaseEnv);
+            let fun = eval_unwinding(crate::sys::Rf_install(fun.as_ptr()), crate::sys::R_BaseEnv);
             let call = OwnedProtect::new(match arg {
                 None => crate::sys::Rf_lang1(fun),
                 Some(arg) => crate::sys::Rf_lang2(fun, arg),
             });
-            eval_with_handlers(call.get(), self.env)
+            eval_unwinding(call.get(), self.env)
         }
     }
 
