@@ -41,6 +41,7 @@
 //! | [`try_forward(call)`](LazyDots::try_forward) | the same, with an R error returned as `Err` | what `f` forces |
 //! | [`next_method()`](LazyDots::next_method) | `NextMethod()` | what the next method forces |
 //! | [`enquos(scope)`](LazyDots::enquos) | `rlang::enquos(...)` | only what `!!` and `!!!` inject |
+//! | [`enquos_with(scope, ignore_empty)`](LazyDots::enquos_with) | `rlang::enquos(..., .ignore_empty = )` | only what `!!` and `!!!` inject |
 //! | [`list2()`](LazyDots::list2) | `rlang::list2(...)` | every element |
 //!
 //! Indices are 0-based, as in [`List::get_index`](crate::List::get_index):
@@ -355,6 +356,23 @@ impl DotType {
             other => DotType::Unrecognized(other),
         }
     }
+}
+
+/// Which empty arguments [`LazyDots::enquos_with`] drops, rlang's
+/// `.ignore_empty`.
+///
+/// Only an unnamed empty argument is ever dropped: `f(a = )` keeps `a` under
+/// each of the three.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IgnoreEmpty {
+    /// The last argument, when it is empty: the trailing comma of `f(a, )`.
+    /// The empty argument of `f(a, , b)` is kept. rlang's default.
+    #[default]
+    Trailing,
+    /// None: every empty argument is kept.
+    None,
+    /// Every unnamed empty argument.
+    All,
 }
 
 /// R's `...`, passed unforced: the generated wrapper's own frame, whose `...`
@@ -754,6 +772,10 @@ impl<'a> LazyDots<'a> {
     /// }
     /// ```
     ///
+    /// A trailing comma is allowed: an empty last argument is dropped. Choose
+    /// otherwise with [`enquos_with`](Self::enquos_with), which also says how
+    /// to recognise an empty argument that is kept.
+    ///
     /// `scope` protects one list, which holds them all. The package lists
     /// rlang in `Imports`, as for a [`Quosure`] parameter.
     ///
@@ -761,9 +783,49 @@ impl<'a> LazyDots<'a> {
     ///
     /// When rlang cannot be loaded.
     pub fn enquos<'s>(&self, scope: &'s ProtectScope) -> Vec<(Option<&'s str>, Quosure<'s>)> {
+        self.enquos_with(scope, IgnoreEmpty::Trailing)
+    }
+
+    /// [`enquos`](Self::enquos) with a choice of which empty arguments are
+    /// dropped, `rlang::enquos(..., .ignore_empty = )`.
+    ///
+    /// An empty argument that is kept is a quosure whose
+    /// [`expr()`](Quosure::expr) is [`SEXP::missing_arg()`], under its name
+    /// if it has one. Check for it before evaluating the quosure:
+    ///
+    /// ```ignore
+    /// #[miniextendr]
+    /// pub fn my_select(data: SEXP, rest: LazyDots) -> Result<BuiltList, String> {
+    ///     let scope = unsafe { ProtectScope::new() };
+    ///     let columns = rest.enquos_with(&scope, IgnoreEmpty::None);
+    ///     if let Some(i) = columns
+    ///         .iter()
+    ///         .position(|(_, column)| column.expr() == SEXP::missing_arg())
+    ///     {
+    ///         return Err(format!("argument {} is empty", i + 1));
+    ///     }
+    ///     Ok(columns.iter().map(|(_, column)| column.eval_tidy(data)).collect())
+    /// }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When rlang cannot be loaded.
+    pub fn enquos_with<'s>(
+        &self,
+        scope: &'s ProtectScope,
+        ignore_empty: IgnoreEmpty,
+    ) -> Vec<(Option<&'s str>, Quosure<'s>)> {
         // SAFETY: as in `len`. `scope` roots the quosures and their names.
         unsafe {
-            let quosures = scope.protect_raw(self.forward(rlang("enquos")));
+            let call = rlang("enquos");
+            let call = match ignore_empty {
+                // rlang's default.
+                IgnoreEmpty::Trailing => call,
+                IgnoreEmpty::None => call.named_value(".ignore_empty", "none"),
+                IgnoreEmpty::All => call.named_value(".ignore_empty", "all"),
+            };
+            let quosures = scope.protect_raw(self.forward(call));
             let names = quosures.get_names();
             (0..quosures.xlength())
                 .map(|i| {
@@ -779,7 +841,8 @@ impl<'a> LazyDots<'a> {
 
     /// The values of the dots, `rlang::list2(...)`: like `list(...)`, with
     /// `!!!xs` for several arguments at once, `"{name}" := x` for a computed
-    /// name, and a trailing comma allowed. Forces every element.
+    /// name, and a trailing comma allowed. Forces every element. Any other
+    /// empty argument is rlang's error, "Argument 2 can't be empty".
     ///
     /// The package lists rlang in `Imports`.
     ///

@@ -1003,7 +1003,9 @@ fn choose(#[miniextendr(choices("fast", "safe"), no_default)] mode: String) -> S
 | `no_na(message = "...")` | The same check, failing with your message |
 | `NonNa<T>` (a type, not an attribute) | `no_na` written in the parameter type: the body receives a `NonNa<T>`, which holds no `NA` (see [Refusing NA in the type](#refusing-na-in-the-type-nonna)) |
 | `range = 1..=24` | The number, or every number of a vector, lies in this range (see [Limits on numbers](#limits-on-numbers)) |
+| `range(1..=24, message = "...")` | The same check, failing with your message |
 | `finite` | No infinite number and no `NaN` |
+| `finite(message = "...")` | The same check, failing with your message |
 | `InRange<T, MIN, MAX>` / `Finite<T>` (types, not attributes) | `range` and `finite` written in the parameter type |
 | `preconditions` / `no_preconditions` | Keep or drop this argument's type-derived R guards, where the wrapper has them, whatever the function, impl or crate says (the `Checked<T>` / `Unchecked<T>` spelling; see [R-side preconditions](#r-side-preconditions-markers-and-defaults)) |
 | `r_name = "row.names"` | The parameter's R formal, for an R name that is no Rust identifier (see [Declared R formals](#declared-r-formals)) |
@@ -1145,8 +1147,8 @@ This is the argument error of a failed conversion, with `e$param` and
 
 - `range` takes any Rust range of the parameter's number type, with constants
   if you like: `1..=MAX_WORKERS`, `0.0..1.0`, `0.0..`. A double needs double
-  limits (`0.0..=1.0`, not `0..=1`). For an open lower end, give a pair of
-  `std::ops::Bound`s.
+  limits (`0.0..=1.0`, not `0..=1`). To leave out the lower limit, which
+  Rust's range syntax cannot do, see [below](#leaving-out-the-lower-limit).
 - For a whole number, take an integer type: it refuses a fraction.
 - `NA` and `NaN` are outside every range. `None` (a `NULL`, or an `NA` that
   the type reads as `None`) and an omitted `Missing` are not checked.
@@ -1156,6 +1158,51 @@ This is the argument error of a failed conversion, with `e$param` and
   slices of them, and `AsNumeric` / `AsInteger` with their vectors. For a type
   of your own, implement `miniextendr_api::limits::Numbers`. An `RVector` is
   refused at compile time, since a check would read every element.
+
+###### Your own message
+
+Give either check a `message`. It is the whole condition message, verbatim, as
+for `no_na(message = "...")`. The class, `e$kind`, `e$param`, `e$rust_type` and
+`e$index` stay, and so does the error of an argument that is no such number:
+
+```rust
+#[miniextendr]
+pub fn run(
+    #[miniextendr(range(1..=24, message = "`workers` must be from 1 to 24"))] workers: u32,
+    #[miniextendr(finite(message = "`lower` must be a finite number"))] lower: f64,
+) -> f64 { /* ... */ }
+```
+
+On a method: `#[miniextendr(range(workers(1..=24, message = "...")),
+finite(lower(message = "...")))]`. When a parameter has both limits, the
+message is that of the limit that refused, the range first. One without a
+`message` keeps the generated sentence.
+
+###### Leaving out the lower limit
+
+`range` takes a pair of `std::ops::Bound`s too. For a level strictly between 0
+and 1, or a number above 0:
+
+```rust
+use std::ops::Bound::{Excluded, Unbounded};
+
+#[miniextendr]
+pub fn interval(
+    #[miniextendr(range = (Excluded(0.0), Excluded(1.0)))] level: f64,
+    #[miniextendr(range = (Excluded(0.0), Unbounded))] sd: f64,
+) -> f64 { /* ... */ }
+```
+
+```r
+interval(1, 2)
+#> Error: 'level' must be a single double, above 0 and below 1: got 1
+```
+
+A pair used often can be a constant:
+`const LEVEL: (Bound<f64>, Bound<f64>) = (Excluded(0.0), Excluded(1.0));` and
+`range = LEVEL`.
+
+###### Limits in the type
 
 The type forms are `InRange<T, MIN, MAX>`, with both limits included, and
 `Finite<T>`. The body receives a value that says what was checked, and reads
@@ -1168,8 +1215,9 @@ pub fn run(workers: InRange<u32, 1, 24>, level: InRange<f64, 0, 1>) -> f64 {
 }
 ```
 
-Rust allows only whole numbers as limits in a type. For other limits use
-`range`. Like `NonNa` these types go outermost (`InRange<Option<f64>, 0, 1>`),
+Rust allows only whole numbers as limits in a type, and no text. For other
+limits, a limit left out or your own message, use the attributes; they do not
+combine with a type form on the same parameter. Like `NonNa` these types go outermost (`InRange<Option<f64>, 0, 1>`),
 and in Rust code `InRange::new(value)` returns `None` for a value outside.
 
 ##### Refusing NA in the type: `NonNa`

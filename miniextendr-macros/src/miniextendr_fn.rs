@@ -729,7 +729,7 @@ pub(crate) struct PerParamMiniextendrAttr {
     /// checks named by the author (see
     /// [`crate::r_preconditions::ExplicitChecks`]).
     pub checks: crate::r_preconditions::ExplicitChecks,
-    /// `range = 1..=24` and `finite`.
+    /// `range = 1..=24` and `finite`, each with an optional `message`.
     pub limits: Limits,
     /// `preconditions` / `no_preconditions` on the parameter (#1566):
     /// `Some(true)` keeps its type-derived R-side checks, `Some(false)` drops
@@ -820,19 +820,72 @@ pub(crate) struct Limits {
     /// `range = 1..=24`: any expression that is a range of the parameter's
     /// number type.
     pub range: Option<syn::Expr>,
+    /// `range(1..=24, message = "...")`: the condition message of a number
+    /// outside the range, verbatim.
+    pub range_message: Option<String>,
     /// `finite`: no infinite number and no `NaN`.
     pub finite: bool,
+    /// `finite(message = "...")`, for a number that is not finite.
+    pub finite_message: Option<String>,
 }
 
-const RANGE_SYNTAX: &str =
-    "`range` needs the numbers the parameter takes: `range = 1..=24` or `range = 0.0..`";
+const RANGE_SYNTAX: &str = "`range` needs the numbers the parameter takes: `range = 1..=24`, \
+     `range = 0.0..` or `range(1..=24, message = \"...\")`";
+const RANGE_TWICE: &str = "a parameter has one `range`";
 
 impl Limits {
     fn range(range: syn::Expr) -> Self {
         Self {
             range: Some(range),
-            finite: false,
+            ..Self::default()
         }
+    }
+
+    fn finite(message: Option<String>) -> Self {
+        Self {
+            finite: true,
+            finite_message: message,
+            ..Self::default()
+        }
+    }
+
+    /// The inside of `range(1..=24, message = "...")` (parameter level) or
+    /// `range(p(1..=24, message = "..."))` (method level).
+    fn parse_range_list(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        let mut limits = Self::default();
+        while !input.is_empty() {
+            // `name = ..` is an option; `=` followed by `=` belongs to a range.
+            if input.peek(syn::Ident)
+                && input.peek2(syn::Token![=])
+                && !input.peek2(syn::Token![==])
+            {
+                let key: syn::Ident = input.parse()?;
+                if key != "message" {
+                    return Err(syn::Error::new(
+                        key.span(),
+                        format!(
+                            "unknown `range` option `{key}`; expected the range and \
+                             `message = \"...\"`"
+                        ),
+                    ));
+                }
+                input.parse::<syn::Token![=]>()?;
+                set_check_message(&mut limits.range_message, &input.parse()?, "range")?;
+            } else {
+                let range: syn::Expr = input.parse()?;
+                if limits.range.is_some() {
+                    return Err(syn::Error::new_spanned(range, RANGE_TWICE));
+                }
+                limits.range = Some(range);
+            }
+            if !input.is_empty() {
+                input.parse::<syn::Token![,]>()?;
+            }
+        }
+        if limits.range.is_none() {
+            return Err(syn::Error::new(input.span(), RANGE_SYNTAX));
+        }
+        Ok(limits)
     }
 
     pub(crate) fn is_set(&self) -> bool {
@@ -841,17 +894,24 @@ impl Limits {
 
     fn merge(&mut self, other: Limits) -> Result<(), String> {
         self.finite |= other.finite;
-        if let Some(range) = other.range
-            && self.range.replace(range).is_some()
-        {
-            return Err("a parameter has one `range`".to_string());
+        crate::r_preconditions::merge_message(
+            &mut self.finite_message,
+            other.finite_message,
+            "finite",
+        )?;
+        if let Some(range) = other.range {
+            if self.range.replace(range).is_some() {
+                return Err(RANGE_TWICE.to_string());
+            }
+            self.range_message = other.range_message;
         }
         Ok(())
     }
 }
 
-/// Method-level `range(p = 1..=24, q = 0.0..)` and `finite(p, q)`, shared by
-/// the inherent-impl and trait-impl method parsers.
+/// Method-level `range(p = 1..=24, q(0.0.., message = "..."))` and
+/// `finite(p, q(message = "..."))`, shared by the inherent-impl and trait-impl
+/// method parsers.
 pub(crate) fn parse_method_limits(
     meta: &syn::meta::ParseNestedMeta,
     per_param: &mut std::collections::HashMap<String, ParamAttrs>,
@@ -860,10 +920,16 @@ pub(crate) fn parse_method_limits(
     meta.parse_nested_meta(|entry| {
         let name = method_check_param(&entry)?;
         let limits = if finite {
-            Limits {
-                range: None,
-                finite,
+            let mut message = None;
+            if entry.input.peek(syn::token::Paren) {
+                entry
+                    .parse_nested_meta(|opt| parse_message_option(&opt, &mut message, "finite"))?;
             }
+            Limits::finite(message)
+        } else if entry.input.peek(syn::token::Paren) {
+            let content;
+            syn::parenthesized!(content in entry.input);
+            Limits::parse_range_list(&content)?
         } else {
             Limits::range(entry.value()?.parse()?)
         };
@@ -1175,6 +1241,24 @@ fn parse_per_param_attr(attr: &syn::Attribute) -> syn::Result<PerParamMiniextend
                         .checks
                         .merge(checks)
                         .map_err(|msg| syn::Error::new_spanned(list, msg))?;
+                } else if list.path.is_ident("range") || list.path.is_ident("finite") {
+                    // range(1..=24, message = "...") / finite(message = "...")
+                    let limits = if list.path.is_ident("range") {
+                        if list.tokens.is_empty() {
+                            return Err(syn::Error::new_spanned(list, RANGE_SYNTAX));
+                        }
+                        list.parse_args_with(Limits::parse_range_list)?
+                    } else {
+                        let mut message = None;
+                        list.parse_nested_meta(|opt| {
+                            parse_message_option(&opt, &mut message, "finite")
+                        })?;
+                        Limits::finite(message)
+                    };
+                    result
+                        .limits
+                        .merge(limits)
+                        .map_err(|msg| syn::Error::new_spanned(list, msg))?;
                 } else {
                     return Err(unknown());
                 }
@@ -1434,7 +1518,7 @@ fn inherits_hint(
 /// message of a failure.
 fn parse_no_na_list(list: &syn::MetaList) -> syn::Result<crate::r_preconditions::ExplicitChecks> {
     let mut message = None;
-    list.parse_nested_meta(|opt| parse_no_na_option(&opt, &mut message))?;
+    list.parse_nested_meta(|opt| parse_message_option(&opt, &mut message, "no_na"))?;
     Ok(crate::r_preconditions::ExplicitChecks {
         no_na: true,
         no_na_message: message,
@@ -1442,23 +1526,27 @@ fn parse_no_na_list(list: &syn::MetaList) -> syn::Result<crate::r_preconditions:
     })
 }
 
-/// One option inside `no_na(...)` (parameter level) or `no_na(p(...))`
-/// (method level): only `message = "..."`.
-fn parse_no_na_option(
+/// One option inside `no_na(...)` / `finite(...)` (parameter level) or
+/// `no_na(p(...))` / `finite(p(...))` (method level): only `message = "..."`.
+fn parse_message_option(
     opt: &syn::meta::ParseNestedMeta,
     message: &mut Option<String>,
+    check: &str,
 ) -> syn::Result<()> {
     if opt.path.is_ident("message") {
         let value: syn::LitStr = opt.value()?.parse()?;
-        set_check_message(message, &value, "no_na")
+        set_check_message(message, &value, check)
     } else {
-        Err(opt.error("unknown `no_na` option; expected `message = \"...\"`"))
+        Err(opt.error(format!(
+            "unknown `{check}` option; expected `message = \"...\"`"
+        )))
     }
 }
 
-/// Record the `message = "..."` of an `inherits` / `not_inherits` / `no_na`
-/// check: the condition message of a failure, used verbatim. It is given
-/// once, is not empty, and holds no NUL (an R string cannot).
+/// Record the `message = "..."` of an `inherits` / `not_inherits` / `no_na` /
+/// `range` / `finite` check: the condition message of a failure, used
+/// verbatim. It is given once, is not empty, and holds no NUL (an R string
+/// cannot).
 fn set_check_message(
     slot: &mut Option<String>,
     value: &syn::LitStr,
@@ -1539,7 +1627,7 @@ pub(crate) fn parse_method_no_na(
         let name = method_check_param(&entry)?;
         let mut message = None;
         if entry.input.peek(syn::token::Paren) {
-            entry.parse_nested_meta(|opt| parse_no_na_option(&opt, &mut message))?;
+            entry.parse_nested_meta(|opt| parse_message_option(&opt, &mut message, "no_na"))?;
         }
         let checks = crate::r_preconditions::ExplicitChecks {
             no_na: true,

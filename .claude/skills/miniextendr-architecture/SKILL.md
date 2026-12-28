@@ -108,7 +108,7 @@ Step by step:
 4. When `$(SHLIB)` was relinked (or the wrappers file is missing),
    `tools/write-wrappers.R` `dyn.load`s it with `MINIEXTENDR_WRAPPER_GEN=1` and
    calls `miniextendr_write_wrappers()` and `miniextendr_write_wasm_registry()`.
-   They walk the `MX_R_WRAPPERS` distributed_slice (and friends) and rewrite
+   They walk the `MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS` distributed_slices (and friends) and rewrite
    `R/<pkg>-wrappers.R` / `src/rust/wasm_registry.rs` only when the content
    changed; the stamp `rust-target/.miniextendr-wrappers` records the pass.
 5. `stub.c` provides the minimal C translation unit R's build system requires.
@@ -127,15 +127,20 @@ wasm build uses the files a host install generated.
 link time. Every `#[miniextendr]` item emits entries into one or more of these
 static slices, declared in `miniextendr-api/src/registry.rs`:
 
-- `MX_CALL_DEFS` — `R_CallMethodDef` entries. These are the C-callable function
-  pointers registered with R during `R_init_*`.
+- `MX_FREE_FUNCTIONS` — one `FreeFunctionEntry` per `#[miniextendr]` free
+  function: its direct `.Call` routine, its frame entry if it has one, and its
+  R wrapper.
+- `MX_CALL_DEFS` — the `R_CallMethodDef` entries of everything else, such as
+  methods. `registry::call_defs` joins all routines, for `R_init_*` and for the
+  wasm snapshot.
 - `MX_SIDECAR_SETTERS` — the sidecar setters' `R_CallMethodDef` entries, each
   with its Rust type. Registered with the others (`registry::call_defs`)
   unless an impl block of the type has `r_data_accessors = "read_only"`
   (`ClassNameEntry::read_only_fields`, #2292).
-- `MX_R_WRAPPERS` — R wrapper code fragments with priority ordering. Consumed
-  by `miniextendr_write_wrappers()` after the link to produce
-  `R/miniextendr-wrappers.R`.
+- `MX_R_WRAPPERS` — the other R wrapper code fragments, with priority ordering.
+  `registry::collect_r_wrappers` joins them with those of the free functions;
+  `miniextendr_write_wrappers()` writes the result to
+  `R/miniextendr-wrappers.R` after the link.
 - `MX_ALTREP_REGISTRATIONS` — ALTREP class registration functions, called once
   at package init.
 - `MX_MATCH_ARG_CHOICES` — placeholder-to-choices map for R formal defaults.
@@ -256,7 +261,7 @@ framework crates.
 - Changing the ordering or output format of `R/miniextendr-wrappers.R`? That
   is `miniextendr-api/src/registry.rs` (the `miniextendr_write_wrappers` /
   `collect_r_wrappers` entry points) or `miniextendr-macros` (the fragments
-  emitted into `MX_R_WRAPPERS`).
+  emitted into `MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS`).
 - Adding a build-time source-level lint? That is `miniextendr-lint`.
 - Changing how end-user packages are scaffolded? That is `minirextendr`.
 - Changing the install-mode detection or configure flags? That is

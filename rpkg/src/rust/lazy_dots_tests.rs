@@ -29,7 +29,8 @@ use miniextendr_api::expression::RCall;
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::prelude::{BuiltList, NamedListBuilder, OwnedProtect, SEXP, SexpExt};
 use miniextendr_api::{
-    IntoR, LazyDot, LazyDots, Missing, NArgs, Quoted, SEXPTYPE, TryFromSexp, miniextendr,
+    IgnoreEmpty, IntoR, LazyDot, LazyDots, Missing, NArgs, Quoted, SEXPTYPE, TryFromSexp,
+    miniextendr,
 };
 
 // region: drop sentinel
@@ -278,6 +279,34 @@ pub fn lazy_dots_enquos_len(rest: LazyDots) -> i32 {
     // SAFETY: as in `lazy_dots_enquos`.
     let scope = unsafe { ProtectScope::new() };
     i32::try_from(rest.enquos(&scope).len()).unwrap_or(i32::MAX)
+}
+
+/// `enquos(...)` with `.ignore_empty`, none of them evaluated: `<name>=empty`
+/// for an empty argument, `<name>=given` for any other.
+/// @param ignore_empty `"trailing"`, `"none"` or `"all"`.
+/// @param ... Expressions.
+#[miniextendr(noexport)]
+pub fn lazy_dots_enquos_empty(ignore_empty: &str, rest: LazyDots) -> Result<Vec<String>, String> {
+    let ignore_empty = match ignore_empty {
+        "trailing" => IgnoreEmpty::Trailing,
+        "none" => IgnoreEmpty::None,
+        "all" => IgnoreEmpty::All,
+        other => return Err(format!("unknown `ignore_empty`: {other}")),
+    };
+    // SAFETY: as in `lazy_dots_enquos`.
+    let scope = unsafe { ProtectScope::new() };
+    Ok(rest
+        .enquos_with(&scope, ignore_empty)
+        .iter()
+        .map(|(name, quosure)| {
+            let state = if quosure.expr() == SEXP::missing_arg() {
+                "empty"
+            } else {
+                "given"
+            };
+            format!("{}={state}", name.unwrap_or(""))
+        })
+        .collect())
 }
 
 /// `rlang::list2(...)`.

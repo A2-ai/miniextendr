@@ -1043,6 +1043,43 @@ fn no_na_check_uses_the_custom_message_and_crate_class() {
     );
 }
 
+/// The message of `range` and `finite` is built on the failure path only. Two
+/// limits ask the range again there; without a message nothing is added.
+#[test]
+fn limits_build_a_custom_message_after_the_check_failed() {
+    let text = |range: Option<&str>, finite: bool, finite_message: Option<&str>| {
+        let limits = crate::miniextendr_fn::Limits {
+            range: Some(syn::parse_quote!(0.0..)),
+            range_message: range.map(str::to_string),
+            finite,
+            finite_message: finite_message.map(str::to_string),
+        };
+        let builder = RustConversionBuilder::new().with_limits("x".to_string(), limits);
+        conversion_text(&builder, "x: f64")
+    };
+    for (s, checks, messages) in [
+        (text(None, true, None), 1, vec![]),
+        (text(Some("above"), false, None), 1, vec!["above"]),
+        (text(None, true, Some("fin")), 2, vec!["fin"]),
+        (
+            text(Some("above"), true, Some("fin")),
+            2,
+            vec!["above", "fin"],
+        ),
+    ] {
+        assert_eq!(s.matches("limits :: __mx_outside").count(), checks, "{s}");
+        let failed = s.find("if let").expect("the check");
+        for message in &messages {
+            assert!(s.find(&format!("(\"{message}\")")).unwrap() > failed, "{s}");
+        }
+        assert_eq!(
+            s.contains("__mx_conversion_arg_message"),
+            messages.is_empty(),
+            "{s}"
+        );
+    }
+}
+
 /// Without `no_na`, or for another parameter, no check is emitted.
 #[test]
 fn no_na_check_only_for_listed_params() {

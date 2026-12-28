@@ -16,7 +16,8 @@ use miniextendr_api::externalptr::ExternalPtr;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectScope};
 use miniextendr_api::{
-    IntoR, LazyDots, NArgs, Preserved, SEXP, SEXPTYPE, SexpExt, WrapAsS3, miniextendr, sys,
+    IgnoreEmpty, IntoR, LazyDots, NArgs, Preserved, SEXP, SEXPTYPE, SexpExt, WrapAsS3, miniextendr,
+    sys,
 };
 
 // region: generated entry points
@@ -24,13 +25,15 @@ use miniextendr_api::{
 /// The registered `.Call` entry whose name ends with `suffix`, with its arity
 /// checked.
 fn entry(suffix: &str, arity: i32) -> unsafe extern "C-unwind" fn() -> *mut core::ffi::c_void {
-    let entry = miniextendr_api::registry::MX_CALL_DEFS
-        .iter()
+    let entry = miniextendr_api::registry::call_defs()
+        .into_iter()
         .find(|entry| {
-            !entry.name.is_null()
-                && unsafe { std::ffi::CStr::from_ptr(entry.name) }
-                    .to_bytes()
-                    .ends_with(suffix.as_bytes())
+            // SAFETY: the collector omits the null sentinel. A frame routine
+            // shares the suffix but takes a single environment, not values.
+            let name = unsafe { std::ffi::CStr::from_ptr(entry.name) }
+                .to_str()
+                .unwrap();
+            !name.contains("__mx_frame_") && name.ends_with(suffix)
         })
         .unwrap_or_else(|| panic!("`{suffix}` must be registered"));
     assert_eq!(entry.numArgs, arity);
@@ -51,9 +54,9 @@ unsafe fn call1(suffix: &str, arg: SEXP) -> SEXP {
 /// The generated R wrapper of the function `name`.
 fn r_wrapper(name: &str) -> &'static str {
     let head = format!("{name} <- function(");
-    miniextendr_api::registry::MX_R_WRAPPERS
+    miniextendr_api::registry::MX_FREE_FUNCTIONS
         .iter()
-        .map(|entry| entry.content)
+        .map(|entry| entry.wrapper.content)
         .find(|content| content.contains(&head))
         .unwrap_or_else(|| panic!("`{name}` must have an R wrapper"))
 }
@@ -429,6 +432,77 @@ fn lazy_dots_empty_and_forwarded() {
             .try_forward(unsafe { RCall::new("c") })
             .expect_err("forcing `stop('nope')` fails");
         assert_eq!(error.message(), "nope");
+    });
+}
+
+#[test]
+fn lazy_dots_enquos_choose_the_empty_arguments() {
+    r_test_utils::with_r_thread(|| {
+        let installed = eval("requireNamespace('rlang', quietly = TRUE)");
+        if installed.get().as_logical() != Some(true) {
+            eprintln!("skipped: rlang is not installed");
+            return;
+        }
+        // Each argument as `(name, is empty)`. Every expression given would
+        // raise an error if anything evaluated it.
+        let read = |args: &str, ignore_empty: Option<IgnoreEmpty>| {
+            let frame = eval(&format!(
+                "local({{ name <- 'made'; (function(...) environment())({args}) }})"
+            ));
+            let env = frame.get();
+            let dots = unsafe { LazyDots::__mx_from_wrapper_arg(&env) };
+            let scope = unsafe { ProtectScope::new() };
+            let quosures = match ignore_empty {
+                Some(ignore_empty) => dots.enquos_with(&scope, ignore_empty),
+                None => dots.enquos(&scope),
+            };
+            // Only `scope` holds the quosures and their names.
+            unsafe { sys::R_gc() };
+            quosures
+                .iter()
+                .map(|(name, quosure)| {
+                    (
+                        name.unwrap_or("").to_owned(),
+                        quosure.expr() == SEXP::missing_arg(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let own = |expected: &[(&str, bool)]| {
+            expected
+                .iter()
+                .map(|(name, empty)| ((*name).to_owned(), *empty))
+                .collect::<Vec<_>>()
+        };
+        let (trailing, none, all) = (
+            Some(IgnoreEmpty::Trailing),
+            Some(IgnoreEmpty::None),
+            Some(IgnoreEmpty::All),
+        );
+
+        // An empty argument between two others.
+        let args = "stop('a'), , b = stop('b')";
+        let kept = own(&[("", false), ("", true), ("b", false)]);
+        assert_eq!(read(args, None), kept);
+        assert_eq!(read(args, trailing), kept);
+        assert_eq!(read(args, none), kept);
+        assert_eq!(read(args, all), own(&[("", false), ("b", false)]));
+
+        // A trailing comma after a computed name.
+        let args = "'{name}' := stop('a'), ";
+        assert_eq!(read(args, None), own(&[("made", false)]));
+        assert_eq!(read(args, trailing), own(&[("made", false)]));
+        assert_eq!(read(args, none), own(&[("made", false), ("", true)]));
+        assert_eq!(read(args, all), own(&[("made", false)]));
+
+        // A named empty argument is always kept.
+        for ignore_empty in [None, trailing, none, all] {
+            assert_eq!(
+                read("stop('a'), x = ", ignore_empty),
+                own(&[("", false), ("x", true)])
+            );
+            assert_eq!(read("", ignore_empty), []);
+        }
     });
 }
 

@@ -6425,6 +6425,14 @@ pub fn gc_stress_lazy_dots() -> Vec<String> {
         assert_eq!(*name, rest.names()[i]);
         assert_eq!(quosure.expr().type_of(), rest.expr(i).type_of());
     }
+    // The same with a choice of the empty arguments: element 2 is empty.
+    let every = rest.enquos_with(&scope, miniextendr_api::IgnoreEmpty::None);
+    let given = rest.enquos_with(&scope, miniextendr_api::IgnoreEmpty::All);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(every.len(), n);
+    assert_eq!(every[2].1.expr(), SEXP::missing_arg());
+    assert_eq!(given.len(), n - 1);
+    assert_eq!(given[2].0, rest.names()[3]);
     for i in [0, 1] {
         out.push(rest.force(i).real_elt(0).to_string());
     }
