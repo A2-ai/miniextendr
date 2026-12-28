@@ -1101,6 +1101,31 @@ fn typed_columns_project_a_wide_frame_under_headroom() {
 }
 
 #[test]
+fn reordering_a_wide_frame_shares_the_original_columns_under_headroom() {
+    with_r(|| {
+        let mut columns = NamedListBuilder::with_capacity(N);
+        for i in 0..N {
+            columns.push(format!("c{i}"), i32::try_from(i).unwrap());
+        }
+        let frame = columns.into_data_frame().unwrap();
+        let names = frame.names().unwrap();
+        let reverse: Vec<_> = names.iter().rev().map(String::as_str).collect();
+        let selected = under_headroom(|| frame.select(&reverse));
+        assert_eq!(selected.names().unwrap(), reverse);
+        let n = frame.as_sexp().xlength();
+        for i in 0..n {
+            assert_eq!(
+                selected.as_sexp().vector_elt(i),
+                frame.as_sexp().vector_elt(n - 1 - i)
+            );
+        }
+        let dropped = under_headroom(|| selected.drop("c1"));
+        assert_eq!(dropped.ncol(), N - 1);
+        assert_eq!(dropped.column_index::<i32>(N - 2).unwrap(), Some(0));
+    });
+}
+
+#[test]
 fn dataframe_builder_columns() {
     with_r(|| {
         let ncol = under_headroom(|| {

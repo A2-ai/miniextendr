@@ -573,42 +573,16 @@ impl DataFrame {
     /// root before temporary protection is released.
     #[must_use]
     pub fn drop(&self, col: &str) -> DataFrame {
-        unsafe {
-            let names_sexp = self.as_sexp().get_names();
-            if names_sexp == SEXP::nil() {
-                return self.clone();
-            }
-            let ncol = names_sexp.xlength();
-            let drop_idx = self
-                .as_list()
-                .text_names()
-                .find_map(|(i, s)| (s == col).then_some(i));
-            let Some(drop_idx) = drop_idx else {
-                return self.clone();
-            };
-
-            let new_ncol = ncol - 1;
-            let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
-            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-
-            let mut j: isize = 0;
-            for i in 0..ncol {
-                if i == drop_idx {
-                    continue;
-                }
-                new_list.set_vector_elt(j, self.as_sexp().vector_elt(i));
-                new_names.set_string_elt(j, names_sexp.string_elt(i));
-                j += 1;
-            }
-
-            new_list.set_names(*new_names);
-            copy_frame_attrs(self.as_sexp(), *new_list, true);
-
-            DataFrame::from_built_sexp(*new_list)
-        }
+        let Some((skip, _)) = self.as_list().text_names().find(|&(_, name)| name == col) else {
+            return self.clone();
+        };
+        let n = self.as_sexp().xlength() - 1;
+        self.project_columns((0..n).map(|i| if i < skip { i } else { i + 1 }))
     }
 
     /// Keep only the named columns, in the order given. Unknown names are skipped.
+    /// A repeated request repeats the first matching column, even if the frame
+    /// itself has duplicate names.
     ///
     /// Keeps the frame's attributes and, while every grouping column is
     /// selected, its dplyr grouping; see [`drop`](Self::drop)'s frame-attribute
@@ -620,35 +594,55 @@ impl DataFrame {
     /// [`drop`](Self::drop)'s rooting note (#1247).
     #[must_use]
     pub fn select(&self, cols: &[&str]) -> DataFrame {
+        if self.as_sexp().get_names().is_nil() {
+            return self.clone();
+        }
+        let mut names = self.as_list().text_names();
+        if cols.len() <= 1 {
+            let index = cols.first().and_then(|want| names.find(|(_, s)| s == want));
+            return self.project_columns(index.map(|(i, _)| i).into_iter());
+        }
+
+        // Group equal requests without holding any R strings across ALTREP
+        // callbacks. Each group is filled by its first match in the frame.
+        let mut order: Vec<_> = (0..cols.len()).collect();
+        order.sort_unstable_by_key(|&j| cols[j]);
+        let mut indices = vec![-1; cols.len()];
+        let mut remaining = cols.len();
+        for (i, name) in names {
+            let start = order.partition_point(|&j| cols[j] < name);
+            for &j in &order[start..] {
+                if cols[j] != name || indices[j] >= 0 {
+                    break;
+                }
+                indices[j] = i;
+                remaining -= 1;
+            }
+            if remaining == 0 {
+                break;
+            }
+        }
+        indices.retain(|&i| i >= 0);
+        self.project_columns(indices.into_iter())
+    }
+
+    // Both select and drop take positions from this frame's names. Preserve
+    // the original CHARSXPs (including their encodings) and share the columns.
+    fn project_columns(&self, indices: impl ExactSizeIterator<Item = isize>) -> Self {
+        let n = isize::try_from(indices.len()).expect("ncol overflow");
+        // SAFETY: the source frame is rooted, the positions are in bounds,
+        // and both output vectors stay protected until the frame is rooted.
         unsafe {
-            let names_sexp = self.as_sexp().get_names();
-            if names_sexp == SEXP::nil() {
-                return self.clone();
+            let names = self.as_sexp().get_names();
+            let out = crate::OwnedProtect::new(SEXP::alloc_list(n));
+            let labels = crate::OwnedProtect::new(SEXP::alloc_strsxp(n));
+            for (to, from) in (0..n).zip(indices) {
+                out.set_vector_elt(to, self.as_sexp().vector_elt(from));
+                labels.set_string_elt(to, names.string_elt(from));
             }
-            let indices: Vec<isize> = cols
-                .iter()
-                .filter_map(|&want| {
-                    self.as_list()
-                        .text_names()
-                        .find_map(|(i, s)| (s == want).then_some(i))
-                })
-                .collect();
-
-            let new_ncol: isize = indices.len().try_into().expect("ncol overflow");
-            let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
-            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-
-            for (j, &src_idx) in indices.iter().enumerate() {
-                let j_r: isize = j.try_into().expect("index overflow");
-                new_list.set_vector_elt(j_r, self.as_sexp().vector_elt(src_idx));
-                new_names.set_string_elt(j_r, names_sexp.string_elt(src_idx));
-            }
-
-            new_list.set_names(*new_names);
-            copy_frame_attrs(self.as_sexp(), *new_list, true);
-
-            // Root before the guards drop (see `drop` for the ordering argument).
-            DataFrame::from_built_sexp(*new_list)
+            out.set_names(*labels);
+            copy_frame_attrs(self.as_sexp(), *out, true);
+            Self::from_built_sexp(*out)
         }
     }
 

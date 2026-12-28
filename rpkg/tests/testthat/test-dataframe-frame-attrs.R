@@ -232,6 +232,26 @@ test_that("column edits count rows of shaped and classed vectors", {
   }
 })
 
+test_that("column selection preserves request order, first matches and name encodings", {
+  latin <- rawToChar(as.raw(0xe9))
+  Encoding(latin) <- "latin1"
+  bytes <- rawToChar(as.raw(0xff))
+  Encoding(bytes) <- "bytes"
+  df <- structure(as.list(1:6), names = c("x", NA_character_, "x", bytes, "", latin),
+                  class = "data.frame", row.names = 1L)
+  select <- miniextendr:::dataframe_select_columns
+  out <- select(df, c("unknown", "\u00e9", "x", "", "x", "\u00e9"))
+  expect_identical(names(out), c(latin, "x", "", "x", latin))
+  expect_identical(Encoding(names(out))[c(1, 5)], rep("latin1", 2))
+  expect_identical(unname(as.list(out)), list(6L, 1L, 5L, 1L, 6L))
+  expect_identical(select(df, "x")[[1L]], 1L)
+  expect_identical(dim(select(df, c("missing", "unknown"))), c(1L, 0L))
+  expect_identical(dim(select(df, character())), c(1L, 0L))
+  dropped <- miniextendr:::dataframe_drop_column(df, "x")
+  expect_identical(names(dropped), names(df)[-1L])
+  expect_identical(dropped[[2L]], 3L)
+})
+
 test_that("column producers keep the frame's own attributes and row names", {
   df <- frame_with_attrs()
   rownames(df) <- c("r1", "r2", "r3", "r4")
