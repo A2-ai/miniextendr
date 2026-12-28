@@ -808,7 +808,7 @@ pub mod frame;
 pub mod lazy_dots;
 #[cfg(r_4_6)]
 pub use lazy_dots::DotState;
-pub use lazy_dots::{LazyDot, LazyDots, LazyDotsIter};
+pub use lazy_dots::{IgnoreEmpty, LazyDot, LazyDots, LazyDotsIter};
 /// Per-value conversion policies for generated wrappers.
 pub mod conversion_markers;
 pub use conversion_markers::{Lax, Strict};
