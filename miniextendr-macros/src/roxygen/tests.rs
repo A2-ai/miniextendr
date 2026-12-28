@@ -1208,6 +1208,32 @@ fn test_push_multiline_tag() {
 }
 
 #[test]
+fn eval_and_template_var_keep_line_breaks_until_the_next_tag() {
+    let attrs = rustdoc_attrs(&[
+        "@eval paste0(",
+        "  # A comment must not swallow the expression.",
+        r#"  "@return A number.""#,
+        ")",
+        "@templateVar rule First sentence.",
+        "  Second sentence.",
+        "@template rules",
+        "@templateVar label Input",
+        r#"@eval "@title Demo""#,
+    ]);
+    assert_eq!(
+        explicit_roxygen_tags_from_attrs(&attrs),
+        [
+            "@eval paste0(\n  # A comment must not swallow the expression.\n  \"@return A number.\"\n)",
+            "@templateVar rule First sentence.\n  Second sentence.",
+            "@template rules",
+            "@templateVar label Input",
+            r#"@eval "@title Demo""#,
+        ]
+    );
+    assert!(kept_docs(&attrs).is_empty());
+}
+
+#[test]
 fn test_describein_keeps_continuation_lines() {
     // `@describeIn topic description` may wrap; the wrapped part is the rest
     // of the description and must not be dropped (#1476). The continuation

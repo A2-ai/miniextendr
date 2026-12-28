@@ -90,6 +90,8 @@ const MULTILINE_TAGS: &[&str] = &[
     // NAMESPACE directives, free text).
     "examplesIf",
     "usage",
+    "eval",
+    "templateVar",
     "rawRd",
     "rawNamespace",
     "evalRd",

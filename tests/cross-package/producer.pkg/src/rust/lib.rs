@@ -1018,7 +1018,16 @@ pub fn producer_arg_error_guard(mode: &str) -> String {
 /// `roxygen_prose_links = "keep"`, so [producer_int_twice()] and
 /// [producer_count_twice()] stay links on the generated page, as in the
 /// `@param` below. Under the default they would lose their brackets.
+/// @templateVar explanation The input is doubled.
+///   One is added to the result.
+/// @template calculation
 /// @param x An integer scalar, doubled by [producer_int_twice()].
+/// @eval paste0(
+///   # Keep the newline after this R comment.
+///   "@return Twice the input plus one."
+/// )
+/// @examples
+/// producer_prose_links_probe(2L)
 #[miniextendr]
 pub fn producer_prose_links_probe(x: i32) -> i32 {
     producer_int_twice(x) + 1
