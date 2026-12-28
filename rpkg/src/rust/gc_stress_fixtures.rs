@@ -4527,9 +4527,8 @@ pub fn gc_stress_arrow_nested_columns() {
     .expect("columns of three rows")
     .into_sexp();
     let out = unsafe { OwnedProtect::new(out) };
-    let expected = unsafe {
-        r_eval_str_global(
-            r#"structure(
+    let expected = r_eval_str_global(
+        r#"structure(
                 list(
                     words = list(c("one", NA, "three"), NULL, "four"),
                     visit = data.frame(
@@ -4540,10 +4539,9 @@ pub fn gc_stress_arrow_nested_columns() {
                 ),
                 class = "data.frame", row.names = 1:3
             )"#,
-        )
-    };
+    );
     let expected = unsafe { OwnedProtect::new(expected.expect("a valid expression")) };
-    let shown = unsafe { RCall::new("deparse").arg(out.get()).eval_base() };
+    let shown = RCall::new("deparse").arg(out.get()).eval_base();
     let shown = unsafe { OwnedProtect::new(shown.expect("deparse() runs")) };
     assert!(
         out.get().is_identical(expected.get()),
@@ -4611,9 +4609,8 @@ pub fn gc_stress_arrow_batches() {
     .expect("batches of one schema")
     .into_sexp();
     let out = unsafe { OwnedProtect::new(out) };
-    let expected = unsafe {
-        r_eval_str_global(
-            r#"local({
+    let expected = r_eval_str_global(
+        r#"local({
                 arm <- factor(c("b", NA, "a", "b"), levels = c("b", "a"))
                 structure(
                     list(
@@ -4625,8 +4622,7 @@ pub fn gc_stress_arrow_batches() {
                     class = "data.frame", row.names = 1:4
                 )
             })"#,
-        )
-    };
+    );
     let expected = unsafe { OwnedProtect::new(expected.expect("a valid expression")) };
     assert!(out.get().is_identical(expected.get()));
 }
