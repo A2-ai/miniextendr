@@ -3,7 +3,7 @@
 expected_skill_slugs <- c(
   "miniextendr-guide", "miniextendr-debugging", "miniextendr-conversions",
   "miniextendr-classes", "miniextendr-dataframe", "miniextendr-parallel",
-  "miniextendr-release", "miniextendr-serde-remote"
+  "miniextendr-release", "miniextendr-serde-remote", "miniextendr-roxygen"
 )
 
 test_that("the bundled skill set ships complete, with frontmatter", {
