@@ -38,8 +38,9 @@ For every `#[miniextendr] pub fn foo(x: i32) -> String`, the macro generates:
    past the Rust boundary so destructors unwind cleanly.
 2. A `#[distributed_slice(MX_FREE_FUNCTIONS)]` entry containing the C function
    pointer and name string, registered with R at package load via `R_init_*`,
-   and a reference to the R wrapper. (A method has its own entry in
-   `MX_CALL_DEFS`, and its R text is part of the class.)
+   and a reference to the R wrapper. (An inherent impl block
+   registers its methods and its share of the R class in one `MX_CLASS_BLOCKS`
+   entry; a trait method has its own entry in `MX_CALL_DEFS`.)
 3. The R wrapper, a function string that calls `.Call(C_<crate>__mx_frame_foo, environment())`: a
    standalone function whose arguments are all plain formals passes its frame
    to a second registered routine, its frame entry, which forces the formals,
@@ -238,11 +239,10 @@ no vtable: the impl becomes the `as.<class>()` S3 method that
    `detect_return_handling` from `c_wrapper_builder.rs`.
 3. The C wrapper is emitted: `extern "C-unwind" #[no_mangle] fn C_foo(...)` with
    `with_r_unwind_protect` wrapping the body.
-4. A `#[distributed_slice(MX_CALL_DEFS)]` entry registers the wrapper under the
-   name `"C_foo"` with `numArgs = 1`.
-5. A `#[distributed_slice(MX_R_WRAPPERS)]` entry registers the R wrapper string
-   at `RWrapperPriority::Function`.
-6. At build time, `miniextendr_write_wrappers` (called from the linked library)
+4. One `#[distributed_slice(MX_FREE_FUNCTIONS)]` entry registers the function's
+   `.Call` routines (the direct one and, if it has one, the frame entry)
+   together with its R wrapper, at `RWrapperPriority::Function`.
+5. At build time, `miniextendr_write_wrappers` (called from the linked library)
    writes the R wrapper to `R/miniextendr-wrappers.R`.
 
 ### Attribute options for standalone functions
