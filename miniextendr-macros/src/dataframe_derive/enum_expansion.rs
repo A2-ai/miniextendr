@@ -2879,22 +2879,10 @@ fn build_enum_reader(
     // Tag column: pull as Vec<String>.
     let tag_var = format_ident!("__tag");
     extracts.push(quote! {
-        let #tag_var: ::std::vec::Vec<::std::string::String> = {
-            let __tag_sexp = __view.column_raw(#tag_col_name).ok_or_else(|| {
-                ::std::format!("tag column `{}` is missing from the data.frame", #tag_col_name)
-            })?;
+        let #tag_var = __mx_reader.read(#tag_col_name, "tag column", |__tag_sexp| {
             <::std::vec::Vec<::std::string::String> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__tag_sexp)
-                .map_err(|e| ::std::format!(
-                    "tag column `{}` could not be read as strings: {}",
-                    #tag_col_name, e
-                ))?
-        };
-        if #tag_var.len() != __nrow {
-            return ::core::result::Result::Err(::std::format!(
-                "tag column `{}` has length {} but data.frame has {} rows",
-                #tag_col_name, #tag_var.len(), __nrow
-            ));
-        }
+                .map_err(|e| ::std::format!("tag column `{}` could not be read as strings: {}", #tag_col_name, e))
+        })?;
     });
 
     // For each static schema column, pull as Vec<Option<ty>>.
@@ -2935,47 +2923,20 @@ fn build_enum_reader(
             continue;
         }
 
-        if col.kind == ColumnKind::Factor {
-            extracts.push(quote! {
-                let mut #col_var: ::std::vec::Vec<::core::option::Option<#ty>> = {
-                    let __col_sexp = __view.column_raw(#col_name_str).ok_or_else(|| {
-                        ::std::format!("column `{}` is missing from the data.frame", #col_name_str)
-                    })?;
-                    <#ty as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
-                        .map_err(|e| ::std::format!(
-                            "factor column `{}` could not be read: {}",
-                            #col_name_str, e
-                        ))?
-                };
-                if #col_var.len() != __nrow {
-                    return ::core::result::Result::Err(::std::format!(
-                        "column `{}` has length {} but data.frame has {} rows",
-                        #col_name_str, #col_var.len(), __nrow
-                    ));
-                }
-            });
+        let decode = if col.kind == ColumnKind::Factor {
+            quote! {
+                <#ty as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
+                    .map_err(|e| ::std::format!("factor column `{}` could not be read: {}", #col_name_str, e))
+            }
         } else {
-            // Regular column: pull as Vec<Option<ty>> via TryFromSexp.
-            let opt_ty: syn::Type = syn::parse_quote!(::core::option::Option<#ty>);
-            extracts.push(quote! {
-                let mut #col_var: ::std::vec::Vec<#opt_ty> = {
-                    let __col_sexp = __view.column_raw(#col_name_str).ok_or_else(|| {
-                        ::std::format!("column `{}` is missing from the data.frame", #col_name_str)
-                    })?;
-                    <::std::vec::Vec<#opt_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__col_sexp)
-                        .map_err(|e| ::std::format!(
-                            "column `{}` could not be converted to the expected type: {}",
-                            #col_name_str, e
-                        ))?
-                };
-                if #col_var.len() != __nrow {
-                    return ::core::result::Result::Err(::std::format!(
-                        "column `{}` has length {} but data.frame has {} rows",
-                        #col_name_str, #col_var.len(), __nrow
-                    ));
-                }
-            });
-        }
+            quote! {
+                <::std::vec::Vec<::core::option::Option<#ty>> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__col_sexp)
+                    .map_err(|e| ::std::format!("column `{}` could not be converted to the expected type: {}", #col_name_str, e))
+            }
+        };
+        extracts.push(quote! {
+            let mut #col_var = __mx_reader.read(#col_name_str, "column", |__col_sexp| { #decode })?;
+        });
     }
 
     // For each auto-expand field, discover columns at runtime.
@@ -3055,50 +3016,6 @@ fn build_enum_reader(
     // variant rows are NULL and present rows are typed vectors), so the reader
     // walks the VECSXP: NULL → `None`, typed vector → `Some(Vec<elem>)`. The
     // per-row dispatch zips `keys[i]` and `values[i]` back into the map type.
-    let emit_map_col_extract = |col_var: &syn::Ident, col_name: &str, elem_ty: &syn::Type| {
-        quote! {
-            let mut #col_var: ::std::vec::Vec<::core::option::Option<::std::vec::Vec<#elem_ty>>> = {
-                let __col_sexp = __view.column_raw(#col_name).ok_or_else(|| {
-                    ::std::format!("column `{}` is missing from the data.frame", #col_name)
-                })?;
-                // VECSXP list-column: NULL → None, typed vector → Some(Vec<elem>).
-                // `SexpExt::is_list` via UFCS (avoids the `List::is_list` pair-list bug).
-                if <::miniextendr_api::SEXP as ::miniextendr_api::SexpExt>::is_list(&__col_sexp) {
-                    let __list = unsafe {
-                        ::miniextendr_api::list::List::from_raw(__col_sexp)
-                    };
-                    let __len = __list.len();
-                    let mut __v: ::std::vec::Vec<::core::option::Option<::std::vec::Vec<#elem_ty>>> =
-                        ::std::vec::Vec::with_capacity(__len as usize);
-                    for __j in 0..__len {
-                        // in-bounds by construction (0..len)
-                        let __elt = __list.get(__j).unwrap();
-                        if __elt == ::miniextendr_api::SEXP::nil() {
-                            ::std::vec::Vec::push(&mut __v, ::core::option::Option::None);
-                        } else {
-                            let __inner: ::std::vec::Vec<#elem_ty> =
-                                <::std::vec::Vec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elt)
-                                    .map_err(|e| ::std::format!(
-                                        "column `{}` element {} could not be converted to the expected type: {}",
-                                        #col_name, __j, e
-                                    ))?;
-                            ::std::vec::Vec::push(&mut __v, ::core::option::Option::Some(__inner));
-                        }
-                    }
-                    __v
-                } else {
-                    // Non-list column → no map present in any row.
-                    ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__nrow, |_| ::core::option::Option::None))
-                }
-            };
-            if #col_var.len() != __nrow {
-                return ::core::result::Result::Err(::std::format!(
-                    "column `{}` has length {} but data.frame has {} rows",
-                    #col_name, #col_var.len(), __nrow
-                ));
-            }
-        }
-    };
     let mut seen_map: std::collections::HashSet<String> = std::collections::HashSet::new();
     for vi in variant_infos {
         for erf in &vi.fields {
@@ -3111,8 +3028,8 @@ fn build_enum_reader(
                     format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "keys"));
                 let vals_var =
                     format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "values"));
-                extracts.push(emit_map_col_extract(&keys_var, &keys_name, &data.key_ty));
-                extracts.push(emit_map_col_extract(&vals_var, &vals_name, &data.val_ty));
+                extracts.push(super::map_reader(&keys_var, &keys_name, &data.key_ty, true));
+                extracts.push(super::map_reader(&vals_var, &vals_name, &data.val_ty, true));
             }
         }
     }
@@ -3158,7 +3075,6 @@ fn build_enum_reader(
 
     // region: sequential body
     let seq_body = quote! {
-        let __nrow = __view.nrow();
         #(#extracts)*
         let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
         for __i in 0..__nrow {
@@ -3184,7 +3100,6 @@ fn build_enum_reader(
         quote! {
             use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
             ::miniextendr_api::optionals::parallel::ensure_pool();
-            let __nrow = __view.nrow();
             #(#extracts)*
             let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
             let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| -> ::core::result::Result<Self, ::std::string::String> {
@@ -3203,6 +3118,14 @@ fn build_enum_reader(
     });
     // endregion
 
-    Some(super::row_readers(seq_body, par_body))
+    let fixed = columns
+        .iter()
+        .map(|col| col.col_name.as_str())
+        .filter(|name| !struct_col_names.contains(*name));
+    Some(super::row_readers(
+        seq_body,
+        par_body,
+        std::iter::once(tag_col_name).chain(fixed),
+    ))
 }
 // endregion

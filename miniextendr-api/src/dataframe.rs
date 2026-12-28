@@ -22,6 +22,10 @@ use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 pub mod group;
 pub use group::{GroupDeclaration, GroupKey, GroupedDataFrame, RealKey, group_rows};
 
+mod reader;
+#[doc(hidden)]
+pub use reader::ColumnReader;
+
 mod shape;
 pub use shape::{DataFrameShape, SplitResults};
 
