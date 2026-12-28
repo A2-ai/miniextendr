@@ -129,3 +129,121 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize> ColumnReader<'_,
         })
     }
 }
+
+/// Typed projections, unlike row readers, must visit every name to reject
+/// duplicates. Only input positions survive the walk, not R strings or cells.
+#[doc(hidden)]
+pub struct ColumnProjection<'a, const N: usize> {
+    frame: &'a DataFrame,
+    fields: &'static [&'static str; N],
+    positions: [Option<usize>; N],
+    rows: usize,
+    errors: Vec<String>,
+}
+
+impl DataFrame {
+    /// `dataframe(columns)` supplies distinct field labels in sorted order.
+    #[doc(hidden)]
+    pub fn column_projection<const N: usize>(
+        &self,
+        fields: &'static [&'static str; N],
+        exact: bool,
+    ) -> ColumnProjection<'_, N> {
+        use std::fmt::Write;
+        let mut positions = [None; N];
+        let mut duplicates = [false; N];
+        let mut errors = Vec::new();
+        let mut extras = String::new();
+        let names = self.as_sexp().get_names();
+        if !names.is_nil() {
+            // The zero-sized output lets the name walker batch decoding errors
+            // (including lazy names) without building a Vec of owned labels.
+            let scan = crate::from_r::map_strsxp_with(names, |label, index| {
+                let name = if label == SEXP::na_string() {
+                    None
+                } else {
+                    // SAFETY: the walker roots the label for this call.
+                    match unsafe { crate::from_r::try_charsxp_to_str(label) } {
+                        Ok(name) => Some(name),
+                        Err(e) if exact => return Err(e),
+                        Err(_) => return Ok(()),
+                    }
+                };
+                if let Some(slot) = name.and_then(|s| fields.binary_search(&s).ok()) {
+                    if positions[slot].is_none() {
+                        positions[slot] = Some(index);
+                    } else if !duplicates[slot] {
+                        duplicates[slot] = true;
+                        errors.push(
+                            crate::SexpError::DuplicateName(fields[slot].to_owned()).to_string(),
+                        );
+                    }
+                } else if exact {
+                    if !extras.is_empty() {
+                        extras.push_str(", ");
+                    }
+                    write!(extras, "{:?}", name.unwrap_or_default()).unwrap();
+                }
+                Ok(())
+            });
+            if let Err(e) = scan {
+                errors.push(format!("column names: {e}"));
+            }
+        }
+        if !extras.is_empty() {
+            errors.push(format!("unexpected extra columns: [{extras}]"));
+        }
+        ColumnProjection {
+            frame: self,
+            fields,
+            positions,
+            rows: self.nrow(),
+            errors,
+        }
+    }
+}
+
+impl<const N: usize> ColumnProjection<'_, N> {
+    pub fn read<T: crate::RVectorElement>(
+        &mut self,
+        slot: usize,
+        optional: bool,
+    ) -> Option<crate::RVector<T>> {
+        let name = self.fields[slot];
+        let Some(index) = self.positions[slot] else {
+            if !optional {
+                self.errors
+                    .push(format!("missing required column `{name}`"));
+            }
+            return None;
+        };
+        match self.frame.column_index::<crate::RVector<T>>(index) {
+            Ok(value) => {
+                let col = value.expect("column position from this frame");
+                if col.len() != self.rows {
+                    self.errors.push(format!(
+                        "column `{name}`: expected {} rows, got {}",
+                        self.rows,
+                        col.len()
+                    ));
+                }
+                Some(col)
+            }
+            Err(e) => {
+                self.errors.push(format!("column `{name}`: {e}"));
+                None
+            }
+        }
+    }
+
+    pub fn finish(self, name: &str) -> Result<usize, super::DataFrameError> {
+        if self.errors.is_empty() {
+            Ok(self.rows)
+        } else {
+            Err(super::DataFrameError::Conversion(format!(
+                "{name}: {}",
+                self.errors.join("; ")
+            )))
+        }
+    }
+}
