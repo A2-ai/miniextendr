@@ -33,7 +33,7 @@ CARGO_LINK_CONFIG = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-link-config
 # BLAS_LAPACK_PKG_LIBS is `$(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS)` when the
 # `blas-lapack` feature is on (R's own BLAS/LAPACK, after the archive that
 # references them), empty otherwise.
-PKG_LIBS = @DEV_LINK_FLAGS@ $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
+PKG_LIBS = @RUST_LINK_ARG@ $(CARGO_AR) $(NATIVE_LINK_ARG) $(BLAS_LAPACK_PKG_LIBS)
 PKG_CPPFLAGS = $(NATIVE_PKG_CPPFLAGS)
 
 CARGO_TOML = $(ABS_RPKG_SRCDIR)/rust/Cargo.toml
@@ -91,7 +91,12 @@ FORCE_CARGO:
 # Remember the last configured build at one package-local path, independent of
 # Cargo's target directory. Configure rewrites Makevars on every install, so
 # compare contents to keep no-op installs from relinking (A2-ai/miniextendr#1498).
-$(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP)
+$(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP) @RUST_LINK_DEP@
+
+# Only a native Darwin link depends on this response. Cargo and the config
+# stamp both keep their mtimes on an unchanged install.
+../rust-target/rust-link.rsp: $(CARGO_AR) $(CARGO_LINK_CONFIG) ../tools/link-rust.R
+	"$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@"
 
 # Written by the Cargo recipe, including on a warm cache hit.
 ../rust-target/native-libs.rsp: $(CARGO_AR)

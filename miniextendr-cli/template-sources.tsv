@@ -19,6 +19,7 @@ rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
 rpkg/tools/cargo-native.R	rpkg/tools/cargo-native.R
 rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
 rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
+rpkg/tools/link-rust.R	rpkg/tools/link-rust.R
 rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
 rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
 rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
@@ -43,6 +44,7 @@ monorepo/rpkg/tools/build-html-reference.R	rpkg/tools/build-html-reference.R
 monorepo/rpkg/tools/cargo-native.R	rpkg/tools/cargo-native.R
 monorepo/rpkg/tools/detect-features.R	rpkg/tools/detect-features.R
 monorepo/rpkg/tools/dev-bootstrap.R	rpkg/tools/dev-bootstrap.R
+monorepo/rpkg/tools/link-rust.R	rpkg/tools/link-rust.R
 monorepo/rpkg/tools/lock-shape-check.R	rpkg/tools/lock-shape-check.R
 monorepo/rpkg/tools/vendor-cache.R	rpkg/tools/vendor-cache.R
 monorepo/rpkg/tools/write-wrappers.R	rpkg/tools/write-wrappers.R
