@@ -58,6 +58,13 @@ Number of values \code{record()} kept, read through the handle.
 
 Appends \code{value} to \code{history} through the handle.
 }
+\details{
+\code{s4_record(x, value, ...)}:
+
+\describe{
+\item{\code{value}}{The value to keep.}
+}
+}
 \section{Slots}{
 
 \describe{

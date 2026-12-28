@@ -266,14 +266,17 @@ impl ScalerS4 {
 
 #[miniextendr(s4, internal)]
 impl Scaler for ScalerS4 {
+    /// @param x_factor Multiplier for the stored value.
     fn scale(&mut self, x_factor: f64) -> f64 {
         self.value *= x_factor;
         self.value
     }
+    /// @param amount Integer to add to the stored value.
     fn bump(&mut self, amount: i32) -> f64 {
         self.value += f64::from(amount);
         self.value
     }
+    /// @param mode Processing mode, either `fast` or `slow`.
     #[miniextendr(choices(mode = "fast, slow"))]
     fn set_mode(&mut self, mode: String) -> String {
         self.mode = mode.clone();

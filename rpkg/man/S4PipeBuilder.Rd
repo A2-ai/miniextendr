@@ -21,6 +21,13 @@ Add \code{amount} in place and return the builder for chaining.
 
 Terminal accessor: read the accumulated total.
 }
+\details{
+\code{s4_add(x, amount, ...)}:
+
+\describe{
+\item{\code{amount}}{Amount to add.}
+}
+}
 \section{Slots}{
 
 \describe{

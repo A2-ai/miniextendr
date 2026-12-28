@@ -86,6 +86,24 @@ rd_aliases <- function(rd) {
   unlist(Filter(function(x) identical(attr(x, "Rd_tag"), "\\alias"), rd), use.names = FALSE)
 }
 
+test_that("S4 method arguments stay with the call even on a separate topic", {
+  rd <- shared_pages_rd_db[["ScalarOptionS4.Rd"]]
+  details <- rd_section_text(rd, "\\details")
+  expect_match(details, "s4_optional_integer(x, present, ...)", fixed = TRUE)
+  expect_match(details, "Return 42 when true, otherwise NULL.", fixed = TRUE)
+  expect_match(details, "s4_optional_real(x, present, ...)", fixed = TRUE)
+  expect_match(details, "Return 2.5 when true, otherwise NULL.", fixed = TRUE)
+  # Only the static optional_self() documents present in Arguments.
+  expect_identical(
+    rd_argument_items(rd)[["present"]], "Return a new instance when true, otherwise NULL."
+  )
+  expect_false("s4_optional_logical,ScalarOptionS4-method" %in% rd_aliases(rd))
+  separate <- shared_pages_rd_db[["optional_logical_s4.Rd"]]
+  expect_true("s4_optional_logical,ScalarOptionS4-method" %in% rd_aliases(separate))
+  expect_match(rd_section_text(separate, "\\details"), "Return TRUE when requested", fixed = TRUE)
+  expect_length(rd_argument_items(separate), 0L)
+})
+
 test_that("a shared R topic keeps its argument docs when Rust functions join it (#1590)", {
   db <- shared_pages_rd_db
   expect_true("range_summaries.Rd" %in% names(db))

@@ -1679,12 +1679,14 @@ member itself) flows through, and their `@param` lines and choice text go into
 a `\describe` list. S4 and S7 statics
 (`Type_Trait_method()`) get `@param` lines, generated ones included. R6
 constructor and instance methods are documented on the class page whatever
-their tags, so they keep the generated line. The one exception is class
-systems whose
-methods are registered by assignment (S4 `setMethod()`, S7 `S7::method()`),
-where per-method `@param` would document arguments roxygen2 cannot see in
-`\usage`; those generators drop method `@param` tags to keep `R CMD check`
-quiet.
+their tags, so they keep the generated line.
+
+For an S4 instance method, `setMethod()` adds no method call to `\usage`.
+The generator puts explicit `@param` text in Details under the call, for
+example `s4_add(x, delta, ...)`. Two methods can describe `delta` differently
+without adding it to the constructor's Arguments. A method-level `@rdname`
+moves that list with the method. S7 method assignments still omit `@param`
+lines where roxygen2 cannot match them to a usage entry.
 
 A tag that flows through keeps its blank lines and indentation, as on a
 function; see

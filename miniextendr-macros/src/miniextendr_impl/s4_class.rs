@@ -255,6 +255,28 @@ pub fn generate_s4_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     .with_suppress_params()
                     .with_r_name(qualified_name);
             let mut doc_lines = method_doc.build();
+            // The generic guard gives roxygen2 no method usage. Keep the
+            // arguments with their call, not in the constructor's Arguments.
+            let items: Vec<_> = method
+                .doc_tags
+                .iter()
+                .filter_map(|tag| crate::r_class_formatter::param_item(tag))
+                .collect();
+            if !items.is_empty() {
+                let names = crate::roxygen::split_r_formals(&full_params)
+                    .into_iter()
+                    .map(crate::roxygen::formal_name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let call = format!("{method_name}({names})")
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%");
+                doc_lines.push(format!("#' @details \\code{{{call}}}:"));
+                doc_lines.push("#'".to_string());
+                doc_lines.push("#' \\describe{".to_string());
+                crate::roxygen::push_roxygen_tags(&mut doc_lines, &items);
+                doc_lines.push("#' }".to_string());
+            }
             // Add S4 method-specific alias so R CMD check finds the documented method
             doc_lines.push(format!("#' @aliases {},{}-method", method_name, class_name));
             lines.extend(doc_lines);

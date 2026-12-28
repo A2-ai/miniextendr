@@ -362,7 +362,7 @@ test_that("method choice params get the choice text as their @param line", {
   rd_text <- installed_rd_lookup()
   omittable_levels <- "One of \"low\", \"mid\", \"high\"; omitting the argument or passing the whole list means no choice."
   # `level` is a `choices(...)` param of the inherent S3 / S7 / vctrs methods
-  # (an S4 method has no usage entry, so no argument docs);
+  # (an S4 instance method has no usage entry, so no generated @param);
   # `grade` / `grades` those of the S3 trait methods (documented on the S3
   # method's usage) and of the S7 trait shortcuts.
   for (topic in c("OmitPickS3", "OmitPickS7", "VctrsOmitScale")) {

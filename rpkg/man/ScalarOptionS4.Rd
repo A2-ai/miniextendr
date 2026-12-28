@@ -7,8 +7,6 @@
 \alias{s4_optional_integer,ScalarOptionS4-method}
 \alias{ScalarOptionS4-s4_optional_real}
 \alias{s4_optional_real,ScalarOptionS4-method}
-\alias{ScalarOptionS4-s4_optional_logical}
-\alias{s4_optional_logical,ScalarOptionS4-method}
 \alias{ScalarOptionS4-s4_optional_string}
 \alias{s4_optional_string,ScalarOptionS4-method}
 \alias{ScalarOptionS4-s4_optional_str}
@@ -23,10 +21,23 @@ ScalarOptionS4()
 ScalarOptionS4_optional_self(present)
 }
 \arguments{
-\item{present}{(undocumented)}
+\item{present}{Return a new instance when true, otherwise NULL.}
 }
 \description{
 ScalarOptionS4 S4 Class
+}
+\details{
+\code{s4_optional_integer(x, present, ...)}:
+
+\describe{
+\item{\code{present}}{Return 42 when true, otherwise NULL.}
+}
+
+\code{s4_optional_real(x, present, ...)}:
+
+\describe{
+\item{\code{present}}{Return 2.5 when true, otherwise NULL.}
+}
 }
 \section{Slots}{
 
