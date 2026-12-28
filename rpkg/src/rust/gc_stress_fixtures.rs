@@ -2379,7 +2379,7 @@ pub fn gc_stress_group_by_double() -> SEXP {
     // SAFETY: main thread. Protect the list until both frames have their own roots.
     let input = unsafe {
         OwnedProtect::new(
-            r_eval_str(INPUT, miniextendr_api::sys::R_BaseEnv)
+            r_eval_str(INPUT, miniextendr_api::expression::REnv::base().as_sexp())
                 .expect("gc_stress_group_by_double: input synthesis failed"),
         )
     };
@@ -5537,7 +5537,10 @@ pub fn gc_stress_expression_call() -> Result<SEXP, miniextendr_api::REvalError> 
     use miniextendr_api::expression::{RCall, r_eval_str};
 
     unsafe {
-        let fun = r_eval_str("function(...) paste(...)", miniextendr_api::sys::R_BaseEnv)?;
+        let fun = r_eval_str(
+            "function(...) paste(...)",
+            miniextendr_api::expression::REnv::base().as_sexp(),
+        )?;
         let call = RCall::from_sexp(fun)
             .arg(SEXP::scalar_string_from_str("alpha"))
             .quoted_arg(SEXP::scalar_string_from_str("beta"));
@@ -5788,14 +5791,12 @@ pub fn gc_stress_eval_error() -> Vec<String> {
 pub fn gc_stress_try_eval_with_handlers() -> Vec<String> {
     use miniextendr_api::expression::{RCall, r_eval_str};
 
-    // SAFETY: main thread (#[miniextendr] body); `RCall` roots its arguments
-    // and the value is read before the next allocation.
-    let value = unsafe {
+    let value = {
         let value = RCall::new("paste")
             .arg(SEXP::scalar_string_from_str("alpha"))
             .arg(SEXP::scalar_string_from_str("beta"))
             .named_arg("sep", SEXP::scalar_string_from_str("-"))
-            .try_eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+            .try_eval_with_handlers(miniextendr_api::expression::REnv::base().as_sexp())
             .expect("paste() evaluates");
         value.string_elt_str(0).unwrap_or_default().to_owned()
     };
@@ -5814,7 +5815,7 @@ pub fn gc_stress_try_eval_with_handlers() -> Vec<String> {
             .expect("the closure evaluates"),
         );
         let call = RCall::from_sexp(thrower.get());
-        call.try_eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+        call.try_eval_with_handlers(miniextendr_api::expression::REnv::base().as_sexp())
             .expect_err("thrower() raises")
     };
 
@@ -5952,13 +5953,13 @@ pub fn gc_stress_serialized_return() -> crate::serialize_attr_tests::SerializedR
 /// No warning output, so this is safe for the automatic no-argument GC sweep.
 #[miniextendr(noexport)]
 pub fn gc_stress_deferred_guard_result() -> miniextendr_api::SEXP {
+    use miniextendr_api::OwnedProtect;
     use miniextendr_api::expression::RCall;
-    use miniextendr_api::{OwnedProtect, sys};
     unsafe {
         let vector = OwnedProtect::new(crate::deferred_condition_tests::deferred_guard_altrep(0));
         RCall::new("sum")
             .arg(vector.get())
-            .eval_with_handlers(sys::R_BaseEnv)
+            .eval_with_handlers(miniextendr_api::expression::REnv::base().as_sexp())
     }
 }
 
@@ -5970,14 +5971,14 @@ pub fn gc_stress_deferred_guard_result() -> miniextendr_api::SEXP {
 #[cfg(all(feature = "connections", any(r_4_6, feature = "nonapi")))]
 #[miniextendr(noexport)]
 pub fn gc_stress_deferred_connection_open() {
+    use miniextendr_api::OwnedProtect;
     use miniextendr_api::expression::RCall;
-    use miniextendr_api::{OwnedProtect, sys};
     unsafe {
         let connection =
             OwnedProtect::new(crate::deferred_condition_tests::deferred_guard_connection());
         RCall::new("close")
             .arg(connection.get())
-            .eval_with_handlers(sys::R_BaseEnv);
+            .eval_with_handlers(miniextendr_api::expression::REnv::base().as_sexp());
     }
 }
 
@@ -6482,7 +6483,7 @@ pub fn gc_stress_lazy_dots_state() -> Vec<String> {
                     }
                     make()
                 })"#,
-                miniextendr_api::sys::R_BaseEnv,
+                miniextendr_api::expression::REnv::base().as_sexp(),
             )
             .expect("the frame evaluates"),
         )
@@ -6531,10 +6532,10 @@ pub fn gc_stress_lazy_dots_state() -> Vec<String> {
         given
             .iter()
             .zip(&envs)
-            // SAFETY: as above; each expression is rooted by the frame and
-            // each environment by `rest`. The value is read at once.
+            // The frame roots each expression and `rest` each environment.
+            // The value is read at once.
             .map(|(&i, &&env)| {
-                unsafe { eval_with_handlers(rest.expr(i), env) }
+                eval_with_handlers(rest.expr(i), env)
                     .real_elt(0)
                     .to_string()
             })
@@ -6641,7 +6642,7 @@ pub fn gc_stress_preserved() -> miniextendr_api::NamedListBuilder {
     };
 
     let frame = Preserved::new(
-        unsafe { r_eval_str_global("data.frame(id = 1:5, label = letters[1:5])") }
+        r_eval_str_global("data.frame(id = 1:5, label = letters[1:5])")
             .expect("data.frame() evaluates"),
     );
     let mut columns: Vec<Preserved> = (0..6).map(|i| Preserved::new(vec![i; 8])).collect();
@@ -7381,14 +7382,11 @@ pub fn gc_stress_saved_robject() {
     use miniextendr_api::externalptr::ExternalPtr;
     use miniextendr_api::serde::RObject;
 
-    // SAFETY: on R's main thread; rooted before anything allocates.
     let frame = RObject::new(
-        unsafe {
-            RCall::new("data.frame")
-                .named_value("x", vec![1i32, 2, 3])
-                .eval_base()
-        }
-        .expect("data.frame"),
+        RCall::new("data.frame")
+            .named_value("x", vec![1i32, 2, 3])
+            .eval_base()
+            .expect("data.frame"),
     );
     let inner = ExternalPtr::new(SavedEnv::new(7, "inner".to_owned()));
     let holder = ExternalPtr::new(SavedHolder::new(frame.as_sexp(), inner.as_sexp()));
@@ -7510,11 +7508,9 @@ pub fn gc_stress_condition_parent() -> SEXP {
     use miniextendr_api::expression::r_eval_str_global;
     use miniextendr_api::{RCallPart, RCallValue};
 
-    // SAFETY: R's main thread, inside the call's boundary.
-    let r_cause = unsafe {
+    let r_cause =
         r_eval_str_global("stop(errorCondition('gc cause', class = 'mx_gc_cause', row = 3L))")
-    }
-    .expect_err("stop() raises");
+            .expect_err("stop() raises");
     let cause = RCondition {
         message: "gc rust cause".into(),
         class: vec!["mx_gc_rust_cause".into()],
@@ -7651,7 +7647,9 @@ pub fn gc_stress_progress_roots() -> Result<(), String> {
     borrowed.set(1.0)?;
     borrowed.close()?;
     // The returned bar belongs to R. Close it before its output connection.
-    unsafe { RCall::new("close").arg(returned.as_sexp()).eval_base() }
+    RCall::new("close")
+        .arg(returned.as_sexp())
+        .eval_base()
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

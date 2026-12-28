@@ -25,7 +25,7 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use miniextendr_api::condition::RCondition;
-use miniextendr_api::expression::RCall;
+use miniextendr_api::expression::{RCall, REnv};
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::prelude::{BuiltList, NamedListBuilder, OwnedProtect, SEXP, SexpExt};
 use miniextendr_api::{
@@ -224,8 +224,7 @@ pub fn lazy_dots_try_force(rest: LazyDots) -> SEXP {
 #[miniextendr(noexport)]
 pub fn lazy_dots_forward(fun: SEXP, x: SEXP, rest: LazyDots) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: R's main thread; `fun` is a `.Call()` argument.
-    rest.forward(unsafe { RCall::from_sexp(fun) }.arg(x))
+    rest.forward(RCall::from_sexp(fun).arg(x))
 }
 
 /// `fun(..., last = x)`: the dots put before a named argument.
@@ -234,8 +233,7 @@ pub fn lazy_dots_forward(fun: SEXP, x: SEXP, rest: LazyDots) -> SEXP {
 /// @param ... Passed on, unevaluated.
 #[miniextendr(noexport)]
 pub fn lazy_dots_forward_first(fun: SEXP, x: SEXP, rest: LazyDots) -> SEXP {
-    // SAFETY: as in `lazy_dots_forward`.
-    rest.forward(unsafe { RCall::from_sexp(fun) }.dots().named_arg("last", x))
+    rest.forward(RCall::from_sexp(fun).dots().named_arg("last", x))
 }
 
 /// `try_forward` of `fun(...)`: `"ok"`, or the R error's classes and message.
@@ -244,8 +242,7 @@ pub fn lazy_dots_forward_first(fun: SEXP, x: SEXP, rest: LazyDots) -> SEXP {
 #[miniextendr(noexport)]
 pub fn lazy_dots_try_forward(fun: SEXP, rest: LazyDots) -> Vec<String> {
     let _sentinel = DropSentinel;
-    // SAFETY: as in `lazy_dots_forward`.
-    match rest.try_forward(unsafe { RCall::from_sexp(fun) }) {
+    match rest.try_forward(RCall::from_sexp(fun)) {
         Ok(_) => vec!["ok".to_string()],
         Err(err) => {
             let mut out = err.classes().to_vec();
@@ -293,8 +290,7 @@ pub fn lazy_dots_list2(rest: LazyDots) -> BuiltList {
 /// @param ... Grouping expressions.
 #[miniextendr(noexport)]
 pub fn lazy_dots_group_by(data: SEXP, rest: LazyDots) -> Result<SEXP, String> {
-    // SAFETY: R's main thread.
-    let group_by = unsafe { RCall::namespaced("dplyr", "group_by") }.map_err(|e| e.to_string())?;
+    let group_by = RCall::namespaced("dplyr", "group_by").map_err(|e| e.to_string())?;
     Ok(rest.forward(group_by.arg(data)))
 }
 
@@ -395,16 +391,11 @@ pub fn lazy_dots_eval_masked(data: SEXP, rest: LazyDots) -> SEXP {
     let DotState::Delayed { env } = rest.state(0) else {
         panic!("`..1` is not an unforced promise");
     };
-    // SAFETY: R's main thread; `data` is a `.Call()` argument and `env`
-    // is rooted by `rest`; the expression is quoted, so `eval()` gets it
-    // unevaluated.
-    unsafe {
-        RCall::new("eval")
-            .quoted_arg(rest.expr(0))
-            .arg(data)
-            .arg(*env)
-            .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
-    }
+    RCall::new("eval")
+        .quoted_arg(rest.expr(0))
+        .arg(data)
+        .arg(*env)
+        .eval_with_handlers(REnv::base().as_sexp())
 }
 
 // endregion
@@ -473,7 +464,7 @@ pub fn mx_lazy_subset(
             .arg(rows.get())
             .arg(SEXP::missing_arg())
             .named_arg("drop", SEXP::scalar_logical(false))
-            .eval_with_handlers(miniextendr_api::sys::R_BaseEnv))
+            .eval_with_handlers(REnv::base().as_sexp()))
     }
 }
 

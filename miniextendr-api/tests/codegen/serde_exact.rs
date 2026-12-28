@@ -621,9 +621,11 @@ impl PartialEq for Obj {
 }
 
 fn identical(a: SEXP, b: SEXP) -> bool {
-    // SAFETY: on R's main thread; the result is read before anything
-    // allocates.
-    unsafe { RCall::new("identical").arg(a).arg(b).eval_base() }
+    // The result is read before anything allocates.
+    RCall::new("identical")
+        .arg(a)
+        .arg(b)
+        .eval_base()
         .expect("identical")
         .logical_elt(0)
         == 1
@@ -631,13 +633,11 @@ fn identical(a: SEXP, b: SEXP) -> bool {
 
 /// `data.frame(x = 1:3, y = c("a", "b", "c"))`.
 fn data_frame() -> RObject {
-    // SAFETY: on R's main thread; rooted before anything allocates.
-    let frame = unsafe {
-        RCall::new("data.frame")
-            .named_value("x", vec![1i32, 2, 3])
-            .named_value("y", strings(&["a", "b", "c"]))
-            .eval_base()
-    };
+    // Rooted before anything allocates.
+    let frame = RCall::new("data.frame")
+        .named_value("x", vec![1i32, 2, 3])
+        .named_value("y", strings(&["a", "b", "c"]))
+        .eval_base();
     RObject::new(frame.expect("data.frame"))
 }
 
@@ -658,13 +658,11 @@ fn r_objects_come_back_in_every_context() {
     check_everywhere(Some(Obj(RObject::new(SEXP::nil()))));
     check_everywhere(vec![Obj(RObject::new(1.5)), Obj(RObject::new(2.5))]);
     // An R object's own attributes are never read as the encoding's.
-    // SAFETY: on R's main thread; rooted before anything allocates.
-    let marked = unsafe {
-        RCall::new("structure")
-            .arg_value(vec![1i32, 2])
-            .named_value("serde", "map")
-            .eval_base()
-    };
+    // Rooted before anything allocates.
+    let marked = RCall::new("structure")
+        .arg_value(vec![1i32, 2])
+        .named_value("serde", "map")
+        .eval_base();
     check_everywhere(Obj(RObject::new(marked.expect("structure"))));
     check_everywhere(vec![
         Step::Load(Obj(data_frame())),
@@ -688,8 +686,8 @@ fn r_objects_come_back_in_every_context() {
 fn an_environment_two_values_hold_comes_back_as_one() {
     // R's `serialize()` shares environments (and external pointers and
     // symbols) within one save, and copies everything else.
-    // SAFETY: on R's main thread; rooted before anything allocates.
-    let env = RObject::new(unsafe { RCall::new("new.env").eval_base() }.expect("new.env"));
+    // Rooted before anything allocates.
+    let env = RObject::new(RCall::new("new.env").eval_base().expect("new.env"));
     let frame = data_frame();
     let back = reload(&(env.clone(), env, frame.clone(), frame.clone()));
     assert!(back.0.as_sexp().is_environment());

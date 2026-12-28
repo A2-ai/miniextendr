@@ -15,7 +15,8 @@ unsafe fn fixture(scope: &ProtectScope, code: &str) -> SEXP {
 
 /// Evaluate `code`, an R expression giving `TRUE` or `FALSE`.
 fn r_flag(code: &str) -> bool {
-    unsafe { r_eval_str_global(code).unwrap() }
+    r_eval_str_global(code)
+        .unwrap()
         .as_logical()
         .unwrap_or_else(|| panic!("`{code}` returned NA"))
 }
@@ -92,7 +93,7 @@ fn get_forces_a_promise_once_and_calls_an_active_binding() {
 
 #[test]
 fn get_finds_namespace_and_base_functions() {
-    r_test_utils::with_r_thread(|| unsafe {
+    r_test_utils::with_r_thread(|| {
         // A lazy-loaded namespace binds its functions to promises.
         let stats = REnv::package_namespace("stats").unwrap();
         assert!(stats.get("median").is_some_and(|f| f.is_function()));

@@ -18,12 +18,15 @@ unsafe fn env_with(scope: &ProtectScope, code: &str) -> SEXP {
 
 /// `value`, a language object, as R source.
 unsafe fn deparse(value: SEXP) -> String {
-    unsafe { RCall::new("deparse").quoted_arg(value).eval_base_as() }.unwrap()
+    RCall::new("deparse")
+        .quoted_arg(value)
+        .eval_base_as()
+        .unwrap()
 }
 
 /// `ls(env)`.
 unsafe fn names(env: SEXP) -> Vec<String> {
-    unsafe { RCall::new("ls").arg(env).eval_base_as() }.unwrap()
+    RCall::new("ls").arg(env).eval_base_as().unwrap()
 }
 
 /// The message `f` panics with.
@@ -210,7 +213,7 @@ fn only_a_function_clashes_with_the_name_called() {
 
 #[test]
 fn a_name_is_bound_once_and_is_not_a_dots_name() {
-    with_r_thread(|| unsafe {
+    with_r_thread(|| {
         let bound = || RCall::new("list").bound_arg("x", 1.into_sexp());
         let expected = "`x` is already bound to an argument of this call";
         assert_eq!(

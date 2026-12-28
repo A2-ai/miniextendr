@@ -53,9 +53,8 @@ fn serialized<T: serde::Serialize>(value: T) -> OwnedProtect {
 }
 
 fn assert_identical(value: SEXP, expected: &str) {
-    let expected_value = Preserved::new(unsafe {
-        miniextendr_api::expression::r_eval_str_global(expected).unwrap()
-    });
+    let expected_value =
+        Preserved::new(miniextendr_api::expression::r_eval_str_global(expected).unwrap());
     let same = bool::from(unsafe { sys::R_compute_identical(value, expected_value.as_sexp(), 0) });
     assert!(same, "not identical to {expected}");
 }

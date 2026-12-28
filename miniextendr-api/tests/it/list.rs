@@ -25,10 +25,10 @@ fn list_cells_keep_identity_and_distinguish_empty_from_null() {
         struct Restore;
         impl Drop for Restore {
             fn drop(&mut self) {
-                unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+                r_eval_str_global("gctorture(FALSE)").unwrap();
             }
         }
-        unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+        r_eval_str_global("gctorture(TRUE)").unwrap();
         let restore = Restore;
         let named = unsafe { OwnedProtect::new(miniextendr_api::list!(n = 1i32).as_sexp()) };
         let empty = unsafe { OwnedProtect::new(Vec::<List>::new().into_sexp()) };
@@ -164,9 +164,9 @@ fn list_macro_keeps_its_list_alive() {
     r_test_utils::with_r_thread(|| {
         let inner = miniextendr_api::list!(x = vec![1, 2], y = "kept");
         let held = miniextendr_api::list!(inner = inner, 3.5).set_class(&["held"]);
-        unsafe { r_eval_str_global("for (i in 1:50) list(i, character(100)); gc()").unwrap() };
+        r_eval_str_global("for (i in 1:50) list(i, character(100)); gc()").unwrap();
         let expected = "structure(list(inner = list(x = 1:2, y = 'kept'), 3.5), class = 'held')";
-        let expected = Preserved::new(unsafe { r_eval_str_global(expected).unwrap() });
+        let expected = Preserved::new(r_eval_str_global(expected).unwrap());
         assert!(bool::from(unsafe {
             miniextendr_api::sys::R_compute_identical(held.as_sexp(), expected.as_sexp(), 0)
         }));
@@ -1131,7 +1131,7 @@ fn handwritten_try_from_reads_a_frame_without_a_derive() {
 fn typed_columns_check_shape_and_preserve_missing_cells_and_empty_projections() {
     use miniextendr_api::{DataFrame, FromDataFrame, IntoDataFrame, expression::r_eval_str_global};
     r_test_utils::with_r_thread(|| {
-        let frame = |r| DataFrame::try_from_sexp(unsafe { r_eval_str_global(r).unwrap() }).unwrap();
+        let frame = |r| DataFrame::try_from_sexp(r_eval_str_global(r).unwrap()).unwrap();
         let source = frame("data.frame(id=1:3, extra=4:6)");
         assert_eq!(OptionalColumns::default().nrow(), 0);
         let empty = OptionalColumns::from_dataframe(&source).unwrap();

@@ -333,7 +333,7 @@ unsafe fn build_inner(opts: RTxtProgressBarBuilder) -> RTxtProgressBar {
 // # Safety
 // Must be called from the R main thread.
 unsafe fn utils_namespace() -> Result<SEXP, String> {
-    unsafe { crate::expression::REnv::package_namespace("utils") }
+    crate::expression::REnv::package_namespace("utils")
         .map(|ns| ns.as_sexp())
         .map_err(|e| e.to_string())
 }
@@ -386,13 +386,11 @@ unsafe fn get_txt_progress_bar_inner(sexp: SEXP) -> Result<f64, String> {
 unsafe fn close_txt_progress_bar_inner(sexp: SEXP) -> Result<(), String> {
     use crate::expression::RCall;
 
-    unsafe {
-        RCall::new("close")
-            .arg(sexp)
-            .eval_base()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
+    RCall::new("close")
+        .arg(sexp)
+        .eval_base()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 // Call pb$kill() — silent close used by the Drop impl.

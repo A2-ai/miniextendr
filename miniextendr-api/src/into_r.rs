@@ -2332,7 +2332,8 @@ mod connections_into_r {
     // # Safety
     // Must be called from the R main thread.
     unsafe fn eval_base_noarg(name: &str) -> SEXP {
-        unsafe { crate::expression::RCall::new(name).eval_base() }
+        crate::expression::RCall::new(name)
+            .eval_base()
             .unwrap_or_else(|e| panic!("failed to evaluate {name}(): {e}"))
     }
 

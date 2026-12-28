@@ -268,11 +268,11 @@ fn rejected_row_restores_first_and_growing_schemas() {
         struct ResetGcTorture;
         impl Drop for ResetGcTorture {
             fn drop(&mut self) {
-                unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+                r_eval_str_global("gctorture(FALSE)").unwrap();
             }
         }
 
-        unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+        r_eval_str_global("gctorture(TRUE)").unwrap();
         let _reset = ResetGcTorture;
 
         for grow in [false, true] {

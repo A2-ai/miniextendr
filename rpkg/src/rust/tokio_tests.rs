@@ -45,14 +45,10 @@ pub async fn tokio_progress(n: i32, on_progress: RFunction) -> Result<i32, Strin
         sent
     });
     while let Some(i) = rx.recv().await {
-        // SAFETY: only the original .Call future accesses the rooted
-        // callback. An R exit drops the receiver and the call's runtime.
-        unsafe {
-            on_progress
-                .call()
-                .arg_value(i)
-                .eval_with_handlers(miniextendr_api::sys::R_GlobalEnv)
-        };
+        on_progress
+            .call()
+            .arg_value(i)
+            .eval_with_handlers(miniextendr_api::expression::REnv::global().as_sexp());
     }
     task.await.map_err(|err| err.to_string())
 }
