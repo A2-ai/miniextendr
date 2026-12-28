@@ -7,6 +7,9 @@
 \description{
 R6 class whose members name their stage in the return type.
 }
+\details{
+\code{LifecycleMarked$StagedReading$reading(.mx_self)}: Soft-deprecated for every implementing type.
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

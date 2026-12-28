@@ -8,6 +8,9 @@
 \description{
 \code{no_preconditions} counter: every method wrapper drops its R-side type checks.
 }
+\details{
+\code{FastCounterNoPreconditions$FastScale$scaled(.mx_self, k)}: The counter's value times \code{k}.
+}
 \keyword{internal}
 \section{Active bindings}{
   \if{html}{\out{<div class="r6-active-bindings">}}

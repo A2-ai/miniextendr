@@ -1266,10 +1266,10 @@ The generated help also explains other accepted values and what omitting
 the argument means (see the sections above). Standalone functions and
 inherent methods accept both `match_arg` and `choices(...)`. Trait methods
 accept only `choices(...)`, so their generated help uses the short sentence.
-R6 trait methods live in `Type$Trait$method`, outside the R6 generator's
-public methods. They get no generated parameter text because roxygen2
-would place it in a top-level `\arguments` section of the class page,
-detached from any usage.
+For an R6 trait instance method, the call `Type$Trait$method(.mx_self, ...)`
+and its choice text appear together in Details. The generator uses a
+`\describe` list, not a class-wide `@param` line, because the method is not
+one of the generator's public methods.
 
 Env classes have no usage section for
 their methods, inherent or trait, and neither do the `Type$Trait$method`

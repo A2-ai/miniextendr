@@ -156,6 +156,24 @@ test_that("method-level @describeIn lists S3 methods on the destination page (#1
   expect_false(any(grepl("box_width|box_covers|rangebox_from_values", rd_aliases(class_page))))
 })
 
+test_that("R6 trait help documents the implementation and its explicit receiver", {
+  rd <- shared_pages_rd_db[["ScalerR6.Rd"]]
+  expect_true("ScalerR6$Scaler$scale" %in% rd_aliases(rd))
+  details <- rd_section_text(rd, "\\details")
+  expect_match(details, "ScalerR6$Scaler$scale(.mx_self, x_factor)", fixed = TRUE)
+  expect_match(details, "Multiply the stored value in place.", fixed = TRUE)
+  expect_match(details, "A non-missing multiplier.", fixed = TRUE)
+  expect_false(grepl("substring-corruption", details, fixed = TRUE))
+  expect_length(rd_argument_items(rd), 0L)
+  expect_match(
+    rd_section_text(rd, "\\value"),
+    "ScalerR6$Scaler$scale(): The updated numeric value.", fixed = TRUE
+  )
+  code <- utils::capture.output(tools::Rd2ex(rd))
+  expect_true("ScalerR6$Scaler$scale(ScalerR6$new(3), 2)" %in% trimws(code))
+  expect_identical(eval(parse(text = code)), 6)
+})
+
 test_that("trait-impl methods take the same page tags as inherent methods (#1590)", {
   db <- shared_pages_rd_db
   rd <- db[["range_summaries.Rd"]]
