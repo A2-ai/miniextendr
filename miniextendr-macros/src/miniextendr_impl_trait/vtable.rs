@@ -114,23 +114,17 @@ pub(super) fn generate_vtable_static(
     // alone determines vtable membership, including when an impl hides a wrapper.
     let methods: Vec<&TraitMethod> = all_methods.iter().filter(|m| !m.skip).collect();
 
-    // Generate C wrappers and call defs for each non-skipped method
-    let method_c_wrappers: Vec<TokenStream> = methods
+    // The host flattens only R-visible routines. The independent vtable
+    // below still follows the trait declaration, including hidden methods.
+    let (c_wrappers, calls): (Vec<_>, Vec<_>) = methods
         .iter()
         .map(|m| generate_trait_method_c_wrapper(m, &type_ident, trait_name, trait_path))
-        .collect();
-
-    // Generate C wrappers for consts
-    let const_c_wrappers: Vec<TokenStream> = consts
-        .iter()
-        .map(|c| generate_trait_const_c_wrapper(c, &type_ident, trait_name, trait_path))
-        .collect();
-
-    // Combine C wrappers
-    let c_wrappers: Vec<TokenStream> = method_c_wrappers
-        .into_iter()
-        .chain(const_c_wrappers)
-        .collect();
+        .chain(
+            consts
+                .iter()
+                .map(|c| generate_trait_const_c_wrapper(c, &type_ident, trait_name, trait_path)),
+        )
+        .unzip();
 
     // Check if impl block has @noRd doc comment (strip @param from class-level tags)
     let raw_impl_tags = crate::roxygen::roxygen_tags_from_attrs(&impl_item.attrs, impl_page);
@@ -190,6 +184,7 @@ pub(super) fn generate_vtable_static(
         binds_trait_namespace(impl_attrs.class_system, &methods_owned, &consts),
         &type_ident,
         &r_wrappers_const,
+        &calls,
     );
 
     // Strip #[miniextendr(...)] attrs from methods before emitting,
@@ -1511,12 +1506,11 @@ pub(super) fn generate_trait_method_c_wrapper(
     type_ident: &syn::Ident,
     trait_name: &syn::Ident,
     trait_path: &syn::Path,
-) -> TokenStream {
+) -> (TokenStream, TokenStream) {
     use crate::c_wrapper_builder::{CWrapperContext, ReturnHandling};
 
     let method_ident = &method.ident;
     let c_ident = method.c_wrapper_ident(type_ident, trait_name);
-    let call_method_def_ident = method.call_method_def_ident(type_ident, trait_name);
 
     // Build rust argument names from the signature (excluding self receiver)
     let rust_args: Vec<syn::Ident> = method
@@ -1576,7 +1570,6 @@ pub(super) fn generate_trait_method_c_wrapper(
     );
 
     // Build the wrapper using the builder infrastructure
-    // Use custom call_method_def_ident to avoid collisions with inherent impl methods
     // Messages R sees name the method as R calls it (`r_name`).
     let mut builder = CWrapperContext::builder(method_ident.clone(), c_ident)
         .r_name(method.r_method_name())
@@ -1584,8 +1577,7 @@ pub(super) fn generate_trait_method_c_wrapper(
         .inputs(filtered_inputs)
         .output(method.sig.output.clone())
         .return_handling(return_handling)
-        .type_context(type_ident.clone())
-        .call_method_def_ident(call_method_def_ident);
+        .type_context(type_ident.clone());
 
     if method.inherited_signature {
         builder = builder.inferred_signature(crate::trait_signature::callable(
@@ -1736,7 +1728,10 @@ pub(super) fn generate_trait_method_c_wrapper(
     }
 
     // The builder generates both the C wrapper and the R_CallMethodDef
-    builder.post_conversion(post_conversion).build().generate()
+    builder
+        .post_conversion(post_conversion)
+        .build()
+        .registration_parts()
 }
 
 /// Generate a C wrapper function and `R_CallMethodDef` for a trait associated constant.
@@ -1749,12 +1744,11 @@ pub(super) fn generate_trait_const_c_wrapper(
     type_ident: &syn::Ident,
     trait_name: &syn::Ident,
     trait_path: &syn::Path,
-) -> TokenStream {
+) -> (TokenStream, TokenStream) {
     use crate::c_wrapper_builder::CWrapperContext;
 
     let const_ident = &trait_const.ident;
     let c_ident = trait_const.c_wrapper_ident(type_ident, trait_name);
-    let call_method_def_ident = trait_const.call_method_def_ident(type_ident, trait_name);
     let const_ty = &trait_const.ty;
 
     // Generate R wrapper const name
@@ -1780,8 +1774,7 @@ pub(super) fn generate_trait_const_c_wrapper(
         .output(return_type)
         .call_expr(call_expr)
         .return_handling(return_handling)
-        .type_context(type_ident.clone())
-        .call_method_def_ident(call_method_def_ident);
+        .type_context(type_ident.clone());
 
-    builder.build().generate()
+    builder.build().registration_parts()
 }

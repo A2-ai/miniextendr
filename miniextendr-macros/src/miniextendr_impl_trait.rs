@@ -324,22 +324,6 @@ impl TraitMethod {
         matches!(ab.args.first(), Some(syn::GenericArgument::Type(syn::Type::Path(ip)))
             if ip.path.segments.last().map(|s| s.ident == "Self").unwrap_or(false))
     }
-
-    /// Generates the `R_CallMethodDef` static identifier: `call_method_def_{Type}__{Trait}_{method}`.
-    ///
-    /// This constant holds the C function pointer and arity used by R's `.Call()` registration.
-    fn call_method_def_ident(
-        &self,
-        type_ident: &syn::Ident,
-        trait_name: &syn::Ident,
-    ) -> syn::Ident {
-        format_ident!(
-            "call_method_def_{}__{}_{}",
-            type_ident,
-            trait_name,
-            self.ident
-        )
-    }
 }
 
 /// Parsed associated constant from a trait impl block.
@@ -367,20 +351,6 @@ impl TraitConst {
     /// Generates the C wrapper identifier as a `String`, for use in R-side `.Call()` generation.
     fn c_wrapper_ident_string(&self, type_ident: &syn::Ident, trait_name: &syn::Ident) -> String {
         crate::naming::trait_member_c_wrapper_string(type_ident, trait_name, &self.ident)
-    }
-
-    /// Generates the `R_CallMethodDef` static identifier: `call_method_def_{Type}__{Trait}_{CONST}`.
-    fn call_method_def_ident(
-        &self,
-        type_ident: &syn::Ident,
-        trait_name: &syn::Ident,
-    ) -> syn::Ident {
-        format_ident!(
-            "call_method_def_{}__{}_{}",
-            type_ident,
-            trait_name,
-            self.ident
-        )
     }
 }
 
@@ -1006,10 +976,10 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         .collect();
 
     // Generate C wrappers
-    let c_wrappers: Vec<TokenStream> = methods
+    let (c_wrappers, calls): (Vec<_>, Vec<_>) = methods
         .iter()
         .map(|m| generate_trait_method_c_wrapper(m, &type_ident, trait_name, trait_path))
-        .collect();
+        .unzip();
 
     // Generate R wrappers
     let r_wrapper_string = match generate_trait_r_wrapper(
@@ -1072,6 +1042,7 @@ pub fn expand_tpie(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
         r_wrappers::binds_trait_namespace(class_system, &methods, &[]),
         &type_ident,
         &r_wrappers_const,
+        &calls,
     );
     let expanded = quote::quote! {
         #vtable
@@ -1127,6 +1098,7 @@ fn trait_impl_registration(
     binds_namespace: bool,
     type_ident: &syn::Ident,
     wrapper: &syn::Ident,
+    calls: &[TokenStream],
 ) -> TokenStream {
     let system = system.to_ident().to_string();
     let r6_generator_binding = crate::miniextendr_impl::R6_GENERATOR_BINDINGS
@@ -1138,6 +1110,7 @@ fn trait_impl_registration(
             #[linkme(crate = ::miniextendr_api::linkme)]
             static TRAIT_IMPL: ::miniextendr_api::registry::TraitImplEntry =
                 ::miniextendr_api::registry::TraitImplEntry {
+                    calls: &[#(#calls),*],
                     type_path: || ::core::any::type_name::<#concrete_type>(),
                     trait_name: ::core::stringify!(#trait_name),
                     class_system: #system,

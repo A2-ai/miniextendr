@@ -25,8 +25,8 @@ use std::os::raw::c_void;
 // native-only, so the slices, their consumers, and the `wasm_registry_writer`
 // module are all `cfg(not(target_arch = "wasm32"))`-gated.
 
-/// Standalone `.Call` registrations, including trait wrappers.
-/// Use [`call_defs`] for the complete table, including free functions and inherent methods.
+/// Standalone `.Call` registrations such as sidecar getters and `all.equal`.
+/// Use [`call_defs`] for the complete table, including free functions, inherent methods and trait impls.
 #[cfg(not(target_arch = "wasm32"))]
 #[distributed_slice]
 pub static MX_CALL_DEFS: [R_CallMethodDef];
@@ -175,7 +175,7 @@ pub static MX_CONVERSION_ERROR_CLASS: [ConversionErrorClassEntry];
 /// The `.Call` routines the package registers with R.
 ///
 /// On the host this combines standalone routines, free functions (direct and
-/// optional frame entries), inherent methods, and sidecar routines R can
+/// optional frame entries), inherent and trait methods, and sidecar routines R can
 /// reach. Both native registration and the wasm snapshot use this list.
 /// On wasm32 it reads the snapshot installed by `install_wasm_runtime_slices`.
 /// Look up routines by name, not position: link order is unspecified.
@@ -186,7 +186,8 @@ pub fn call_defs() -> Vec<R_CallMethodDef> {
         let groups = MX_FREE_FUNCTIONS
             .iter()
             .map(|f| f.calls)
-            .chain(MX_CLASS_BLOCKS.iter().map(|block| block.calls));
+            .chain(MX_CLASS_BLOCKS.iter().map(|block| block.calls))
+            .chain(MX_TRAIT_IMPLS.iter().map(|entry| entry.calls));
         defs.reserve(groups.clone().map(<[_]>::len).sum());
         for calls in groups {
             defs.extend_from_slice(calls);
@@ -685,6 +686,9 @@ unsafe impl Sync for ClassBlockEntry {}
 /// Class metadata from a written or empty trait impl. The implementing type
 /// and its inherent impl blocks may be declared in different modules.
 pub struct TraitImplEntry {
+    /// Exposed methods and constant getters, or the single coercion routine.
+    /// Unlike the ABI vtable, this excludes methods hidden from R.
+    pub calls: &'static [R_CallMethodDef],
     /// Concrete type matched against [`ClassBlockEntry::type_path`].
     pub type_path: fn() -> &'static str,
     /// Canonical name from the trait declaration.

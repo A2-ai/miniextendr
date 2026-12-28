@@ -135,9 +135,11 @@ static slices, declared in `miniextendr-api/src/registry.rs`:
   share of the R class. The writer builds one name index from these blocks.
   Never use the deduplicated index to decide field access: a second block
   can make the fields read-only.
-- `MX_CALL_DEFS` — the `R_CallMethodDef` entries of everything else, such as
-  trait methods and coercions. `registry::call_defs` joins all routines, for
-  `R_init_*` and for the wasm snapshot.
+- `MX_TRAIT_IMPLS`: each impl carries the native routines exposed to R (methods
+  and constant getters, or a single coercion). `MX_TRAIT_DISPATCH` still holds
+  the independent vtables used across packages.
+- `MX_CALL_DEFS`: standalone routines such as sidecar getters and `all.equal`.
+  `registry::call_defs` joins all routines for `R_init_*` and the wasm snapshot.
 - `MX_SIDECAR_SETTERS` — the sidecar setters' `R_CallMethodDef` entries, each
   with its Rust type. Registered with the others (`registry::call_defs`)
   unless an impl block of the type has `r_data_accessors = "read_only"`

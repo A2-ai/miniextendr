@@ -281,7 +281,8 @@ fn no_na_check_renders_in_the_wrapper() {
         .output(sig.sig.output.clone())
         .no_na("x".to_string(), None)
         .build()
-        .generate()
+        .registration_parts()
+        .0
         .to_string();
     let check = ":: miniextendr_api :: TryFromSexp :: __mx_has_na (& x)";
     assert!(main.contains(check), "{main}");
@@ -364,7 +365,8 @@ fn argument_borrows_follow_conversion() {
         .type_context(syn::parse_quote!(Counter))
         .preserve_param_names()
         .build()
-        .generate()
+        .registration_parts()
+        .0
         .to_string();
 
     let conversion = main
@@ -678,7 +680,7 @@ fn blanket_coerce_keeps_the_external_borrow() {
             if coerce {
                 builder = builder.coerce_all();
             }
-            builder.build().generate().to_string()
+            builder.build().registration_parts().0.to_string()
         };
         let code = generate(true);
         assert!(code.contains("external_arg"), "{code}");
@@ -700,7 +702,7 @@ fn converted_references_keep_metadata_and_roots_without_external_guards() {
             .call_expr(quote::quote!(f(x)))
             .with_convert_param("x".into())
             .build();
-        let code = context.generate().to_string();
+        let code = context.registration_parts().0.to_string();
         assert!(code.contains(converter), "{code}");
         assert!(code.contains("NATIVE_BORROW"), "{code}");
         assert!(code.contains("assert_no_aliases"), "{code}");
@@ -732,7 +734,7 @@ fn convert_on_a_native_reference_keeps_its_conversion() {
         if convert {
             builder = builder.with_convert_param("x".into());
         }
-        let code = builder.build().generate().to_string();
+        let code = builder.build().registration_parts().0.to_string();
         let start = code
             .find("let __mx_roots_x")
             .or_else(|| code.find("let x :"))

@@ -40,7 +40,8 @@ For every `#[miniextendr] pub fn foo(x: i32) -> String`, the macro generates:
    pointer and name string, registered with R at package load via `R_init_*`,
    and a reference to the R wrapper. (An inherent impl block
    registers its methods, class name, field policy and R fragments in one
-   `MX_CLASS_BLOCKS` entry; a trait method has its own entry in `MX_CALL_DEFS`.)
+   `MX_CLASS_BLOCKS` entry. Trait methods and constants share their impl's
+   `MX_TRAIT_IMPLS` entry.)
 3. The R wrapper, a function string that calls `.Call(C_<crate>__mx_frame_foo, environment())`: a
    standalone function whose arguments are all plain formals passes its frame
    to a second registered routine, its frame entry, which forces the formals,

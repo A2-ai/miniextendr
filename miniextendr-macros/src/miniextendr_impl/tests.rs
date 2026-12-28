@@ -1540,7 +1540,10 @@ fn method_param_marker_converts_the_inner_type() {
         }),
         "i32"
     );
-    let c_wrapper = generate_method_c_wrapper(&parsed, method).to_string();
+    let c_wrapper = generate_method_c_wrapper(&parsed, method)
+        .unwrap()
+        .0
+        .to_string();
     assert!(
         c_wrapper.contains("let seed = :: miniextendr_api :: Checked (seed) ;"),
         "{c_wrapper}"
@@ -1566,7 +1569,10 @@ fn method_non_na_marker_is_no_na() {
         .find(|m| m.ident == "scale")
         .expect("scale");
     assert!(method.method_attrs.per_param["by"].checks.no_na);
-    let c_wrapper = generate_method_c_wrapper(&parsed, method).to_string();
+    let c_wrapper = generate_method_c_wrapper(&parsed, method)
+        .unwrap()
+        .0
+        .to_string();
     assert!(c_wrapper.contains("__mx_any_na"), "{c_wrapper}");
     assert!(c_wrapper.contains("let by : f64 ="), "{c_wrapper}");
     assert!(
@@ -3776,7 +3782,10 @@ fn self_ref_builder_uses_self_handle_return() {
     assert!(method.returns_self_ref());
     assert!(!method.returns_self());
 
-    let tokens = crate::miniextendr_impl::generate_method_c_wrapper(&parsed, method).to_string();
+    let tokens = crate::miniextendr_impl::generate_method_c_wrapper(&parsed, method)
+        .unwrap()
+        .0
+        .to_string();
     // The C wrapper hands the same SEXP handle back (no clone / rewrap).
     assert!(tokens.contains("self_sexp"));
 
@@ -7965,7 +7974,10 @@ fn method_serde_error_validation() {
 
 fn c_wrapper_tokens(parsed: &ParsedImpl, name: &str) -> String {
     let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
-    crate::miniextendr_impl::generate_method_c_wrapper(parsed, method).to_string()
+    crate::miniextendr_impl::generate_method_c_wrapper(parsed, method)
+        .unwrap()
+        .0
+        .to_string()
 }
 
 /// Every consuming receiver is an instance method (has `self_sexp`), none is
@@ -13253,7 +13265,10 @@ fn explicit_reference_conversion_is_shared_by_all_class_systems() {
         );
         let method = &parsed.methods[0];
         assert!(method.method_attrs.per_param["value"].convert);
-        let code = generate_method_c_wrapper(&parsed, method).to_string();
+        let code = generate_method_c_wrapper(&parsed, method)
+            .unwrap()
+            .0
+            .to_string();
         assert!(code.contains("TryFromRoot"), "{system:?}: {code}");
         assert!(!code.contains("__mx_external_arg"), "{system:?}: {code}");
     }

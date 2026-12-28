@@ -2,6 +2,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 use miniextendr_api::externalptr::RSidecar;
+use miniextendr_api::r_coerce::{RCoerceCharacter, RCoerceError};
 use miniextendr_api::wasm_registry_writer::{CallDefRow, format_wasm_registry};
 use miniextendr_api::{ExternalPtr, MatchArg, SEXP, miniextendr, registry};
 
@@ -87,14 +88,52 @@ impl A_ {
 
 #[miniextendr]
 pub trait Read {
+    const LIMIT: i32;
     fn b(&self) -> i32;
 }
 
 #[miniextendr(env)]
 impl Read for A {
+    const LIMIT: i32 = 42;
+
     fn b(&self) -> i32 {
         self.0 + 4
     }
+}
+
+#[miniextendr]
+impl RCoerceCharacter for A {
+    fn as_character(&self) -> Result<String, RCoerceError> {
+        Ok(self.0.to_string())
+    }
+}
+
+#[test]
+fn trait_routines_belong_to_their_impl_and_register_once() {
+    let mut groups = Vec::new();
+    let calls = registry::call_defs();
+    for entry in registry::MX_TRAIT_IMPLS
+        .iter()
+        .filter(|entry| (entry.type_path)() == std::any::type_name::<A>())
+    {
+        let mut arities = Vec::new();
+        for routine in entry.calls {
+            arities.push(routine.numArgs);
+            // SAFETY: all three collections contain static C names, no sentinels.
+            let matches = |row: &&miniextendr_api::sys::R_CallMethodDef| unsafe {
+                std::ffi::CStr::from_ptr(row.name) == std::ffi::CStr::from_ptr(routine.name)
+            };
+            assert_eq!(registry::MX_CALL_DEFS.iter().filter(matches).count(), 0);
+            assert_eq!(calls.iter().filter(matches).count(), 1);
+        }
+        arities.sort_unstable();
+        groups.push((entry.trait_name, arities));
+    }
+    groups.sort_unstable();
+    assert_eq!(
+        groups,
+        [("RCoerceCharacter", vec![2]), ("Read", vec![1, 2])]
+    );
 }
 
 // The two fields used to share both C symbols and all three private statics.
@@ -226,6 +265,8 @@ fn r_wrappers_and_wasm_use_the_distinct_native_symbols() {
         "C_symbol_joins_A___b",
         "C_symbol_joins_0_2_A__1_b",
         "C_symbol_joins_A__Read__b",
+        "C_symbol_joins_A__Read__LIMIT",
+        "C_symbol_joins_A__RCoerceCharacter__as_character",
         "C_symbol_joins_0_1_A_7_Read__b",
         "C_symbol_joins__mx_rdata_get_Node_sub_id",
         "C_symbol_joins__mx_rdata_set_Node_sub_id",

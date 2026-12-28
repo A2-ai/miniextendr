@@ -179,8 +179,8 @@ unsafe fn cell_data(ptr: &ExternalPtr<SlotHost>) -> *mut core::ffi::c_void {
 // Find by the semantic suffix; the registration prefix uses this test crate's
 // name. Checking arity before the cast keeps these calls matched to the C ABI.
 unsafe fn registration(suffix: &str, arity: i32) -> miniextendr_api::sys::R_CallMethodDef {
-    let entry = miniextendr_api::registry::MX_CALL_DEFS
-        .iter()
+    let entry = miniextendr_api::registry::call_defs()
+        .into_iter()
         .find(|entry| {
             !entry.name.is_null()
                 && unsafe { std::ffi::CStr::from_ptr(entry.name) }
@@ -189,7 +189,7 @@ unsafe fn registration(suffix: &str, arity: i32) -> miniextendr_api::sys::R_Call
         })
         .expect("generated trait wrapper must be registered");
     assert_eq!(entry.numArgs, arity);
-    *entry
+    entry
 }
 
 #[test]
