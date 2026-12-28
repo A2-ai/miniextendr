@@ -66,7 +66,11 @@ fn project(data: Measurements) -> Measurements { data }
 column itself optional; when present it can also contain missing cells.
 `Measurements::try_from(&frame)?` checks the schema and roots each selected
 column independently. Reading a field still uses the normal `RVector` cell
-rules. `#[miniextendr(dataframe(columns, exact))]` rejects undeclared columns.
+rules. The projection checks the first occurrence of each declared column and
+reports duplicate names together with missing, mistyped or ragged columns.
+Undeclared columns are ignored by default. `#[miniextendr(dataframe(columns, exact))]`
+also reports undeclared columns in input order and the positions of names that
+cannot be decoded as text.
 Use `#[dataframe(rename = "dose.mg")]` on a field to read and return the same
 R column name. Other field options apply only to row mode.
 
