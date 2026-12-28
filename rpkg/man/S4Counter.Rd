@@ -43,6 +43,13 @@ names the generic without its \code{r#}.
 
 A static method that returns a default counter (value = 0).
 }
+\details{
+\code{s4_add(x, amount, ...)}:
+
+\describe{
+\item{\code{amount}}{Integer amount to add.}
+}
+}
 \section{Slots}{
 
 \describe{

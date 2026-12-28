@@ -132,8 +132,7 @@ const R_CAUSE: &str = "stop(errorCondition('bad row', class = 'pkg_r_cause', row
 /// as it is.
 #[miniextendr(noexport)]
 pub fn test_condition_with_r_parent() -> i32 {
-    // SAFETY: R's main thread, inside the call's boundary.
-    let cause = unsafe { r_eval_str_global(R_CAUSE) }.expect_err("stop() raises");
+    let cause = r_eval_str_global(R_CAUSE).expect_err("stop() raises");
     RCondition {
         message: "could not read the table".into(),
         class: vec!["pkg_error_read".into()],
@@ -156,8 +155,7 @@ pub fn test_condition_supplied_parent(object: SEXP) -> Result<i32, RError> {
 /// parent.
 #[miniextendr(noexport)]
 pub fn test_condition_from_data_r_parent() -> i32 {
-    // SAFETY: R's main thread, inside the call's boundary.
-    let e = unsafe { r_eval_str_global(R_CAUSE) }.expect_err("stop() raises");
+    let e = r_eval_str_global(R_CAUSE).expect_err("stop() raises");
     RCondition::from_data(&e).raise()
 }
 
@@ -172,12 +170,9 @@ impl TryFromSexp for CheckedRow {
     fn try_from_sexp(sexp: SEXP) -> Result<Self, SexpError> {
         let row = i32::try_from_sexp(sexp)?;
         if row > 2 {
-            // SAFETY: R's main thread, inside the call's boundary.
-            unsafe {
-                r_eval_str_global(
-                    "stop(errorCondition('row out of range', class = 'pkg_row_error', row = 3L))",
-                )
-            }?;
+            r_eval_str_global(
+                "stop(errorCondition('row out of range', class = 'pkg_row_error', row = 3L))",
+            )?;
         }
         Ok(CheckedRow(row))
     }

@@ -22,6 +22,10 @@ use crate::{IsNA, SEXP, SEXPTYPE, SexpExt};
 pub mod group;
 pub use group::{GroupDeclaration, GroupKey, GroupedDataFrame, RealKey, group_rows};
 
+mod reader;
+#[doc(hidden)]
+pub use reader::ColumnReader;
+
 mod shape;
 pub use shape::{DataFrameShape, SplitResults};
 
@@ -1919,12 +1923,10 @@ fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
                 .map_err(|_| DataFrameError::Conversion("invalid first dimension".into()))
         };
     }
-    unsafe {
-        crate::expression::RCall::from_cstr(c"NROW")
-            .quoted_arg(column.get())
-            .eval_base_as::<usize>()
-    }
-    .map_err(|e| DataFrameError::Conversion(e.to_string()))
+    crate::expression::RCall::from_cstr(c"NROW")
+        .quoted_arg(column.get())
+        .eval_base_as::<usize>()
+        .map_err(|e| DataFrameError::Conversion(e.to_string()))
 }
 // endregion
 

@@ -19,10 +19,10 @@ fn renv_constructors_compile() {
     fn assert_env_fn<F: FnOnce() -> REnv>(_f: F) {}
     fn assert_env_result_fn<F: FnOnce() -> Result<REnv, REvalError>>(_f: F) {}
 
-    assert_env_fn(|| unsafe { REnv::global() });
-    assert_env_fn(|| unsafe { REnv::base() });
-    assert_env_fn(|| unsafe { REnv::empty() });
+    assert_env_fn(REnv::global);
+    assert_env_fn(REnv::base);
+    assert_env_fn(REnv::empty);
     assert_env_fn(REnv::base_namespace);
-    assert_env_fn(|| unsafe { REnv::caller() });
-    assert_env_result_fn(|| unsafe { REnv::package_namespace("base") });
+    assert_env_fn(REnv::caller);
+    assert_env_result_fn(|| REnv::package_namespace("base"));
 }

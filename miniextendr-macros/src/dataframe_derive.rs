@@ -3715,8 +3715,6 @@ fn derive_struct_dataframe(
 
         // Pull a named column out of R as an owned `Vec<#elem>` via `TryFromSexp`
         // (NA-aware, ALTREP-materialising), then length-check it against `__nrow`.
-        // Bypasses `DataFrame::column` because its `Error = SexpError` bound is
-        // tighter than the scalar element types' `TryFromSexp::Error`.
         let pull_col = |col_var: &syn::Ident,
                         col_name_str: &str,
                         elem_ty: &syn::Type,
@@ -3738,22 +3736,11 @@ fn derive_struct_dataframe(
                 }
             };
             quote! {
-                let #col_var: ::std::vec::Vec<#elem_ty> = {
-                    let __col_sexp = __view.column_raw(#col_name_str).ok_or_else(|| {
-                        ::std::format!("column `{}` is missing from the data.frame", #col_name_str)
-                    })?;
-                    #convert
-                        .map_err(|e| ::std::format!(
-                            "column `{}` could not be converted to the expected type: {}",
-                            #col_name_str, e
-                        ))?
-                };
-                if #col_var.len() != __nrow {
-                    return ::core::result::Result::Err(::std::format!(
-                        "column `{}` has length {} but data.frame has {} rows",
-                        #col_name_str, #col_var.len(), __nrow
-                    ));
-                }
+                let #col_var: ::std::vec::Vec<#elem_ty> = __mx_reader.read(#col_name_str, "column", |__col_sexp| {
+                    #convert.map_err(|e| ::std::format!(
+                        "column `{}` could not be converted to the expected type: {}", #col_name_str, e
+                    ))
+                })?;
             }
         };
 
@@ -3785,41 +3772,18 @@ fn derive_struct_dataframe(
                             let field_ty = &data.ty;
                             let col_name_str = &data.col_name_str;
                             extracts.push(quote! {
-                                let #col_var: ::std::vec::Vec<#field_ty> = {
-                                    let __col_sexp = __view.column_raw(#col_name_str).ok_or_else(|| {
-                                        ::std::format!("column `{}` is missing from the data.frame", #col_name_str)
-                                    })?;
-                                    // VECSXP check via `SexpExt::is_list` (UFCS — avoids the
-                                    // `List::is_list()` bug that calls `is_pair_list()` instead).
-                                    if <::miniextendr_api::SEXP as ::miniextendr_api::SexpExt>::is_list(&__col_sexp) {
-                                        let __list = unsafe {
-                                            ::miniextendr_api::list::List::from_raw(__col_sexp)
-                                        };
-                                        let __len = __list.len();
-                                        let mut __v: ::std::vec::Vec<#field_ty> = ::std::vec::Vec::with_capacity(__len as usize);
-                                        for __j in 0..__len {
-                                            // in-bounds by construction (0..len)
-                                            let __elt = __list.get(__j).unwrap();
-                                            let __inner: ::std::vec::Vec<#elem_ty> =
-                                                <::std::vec::Vec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elt)
-                                                    .map_err(|e| ::std::format!(
-                                                        "column `{}` element {} could not be converted to the expected type: {}",
-                                                        #col_name_str, __j, e
-                                                    ))?;
-                                            ::std::vec::Vec::push(&mut __v, ::core::convert::Into::into(__inner));
-                                        }
-                                        __v
-                                    } else {
-                                        // Non-list column → every row is an empty collection.
-                                        ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__nrow, |_| ::core::convert::Into::into(::std::vec::Vec::<#elem_ty>::new())))
-                                    }
-                                };
-                                if #col_var.len() != __nrow {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "column `{}` has length {} but data.frame has {} rows",
-                                        #col_name_str, #col_var.len(), __nrow
-                                    ));
-                                }
+                                let #col_var: ::std::vec::Vec<#field_ty> = __mx_reader.list(#col_name_str, |__cell, __j| {
+                                    let __inner = match __cell {
+                                        ::core::option::Option::Some(__elt) =>
+                                            <::std::vec::Vec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elt)
+                                                .map_err(|e| ::std::format!(
+                                                    "column `{}` element {} could not be converted to the expected type: {}",
+                                                    #col_name_str, __j, e
+                                                ))?,
+                                        ::core::option::Option::None => ::std::vec::Vec::<#elem_ty>::new(),
+                                    };
+                                    ::core::result::Result::Ok(::core::convert::Into::into(__inner))
+                                })?;
                             });
                             seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
                             seq_builds.push(quote! { #rust_name: ::core::iter::Iterator::next(&mut #it_var).unwrap() });
@@ -3994,52 +3958,8 @@ fn derive_struct_dataframe(
                     let vals_it_var =
                         format_ident!("__mapiter_{}_values", crate::naming::unraw(rust_name));
 
-                    // Extract helper: walk a VECSXP list-column; NULL/nil element → empty Vec.
-                    let extract_col = |col_var: &syn::Ident,
-                                       col_name: &str,
-                                       elem_ty: &syn::Type| {
-                        quote! {
-                            let #col_var: ::std::vec::Vec<::std::vec::Vec<#elem_ty>> = {
-                                let __col_sexp = __view.column_raw(#col_name).ok_or_else(|| {
-                                    ::std::format!("column `{}` is missing from the data.frame", #col_name)
-                                })?;
-                                if <::miniextendr_api::SEXP as ::miniextendr_api::SexpExt>::is_list(&__col_sexp) {
-                                    let __list = unsafe {
-                                        ::miniextendr_api::list::List::from_raw(__col_sexp)
-                                    };
-                                    let __len = __list.len();
-                                    let mut __v: ::std::vec::Vec<::std::vec::Vec<#elem_ty>> =
-                                        ::std::vec::Vec::with_capacity(__len as usize);
-                                    for __j in 0..__len {
-                                        let __elt = __list.get(__j).unwrap();
-                                        if __elt == ::miniextendr_api::SEXP::nil() {
-                                            ::std::vec::Vec::push(&mut __v, ::std::vec::Vec::new());
-                                        } else {
-                                            let __inner: ::std::vec::Vec<#elem_ty> =
-                                                <::std::vec::Vec<#elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elt)
-                                                    .map_err(|e| ::std::format!(
-                                                        "column `{}` element {} could not be converted: {}",
-                                                        #col_name, __j, e
-                                                    ))?;
-                                            ::std::vec::Vec::push(&mut __v, __inner);
-                                        }
-                                    }
-                                    __v
-                                } else {
-                                    // Non-list column → all rows have empty maps.
-                                    ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__nrow, |_| ::std::vec::Vec::new()))
-                                }
-                            };
-                            if #col_var.len() != __nrow {
-                                return ::core::result::Result::Err(::std::format!(
-                                    "column `{}` has length {} but data.frame has {} rows",
-                                    #col_name, #col_var.len(), __nrow
-                                ));
-                            }
-                        }
-                    };
-                    extracts.push(extract_col(&keys_var, &keys_col_name, key_ty));
-                    extracts.push(extract_col(&vals_var, &vals_col_name, val_ty));
+                    extracts.push(map_reader(&keys_var, &keys_col_name, key_ty, false));
+                    extracts.push(map_reader(&vals_var, &vals_col_name, val_ty, false));
 
                     seq_decls.push(quote! { let mut #keys_it_var = ::core::iter::IntoIterator::into_iter(#keys_var); });
                     seq_decls.push(quote! { let mut #vals_it_var = ::core::iter::IntoIterator::into_iter(#vals_var); });
@@ -4075,7 +3995,6 @@ fn derive_struct_dataframe(
             quote! {
                 use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
                 ::miniextendr_api::optionals::parallel::ensure_pool();
-                let __nrow = __view.nrow();
                 #(#extracts)*
                 let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
                 let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| Self { #(#par_builds),* });
@@ -4084,7 +4003,6 @@ fn derive_struct_dataframe(
         });
 
         let seq_body = quote! {
-            let __nrow = __view.nrow();
             #(#extracts)*
             #(#seq_decls)*
             let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
@@ -4093,7 +4011,11 @@ fn derive_struct_dataframe(
             }
             ::core::result::Result::Ok(__rows)
         };
-        row_readers(seq_body, par_body)
+        row_readers(
+            seq_body,
+            par_body,
+            flat_cols.iter().map(|col| col.col_name_str.as_str()),
+        )
     } else {
         Default::default()
     };
@@ -4699,9 +4621,54 @@ pub(super) struct VariantInfo {
 
 // region: Shared frame readers and enum expansion
 
+/// Struct maps treat NULL cells as empty. In an enum they mark an absent variant.
+fn map_reader(var: &syn::Ident, name: &str, ty: &syn::Type, optional: bool) -> TokenStream {
+    let (missing, present, message) = if optional {
+        (
+            quote!(::core::option::Option::None),
+            quote!(::core::option::Option::Some(__value)),
+            "could not be converted to the expected type",
+        )
+    } else {
+        (
+            quote!(::std::vec::Vec::<#ty>::new()),
+            quote!(__value),
+            "could not be converted",
+        )
+    };
+    quote! {
+        let mut #var = __mx_reader.list(#name, |__cell, __j| {
+            let ::core::option::Option::Some(__elt) = __cell else {
+                return ::core::result::Result::Ok(#missing);
+            };
+            if __elt == ::miniextendr_api::SEXP::nil() {
+                return ::core::result::Result::Ok(#missing);
+            }
+            let __value = <::std::vec::Vec<#ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__elt)
+                .map_err(|e| ::std::format!("column `{}` element {} {}: {}", #name, __j, #message, e))?;
+            ::core::result::Result::Ok(#present)
+        })?;
+    }
+}
+
 /// Override only the row readers this shape supports. Without a parallel
 /// body the trait default moves values through the sequential reader.
-fn row_readers(seq: TokenStream, par: Option<TokenStream>) -> TokenStream {
+fn row_readers<'a>(
+    seq: TokenStream,
+    par: Option<TokenStream>,
+    names: impl Iterator<Item = &'a str>,
+) -> TokenStream {
+    let mut names: Vec<_> = names.collect();
+    names.sort_unstable();
+    names.dedup();
+    let setup = if names.is_empty() {
+        quote!(let __nrow = __view.nrow();)
+    } else {
+        quote! {
+            let mut __mx_reader = __view.column_reader(&[#(#names),*]);
+            let __nrow = __mx_reader.nrow;
+        }
+    };
     let parallel = par.map(|body| {
         quote! {
             ::miniextendr_api::__dataframe_row_when_rayon! {
@@ -4709,6 +4676,7 @@ fn row_readers(seq: TokenStream, par: Option<TokenStream>) -> TokenStream {
                 fn rows_from_dataframe_par(__view: &::miniextendr_api::DataFrame)
                     -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
                 {
+                    #setup
                     #body
                 }
             }
@@ -4719,6 +4687,7 @@ fn row_readers(seq: TokenStream, par: Option<TokenStream>) -> TokenStream {
         fn rows_from_dataframe(__view: &::miniextendr_api::DataFrame)
             -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
         {
+            #setup
             #seq
         }
         #parallel

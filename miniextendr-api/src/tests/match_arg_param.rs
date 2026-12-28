@@ -147,7 +147,7 @@ unsafe fn r_outcome(env: SEXP, input: &str, formal: &str, aliases: &str) -> Outc
   }} else c("ok", r)
 }})"#
     );
-    let value = unsafe { r_eval_str(&code, env) }.unwrap_or_else(|e| panic!("{input}: {e}"));
+    let value = r_eval_str(&code, env).unwrap_or_else(|e| panic!("{input}: {e}"));
     Vec::<String>::try_from_sexp(value).expect("a character vector")
 }
 
@@ -161,7 +161,7 @@ unsafe fn rust_outcome<T: MatchArg>(
     input: &str,
     matcher: impl FnOnce(SEXP) -> Result<T, (String, String)>,
 ) -> Outcome {
-    let value = unsafe { r_eval_str(input, env) }.unwrap_or_else(|e| panic!("{input}: {e}"));
+    let value = r_eval_str(input, env).unwrap_or_else(|e| panic!("{input}: {e}"));
     let value = unsafe { OwnedProtect::new(value) };
     match matcher(value.get()) {
         Ok(choice) => vec!["ok".into(), choice.to_choice().into()],
@@ -251,9 +251,9 @@ unsafe fn helpers_env() -> OwnedProtect {
         unsafe { r_eval_str("new.env(parent = baseenv())", R_GlobalEnv) }.expect("an environment");
     let env = unsafe { OwnedProtect::new(env) };
     for helper in ARG_CHECK_HELPERS {
-        unsafe { r_eval_str(helper, env.get()) }.expect("the preamble helpers parse and evaluate");
+        r_eval_str(helper, env.get()).expect("the preamble helpers parse and evaluate");
     }
-    unsafe { r_eval_str(".miniextendr_conversion_error_class <- NULL", env.get()) }.unwrap();
+    r_eval_str(".miniextendr_conversion_error_class <- NULL", env.get()).unwrap();
     env
 }
 
@@ -612,7 +612,7 @@ unsafe fn r_several_outcome<T: MatchArg>(env: SEXP, input: &str) -> Outcome {
         r_formal::<T>(""),
         r_aliases::<T>()
     );
-    let value = unsafe { r_eval_str(&code, env) }.unwrap_or_else(|e| panic!("{input}: {e}"));
+    let value = r_eval_str(&code, env).unwrap_or_else(|e| panic!("{input}: {e}"));
     Vec::<String>::try_from_sexp(value).expect("a character vector")
 }
 

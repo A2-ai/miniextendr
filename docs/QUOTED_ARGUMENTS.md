@@ -132,19 +132,17 @@ Other tidy-evaluation functions take the quosure through
 [`RCall`](#calls-built-in-rust), tidyselect for one:
 
 ```rust
-use miniextendr_api::{Call, Quosure, SEXP, expression::RCall, miniextendr, sys::R_BaseEnv};
+use miniextendr_api::{Call, Quosure, REnv, SEXP, expression::RCall, miniextendr};
 
 #[miniextendr]
 pub fn select_cols(data: SEXP, cols: Quosure, call: Call) -> SEXP {
-    unsafe {
-        RCall::namespaced("tidyselect", "eval_select")
-            .unwrap_or_else(|e| panic!("{e}"))
-            .quoted_arg(cols.sexp())
-            .quoted_arg(data)
-            .named_arg("allow_rename", SEXP::scalar_logical(false))
-            .named_quoted_arg("error_call", call.sexp())
-            .eval_with_handlers(R_BaseEnv)
-    }
+    RCall::namespaced("tidyselect", "eval_select")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .quoted_arg(cols.sexp())
+        .quoted_arg(data)
+        .named_arg("allow_rename", SEXP::scalar_logical(false))
+        .named_quoted_arg("error_call", call.sexp())
+        .eval_with_handlers(REnv::base().as_sexp())
 }
 ```
 
@@ -197,13 +195,13 @@ The constructors under it are public:
 
 | Constructor | Returns |
 |---|---|
-| `Quosure::from_sexp(&sexp)` | the quosure `sexp` holds, `None` for anything else; a quosure whose expression is a quosure (`rlang::new_quosure(<quosure>)`) gives the innermost one |
-| `Quosure::new(expr, env, &scope)` | `rlang::new_quosure(expr, env)` for a bare expression, rooted by `scope`; a quosure `expr` as it is, through `from_sexp()` |
+| `Quosure::rooted(sexp, &scope)` | the quosure `sexp` holds, rooted by `scope`, `None` for anything else; a quosure whose expression is a quosure (`rlang::new_quosure(<quosure>)`) gives the innermost one |
+| `Quosure::new(expr, env, &scope)` | `rlang::new_quosure(expr, env)` for a bare expression, rooted by `scope`; a quosure `expr` as it is, through `rooted()` |
+| `Quosure::from_sexp(&sexp)` (`unsafe`) | as `rooted()`, for an object the caller roots for as long as the quosure is used |
 
-Both are `unsafe`: they run on R's main thread inside a miniextendr boundary
-(where `eval_tidy()` can evaluate), and the quosure borrows a root the caller
-holds, the SEXP `from_sexp()` reads or the `ProtectScope` (one protection per
-`new()`, one list for all of `args()`). `new()` and `args()` call rlang for a
+The quosure borrows the `ProtectScope` that roots it (one protection per
+`rooted()` or `new()`, one list for all of `args()`). `from_sexp()` takes no
+root, so it is `unsafe`. `new()` and `args()` call rlang for a
 bare expression and panic, naming rlang, when it cannot be loaded. The
 arguments of any call read as `(name, SEXP)` pairs with `PairListExt::args()`
 ([EXPRESSION_EVAL.md](EXPRESSION_EVAL.md#reading-a-call-pairlistext)).
@@ -341,10 +339,12 @@ Two rules follow from the unwind:
 - Don't evaluate from a `Drop` implementation: a jump there would start an
   unwind during an unwind, which aborts.
 
-It must run inside a miniextendr boundary on R's main thread: a
-`#[miniextendr]` body, a `with_r_unwind_protect` closure, an ALTREP callback
-with the `r_unwind` or `rust_unwind` guard (the `unsafe` guard catches
-nothing), a connection callback, a `with_r_thread` closure.
+The boundaries are a `#[miniextendr]` body, a `with_r_unwind_protect` closure,
+an ALTREP callback with the `r_unwind` or `rust_unwind` guard and a connection
+callback. Without one (an embedded R, an ALTREP callback with the `unsafe`
+guard, which catches nothing) the exit is a Rust panic. The evaluators root
+the expression and environment they are given and panic off R's main thread,
+so calling them needs no `unsafe`.
 
 ### Calls built in Rust
 
@@ -359,7 +359,7 @@ call for `error_call`, an expression, a quosure, a symbol) goes in through
 RCall::namespaced("rlang", "warn")?
     .named_arg("message", SEXP::scalar_string_from_str("`old()` is deprecated"))
     .named_arg("class", SEXP::scalar_string_from_str("lifecycle_warning_deprecated"))
-    .eval_with_handlers(R_BaseEnv);
+    .eval_with_handlers(REnv::base().as_sexp());
 ```
 
 ### An R error returned as `Err`
@@ -374,14 +374,12 @@ warnings.
 
 ```rust
 // a `[` method of a data-frame subclass, forwarding to `[.data.frame`
-let out = unsafe {
-    RCall::new("[")
-        .arg(frame)
-        .arg(i)
-        .named_arg("drop", drop)
-        .try_eval_with_handlers(R_BaseEnv)
-}
-.unwrap_or_else(|e| rust_error!(class = "pkg_subset_error", "{e}"));
+let out = RCall::new("[")
+    .arg(frame)
+    .arg(i)
+    .named_arg("drop", drop)
+    .try_eval_with_handlers(REnv::base().as_sexp())
+    .unwrap_or_else(|e| rust_error!(class = "pkg_subset_error", "{e}"));
 ```
 
 ```r
@@ -417,8 +415,7 @@ let keep = match subset.try_eval_in(table) {
         // that are neither columns nor variables
         let unknown = unknown_columns(&subset, table);
         if unknown.is_empty() {
-            // SAFETY: inside the `#[miniextendr]` call.
-            unsafe { e.reraise() }
+            e.reraise()
         }
         rust_error!(class = "pkg_unknown_column", "no column `{}`", unknown.join("`, `"))
     }
@@ -434,7 +431,6 @@ than R's `tryCatch()` frame. Returning `e` as the function's `Err` raises the
 same object once the function returns; `rust_error!(class = .., "{e}")`
 raises the package's own condition instead
 ([CONDITIONS.md](CONDITIONS.md#raising-a-caught-r-error)).
-`reraise()` is `unsafe` because the unwind must reach a miniextendr boundary.
 
 ## Tests
 

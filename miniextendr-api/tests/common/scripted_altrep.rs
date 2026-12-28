@@ -19,9 +19,9 @@ pub fn with_and_without_gctorture(test: impl Fn() + Send + 'static) {
     crate::r_test_utils::with_r_thread(move || {
         test();
         // `with_r_thread` turns this off again when `test` panics.
-        unsafe { r_eval_str_global("gctorture(TRUE)") }.unwrap();
+        r_eval_str_global("gctorture(TRUE)").unwrap();
         test();
-        unsafe { r_eval_str_global("gctorture(FALSE)") }.unwrap();
+        r_eval_str_global("gctorture(FALSE)").unwrap();
     });
 }
 

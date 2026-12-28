@@ -283,14 +283,12 @@ fn a_save_while_a_call_holds_the_value_mutably_is_a_borrow_conflict() {
             // A `&mut self` method running R code that saves the object.
             let mut held = ptr.borrow_mut();
             held.n = 2;
-            // SAFETY: on R's main thread; `ptr` roots `sexp`.
-            let err = unsafe {
-                RCall::new("serialize")
-                    .arg(sexp)
-                    .arg(SEXP::nil())
-                    .eval_base()
-            }
-            .expect_err("the save reads the value through a borrow");
+            // `ptr` roots `sexp`.
+            let err = RCall::new("serialize")
+                .arg(sexp)
+                .arg(SEXP::nil())
+                .eval_base()
+                .expect_err("the save reads the value through a borrow");
             assert!(
                 err.inherits("miniextendr_borrow_conflict"),
                 "{:?}",

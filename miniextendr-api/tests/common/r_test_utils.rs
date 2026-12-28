@@ -69,7 +69,7 @@ where
         if result.is_err() {
             // The test may have panicked under `gctorture(TRUE)`; every later
             // test of this binary would run under it.
-            unsafe { miniextendr_api::expression::r_eval_str_global("gctorture(FALSE)") }
+            miniextendr_api::expression::r_eval_str_global("gctorture(FALSE)")
                 .expect("gctorture(FALSE)");
         }
         let _ = result_tx.send(result);

@@ -158,12 +158,12 @@ pub fn deferred_rng_value() -> i32 {
 #[miniextendr]
 pub fn deferred_nested(f: miniextendr_api::SEXP) -> i32 {
     use miniextendr_api::expression::RCall;
-    use miniextendr_api::sys;
     defer_warning!(class = "pkg_outer", "outer");
     // `eval_with_handlers` rather than `RCall::eval` (which runs under
     // `R_ToplevelExec`, hiding the caller's handlers), so the inner
     // call's warning reaches the same `withCallingHandlers` as this one's.
-    let inner = unsafe { RCall::from_sexp(f).eval_with_handlers(sys::R_GlobalEnv) };
+    let inner = RCall::from_sexp(f)
+        .eval_with_handlers(miniextendr_api::expression::REnv::global().as_sexp());
     i32::try_from_sexp(inner).expect("integer") + 100
 }
 
@@ -497,10 +497,11 @@ pub fn caught_condition_refusal(fail: bool) -> i32 {
 pub fn caught_condition_r_error(f: miniextendr_api::SEXP) -> i32 {
     use miniextendr_api::condition::catch_condition;
     use miniextendr_api::expression::RCall;
-    use miniextendr_api::sys;
-    let value =
-        catch_condition(|| unsafe { RCall::from_sexp(f).eval_with_handlers(sys::R_GlobalEnv) })
-            .unwrap_or_else(|condition| condition.raise());
+    let value = catch_condition(|| {
+        RCall::from_sexp(f)
+            .eval_with_handlers(miniextendr_api::expression::REnv::global().as_sexp())
+    })
+    .unwrap_or_else(|condition| condition.raise());
     i32::try_from_sexp(value).expect("integer")
 }
 

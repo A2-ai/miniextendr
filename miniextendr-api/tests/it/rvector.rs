@@ -1175,14 +1175,13 @@ fn array_try_map_preserves_dimnames_and_column_major_error_positions() {
             }
         });
         assert_eq!(out.dims(), [2, 3]);
-        // SAFETY: both arrays root the label lists and this runs on R's thread.
-        assert!(unsafe {
+        assert!(
             RCall::from_cstr(c"identical")
                 .arg(out.as_sexp().get_dimnames())
                 .arg(a.as_sexp().get_dimnames())
                 .eval_base_as::<bool>()
                 .unwrap()
-        });
+        );
         assert_eq!(out.get([0, 2]).unwrap(), 5.0);
         let message = out.get([1, 1]).unwrap_err().to_string();
         assert!(
@@ -1325,14 +1324,13 @@ fn array_try_zip_map_checks_shape_before_reads_and_keeps_left_labels() {
         let y = RMatrix::from_fn([2, 3], |ij| if ij == [1, 1] { 0 } else { 2 }).unwrap();
         let result = x.try_zip_map(&y, ratio).unwrap();
         assert_eq!(result.dims(), [2, 3]);
-        // SAFETY: both arrays root their attributes on the R thread.
-        assert!(unsafe {
+        assert!(
             RCall::from_cstr(c"identical")
                 .arg(result.as_sexp().get_dimnames())
                 .arg(x.as_sexp().get_dimnames())
                 .eval_base_as::<bool>()
                 .unwrap()
-        });
+        );
         let msg = result.get([1, 1]).unwrap_err().to_string();
         assert!(msg.contains("zero divisor (element 4)"), "{msg}");
         assert_eq!(result.get([0, 2]).unwrap(), 2.5);
@@ -4036,13 +4034,11 @@ fn a_detached_frame_equals_the_selection_and_holds_no_view() {
             let view = frame.select_rows(&idx);
             let plain = view.detach().unwrap();
             assert!(!holds_altrep(plain.as_sexp()), "{} rows", idx.len());
-            let same = unsafe {
-                RCall::new("identical")
-                    .arg(view.as_sexp())
-                    .arg(plain.as_sexp())
-                    .eval_base()
-                    .unwrap()
-            };
+            let same = RCall::new("identical")
+                .arg(view.as_sexp())
+                .arg(plain.as_sexp())
+                .eval_base()
+                .unwrap();
             assert_eq!(same.as_logical(), Some(true), "{} rows", idx.len());
         }
         // Nothing lazy: the same object.
@@ -4192,6 +4188,51 @@ fn frame_selection_stops_at_the_first_match_for_every_requested_name() {
         drop(frame);
         unsafe { sys::R_gc() };
         assert_eq!(selected.column_index::<i32>(2).unwrap(), Some(1));
+    });
+}
+
+#[test]
+fn derived_reader_stops_on_conversion_failure_and_keeps_first_match() {
+    use miniextendr_api::{DataFrameRow, FromDataFrame};
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Record {
+        id: i32,
+        pair: [i32; 2],
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let frame = |expr| {
+            let calls = reads.clone();
+            let frame = DataFrame::try_from_sexp(r(expr).get()).unwrap();
+            let names = RVector::indexed_fn(5, move |i| {
+                calls.set(calls.get() + 1);
+                ["pair_2", "pair_2", "id", "pair_1", "unused"][i].to_owned()
+            })
+            .unwrap();
+            frame.as_sexp().set_names(names.as_sexp());
+            frame
+        };
+        let bad = frame("data.frame(a=2L,b=99L,c='wrong',d=1L,e=0L)");
+        let err = Vec::<Record>::from_dataframe(&bad).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("column `id` could not be converted"),
+            "{err}"
+        );
+        assert_eq!(reads.replace(0), 3);
+
+        let good = frame("data.frame(a=2L,b=99L,c=7L,d=1L,e=0L)");
+        let expected = [Record {
+            id: 7,
+            pair: [1, 2],
+        }];
+        assert_eq!(Vec::<Record>::from_dataframe(&good).unwrap(), expected);
+        assert_eq!(reads.get(), 4);
+        #[cfg(feature = "rayon")]
+        assert_eq!(Vec::<Record>::from_dataframe_par(&good).unwrap(), expected);
     });
 }
 

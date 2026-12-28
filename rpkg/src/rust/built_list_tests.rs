@@ -24,9 +24,7 @@ pub fn built_list_summary(x: Vec<f64>) -> Result<BuiltList, REvalError> {
     let summary: BuiltList = parts.into_list().set_class(&["summary_of", "list"]);
 
     // R reads the list while the handle roots it.
-    // SAFETY: R's main thread, inside this call's boundary; the list is
-    // rooted by `summary`.
-    let fields: Vec<String> = unsafe { RCall::new("names").arg(summary.as_sexp()).eval_base_as() }?;
+    let fields: Vec<String> = RCall::new("names").arg(summary.as_sexp()).eval_base_as()?;
     Ok(summary.set_attr("fields", fields.join(",")))
 }
 

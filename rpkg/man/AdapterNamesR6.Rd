@@ -14,6 +14,15 @@ Static trait method RDefault::default()
 
 Static trait method RFromStr::from_str()
 }
+\details{
+\code{AdapterNamesR6$RHash$hash(.mx_self)}: Compute a hash of this value.
+
+Returns the \code{DefaultHasher} \code{u64} output as a 16-character lowercase
+hex string, which keeps all 64 bits: R has no 64-bit integer, and a
+number would lose the low bits above \code{2^53}.
+
+\code{AdapterNamesR6$RClone$clone(.mx_self)}: Create a deep copy of this value.
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

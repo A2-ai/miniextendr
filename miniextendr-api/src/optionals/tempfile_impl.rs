@@ -42,14 +42,10 @@ fn base_error(error: REvalError) -> RError {
 /// # Panics
 /// Panics outside R's main thread.
 pub fn r_tempdir(check: bool) -> Result<PathBuf, RError> {
-    // SAFETY: with_r_thread checks the calling thread. The call owns its
-    // arguments and eval_base_as roots the result during conversion.
-    let path = with_r_thread(|| unsafe {
-        RCall::from_cstr(c"tempdir")
-            .arg_value(check)
-            .eval_base_as::<String>()
-    })
-    .map_err(base_error)?;
+    let path = RCall::from_cstr(c"tempdir")
+        .arg_value(check)
+        .eval_base_as::<String>()
+        .map_err(base_error)?;
     let path = PathBuf::from(path);
     if !path.is_absolute() {
         return Err(RError::new("R returned a non-absolute session directory"));
@@ -89,9 +85,7 @@ pub fn r_tempfile(
         ))
         .class("invalid_argument"));
     }
-    // SAFETY: the inputs are plain character vectors. RCall roots each
-    // argument and evaluates the call in the base environment on R's thread.
-    with_r_thread(|| unsafe {
+    with_r_thread(|| {
         let call = RCall::from_cstr(c"tempfile").arg_value(pattern);
         let call = match tmpdir {
             Some(dirs) => call.arg_value(dirs),

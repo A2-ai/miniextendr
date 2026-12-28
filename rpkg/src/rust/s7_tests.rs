@@ -554,7 +554,11 @@ pub struct S7NonGenericCollision {
 /// S7 class exercising the #1114 base-name-collision fix.
 #[miniextendr(s7)]
 impl S7NonGenericCollision {
+    /// Create a gauge from a numeric vector.
     /// @param values Numeric vector held by the gauge.
+    /// @return A gauge that stores the supplied values.
+    /// @examples
+    /// S7NonGenericCollision(c(2, 3))
     pub fn new(values: Vec<f64>) -> Self {
         S7NonGenericCollision { values }
     }

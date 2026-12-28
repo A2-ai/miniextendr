@@ -17,14 +17,29 @@
 //! ```ignore
 //! use miniextendr_api::expression::{RCall, REnv};
 //!
-//! unsafe {
-//!     // Call paste0("hello", " world") in the base environment
-//!     let result = RCall::new("paste0")
-//!         .arg(Rf_mkString(c"hello".as_ptr()))
-//!         .arg(Rf_mkString(c" world".as_ptr()))
-//!         .eval(REnv::base().as_sexp())?;
-//! }
+//! // Call paste0("hello", " world") in the base environment
+//! let result = RCall::new("paste0")
+//!     .arg_value("hello")
+//!     .arg_value(" world")
+//!     .eval(REnv::base().as_sexp())?;
 //! ```
+//!
+//! # No `unsafe` needed
+//!
+//! Building a call, naming an environment and evaluating are safe functions:
+//!
+//! - **Thread.** Each checks for R's main thread before it calls R, in release
+//!   builds too, and panics on any other ([`with_r_thread`](crate::with_r_thread)).
+//! - **Rooting.** [`RCall`] roots its function and arguments until it is
+//!   dropped. The evaluators root the expression and the environment they are
+//!   given, so a fresh object can be passed as it is.
+//! - **R errors.** An R error comes back as [`REvalError`], or leaves as a Rust
+//!   unwind that drops the frames it passes ([`eval_with_handlers`]).
+//!
+//! What stays with the caller is what every safe function on a [`SEXP`] asks:
+//! the object is alive when it is passed. A `SEXP` these functions return is
+//! **unprotected**. Root it ([`OwnedProtect`], [`Preserved`]) before the next
+//! allocation, or read it into a Rust value with [`RCall::eval_as`].
 
 use crate::from_r::TryFromSexp;
 use crate::gc_protect::{OwnedProtect, ProtectScope};
@@ -61,22 +76,18 @@ pub struct RSymbol {
 impl RSymbol {
     /// Create or retrieve an interned R symbol.
     ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
-    ///
     /// # Panics
     ///
     /// If `name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
-    pub unsafe fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let c_name = CString::new(name).unwrap_or_else(|e| {
             panic!(
                 "symbol name contains a NUL at byte offset {}",
                 e.nul_position()
             )
         });
-        unsafe { Self::from_cstr(&c_name) }
+        Self::from_cstr(&c_name)
     }
 
     /// Create a symbol from a C string literal.
@@ -84,15 +95,11 @@ impl RSymbol {
     /// This avoids the allocation needed by [`new`](Self::new) when you have
     /// a `&CStr` available (e.g., from `c"name"` literals).
     ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
-    ///
     /// # Panics
     ///
     /// If the name is empty or exceeds 10,000 bytes.
     #[inline]
-    pub unsafe fn from_cstr(name: &CStr) -> Self {
+    pub fn from_cstr(name: &CStr) -> Self {
         let bytes = name.to_bytes();
         assert!(
             !bytes.is_empty(),
@@ -103,6 +110,8 @@ impl RSymbol {
             "variable names are limited to {MAX_NAME_BYTES} bytes"
         );
         Self {
+            // SAFETY: a NUL-terminated name R accepts; the binding checks the
+            // thread. R never frees a symbol.
             sexp: unsafe { Rf_install(name.as_ptr()) },
         }
     }
@@ -126,36 +135,24 @@ pub struct REnv {
 
 impl REnv {
     /// The global environment (`R_GlobalEnv`).
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
     #[inline]
-    pub unsafe fn global() -> Self {
+    pub fn global() -> Self {
         REnv {
             sexp: unsafe { R_GlobalEnv },
         }
     }
 
     /// The base environment (`R_BaseEnv`).
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
     #[inline]
-    pub unsafe fn base() -> Self {
+    pub fn base() -> Self {
         REnv {
             sexp: unsafe { R_BaseEnv },
         }
     }
 
     /// The empty environment (`R_EmptyEnv`).
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
     #[inline]
-    pub unsafe fn empty() -> Self {
+    pub fn empty() -> Self {
         REnv {
             sexp: unsafe { R_EmptyEnv },
         }
@@ -167,10 +164,6 @@ impl REnv {
     /// functions visible to users), this is the base *namespace* (includes
     /// internal helpers). Rarely needed — prefer [`base()`](Self::base) unless
     /// you specifically need unexported base internals.
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
     #[inline]
     pub fn base_namespace() -> Self {
         REnv {
@@ -183,26 +176,21 @@ impl REnv {
     /// Finds the namespace for a loaded package. Use this to evaluate functions
     /// that live in a specific package (e.g., `slot()` from `methods`).
     ///
-    /// This is a safe wrapper around `getNamespace(name)`, evaluated through
-    /// [`RCall::eval`], so a missing namespace returns `Err` instead of
-    /// longjmping through Rust frames.
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
+    /// This is `getNamespace(name)`, evaluated through [`RCall::eval`], so a
+    /// missing namespace returns `Err` instead of longjmping through Rust
+    /// frames.
     ///
     /// # Errors
     ///
     /// R's error when the namespace cannot be loaded (a
-    /// `packageNotFoundError` for a package that is not installed).
-    pub unsafe fn package_namespace(name: &str) -> Result<Self, REvalError> {
-        unsafe {
-            let name_sexp = OwnedProtect::new(SEXP::scalar_string_from_str(name));
-            RCall::new("getNamespace")
-                .arg(name_sexp.get())
-                .eval(R_BaseEnv)
-                .map(|sexp| REnv { sexp })
-        }
+    /// `packageNotFoundError` for a package that is not installed), or a
+    /// `simpleError` when `name` contains a NUL byte.
+    pub fn package_namespace(name: &str) -> Result<Self, REvalError> {
+        refuse_nul(name, "package name")?;
+        RCall::new("getNamespace")
+            .arg_value(name)
+            .eval_base()
+            .map(|sexp| REnv { sexp })
     }
 
     /// The current execution environment.
@@ -212,12 +200,8 @@ impl REnv {
     ///
     /// Useful when you need to evaluate an expression in the caller's context
     /// rather than a fixed well-known environment.
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
     #[inline]
-    pub unsafe fn caller() -> Self {
+    pub fn caller() -> Self {
         REnv {
             sexp: unsafe { sys::R_GetCurrentEnv() },
         }
@@ -225,11 +209,21 @@ impl REnv {
 
     /// Wrap an arbitrary environment SEXP.
     ///
-    /// # Safety
+    /// Like the `SEXP`, the handle does not root the environment: keep it
+    /// reachable while you use the handle.
     ///
-    /// `sexp` must be a valid ENVSXP.
+    /// # Panics
+    ///
+    /// If `sexp` is not an environment.
     #[inline]
-    pub unsafe fn from_sexp(sexp: SEXP) -> Self {
+    pub fn from_sexp(sexp: SEXP) -> Self {
+        // R's frame accessors read the object as an environment unchecked.
+        let actual = sexp.type_of();
+        assert!(
+            actual == crate::SEXPTYPE::ENVSXP,
+            "expected an environment, got {}",
+            actual.type_name()
+        );
         REnv { sexp }
     }
 
@@ -260,14 +254,6 @@ impl REnv {
     /// Rust frames up to the miniextendr boundary, which hands it back to R,
     /// as under [`eval_with_handlers`].
     ///
-    /// # Safety
-    ///
-    /// R's main thread, inside a miniextendr boundary: a `#[miniextendr]`
-    /// function body, a [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect)
-    /// closure, an ALTREP callback with the `r_unwind` or `rust_unwind` guard,
-    /// a connection callback, a [`with_r_thread`](crate::with_r_thread)
-    /// closure.
-    ///
     /// # Returns
     ///
     /// The value, **unprotected**. A plain binding, or a forced promise,
@@ -281,8 +267,8 @@ impl REnv {
     /// # Panics
     ///
     /// Panics if `name` contains a null byte.
-    pub unsafe fn get(&self, name: &str) -> Option<SEXP> {
-        unsafe { self.lookup(name, false) }
+    pub fn get(&self, name: &str) -> Option<SEXP> {
+        self.lookup(name, false)
     }
 
     /// The value bound to `name` in this environment or the nearest enclosing
@@ -293,10 +279,6 @@ impl REnv {
     /// forced, an active binding is called. The search stops at the first
     /// binding of `name`, whatever its value.
     ///
-    /// # Safety
-    ///
-    /// As [`get`](Self::get).
-    ///
     /// # Returns
     ///
     /// The value, **unprotected**, as [`get`](Self::get) returns it.
@@ -304,8 +286,8 @@ impl REnv {
     /// # Panics
     ///
     /// Panics if `name` contains a null byte.
-    pub unsafe fn get_inherits(&self, name: &str) -> Option<SEXP> {
-        unsafe { self.lookup(name, true) }
+    pub fn get_inherits(&self, name: &str) -> Option<SEXP> {
+        self.lookup(name, true)
     }
 
     /// Whether this environment's own frame binds `name`, as R's
@@ -318,15 +300,11 @@ impl REnv {
     ///
     /// No R code runs, so it needs no miniextendr boundary.
     ///
-    /// # Safety
-    ///
-    /// R's main thread.
-    ///
     /// # Panics
     ///
     /// Panics if `name` contains a null byte.
-    pub unsafe fn exists(&self, name: &str) -> bool {
-        unsafe { self.exists_named(name, false) }
+    pub fn exists(&self, name: &str) -> bool {
+        self.exists_named(name, false)
     }
 
     /// Whether this environment or an enclosing one binds `name`, as R's
@@ -339,18 +317,14 @@ impl REnv {
     /// each frame the same way. Neither runs R code of the caller's, so it
     /// needs no miniextendr boundary.
     ///
-    /// # Safety
-    ///
-    /// R's main thread.
-    ///
     /// # Panics
     ///
     /// Panics if `name` contains a null byte.
-    pub unsafe fn exists_inherits(&self, name: &str) -> bool {
-        unsafe { self.exists_named(name, true) }
+    pub fn exists_inherits(&self, name: &str) -> bool {
+        self.exists_named(name, true)
     }
 
-    unsafe fn exists_named(&self, name: &str, inherits: bool) -> bool {
+    fn exists_named(&self, name: &str, inherits: bool) -> bool {
         assert!(
             !name.contains('\0'),
             "a binding name must not contain null bytes"
@@ -370,14 +344,10 @@ impl REnv {
     /// R 4.5 and later read it natively (`R_ParentEnv`); R 4.4 evaluates
     /// `base::parent.env()`. Neither runs R code of the caller's.
     ///
-    /// # Safety
-    ///
-    /// R's main thread.
-    ///
     /// # Returns
     ///
     /// The parent, which this environment keeps reachable while it is.
-    pub unsafe fn parent(&self) -> Option<REnv> {
+    pub fn parent(&self) -> Option<REnv> {
         unsafe {
             if self.sexp == R_EmptyEnv {
                 return None;
@@ -445,15 +415,13 @@ impl REnv {
     /// package is loaded), or a locked binding. Assigning to an active binding
     /// calls its function with `value`.
     ///
-    /// # Safety
-    ///
-    /// As [`get`](Self::get). `value` is a valid SEXP; it needs no root of
-    /// its own, and the binding keeps it reachable afterwards.
+    /// `value` needs no root of its own, and the binding keeps it reachable
+    /// afterwards.
     ///
     /// # Panics
     ///
     /// Panics if `name` contains a null byte.
-    pub unsafe fn define(&self, name: &str, value: SEXP) {
+    pub fn define(&self, name: &str, value: SEXP) {
         assert!(
             !name.contains('\0'),
             "a binding name must not contain null bytes"
@@ -465,12 +433,16 @@ impl REnv {
     ///
     /// # Safety
     ///
-    /// As [`define`](Self::define); `symbol` is a SYMSXP.
+    /// `symbol` is a SYMSXP.
     pub(crate) unsafe fn define_symbol(&self, symbol: SEXP, value: SEXP) {
         unsafe { self.define_with_symbol(value, || symbol) }
     }
 
     /// As `define_symbol`, resolving the symbol after the inputs are rooted.
+    ///
+    /// # Safety
+    ///
+    /// `symbol` returns a SYMSXP.
     unsafe fn define_with_symbol(&self, value: SEXP, symbol: impl FnOnce() -> SEXP) {
         struct Define {
             symbol: SEXP,
@@ -498,11 +470,7 @@ impl REnv {
     }
 
     /// [`get`](Self::get) and [`get_inherits`](Self::get_inherits).
-    ///
-    /// # Safety
-    ///
-    /// As [`get`](Self::get).
-    unsafe fn lookup(&self, name: &str, inherits: bool) -> Option<SEXP> {
+    fn lookup(&self, name: &str, inherits: bool) -> Option<SEXP> {
         assert!(
             !name.contains('\0'),
             "a binding name must not contain null bytes"
@@ -569,20 +537,15 @@ impl REnv {
 ///
 /// ```ignore
 /// use miniextendr_api::expression::RCall;
-/// use miniextendr_api::sys;
 ///
-/// unsafe {
-///     // seq_len(10)
-///     let result = RCall::new("seq_len")
-///         .arg(SEXP::scalar_integer(10))
-///         .eval_base()?;
+/// // seq_len(10)
+/// let result = RCall::new("seq_len").arg_value(10).eval_base()?;
 ///
-///     // paste(x, collapse = ", ")
-///     let result = RCall::new("paste")
-///         .arg(some_sexp)
-///         .named_arg("collapse", sys::Rf_mkString(c", ".as_ptr()))
-///         .eval_base()?;
-/// }
+/// // paste(x, collapse = ", ")
+/// let result = RCall::new("paste")
+///     .arg(some_sexp)
+///     .named_value("collapse", ", ")
+///     .eval_base()?;
 /// ```
 pub struct RCall {
     /// Private pairlist head. Its CAR roots the callable and its CDR reaches
@@ -599,16 +562,15 @@ pub struct RCall {
 impl RCall {
     /// Start with the callable in the private head. It may be a fresh closure.
     #[inline]
-    unsafe fn from_callable(fun: SEXP) -> Self {
-        unsafe {
-            let _fun = needs_root(fun).then(|| OwnedProtect::new(fun));
-            let head = Preserved::new(fun.cons(SEXP::nil()));
-            let tail = Cell::new(Some(head.as_sexp()));
-            Self {
-                head,
-                tail,
-                bound: None,
-            }
+    fn from_callable(fun: SEXP) -> Self {
+        // SAFETY: `type_of` in `needs_root` has checked the thread.
+        let _fun = needs_root(fun).then(|| unsafe { OwnedProtect::new(fun) });
+        let head = Preserved::new(fun.cons(SEXP::nil()));
+        let tail = Cell::new(Some(head.as_sexp()));
+        Self {
+            head,
+            tail,
+            bound: None,
         }
     }
 
@@ -616,48 +578,39 @@ impl RCall {
     ///
     /// The function is looked up via `Rf_install`, which returns an interned symbol.
     ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
-    ///
     /// # Panics
     ///
     /// If `fun_name` is empty, contains a null byte, or exceeds 10,000 bytes.
     #[inline]
-    pub unsafe fn new(fun_name: &str) -> Self {
+    pub fn new(fun_name: &str) -> Self {
         let c_name = CString::new(fun_name).unwrap_or_else(|e| {
             panic!(
                 "function name contains a NUL at byte offset {}",
                 e.nul_position()
             )
         });
-        unsafe { Self::from_cstr(&c_name) }
+        Self::from_cstr(&c_name)
     }
 
     /// Start building a call to a function given as a C string literal.
     ///
     /// More efficient than [`new`](Self::new) when a `&CStr` is available.
     ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
-    ///
     /// # Panics
     ///
     /// If the name is empty or exceeds 10,000 bytes.
     #[inline]
-    pub unsafe fn from_cstr(fun_name: &CStr) -> Self {
-        unsafe { Self::from_callable(RSymbol::from_cstr(fun_name).as_sexp()) }
+    pub fn from_cstr(fun_name: &CStr) -> Self {
+        Self::from_callable(RSymbol::from_cstr(fun_name).as_sexp())
     }
 
     /// Start building a call with a function SEXP (closure, builtin, etc.).
     ///
-    /// # Safety
-    ///
-    /// `fun` must be a valid SEXP representing a callable R object.
+    /// The builder roots `fun`, which may be a fresh closure. R reports an
+    /// object that is not a function when the call is evaluated.
     #[inline]
-    pub unsafe fn from_sexp(fun: SEXP) -> Self {
-        unsafe { Self::from_callable(fun) }
+    pub fn from_sexp(fun: SEXP) -> Self {
+        Self::from_callable(fun)
     }
 
     /// Append directly to the final argument pairlist. After a build, copy
@@ -666,7 +619,7 @@ impl RCall {
         // SAFETY: the builder stays on R's thread. An inline argument must
         // survive symbol installation, a possible copy and the cons itself.
         let _value = needs_root(value).then(|| unsafe { OwnedProtect::new(value) });
-        let tag = name.map(|name| unsafe { RSymbol::from_cstr(name).as_sexp() });
+        let tag = name.map(|name| RSymbol::from_cstr(name).as_sexp());
         let tail = self.tail.get().unwrap_or_else(|| {
             // Only the arguments were shared. Keep the callable and its
             // original preserve, and attach the copy before allocating again.
@@ -749,14 +702,12 @@ impl RCall {
     /// raises "'...' used in an incorrect context".
     #[inline]
     pub fn dots(self) -> Self {
-        // SAFETY: symbols are interned for the session and need no root.
-        self.arg(unsafe { dots_symbol() })
+        self.arg(dots_symbol())
     }
 
     /// Whether the call passes `...` ([`dots`](Self::dots)).
     pub(crate) fn has_dots(&self) -> bool {
-        // SAFETY: as in `dots`.
-        let dots = unsafe { dots_symbol() };
+        let dots = dots_symbol();
         self.head
             .cdr()
             .args()
@@ -772,7 +723,7 @@ impl RCall {
     /// for `eval()`. Any other value passes through `quote()` unchanged.
     #[inline]
     pub fn quoted_arg(self, value: SEXP) -> Self {
-        let quoted = unsafe { quote(value) };
+        let quoted = quote(value);
         self.arg(quoted)
     }
 
@@ -784,7 +735,7 @@ impl RCall {
     /// If the name is invalid (see [`named_arg`](Self::named_arg)).
     #[inline]
     pub fn named_quoted_arg(self, name: &str, value: SEXP) -> Self {
-        let quoted = unsafe { quote(value) };
+        let quoted = quote(value);
         self.named_arg(name, quoted)
     }
 
@@ -867,7 +818,7 @@ impl RCall {
         // SAFETY: the builder stays on R's thread. An inline value must
         // survive the allocations below.
         let _value = needs_root(value).then(|| unsafe { OwnedProtect::new(value) });
-        let symbol = unsafe { RSymbol::from_cstr(&c_name) }.as_sexp();
+        let symbol = RSymbol::from_cstr(&c_name).as_sexp();
         assert!(
             symbol != self.head.car() || !value.is_function(),
             "cannot bind a function to `{name}`: the call would call it instead of \
@@ -905,13 +856,9 @@ impl RCall {
     /// it is complete.
     ///
     /// The returned SEXP is **unprotected**. The caller must protect it if
-    /// further allocations will occur before use.
-    ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread. The builder keeps the callable
-    /// and every argument rooted until it is dropped.
-    pub unsafe fn build(&self) -> SEXP {
+    /// further allocations will occur before use. The builder keeps the
+    /// callable and every argument rooted until it is dropped.
+    pub fn build(&self) -> SEXP {
         self.tail.set(None);
         self.head.car().lcons(self.head.cdr())
     }
@@ -938,28 +885,22 @@ impl RCall {
     /// }
     /// ```
     ///
-    /// # Safety
-    ///
-    /// - Must be called from the R main thread.
-    /// - `env` must be a valid ENVSXP.
-    /// - The builder must not outlive the active R session.
+    /// `env` needs no root of its own. An `env` that is not an environment is
+    /// R's error, or a panic for a call with a bound argument
+    /// ([`bound_arg`](Self::bound_arg)). The other evaluators do the same.
     ///
     /// # Returns
     ///
     /// - `Ok(SEXP)` with the result (unprotected — caller should protect if needed)
     /// - `Err(REvalError)` with R's error condition on failure
-    pub unsafe fn eval(&self, env: SEXP) -> Result<SEXP, REvalError> {
-        unsafe { self.eval_using(env, try_eval) }
+    pub fn eval(&self, env: SEXP) -> Result<SEXP, REvalError> {
+        self.eval_using(env, try_eval)
     }
 
-    /// Evaluate in `R_BaseEnv`.
-    ///
-    /// # Safety
-    ///
-    /// Same as [`eval`](Self::eval).
+    /// Evaluate in `R_BaseEnv`, as [`eval`](Self::eval) does.
     #[inline]
-    pub unsafe fn eval_base(&self) -> Result<SEXP, REvalError> {
-        unsafe { self.eval(R_BaseEnv) }
+    pub fn eval_base(&self) -> Result<SEXP, REvalError> {
+        self.eval(REnv::base().as_sexp())
     }
 
     /// Evaluate the call in `env`, as [`eval`](Self::eval) does, and read the
@@ -980,33 +921,27 @@ impl RCall {
     /// views the value (`SEXP`, `List`) comes back unrooted, as
     /// from [`eval`](Self::eval); read into an owned type (`Vec<T>`,
     /// `String`, a struct) or protect it.
-    ///
-    /// # Safety
-    ///
-    /// As [`eval`](Self::eval).
-    pub unsafe fn eval_as<T>(&self, env: SEXP) -> Result<T, REvalError>
+    pub fn eval_as<T>(&self, env: SEXP) -> Result<T, REvalError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
         T::Error: std::fmt::Display,
     {
+        let value = self.eval(env)?;
+        // SAFETY: R's main thread, or `eval` would have panicked.
         unsafe {
-            let value = OwnedProtect::new(self.eval(env)?);
+            let value = OwnedProtect::new(value);
             T::try_from_sexp(value.get()).map_err(|e| REvalError::simple_error(&e.to_string()))
         }
     }
 
     /// [`eval_as`](Self::eval_as) in `R_BaseEnv`.
-    ///
-    /// # Safety
-    ///
-    /// As [`eval`](Self::eval).
     #[inline]
-    pub unsafe fn eval_base_as<T>(&self) -> Result<T, REvalError>
+    pub fn eval_base_as<T>(&self) -> Result<T, REvalError>
     where
         T: TryFromSexp<Access: crate::from_r::access::RawReadable>,
         T::Error: std::fmt::Display,
     {
-        unsafe { self.eval_as(R_BaseEnv) }
+        self.eval_as(REnv::base().as_sexp())
     }
 
     /// Evaluate the call in `env` in the caller's R context, keeping R's
@@ -1018,12 +953,10 @@ impl RCall {
     ///
     /// ```ignore
     /// // `cols` is a `Quosure` parameter, `data` a data frame.
-    /// let selected = unsafe {
-    ///     RCall::namespaced("tidyselect", "eval_select")?
-    ///         .arg(cols.sexp())
-    ///         .arg(data)
-    ///         .eval_with_handlers(R_BaseEnv)
-    /// };
+    /// let selected = RCall::namespaced("tidyselect", "eval_select")?
+    ///     .arg(cols.sexp())
+    ///     .arg(data)
+    ///     .eval_with_handlers(REnv::base().as_sexp());
     /// ```
     ///
     /// A column that does not exist raises tidyselect's own error (class
@@ -1033,12 +966,9 @@ impl RCall {
     /// handlers still see warnings and messages, use
     /// [`try_eval_with_handlers`](Self::try_eval_with_handlers).
     ///
-    /// # Safety
-    ///
-    /// As [`eval_with_handlers`]: R's main thread, inside a miniextendr
-    /// boundary, `env` an environment. The result is unprotected.
-    pub unsafe fn eval_with_handlers(&self, env: SEXP) -> SEXP {
-        unsafe { self.eval_using(env, eval_with_handlers) }
+    /// The result is unprotected.
+    pub fn eval_with_handlers(&self, env: SEXP) -> SEXP {
+        self.eval_using(env, crate::unwind_protect::eval_unwinding)
     }
 
     /// Evaluate the call in `env` in the caller's R context, keeping R's
@@ -1053,14 +983,12 @@ impl RCall {
     /// subclass, say:
     ///
     /// ```ignore
-    /// let out = unsafe {
-    ///     RCall::new("[")
-    ///         .arg(frame)
-    ///         .arg(i)
-    ///         .named_arg("drop", drop)
-    ///         .try_eval_with_handlers(R_BaseEnv)
-    /// }
-    /// .unwrap_or_else(|e| rust_error!(class = "pkg_subset_error", "{e}"));
+    /// let out = RCall::new("[")
+    ///     .arg(frame)
+    ///     .arg(i)
+    ///     .named_arg("drop", drop)
+    ///     .try_eval_with_handlers(REnv::base().as_sexp())
+    ///     .unwrap_or_else(|e| rust_error!(class = "pkg_subset_error", "{e}"));
     /// ```
     ///
     /// `x[1, drop = FALSE]` warns that `drop` is ignored; the user's
@@ -1068,24 +996,31 @@ impl RCall {
     /// ("undefined columns selected") comes back as `Err` and is raised again
     /// under `pkg_subset_error`.
     ///
-    /// # Safety
-    ///
-    /// As [`try_eval_with_handlers`]: R's main thread, inside a miniextendr
-    /// boundary, `env` an environment. The value is unprotected.
-    pub unsafe fn try_eval_with_handlers(&self, env: SEXP) -> Result<SEXP, REvalError> {
-        unsafe { self.eval_using(env, try_eval_with_handlers) }
+    /// The value is unprotected.
+    pub fn try_eval_with_handlers(&self, env: SEXP) -> Result<SEXP, REvalError> {
+        self.eval_using(env, try_eval_unwinding)
     }
 
     /// Root the environment before allocating the call. Bound arguments get a
-    /// fresh environment enclosed by it.
-    unsafe fn eval_using<R>(&self, env: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
+    /// fresh environment enclosed by it. `eval` gets a rooted call and
+    /// environment on R's main thread, and must accept any R object as the
+    /// environment (`Rf_eval` refuses what is not one).
+    fn eval_using<R>(&self, env: SEXP, eval: unsafe fn(SEXP, SEXP) -> R) -> R {
+        // SAFETY: the first protect checks the thread. Both guards drop in
+        // reverse order.
         unsafe {
             let env = OwnedProtect::new(env);
             let call = OwnedProtect::new(self.build());
             let Some(bound) = &self.bound else {
                 return eval(call.get(), env.get());
             };
-            let scope = OwnedProtect::new(sys::R_NewEnv(env.get(), crate::Rboolean::FALSE, 0));
+            // `R_NewEnv` takes any object as the enclosure.
+            let enclosure = REnv::from_sexp(env.get());
+            let scope = OwnedProtect::new(sys::R_NewEnv(
+                enclosure.as_sexp(),
+                crate::Rboolean::FALSE,
+                0,
+            ));
             let mut next = bound.cdr();
             while !next.is_nil() {
                 // The environment is new and unlocked, so no binding can fail.
@@ -1105,10 +1040,6 @@ impl RCall {
     /// This is the runtime counterpart of the lowered `pkg::fn(args…)` form
     /// in `r!(pkg::fn(args…))`.
     ///
-    /// # Safety
-    ///
-    /// Must be called from the R main thread.
-    ///
     /// # Panics
     ///
     /// If either name is empty or exceeds 10,000 bytes.
@@ -1117,10 +1048,12 @@ impl RCall {
     ///
     /// A `simpleError` if either name contains a NUL byte, or R's condition if
     /// namespace lookup fails (package not installed, or no such function).
-    pub unsafe fn namespaced(pkg: &str, fun_name: &str) -> Result<Self, REvalError> {
+    pub fn namespaced(pkg: &str, fun_name: &str) -> Result<Self, REvalError> {
+        // SAFETY: the first `RSymbol` checks the thread, and the scope roots
+        // the call for the evaluation.
         unsafe {
             // Build (:: pkg fun_name) as a LANGSXP and evaluate it to get the closure.
-            let ns_op = Rf_install(c"::".as_ptr());
+            let ns_op = RSymbol::from_cstr(c"::").as_sexp();
             let pkg = CString::new(pkg)
                 .map_err(|_| REvalError::simple_error("package name contains a NUL byte"))?;
             let fun = CString::new(fun_name)
@@ -1146,13 +1079,9 @@ impl RCall {
     }
 }
 
-/// The symbol `...`.
-///
-/// # Safety
-///
-/// R's main thread. Symbols are never collected.
-unsafe fn dots_symbol() -> SEXP {
-    unsafe { Rf_install(c"...".as_ptr()) }
+/// The symbol `...`. Symbols are never collected.
+fn dots_symbol() -> SEXP {
+    RSymbol::from_cstr(c"...").as_sexp()
 }
 
 /// Build and evaluate `target$name` — the R `$` extraction operator.
@@ -1168,29 +1097,29 @@ unsafe fn dots_symbol() -> SEXP {
 ///     .eval_base()
 /// ```
 ///
-/// with the name argument protected while the call is built.
-///
-/// # Safety
-///
-/// - Must be called from the R main thread.
-/// - `target` must be a valid SEXP (typically a list, environment, or S4
-///   object that supports `$` extraction).
+/// `target` is typically a list, an environment, or an S4 object that supports
+/// `$` extraction. It needs no root of its own.
 ///
 /// # Returns
 ///
 /// - `Ok(SEXP)` with the extracted value (unprotected — caller should protect if needed).
-/// - `Err(REvalError)` with R's error if `$` extraction fails.
-pub unsafe fn dollar_extract(target: SEXP, name: &str) -> Result<SEXP, REvalError> {
-    unsafe {
-        let target = OwnedProtect::new(target);
-        let name_sexp = OwnedProtect::new(SEXP::scalar_string_from_str(name));
-        RCall::new("$")
-            .arg(target.get())
-            .arg(name_sexp.get())
-            .eval_base()
-    }
+/// - `Err(REvalError)` with R's error if `$` extraction fails, or a
+///   `simpleError` when `name` contains a NUL byte.
+pub fn dollar_extract(target: SEXP, name: &str) -> Result<SEXP, REvalError> {
+    refuse_nul(name, "element name")?;
+    RCall::new("$").arg(target).arg_value(name).eval_base()
 }
 // endregion
+
+/// R's strings hold no NUL byte: making one of such text raises an R error,
+/// which would jump over the Rust frames of a caller. Return it instead.
+fn refuse_nul(text: &str, what: &str) -> Result<(), REvalError> {
+    if text.as_bytes().contains(&0) {
+        // SAFETY: making the condition checks the thread.
+        return Err(unsafe { REvalError::simple_error(&format!("{what} contains a NUL byte")) });
+    }
+    Ok(())
+}
 
 /// Whether `value` needs a GC root while Rust holds it across an allocation.
 ///
@@ -1209,11 +1138,8 @@ fn needs_root(value: SEXP) -> bool {
 
 /// `quote(<value>)`, unprotected. `value` is rooted across the allocation
 /// unless it is a symbol ([`needs_root`]).
-///
-/// # Safety
-///
-/// R's main thread.
-unsafe fn quote(value: SEXP) -> SEXP {
+fn quote(value: SEXP) -> SEXP {
+    // SAFETY: `type_of` in `needs_root` has checked the thread.
     unsafe {
         let _value = needs_root(value).then(|| OwnedProtect::new(value));
         let quote = Rf_install(c"quote".as_ptr());
@@ -1260,20 +1186,27 @@ unsafe fn quote(value: SEXP) -> SEXP {
 /// `Drop` implementation: an exit there would start an unwind during an
 /// unwind, which aborts.
 ///
-/// # Safety
+/// The boundaries are a `#[miniextendr]` function body, a
+/// [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect)
+/// closure, an ALTREP callback with the `r_unwind` or `rust_unwind` guard and
+/// a connection callback. Without one (an embedded R, an ALTREP callback with
+/// the `unsafe` guard), an exit is a Rust panic: it unwinds as far as a panic
+/// at the same place would.
 ///
-/// - R's main thread, inside a miniextendr boundary: a `#[miniextendr]`
-///   function body, a [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect)
-///   closure, an ALTREP callback with the `r_unwind` or `rust_unwind` guard
-///   (not `unsafe`, which catches nothing), a connection callback, a
-///   [`with_r_thread`](crate::with_r_thread) closure.
-/// - `expr` and `env` stay rooted for the call; `env` is an environment.
+/// `expr` and `env` need no root of their own. An `env` that is not an
+/// environment is R's error.
 ///
 /// # Returns
 ///
 /// The value, **unprotected**: protect it before the next allocation.
-pub unsafe fn eval_with_handlers(expr: SEXP, env: SEXP) -> SEXP {
-    unsafe { crate::unwind_protect::eval_unwinding(expr, env) }
+pub fn eval_with_handlers(expr: SEXP, env: SEXP) -> SEXP {
+    // SAFETY: the first protect checks the thread; both inputs are rooted
+    // before the evaluation allocates.
+    unsafe {
+        let expr = OwnedProtect::new(expr);
+        let env = OwnedProtect::new(env);
+        crate::unwind_protect::eval_unwinding(expr.get(), env.get())
+    }
 }
 
 /// Evaluate `expr` in `env` in the caller's R context, as
@@ -1308,27 +1241,32 @@ pub unsafe fn eval_with_handlers(expr: SEXP, env: SEXP) -> SEXP {
 /// function) has no [`call`](REvalError::call), and code at the top of `expr`
 /// that inspects the call stack (`sys.call()`) sees the `tryCatch()` frames.
 ///
-/// The rules of [`eval_with_handlers`] for the unwind hold here too: don't
-/// catch it with `std::panic::catch_unwind` on its way to the boundary, and
-/// don't call this from a `Drop` implementation.
-///
-/// # Safety
-///
-/// As [`eval_with_handlers`]:
-///
-/// - R's main thread, inside a miniextendr boundary: a `#[miniextendr]`
-///   function body, a [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect)
-///   closure, an ALTREP callback with the `r_unwind` or `rust_unwind` guard
-///   (not `unsafe`, which catches nothing), a connection callback, a
-///   [`with_r_thread`](crate::with_r_thread) closure.
-/// - `expr` and `env` stay rooted for the call; `env` is an environment.
+/// The rules of [`eval_with_handlers`] for the unwind and for the arguments
+/// hold here too: don't catch the unwind with `std::panic::catch_unwind` on
+/// its way to the boundary, and don't call this from a `Drop` implementation.
 ///
 /// # Returns
 ///
 /// - `Ok(SEXP)` with the value, **unprotected**: protect it before the next
 ///   allocation.
 /// - `Err(REvalError)` with R's error condition.
-pub unsafe fn try_eval_with_handlers(expr: SEXP, env: SEXP) -> Result<SEXP, REvalError> {
+pub fn try_eval_with_handlers(expr: SEXP, env: SEXP) -> Result<SEXP, REvalError> {
+    // SAFETY: as in `eval_with_handlers`.
+    unsafe {
+        let expr = OwnedProtect::new(expr);
+        let env = OwnedProtect::new(env);
+        try_eval_unwinding(expr.get(), env.get())
+    }
+}
+
+/// [`try_eval_with_handlers`] for an expression and environment the caller
+/// has rooted.
+///
+/// # Safety
+///
+/// R's main thread; `expr` and `env` rooted for the call. The value is
+/// unprotected.
+pub(crate) unsafe fn try_eval_unwinding(expr: SEXP, env: SEXP) -> Result<SEXP, REvalError> {
     let mut args = EvalArgs { expr, env };
     unsafe { try_call_with_handlers(eval_body, (&raw mut args).cast()) }
 }
@@ -1338,13 +1276,11 @@ pub unsafe fn try_eval_with_handlers(expr: SEXP, env: SEXP) -> Result<SEXP, REva
 // region: r_eval_str (runtime string parse + eval)
 
 /// Convert a Rust binding for [`r!`](crate::r), reporting conversion failures
-/// like [`RCall::eval_as`] reports a result it cannot read.
-///
-/// # Safety
-///
-/// R's main thread. The caller must root the returned SEXP before allocating.
+/// like [`RCall::eval_as`] reports a result it cannot read. The SEXP is
+/// unprotected.
 #[doc(hidden)]
-pub unsafe fn __mx_interpolate(value: impl IntoR) -> Result<SEXP, REvalError> {
+pub fn __mx_interpolate(value: impl IntoR) -> Result<SEXP, REvalError> {
+    // SAFETY: making the condition checks the thread.
     value.try_into_sexp().map_err(|error| unsafe {
         REvalError::simple_error(&crate::condition::RConditionData::message(&error))
     })
@@ -1353,10 +1289,8 @@ pub unsafe fn __mx_interpolate(value: impl IntoR) -> Result<SEXP, REvalError> {
 /// Parse a string of R source and evaluate it in `env`.
 ///
 /// This is the runtime workhorse behind the [`r_str!`](crate::r_str) and
-/// [`r!`](crate::r) macros. It performs the full
-/// `R_ParseVector` → check status → `Rf_eval` ladder with correct GC
-/// protection on every intermediate SEXP, so callers never have to hand-roll
-/// `OwnedProtect` around the parse tree.
+/// [`r!`](crate::r) macros: `R_ParseVector`, the check of its status and
+/// `Rf_eval`, with every intermediate object rooted.
 ///
 /// Only the **last** top-level expression's value is returned (matching R's
 /// `eval(parse(text = ...))` semantics): each parsed expression is evaluated in
@@ -1364,91 +1298,91 @@ pub unsafe fn __mx_interpolate(value: impl IntoR) -> Result<SEXP, REvalError> {
 /// the value of the final one is returned. An empty / whitespace-only string
 /// yields `R_NilValue`.
 ///
-/// # Safety
-///
-/// - Must be called from the R main thread. The parse and eval FFI calls go
-///   through the checked `#[r_ffi_checked]` variants, which panic on any other
-///   thread. The returned SEXP must not outlive the R session.
-/// - `env` must be a valid ENVSXP.
+/// `env` needs no root of its own. Off R's main thread this panics.
 ///
 /// # Returns
 ///
 /// - `Ok(SEXP)` with the value of the last expression (**unprotected** — the
 ///   caller should protect it if further allocations will occur before use).
-/// - `Err(REvalError)` if evaluation raises an R error: R's condition, caught
-///   as in [`RCall::eval`], so it never longjmps through Rust frames. A parse
-///   failure (syntax error / incomplete input) has no R condition; it comes
-///   back as a `simpleError` whose message names the failure and the source.
+/// - `Err(REvalError)` if parsing or evaluation raises an R error: R's
+///   condition, caught as in [`RCall::eval`], so it never longjmps through
+///   Rust frames. R's lexer raises some syntax errors itself (a malformed
+///   escape, `"\xZZ"`). Any other parse failure (syntax error / incomplete
+///   input) has no R condition; it comes back as a `simpleError` whose message
+///   names the failure and the source. So does source with a NUL byte.
 ///
 /// # Example
 ///
 /// ```ignore
-/// use miniextendr_api::expression::r_eval_str;
-/// use miniextendr_api::sys::R_GlobalEnv;
+/// use miniextendr_api::expression::{REnv, r_eval_str};
 ///
-/// unsafe {
-///     let three = r_eval_str("1L + 2L", R_GlobalEnv)?;
-///     // three is an INTSXP holding 3
-/// }
+/// let three = r_eval_str("1L + 2L", REnv::global().as_sexp())?;
+/// // three is an INTSXP holding 3
 /// ```
-pub unsafe fn r_eval_str(code: &str, env: SEXP) -> Result<SEXP, REvalError> {
-    unsafe {
-        let env = OwnedProtect::new(env);
-        // 1. Wrap the source in a length-1 STRSXP. scalar_string_from_str
-        //    allocates a CHARSXP + STRSXP; protect it across the parse, which
-        //    allocates again.
-        let code_sexp = OwnedProtect::new(SEXP::scalar_string_from_str(code));
-
-        // 2. Parse. R_ParseVector returns an EXPRSXP (a vector of expressions).
-        //    Protect it across the subsequent VECTOR_ELT / Rf_eval allocations.
-        let mut status = ParseStatus::PARSE_NULL;
-        let parsed = R_ParseVector(code_sexp.get(), -1, &mut status, sys::R_NilValue);
-
-        let parse_failure = match status {
-            ParseStatus::PARSE_OK => None,
-            ParseStatus::PARSE_INCOMPLETE => Some(format!(
-                "incomplete R expression (unbalanced delimiter?): {code}"
-            )),
-            ParseStatus::PARSE_ERROR => Some(format!("R syntax error while parsing: {code}")),
-            ParseStatus::PARSE_EOF => {
-                Some(format!("unexpected end of input while parsing: {code}"))
-            }
-            ParseStatus::PARSE_NULL => {
-                Some(format!("R_ParseVector returned PARSE_NULL for: {code}"))
-            }
-        };
-        if let Some(message) = parse_failure {
-            return Err(REvalError::simple_error(&message));
-        }
-
-        let parsed = OwnedProtect::new(parsed);
-
-        // 3. Evaluate each parsed expression in order; return the value of the
-        //    last one. An empty EXPRSXP (blank source) yields R_NilValue.
-        let n = parsed.get().xlength();
-        let mut result = sys::R_NilValue;
-        for i in 0..n {
-            // VECTOR_ELT borrows from `parsed` (still protected). The element
-            // is part of the protected EXPRSXP, so it stays reachable.
-            let expr = parsed.get().vector_elt(i);
-            result = try_eval(expr, env.get())?;
-        }
-
-        Ok(result)
+pub fn r_eval_str(code: &str, env: SEXP) -> Result<SEXP, REvalError> {
+    struct Source {
+        code: SEXP,
+        env: SEXP,
+        status: ParseStatus,
     }
+
+    /// Parse, then evaluate each expression in order. An R error jumps from
+    /// here to the `tryCatch()` frame, so nothing in it has a destructor, and
+    /// R drops the entry on the protect stack.
+    unsafe extern "C-unwind" fn parse_and_eval(data: *mut c_void) -> SEXP {
+        let source = unsafe { &mut *data.cast::<Source>() };
+        let mut result = SEXP::nil();
+        unsafe {
+            let parsed = sys::Rf_protect(R_ParseVector(
+                source.code,
+                -1,
+                &raw mut source.status,
+                SEXP::nil(),
+            ));
+            if source.status == ParseStatus::PARSE_OK {
+                for i in 0..parsed.xlength() {
+                    result = sys::Rf_eval(parsed.vector_elt(i), source.env);
+                }
+            }
+            sys::Rf_unprotect(1);
+        }
+        result
+    }
+
+    refuse_nul(code, "R source")?;
+    // SAFETY: the first protect checks the thread; `source` outlives the call
+    // and what it holds is rooted.
+    let (result, status) = unsafe {
+        let env = OwnedProtect::new(env);
+        let text = OwnedProtect::new(SEXP::scalar_string_from_str(code));
+        let mut source = Source {
+            code: text.get(),
+            env: env.get(),
+            status: ParseStatus::PARSE_NULL,
+        };
+        let result = try_call(parse_and_eval, (&raw mut source).cast())?;
+        (result, source.status)
+    };
+    let message = match status {
+        ParseStatus::PARSE_OK => return Ok(result),
+        ParseStatus::PARSE_INCOMPLETE => {
+            format!("incomplete R expression (unbalanced delimiter?): {code}")
+        }
+        ParseStatus::PARSE_ERROR => format!("R syntax error while parsing: {code}"),
+        ParseStatus::PARSE_EOF => format!("unexpected end of input while parsing: {code}"),
+        ParseStatus::PARSE_NULL => format!("R_ParseVector returned PARSE_NULL for: {code}"),
+    };
+    // SAFETY: R's main thread, as above.
+    Err(unsafe { REvalError::simple_error(&message) })
 }
 
 /// Parse and evaluate a string of R source in `R_GlobalEnv`.
 ///
 /// Convenience wrapper over [`r_eval_str`] for the common case. See that
-/// function for safety and return semantics.
-///
-/// # Safety
-///
-/// Same as [`r_eval_str`].
+/// function for what it returns.
 #[inline]
-pub unsafe fn r_eval_str_global(code: &str) -> Result<SEXP, REvalError> {
-    unsafe { r_eval_str(code, R_GlobalEnv) }
+pub fn r_eval_str_global(code: &str) -> Result<SEXP, REvalError> {
+    r_eval_str(code, REnv::global().as_sexp())
 }
 // endregion
 
@@ -1495,12 +1429,10 @@ const EXIT_MESSAGE: &str =
 /// pub fn slice_fifth(x: SEXP) -> Result<SEXP, REvalError> {
 ///     // vctrs' `vctrs_error_subscript_oob`, with its `i` and `size` fields
 ///     // and its call:
-///     unsafe {
-///         RCall::namespaced("vctrs", "vec_slice")?
-///             .arg(x)
-///             .arg_value(5)
-///             .eval(R_BaseEnv)
-///     }
+///     RCall::namespaced("vctrs", "vec_slice")?
+///         .arg(x)
+///         .arg_value(5)
+///         .eval_base()
 /// }
 /// ```
 ///
@@ -1609,14 +1541,9 @@ impl REvalError {
     /// [`eval_with_handlers`]: don't catch the unwind with
     /// `std::panic::catch_unwind`, and don't call this from a `Drop`
     /// implementation.
-    ///
-    /// # Safety
-    ///
-    /// As [`eval_with_handlers`]: R's main thread, inside a miniextendr
-    /// boundary (a `#[miniextendr]` function body, a
-    /// [`with_r_unwind_protect`](crate::unwind_protect::with_r_unwind_protect)
-    /// closure, ...).
-    pub unsafe fn reraise(self) -> ! {
+    pub fn reraise(self) -> ! {
+        // SAFETY: the first protect checks the thread; the scope roots the
+        // condition, its environment and the call.
         unsafe {
             let scope = ProtectScope::new();
             let cond = scope.protect_raw(without_try_catch_frame_call(self.condition()));
@@ -1629,7 +1556,7 @@ impl REvalError {
                 RSymbol::from_cstr(c"stop").as_sexp(),
                 cond_sym,
             ));
-            eval_with_handlers(call, env);
+            crate::unwind_protect::eval_unwinding(call, env);
         }
         unreachable!("stop() returned without signalling an error")
     }
@@ -1821,8 +1748,7 @@ unsafe fn condition_call(cond: SEXP) -> SEXP {
 /// Base R's `try()` recognises the frame by the same `doTryCatch` head.
 fn is_try_catch_frame_call(call: SEXP) -> bool {
     call.type_of() == crate::SEXPTYPE::LANGSXP
-        // SAFETY: `doTryCatch` is a literal without NUL; interning is main-thread work.
-        && call.car() == unsafe { RSymbol::from_cstr(c"doTryCatch") }.as_sexp()
+        && call.car() == RSymbol::from_cstr(c"doTryCatch").as_sexp()
 }
 
 /// `cond`, or a shallow copy of it whose `call` element is `NULL` when that

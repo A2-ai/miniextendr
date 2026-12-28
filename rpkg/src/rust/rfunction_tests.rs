@@ -1,8 +1,7 @@
 //! Fixtures for `RFunction` (#1947): an R function as an argument, under
 //! `Option`, returned, and called with the user's handlers in place.
 
-use miniextendr_api::expression::REvalError;
-use miniextendr_api::sys::R_BaseEnv;
+use miniextendr_api::expression::{REnv, REvalError};
 use miniextendr_api::{RFunction, SEXP, SEXPTYPE, SexpExt, miniextendr};
 
 /// The kind of function received.
@@ -36,5 +35,7 @@ pub fn rfunction_identity(f: RFunction) -> RFunction {
 /// @param x Its argument.
 #[miniextendr(noexport)]
 pub fn rfunction_call_on(f: RFunction, x: f64) -> Result<SEXP, REvalError> {
-    unsafe { f.call().arg_value(x).try_eval_with_handlers(R_BaseEnv) }
+    f.call()
+        .arg_value(x)
+        .try_eval_with_handlers(REnv::base().as_sexp())
 }

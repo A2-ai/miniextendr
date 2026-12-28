@@ -51,6 +51,9 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 Register the source class explicitly.
 }
+\details{
+\code{AttributeConversion()}: Construct an attribute conversion example.
+}
 \section{Conversion from \code{ConvertInput}}{
 
 \code{S7::convert(from, AttributeConversion)} converts a source object to this class.

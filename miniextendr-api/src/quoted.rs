@@ -241,7 +241,7 @@ impl<'a> Quoted<'a> {
     pub fn eval(&self) -> SEXP {
         // SAFETY: a `Quoted` exists only inside the `#[miniextendr]` call that
         // received it, on R's main thread; its argument roots both SEXPs.
-        unsafe { crate::expression::eval_with_handlers(self.expr, self.env) }
+        unsafe { crate::unwind_protect::eval_unwinding(self.expr, self.env) }
     }
 
     /// Evaluate the expression with `data` as a data mask, like
@@ -258,7 +258,7 @@ impl<'a> Quoted<'a> {
     /// When `data` is not a list, a data frame, an environment or `NULL`.
     pub fn eval_in(&self, data: SEXP) -> SEXP {
         // SAFETY: as in `eval`.
-        unsafe { self.eval_masked(data, crate::expression::eval_with_handlers) }
+        unsafe { self.eval_masked(data, crate::unwind_protect::eval_unwinding) }
     }
 
     /// [`eval_in`](Self::eval_in) with an R error returned as `Err`, as
@@ -277,8 +277,7 @@ impl<'a> Quoted<'a> {
     ///     Err(e) if unknown_column(&subset, table) => {
     ///         rust_error!(class = "pkg_unknown_column", "{e}; the columns are ...")
     ///     }
-    ///     // SAFETY: inside the `#[miniextendr]` call.
-    ///     Err(e) => unsafe { e.reraise() },
+    ///     Err(e) => e.reraise(),
     /// };
     /// ```
     ///
@@ -289,7 +288,7 @@ impl<'a> Quoted<'a> {
     /// When `data` is not a list, a data frame, an environment or `NULL`.
     pub fn try_eval_in(&self, data: SEXP) -> Result<SEXP, crate::expression::REvalError> {
         // SAFETY: as in `eval`.
-        unsafe { self.eval_masked(data, crate::expression::try_eval_with_handlers) }
+        unsafe { self.eval_masked(data, crate::expression::try_eval_unwinding) }
     }
 
     /// Evaluate the expression with `data` as a mask, as
@@ -377,41 +376,29 @@ fn innermost_quosure(x: SEXP) -> Option<SEXP> {
 /// # Panics
 ///
 /// When rlang cannot be loaded.
-///
-/// # Safety
-///
-/// R's main thread.
-unsafe fn rlang_new_quosure() -> SEXP {
-    use crate::sys::{R_BaseEnv, Rf_install};
-    unsafe {
-        // `rlang::new_quosure`; `::` takes both names unevaluated.
-        RCall::new("::")
-            .arg(Rf_install(c"rlang".as_ptr()))
-            .arg(Rf_install(c"new_quosure".as_ptr()))
-            .eval(R_BaseEnv)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "a `Quosure` of a bare expression is built with `rlang::new_quosure()`, \
-                     which needs the rlang package: {e}"
-                )
-            })
-    }
+fn rlang_new_quosure() -> SEXP {
+    // `rlang::new_quosure`; `::` takes both names unevaluated.
+    RCall::new("::")
+        .arg(SEXP::symbol("rlang"))
+        .arg(SEXP::symbol("new_quosure"))
+        .eval_base()
+        .unwrap_or_else(|e| {
+            panic!(
+                "a `Quosure` of a bare expression is built with `rlang::new_quosure()`, \
+                 which needs the rlang package: {e}"
+            )
+        })
 }
 
-/// `new_quosure(quote(<expr>), env)`, unprotected.
-///
-/// # Safety
-///
-/// R's main thread; `new_quosure` (from [`rlang_new_quosure`]), `expr` and
-/// `env` rooted, `env` an environment.
-unsafe fn wrap_in_quosure(new_quosure: SEXP, expr: SEXP, env: SEXP) -> SEXP {
-    unsafe {
-        RCall::from_sexp(new_quosure)
-            .quoted_arg(expr)
-            .arg(env)
-            .eval(crate::sys::R_BaseEnv)
-            .unwrap_or_else(|e| panic!("`rlang::new_quosure()` failed: {e}"))
-    }
+/// `new_quosure(quote(<expr>), env)`, unprotected. The caller roots
+/// `new_quosure` (from [`rlang_new_quosure`]), `expr` and `env`, an
+/// environment.
+fn wrap_in_quosure(new_quosure: SEXP, expr: SEXP, env: SEXP) -> SEXP {
+    RCall::from_sexp(new_quosure)
+        .quoted_arg(expr)
+        .arg(env)
+        .eval_base()
+        .unwrap_or_else(|e| panic!("`rlang::new_quosure()` failed: {e}"))
 }
 
 /// An argument captured as an rlang quosure, `rlang::enquo(x)`: its expression
@@ -439,7 +426,7 @@ unsafe fn wrap_in_quosure(new_quosure: SEXP, expr: SEXP, env: SEXP) -> SEXP {
 /// An argument holding several selections, a role map such as
 /// `cols = c(time = TAD, dose = NA)`, reads entry by entry with
 /// [`Self::args`]: each argument of the call as a quosure of its own. A
-/// quosure found in an R object reads with [`Self::from_sexp`], and
+/// quosure found in an R object reads with [`Self::rooted`], and
 /// [`Self::new`] makes one from an expression and an environment.
 pub struct Quosure<'a> {
     quo: SEXP,
@@ -523,59 +510,72 @@ impl<'a> Quosure<'a> {
     /// // `call` is the expression of a `Quosure` argument,
     /// // `c(time = {{ t }})` written by a forwarding wrapper.
     /// for (name, arg) in call.args() {
-    ///     if let Some(quosure) = unsafe { Quosure::from_sexp(&arg) } {
+    ///     if let Some(quosure) = Quosure::rooted(arg, &scope) {
     ///         // the quosure `{{ t }}` left in the call, as it is
     ///     }
     /// }
     /// ```
     ///
+    /// [`Self::rooted`] needs no `unsafe`: it roots the quosure itself.
+    ///
     /// # Safety
     ///
-    /// R's main thread, inside a miniextendr boundary (a `#[miniextendr]`
-    /// body, a `with_r_unwind_protect` closure; [`Self::eval_tidy`] needs
-    /// one); `sexp` stays rooted for `'a`.
+    /// `sexp` stays rooted for `'a`. A `&SEXP` borrows the handle, not the
+    /// object, so nothing checks it, and [`Self::as_name`] borrows text from
+    /// the object for `'a`.
     pub unsafe fn from_sexp(sexp: &'a SEXP) -> Option<Self> {
         innermost_quosure(*sexp).map(|quo| unsafe { Self::read(quo) })
+    }
+
+    /// Read a quosure and root it in `scope`: `None` when `sexp` is not one.
+    /// `sexp` may be a fresh object. Reads as [`Self::from_sexp`] does.
+    ///
+    /// Each quosure protects one value in `scope`.
+    pub fn rooted(sexp: SEXP, scope: &'a ProtectScope) -> Option<Self> {
+        // SAFETY: `innermost_quosure` checks the thread and the object's
+        // shape; the scope roots the quosure for `'a`.
+        innermost_quosure(sexp).map(|quo| unsafe { Self::read(scope.protect_raw(quo)) })
     }
 
     /// A quosure of `expr` in `env`, rooted by `scope`.
     ///
     /// A bare expression is wrapped with `rlang::new_quosure(expr, env)`. A
-    /// quosure is returned as it is, through [`Self::from_sexp`] (`env` is
+    /// quosure is returned as it is, through [`Self::rooted`] (`env` is
     /// not used): wrapping a quosure again makes a formula that
     /// `tidyselect::eval_select()` refuses. So an argument read from a call
     /// can go through `new()` whether or not a wrapper wrote a quosure there.
     /// The missing argument (an empty argument, `c(a = )`) is wrapped too:
     /// [`Self::expr`] is then [`SEXP::missing_arg()`].
     ///
-    /// Each call protects one value in `scope`.
+    /// `expr` and `env` need no root of their own. Each call protects one value
+    /// in `scope`.
     ///
     /// # Panics
     ///
     /// When `env` is not an environment, or when `expr` is not a quosure and
     /// rlang cannot be loaded (a package taking a [`Quosure`] lists rlang in
     /// `Imports`).
-    ///
-    /// # Safety
-    ///
-    /// As [`Self::from_sexp`]; `expr` and `env` are rooted by the caller for
-    /// the call.
-    pub unsafe fn new(expr: SEXP, env: SEXP, scope: &'a ProtectScope) -> Self {
+    pub fn new(expr: SEXP, env: SEXP, scope: &'a ProtectScope) -> Self {
         assert!(
             env.is_environment(),
             "`Quosure::new()` takes an environment as `env`, not {}",
             env.type_of().type_name(),
         );
-        let quo = match innermost_quosure(expr) {
-            Some(quo) => quo,
-            // The function's guard drops before `scope` protects the quosure,
-            // so the protect stack unwinds in order; nothing allocates between.
-            None => unsafe {
+        if let Some(quosure) = Self::rooted(expr, scope) {
+            return quosure;
+        }
+        // SAFETY: `type_of` above has checked the thread. The guards drop
+        // before `scope` protects the quosure, so the protect stack unwinds in
+        // order; nothing allocates between.
+        unsafe {
+            let quo = {
+                let expr = OwnedProtect::new(expr);
+                let env = OwnedProtect::new(env);
                 let new_quosure = OwnedProtect::new(rlang_new_quosure());
-                wrap_in_quosure(new_quosure.get(), expr, env)
-            },
-        };
-        unsafe { Self::read(scope.protect_raw(quo)) }
+                wrap_in_quosure(new_quosure.get(), expr.get(), env.get())
+            };
+            Self::read(scope.protect_raw(quo))
+        }
     }
 
     /// The arguments of the quosure's call, each as a quosure with its name,
@@ -724,7 +724,7 @@ impl<'a> Quosure<'a> {
         // SAFETY: a `Quosure` exists only inside a miniextendr boundary on
         // R's main thread (the `#[miniextendr]` call that received it, or
         // the caller of `from_sexp` / `new`).
-        unsafe { self.eval_tidy_with(data, crate::expression::eval_with_handlers) }
+        unsafe { self.eval_tidy_with(data, crate::unwind_protect::eval_unwinding) }
     }
 
     /// [`eval_tidy`](Self::eval_tidy) with an R error returned as `Err`, as
@@ -735,7 +735,7 @@ impl<'a> Quosure<'a> {
     /// The value is unprotected: protect it before the next allocation.
     pub fn try_eval_tidy(&self, data: SEXP) -> Result<SEXP, crate::expression::REvalError> {
         // SAFETY: as in `eval_tidy`.
-        unsafe { self.eval_tidy_with(data, crate::expression::try_eval_with_handlers) }
+        unsafe { self.eval_tidy_with(data, crate::expression::try_eval_unwinding) }
     }
 
     /// `rlang::eval_tidy(quo, data)` evaluated by `eval`.

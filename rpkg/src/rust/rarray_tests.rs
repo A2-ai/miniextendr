@@ -150,10 +150,13 @@ pub fn rarray_compact_matrix(
     #[miniextendr(default = "NULL")] dimnames: SEXP,
 ) -> Preserved {
     let n = nrow.checked_mul(ncol).expect("nrow * ncol fits an integer");
-    let mut x = Preserved::new(unsafe { RCall::new("seq_len").arg_value(n).eval_base() }.unwrap());
+    let mut x = Preserved::new(RCall::new("seq_len").arg_value(n).eval_base().unwrap());
     if double {
         x = Preserved::new(
-            unsafe { RCall::new("as.double").arg(x.as_sexp()).eval_base() }.unwrap(),
+            RCall::new("as.double")
+                .arg(x.as_sexp())
+                .eval_base()
+                .unwrap(),
         );
     }
     let dims = unsafe { OwnedProtect::new([nrow, ncol].into_sexp()) };

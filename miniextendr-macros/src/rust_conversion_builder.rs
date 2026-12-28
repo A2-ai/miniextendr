@@ -292,6 +292,27 @@ impl RustConversionBuilder {
             .range
             .as_ref()
             .map_or_else(|| pat_type.ty.span(), Spanned::span);
+        // The author's message, on the failure path only. With both limits, the
+        // range is asked again to tell which one refused.
+        let text = |message: &Option<String>| match message {
+            Some(message) => quote! {
+                ::core::option::Option::Some(::std::string::String::from(#message))
+            },
+            None => quote!(::core::option::Option::None),
+        };
+        let (of_range, of_finite) = (text(&limits.range_message), text(&limits.finite_message));
+        let message = match (&limits.range_message, &limits.finite_message) {
+            (None, None) => None,
+            _ if !finite => Some(of_range),
+            _ if limits.range.is_none() => Some(of_finite),
+            _ => Some(quote_spanned! {span=>
+                if ::miniextendr_api::limits::__mx_outside(&#ident, &__mx_range, false).is_some() {
+                    #of_range
+                } else {
+                    #of_finite
+                }
+            }),
+        };
         let refusal = self.limits_refusal(
             pat_type,
             &quote_spanned! {span=>
@@ -300,6 +321,7 @@ impl RustConversionBuilder {
             &quote_spanned! {span=>
                 ::miniextendr_api::limits::__mx_expected(&#ident, #expected, &__mx_range, #finite)
             },
+            message.as_ref(),
         );
         Some(quote_spanned! {span=> {
             let __mx_range = #range;
@@ -325,12 +347,14 @@ impl RustConversionBuilder {
     }
 
     /// `if let Some(e) = <outside> { return <the conversion condition>; }`,
-    /// worded `'<p>' must be <expected>: <what was got>`.
+    /// worded `'<p>' must be <expected>: <what was got>`, or as `message` (an
+    /// `Option<String>` expression) says.
     fn limits_refusal(
         &self,
         pat_type: &syn::PatType,
         outside: &TokenStream,
         expected: &TokenStream,
+        message: Option<&TokenStream>,
     ) -> TokenStream {
         let syn::Pat::Ident(pat_ident) = pat_type.pat.as_ref() else {
             return TokenStream::new();
@@ -342,6 +366,7 @@ impl RustConversionBuilder {
         let value = conversion_value_tokens(
             &ConversionSubject {
                 expected: Expected::RunTime(expected),
+                message,
                 quoted: &r_name,
                 param: &r_name,
                 nullable: false,
@@ -405,6 +430,7 @@ impl RustConversionBuilder {
                         pat_type,
                         &quote_spanned! {span=> #ident.__mx_outside() },
                         &quote_spanned! {span=> #ident.__mx_expected(#expected) },
+                        None,
                     )
                 });
             quote_spanned! {span=> let #ident = #wrapped; #check }
@@ -2165,6 +2191,7 @@ fn conversion_err_arm_with_call(
     let value = conversion_value_tokens(
         &ConversionSubject {
             expected,
+            message: None,
             quoted: r_name,
             param: r_name,
             nullable: *nullable,
@@ -2257,6 +2284,10 @@ pub(crate) enum Expected<'a> {
 pub(crate) struct ConversionSubject<'a> {
     /// Where the expectation in the message prefix comes from.
     pub(crate) expected: Expected<'a>,
+    /// An `Option<String>` expression for the whole message, evaluated on the
+    /// failure path in place of asking the error (`range` and `finite` with a
+    /// `message`; not read with [`Expected::Literal`]).
+    pub(crate) message: Option<&'a TokenStream>,
     /// The name quoted in the message: the parameter, or a sidecar's field.
     pub(crate) quoted: &'a str,
     /// `e$param`: the R formal that failed.
@@ -2294,6 +2325,7 @@ pub(crate) fn conversion_value_tokens(
 ) -> TokenStream {
     let ConversionSubject {
         expected,
+        message,
         quoted,
         param,
         nullable,
@@ -2304,7 +2336,10 @@ pub(crate) fn conversion_value_tokens(
     // A `match_arg` choice error words the whole message as the R-side
     // `match_arg` check does (#1767). A type with a literal expectation is
     // never a `match_arg` type, so only the other two arms ask.
-    let arg_message = quote! { ::miniextendr_api::__mx_conversion_arg_message!(#e, #quoted) };
+    let arg_message = match message {
+        Some(message) => quote! { #message },
+        None => quote! { ::miniextendr_api::__mx_conversion_arg_message!(#e, #quoted) },
+    };
     match expected {
         Expected::Literal(prefix) => quote_spanned! {span=>
             ::miniextendr_api::error_value::conversion_condition_value(

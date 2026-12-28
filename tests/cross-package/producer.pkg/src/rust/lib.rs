@@ -398,10 +398,8 @@ impl Counter for SimpleCounter {
 impl CallsBack for SimpleCounter {
     fn add_around(&mut self, f: SEXP) -> i32 {
         // An R error in `f` unwinds through this frame, which ends the borrow.
-        unsafe {
-            miniextendr_api::expression::RCall::from_sexp(f)
-                .eval_with_handlers(miniextendr_api::sys::R_GlobalEnv);
-        }
+        miniextendr_api::expression::RCall::from_sexp(f)
+            .eval_with_handlers(miniextendr_api::expression::REnv::global().as_sexp());
         self.value += 1;
         self.value
     }

@@ -154,12 +154,18 @@ impl ScalarOptionS4 {
     pub fn new() -> Self {
         Self
     }
+    /// @param present Return 42 when true, otherwise NULL.
     pub fn optional_integer(&self, present: bool) -> Option<i32> {
         present.then_some(42)
     }
+    /// @param present Return 2.5 when true, otherwise NULL.
     pub fn optional_real(&self, present: bool) -> Option<f64> {
         present.then_some(2.5)
     }
+    /// Return an optional logical value.
+    /// @rdname optional_logical_s4
+    /// @keywords internal
+    /// @param present Return TRUE when requested, otherwise NULL.
     pub fn optional_logical(&self, present: bool) -> Option<bool> {
         present.then_some(true)
     }
@@ -172,6 +178,7 @@ impl ScalarOptionS4 {
     pub fn optional_unit(&self, present: bool) -> Option<()> {
         present.then_some(())
     }
+    /// @param present Return a new instance when true, otherwise NULL.
     pub fn optional_self(present: bool) -> Option<Self> {
         present.then_some(Self)
     }

@@ -127,6 +127,9 @@ per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
 }
+\details{
+\code{SidecarS7()}: Create a new SidecarS7 with initial values and no scores.
+}
 \section{Additional properties}{
 
 \describe{

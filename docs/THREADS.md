@@ -222,7 +222,7 @@ handled every message the worker sent. Its result is the worker's
 which runs on R's main thread.
 
 ```rust
-use miniextendr_api::expression::RCall;
+use miniextendr_api::expression::{RCall, REnv};
 use miniextendr_api::pump::WorkerPump;
 use miniextendr_api::{SEXP, miniextendr};
 
@@ -242,11 +242,11 @@ pub fn sum_squares(n: i32, on_progress: SEXP) -> Result<f64, String> {
                 Ok(total)
             },
             // Pump: R's main thread, once per message.
-            |(i, partial)| unsafe {
+            |(i, partial)| {
                 RCall::from_sexp(on_progress)
                     .arg_value(i)
                     .arg_value(partial)
-                    .eval_with_handlers(miniextendr_api::sys::R_GlobalEnv);
+                    .eval_with_handlers(REnv::global().as_sexp());
             },
         )
         .map_err(|e| e.to_string())
@@ -319,7 +319,7 @@ drops and the wrapper resumes the original R exit.
 
 <!-- docs-examples-check -->
 ```rust
-use miniextendr_api::{RFunction, miniextendr, tokio};
+use miniextendr_api::{REnv, RFunction, miniextendr, tokio};
 
 #[miniextendr]
 pub async fn report_steps(n: i32, progress: RFunction) -> Result<(), String> {
@@ -332,12 +332,10 @@ pub async fn report_steps(n: i32, progress: RFunction) -> Result<(), String> {
         }
     });
     while let Some(step) = rx.recv().await {
-        // SAFETY: progress is rooted by this .Call, on R's thread.
-        unsafe {
-            progress.call()
-                .arg_value(step)
-                .eval_with_handlers(miniextendr_api::sys::R_GlobalEnv)
-        };
+        progress
+            .call()
+            .arg_value(step)
+            .eval_with_handlers(REnv::global().as_sexp());
     }
     task.await.map_err(|err| err.to_string())
 }

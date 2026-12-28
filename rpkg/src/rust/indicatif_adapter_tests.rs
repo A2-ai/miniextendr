@@ -176,7 +176,7 @@ pub fn indicatif_connection_error_recovery(
     let term = RTerm::new(conn, 40);
     let bar = ProgressBar::with_draw_target(Some(2), term_like_connection(conn, 40));
     if close_before_write {
-        unsafe { RCall::new("close").arg(conn).eval_base() }.unwrap();
+        RCall::new("close").arg(conn).eval_base().unwrap();
     }
     let error = term
         .write_str("failed draw")

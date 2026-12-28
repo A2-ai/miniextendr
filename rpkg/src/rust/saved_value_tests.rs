@@ -23,7 +23,7 @@
 use std::collections::HashMap;
 
 use crate::serde::{Deserialize, Deserializer, Serialize};
-use miniextendr_api::expression::RCall;
+use miniextendr_api::expression::{RCall, REnv};
 use miniextendr_api::externalptr::{ExternalPtr, RSidecar, Sidecar};
 use miniextendr_api::serde::RObject;
 use miniextendr_api::{SEXP, SEXPTYPE, SexpExt, miniextendr};
@@ -157,11 +157,7 @@ impl SavedEnv {
     /// @param f A function of no arguments.
     pub fn bump_and_call(&mut self, f: SEXP) {
         self.n += 1;
-        // SAFETY: on R's main thread, inside the method's boundary; an R
-        // error unwinds through this frame and ends the borrow.
-        unsafe {
-            RCall::from_sexp(f).eval_with_handlers(miniextendr_api::sys::R_BaseEnv);
-        }
+        RCall::from_sexp(f).eval_with_handlers(REnv::base().as_sexp());
     }
 }
 
@@ -237,8 +233,7 @@ pub struct SavedDecodeHook {
 fn run_saved_hook<'de, D: Deserializer<'de>>(d: D) -> Result<RObject, D::Error> {
     let hook = RObject::deserialize(d)?;
     let _sentinel = crate::quoted_tests::DropSentinel;
-    // SAFETY: the snapshot callback is on R's thread and hook roots the callable.
-    unsafe { RCall::from_sexp(hook.as_sexp()).eval_with_handlers(miniextendr_api::sys::R_BaseEnv) };
+    RCall::from_sexp(hook.as_sexp()).eval_with_handlers(REnv::base().as_sexp());
     Ok(hook)
 }
 

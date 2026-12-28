@@ -69,3 +69,6 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 Whether the amount is below a number, as \code{a < k}.
 }
+\details{
+\code{MxS7Money()}: Create an amount.
+}

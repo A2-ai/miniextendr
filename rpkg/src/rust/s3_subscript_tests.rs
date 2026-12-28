@@ -20,7 +20,7 @@
 //! `h[[i, ]]` the same way. Tests: `rpkg/tests/testthat/test-s3-subscript.R`.
 
 use miniextendr_api::condition::RCondition;
-use miniextendr_api::expression::RCall;
+use miniextendr_api::expression::{RCall, REnv};
 use miniextendr_api::prelude::{ProtectScope, SexpExt};
 use miniextendr_api::{Missing, NArgs, SEXP, miniextendr};
 
@@ -100,23 +100,19 @@ pub fn mx_frame_subset(
     // so one slot is list-style subscripting (`x[i]`, `x[]`) and two are
     // matrix-style (`x[i, ]`, `x[, j]`, `x[i, j]`).
     let slots = nargs.get() - 1 - usize::from(drop.is_present());
-    // SAFETY: R's main thread. `RCall` roots each argument; the empty
-    // argument `R_MissingArg` is a symbol and needs no root. The head is the
-    // symbol `[.data.frame`, looked up in base: its list-style branch calls
-    // `NextMethod()`, which needs to know the method by name.
-    unsafe {
-        let mut call = RCall::new("[.data.frame").quoted_arg(x);
-        if slots >= 1 {
-            call = subscript(call, i);
-        }
-        if slots >= 2 {
-            call = subscript(call, j);
-        }
-        if let Missing::Present(drop) = drop {
-            call = call.named_quoted_arg("drop", drop);
-        }
-        call.eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+    // The head is the symbol `[.data.frame`, looked up in base: its list-style
+    // branch calls `NextMethod()`, which needs to know the method by name.
+    let mut call = RCall::new("[.data.frame").quoted_arg(x);
+    if slots >= 1 {
+        call = subscript(call, i);
     }
+    if slots >= 2 {
+        call = subscript(call, j);
+    }
+    if let Missing::Present(drop) = drop {
+        call = call.named_quoted_arg("drop", drop);
+    }
+    call.eval_with_handlers(REnv::base().as_sexp())
 }
 
 /// Add a subscript as written: a given one as its value, an empty one as an

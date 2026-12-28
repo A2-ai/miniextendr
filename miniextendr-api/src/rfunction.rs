@@ -16,13 +16,15 @@ use crate::{SEXP, SEXPTYPE, SexpExt};
 /// Returned, it gives the function back.
 ///
 /// ```ignore
-/// use miniextendr_api::expression::REvalError;
-/// use miniextendr_api::{RFunction, SEXP, miniextendr, sys::R_BaseEnv};
+/// use miniextendr_api::expression::{REnv, REvalError};
+/// use miniextendr_api::{RFunction, SEXP, miniextendr};
 ///
 /// /// `f(x)`; an error in `f` is raised with its own message and classes.
 /// #[miniextendr]
 /// pub fn call_on(f: RFunction, x: f64) -> Result<SEXP, REvalError> {
-///     unsafe { f.call().arg_value(x).try_eval_with_handlers(R_BaseEnv) }
+///     f.call()
+///         .arg_value(x)
+///         .try_eval_with_handlers(REnv::base().as_sexp())
 /// }
 /// ```
 ///
@@ -65,15 +67,12 @@ impl RFunction {
     }
 
     /// Start a call of this function: add arguments to the returned
-    /// [`RCall`] and evaluate it (see [Calling it](Self#calling-it)).
-    ///
-    /// # Safety
-    ///
-    /// R's main thread, while the function is alive (during the `.Call()`
-    /// that received it, or while rooted).
+    /// [`RCall`] and evaluate it (see [Calling it](Self#calling-it)). The call
+    /// roots the function. Make it while the function is alive: during the
+    /// `.Call()` that received it, or while it is rooted.
     #[inline]
-    pub unsafe fn call(self) -> RCall {
-        unsafe { RCall::from_sexp(self.sexp) }
+    pub fn call(self) -> RCall {
+        RCall::from_sexp(self.sexp)
     }
 }
 

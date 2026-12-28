@@ -6,7 +6,7 @@
 //!
 //! See `tests/testthat/test-worker-pump.R` and docs/THREADS.md.
 
-use miniextendr_api::expression::RCall;
+use miniextendr_api::expression::{RCall, REnv};
 use miniextendr_api::pump::WorkerPump;
 use miniextendr_api::{NamedListBuilder, SEXP, is_r_main_thread, miniextendr};
 
@@ -49,16 +49,10 @@ pub fn worker_pump_sum_squares(
                 ticks += 1;
                 pump_on_main &= is_r_main_thread();
                 if !on_progress.is_nil() {
-                    // SAFETY: the pump runs on R's main thread, inside this
-                    // call's boundary; `on_progress` is the rooted `.Call()`
-                    // argument. An R error unwinds as a Rust panic, which
-                    // drops the receiver and joins the worker.
-                    let _ = unsafe {
-                        RCall::from_sexp(on_progress)
-                            .arg_value(i)
-                            .arg_value(partial)
-                            .eval_with_handlers(miniextendr_api::sys::R_GlobalEnv)
-                    };
+                    let _ = RCall::from_sexp(on_progress)
+                        .arg_value(i)
+                        .arg_value(partial)
+                        .eval_with_handlers(REnv::global().as_sexp());
                 }
             },
         )

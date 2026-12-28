@@ -836,6 +836,17 @@ fn push_param_filler(
     }
 }
 
+/// An authored parameter as an Rd list item for a method without `\usage`.
+pub(crate) fn param_item(tag: &str) -> Option<String> {
+    let rest = tag.trim_start().strip_prefix("@param ")?.trim_start();
+    let (name, desc) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    Some(describe_item(name, desc))
+}
+
+fn describe_item(name: &str, desc: &str) -> String {
+    format!("  \\item{{\\code{{{name}}}}}{{{desc}}}")
+}
+
 /// The documentation body of a method block that has no `\usage` (env
 /// methods): the author tags `forward` accepts, then one
 /// `\describe{}` list with the author's `@param` items followed by the
@@ -873,19 +884,11 @@ pub(crate) fn describe_params_lines(
         .map(String::as_str)
         .filter(|tag| forward(tag))
         .partition(|tag| tag.trim_start().starts_with("@param "));
-    let item = |name: &str, desc: &str| format!("  \\item{{\\code{{{name}}}}}{{{desc}}}");
-    let mut items: Vec<String> = param_tags
-        .iter()
-        .filter_map(|tag| {
-            let rest = tag.trim_start().strip_prefix("@param ")?;
-            let (name, desc) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-            Some(item(name, desc))
-        })
-        .collect();
+    let mut items: Vec<String> = param_tags.into_iter().filter_map(param_item).collect();
     items.extend(
         generated_params(r_params, doc_tags, page, choice_docs)
             .into_iter()
-            .filter_map(|(name, choice)| Some(item(name, choice?))),
+            .filter_map(|(name, choice)| Some(describe_item(name, choice?))),
     );
 
     // '%' and '\' have meaning even inside an Rd \code{}.

@@ -33,8 +33,7 @@ impl TryFromSexp for EnvArg {
                 actual: env.type_of(),
             }));
         }
-        // SAFETY: checked above.
-        Ok(EnvArg(unsafe { REnv::from_sexp(env) }))
+        Ok(EnvArg(REnv::from_sexp(env)))
     }
 }
 
@@ -43,7 +42,7 @@ impl TryFromSexp for EnvArg {
 /// @param code Character scalar of R source.
 #[miniextendr]
 pub fn expr_eval_str(code: &str) -> Result<SEXP, REvalError> {
-    unsafe { r_eval_str_global(code) }
+    r_eval_str_global(code)
 }
 
 /// Build and evaluate `sum(x, na.rm = TRUE)` via the RCall builder
@@ -66,18 +65,16 @@ pub fn expr_call_builder(x: SEXP) -> Result<SEXP, REvalError> {
 /// argument must remain reachable while later scalar allocations occur.
 #[miniextendr(noexport)]
 pub fn expr_call_inline_arguments() -> Result<SEXP, REvalError> {
-    unsafe {
-        RCall::new("c")
-            .arg(SEXP::scalar_integer(1))
-            .arg(SEXP::scalar_integer(2))
-            .arg(SEXP::scalar_integer(3))
-            .arg(SEXP::scalar_integer(4))
-            .arg(SEXP::scalar_integer(5))
-            .arg(SEXP::scalar_integer(6))
-            .arg(SEXP::scalar_integer(7))
-            .arg(SEXP::scalar_integer(8))
-            .eval_base()
-    }
+    RCall::new("c")
+        .arg(SEXP::scalar_integer(1))
+        .arg(SEXP::scalar_integer(2))
+        .arg(SEXP::scalar_integer(3))
+        .arg(SEXP::scalar_integer(4))
+        .arg(SEXP::scalar_integer(5))
+        .arg(SEXP::scalar_integer(6))
+        .arg(SEXP::scalar_integer(7))
+        .arg(SEXP::scalar_integer(8))
+        .eval_base()
 }
 
 /// Resolve `name` in the base namespace and report whether it is a function.
@@ -85,11 +82,9 @@ pub fn expr_call_inline_arguments() -> Result<SEXP, REvalError> {
 /// @param name Character scalar name to look up.
 #[miniextendr]
 pub fn expr_env_lookup(name: &str) -> Result<bool, REvalError> {
-    unsafe {
-        let env = REnv::base_namespace();
-        let value = r_eval_str(name, env.as_sexp())?;
-        Ok(value.is_function())
-    }
+    let env = REnv::base_namespace();
+    let value = r_eval_str(name, env.as_sexp())?;
+    Ok(value.is_function())
 }
 
 /// `REnv::get` on `env`, or `REnv::get_inherits` when `inherits`:
@@ -142,9 +137,7 @@ unsafe fn found(value: Option<SEXP>) -> SEXP {
 /// @param value Any R object.
 #[miniextendr(noexport)]
 pub fn expr_env_define(env: EnvArg, name: &str, value: SEXP) {
-    // SAFETY: R's main thread, in this call's boundary; both arguments are
-    // rooted `.Call()` arguments.
-    unsafe { env.0.define(name, value) }
+    env.0.define(name, value)
 }
 
 /// `REnv::exists` on `env`, or `REnv::exists_inherits` when `inherits`.
@@ -153,13 +146,10 @@ pub fn expr_env_define(env: EnvArg, name: &str, value: SEXP) {
 /// @param inherits Whether to search the enclosing environments.
 #[miniextendr(noexport)]
 pub fn expr_env_exists(env: EnvArg, name: &str, inherits: bool) -> bool {
-    // SAFETY: R's main thread; `env` is the rooted `.Call()` argument.
-    unsafe {
-        if inherits {
-            env.0.exists_inherits(name)
-        } else {
-            env.0.exists(name)
-        }
+    if inherits {
+        env.0.exists_inherits(name)
+    } else {
+        env.0.exists(name)
     }
 }
 
@@ -168,9 +158,9 @@ pub fn expr_env_exists(env: EnvArg, name: &str, inherits: bool) -> bool {
 /// @param env An environment.
 #[miniextendr(noexport)]
 pub fn expr_env_parent(env: EnvArg) -> SEXP {
-    // SAFETY: R's main thread; `env` is the rooted `.Call()` argument, which
-    // keeps its parent reachable.
-    unsafe { env.0.parent() }.map_or(SEXP::nil(), |parent| parent.as_sexp())
+    env.0
+        .parent()
+        .map_or(SEXP::nil(), |parent| parent.as_sexp())
 }
 
 /// The symbol `name` (`as.name(name)`), interned by `RSymbol::new`.
@@ -178,8 +168,7 @@ pub fn expr_env_parent(env: EnvArg) -> SEXP {
 #[miniextendr(noexport)]
 pub fn expr_symbol(name: &str) -> SEXP {
     let _sentinel = crate::quoted_tests::DropSentinel;
-    // SAFETY: R's main thread, in this call's boundary.
-    unsafe { RSymbol::new(name) }.as_sexp()
+    RSymbol::new(name).as_sexp()
 }
 
 /// The value of the variable `name` in `env`, read as R evaluates a symbol
@@ -190,14 +179,10 @@ pub fn expr_symbol(name: &str) -> SEXP {
 /// @param name Character scalar name to look up.
 #[miniextendr(noexport)]
 pub fn expr_symbol_value(env: EnvArg, name: &str) -> Result<SEXP, REvalError> {
-    // SAFETY: R's main thread, in this call's boundary; `env` is the rooted
-    // `.Call()` argument, and a symbol needs no root.
-    unsafe {
-        let symbol = RSymbol::new(name);
-        RCall::new("identity")
-            .arg(symbol.as_sexp())
-            .eval(env.0.as_sexp())
-    }
+    let symbol = RSymbol::new(name);
+    RCall::new("identity")
+        .arg(symbol.as_sexp())
+        .eval(env.0.as_sexp())
 }
 
 /// Call `f()` through `RCall::eval_base`: `list(value = <value>)`, or, when
@@ -205,8 +190,7 @@ pub fn expr_symbol_value(env: EnvArg, name: &str) -> Result<SEXP, REvalError> {
 /// `list(message, classes, call, condition)`.
 #[miniextendr(noexport)]
 pub fn expr_catch_error(f: SEXP) -> SEXP {
-    // SAFETY: R's main thread; `f` is the rooted `.Call()` argument.
-    caught_parts(unsafe { RCall::from_sexp(f).eval_base() })
+    caught_parts(RCall::from_sexp(f).eval_base())
 }
 
 /// [`expr_catch_error`] for R source evaluated by `r_eval_str` in the global
@@ -214,8 +198,7 @@ pub fn expr_catch_error(f: SEXP) -> SEXP {
 /// @param code Character scalar of R source.
 #[miniextendr(noexport)]
 pub fn expr_catch_error_str(code: &str) -> SEXP {
-    // SAFETY: R's main thread.
-    caught_parts(unsafe { r_eval_str_global(code) })
+    caught_parts(r_eval_str_global(code))
 }
 
 /// `list(value = <value>)`, or the error's parts as an R list.
@@ -252,8 +235,7 @@ fn strings(values: &[String]) -> SEXP {
 /// the package's own `mx_reraised` error with R's message.
 #[miniextendr(noexport)]
 pub fn expr_raise_own(f: SEXP) -> SEXP {
-    // SAFETY: R's main thread; `f` is the rooted `.Call()` argument.
-    match unsafe { RCall::from_sexp(f).eval_base() } {
+    match RCall::from_sexp(f).eval_base() {
         Ok(value) => value,
         Err(e) => rust_error!(class = "mx_reraised", "{e}"),
     }
@@ -264,8 +246,7 @@ pub fn expr_raise_own(f: SEXP) -> SEXP {
 #[miniextendr(noexport)]
 pub fn expr_return_err(f: SEXP) -> Result<SEXP, REvalError> {
     miniextendr_api::defer_warning!("queued before the error");
-    // SAFETY: R's main thread; `f` is the rooted `.Call()` argument.
-    unsafe { RCall::from_sexp(f).eval_base() }
+    RCall::from_sexp(f).eval_base()
 }
 
 /// [`expr_return_err`] for R source parsed and evaluated by `r_eval_str`: a
@@ -274,6 +255,5 @@ pub fn expr_return_err(f: SEXP) -> Result<SEXP, REvalError> {
 #[miniextendr(noexport)]
 pub fn expr_return_err_str(code: &str) -> Result<SEXP, REvalError> {
     miniextendr_api::defer_warning!("queued before the error");
-    // SAFETY: R's main thread.
-    unsafe { r_eval_str_global(code) }
+    r_eval_str_global(code)
 }

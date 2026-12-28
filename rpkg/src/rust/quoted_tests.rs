@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use miniextendr_api::expression::{RCall, try_eval_with_handlers};
+use miniextendr_api::expression::{RCall, REnv, try_eval_with_handlers};
 use miniextendr_api::from_r::TryFromSexp;
 use miniextendr_api::gc_protect::ProtectScope;
 use miniextendr_api::prelude::{Call, List, OwnedProtect, PairListExt, SEXP, SexpExt};
@@ -147,7 +147,7 @@ pub fn mx_quoted_tbl_subset(x: SEXP, subset: Quoted, _dots: ...) -> SEXP {
             .arg(rows.get())
             .arg(SEXP::missing_arg())
             .named_arg("drop", SEXP::scalar_logical(false))
-            .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+            .eval_with_handlers(REnv::base().as_sexp())
     }
 }
 
@@ -247,17 +247,14 @@ pub fn quosure_default(#[miniextendr(default = "NULL")] x: Missing<Quosure>) -> 
 #[miniextendr(noexport)]
 pub fn quosure_select(data: SEXP, cols: Quosure, call: Call) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: R's main thread; `RCall` roots every argument.
-    unsafe {
-        RCall::namespaced("tidyselect", "eval_select")
-            .unwrap_or_else(|e| panic!("{e}"))
-            .quoted_arg(cols.sexp())
-            .quoted_arg(data)
-            .named_arg("allow_rename", SEXP::scalar_logical(false))
-            .named_arg("allow_empty", SEXP::scalar_logical(true))
-            .named_quoted_arg("error_call", call.sexp())
-            .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
-    }
+    RCall::namespaced("tidyselect", "eval_select")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .quoted_arg(cols.sexp())
+        .quoted_arg(data)
+        .named_arg("allow_rename", SEXP::scalar_logical(false))
+        .named_arg("allow_empty", SEXP::scalar_logical(true))
+        .named_quoted_arg("error_call", call.sexp())
+        .eval_with_handlers(REnv::base().as_sexp())
 }
 
 // endregion
@@ -271,25 +268,21 @@ pub fn quosure_select(data: SEXP, cols: Quosure, call: Call) -> SEXP {
 pub fn quoted_call_ns(pkg: &str, fun: &str, args: SEXP) -> SEXP {
     let _sentinel = DropSentinel;
     assert!(args.type_of() == SEXPTYPE::VECSXP, "`args` must be a list");
-    // SAFETY: R's main thread; `args` is the rooted `.Call()` argument and
-    // `RCall` roots every argument it is given.
-    unsafe {
-        let names = args.get_names();
-        let mut call = RCall::namespaced(pkg, fun).unwrap_or_else(|e| panic!("{e}"));
-        for i in 0..args.len() {
-            let value = args.vector_elt(idx(i));
-            let name = if names.is_nil() {
-                None
-            } else {
-                names.string_elt_str(idx(i)).filter(|n| !n.is_empty())
-            };
-            call = match name {
-                Some(name) => call.named_quoted_arg(name, value),
-                None => call.quoted_arg(value),
-            };
-        }
-        call.eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
+    let names = args.get_names();
+    let mut call = RCall::namespaced(pkg, fun).unwrap_or_else(|e| panic!("{e}"));
+    for i in 0..args.len() {
+        let value = args.vector_elt(idx(i));
+        let name = if names.is_nil() {
+            None
+        } else {
+            names.string_elt_str(idx(i)).filter(|n| !n.is_empty())
+        };
+        call = match name {
+            Some(name) => call.named_quoted_arg(name, value),
+            None => call.quoted_arg(value),
+        };
     }
+    call.eval_with_handlers(REnv::base().as_sexp())
 }
 
 // endregion
@@ -301,11 +294,7 @@ pub fn quoted_call_ns(pkg: &str, fun: &str, args: SEXP) -> SEXP {
 #[miniextendr(noexport)]
 pub fn quoted_try_call(f: SEXP) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: R's main thread, inside the `.Call()`; `f` is the rooted
-    // `.Call()` argument.
-    caught_parts(unsafe {
-        RCall::from_sexp(f).try_eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
-    })
+    caught_parts(RCall::from_sexp(f).try_eval_with_handlers(REnv::base().as_sexp()))
 }
 
 /// Call `f()` through `RCall::try_eval_with_handlers` and, when it raises an
@@ -313,8 +302,7 @@ pub fn quoted_try_call(f: SEXP) -> SEXP {
 #[miniextendr(noexport)]
 pub fn quoted_try_call_raise_own(f: SEXP) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: as `quoted_try_call`.
-    match unsafe { RCall::from_sexp(f).try_eval_with_handlers(miniextendr_api::sys::R_BaseEnv) } {
+    match RCall::from_sexp(f).try_eval_with_handlers(REnv::base().as_sexp()) {
         Ok(value) => value,
         Err(e) => rust_error!(class = "mx_reraised", "{e}"),
     }
@@ -325,9 +313,7 @@ pub fn quoted_try_call_raise_own(f: SEXP) -> SEXP {
 #[miniextendr(noexport)]
 pub fn quoted_try_eval(expr: Quoted) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: R's main thread, inside the `.Call()`; the expression and its
-    // environment are rooted by the `.Call()` argument.
-    caught_parts(unsafe { try_eval_with_handlers(expr.expr(), expr.env()) })
+    caught_parts(try_eval_with_handlers(expr.expr(), expr.env()))
 }
 
 /// `cond` with `data` as a data mask through `Quoted::try_eval_in` (#2163):
@@ -343,11 +329,9 @@ pub fn quoted_try_rows(data: SEXP, cond: Quoted) -> SEXP {
 #[miniextendr(noexport)]
 pub fn quoted_try_call_reraise_as_is(f: SEXP) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: as `quoted_try_call`.
-    match unsafe { RCall::from_sexp(f).try_eval_with_handlers(miniextendr_api::sys::R_BaseEnv) } {
+    match RCall::from_sexp(f).try_eval_with_handlers(REnv::base().as_sexp()) {
         Ok(value) => value,
-        // SAFETY: inside the `.Call()`.
-        Err(e) => unsafe { e.reraise() },
+        Err(e) => e.reraise(),
     }
 }
 
@@ -357,11 +341,9 @@ pub fn quoted_try_call_reraise_as_is(f: SEXP) -> SEXP {
 #[miniextendr(noexport)]
 pub fn quoted_try_eval_reraise(expr: Quoted) -> SEXP {
     let _sentinel = DropSentinel;
-    // SAFETY: as `quoted_try_eval`.
-    match unsafe { try_eval_with_handlers(expr.expr(), expr.env()) } {
+    match try_eval_with_handlers(expr.expr(), expr.env()) {
         Ok(value) => value,
-        // SAFETY: inside the `.Call()`.
-        Err(e) => unsafe { e.reraise() },
+        Err(e) => e.reraise(),
     }
 }
 
@@ -377,8 +359,7 @@ pub fn quoted_try_subset(x: SEXP, subset: Quoted) -> Vec<i32> {
         Err(e) => {
             let unknown = unknown_columns(&subset, x);
             if unknown.is_empty() {
-                // SAFETY: inside the `.Call()`.
-                unsafe { e.reraise() }
+                e.reraise()
             }
             rust_error!(
                 class = "mx_unknown_column",
@@ -396,27 +377,23 @@ pub fn quoted_try_subset(x: SEXP, subset: Quoted) -> Vec<i32> {
 /// where it was written: `all.vars()` less `names(x)` and what `exists()`
 /// finds.
 fn unknown_columns(subset: &Quoted, x: SEXP) -> Vec<String> {
-    // SAFETY: R's main thread, inside the `.Call()`; `RCall` roots its
-    // arguments, and each result is read before the next allocation.
-    unsafe {
-        let vars = RCall::new("all.vars")
-            .quoted_arg(subset.expr())
-            .eval_base()
-            .expect("all.vars() of an expression");
-        let vars: Vec<String> = TryFromSexp::try_from_sexp(vars).expect("all.vars() gives strings");
-        let columns: Vec<String> = TryFromSexp::try_from_sexp(x.get_names()).unwrap_or_default();
-        vars.into_iter()
-            .filter(|var| !columns.contains(var))
-            .filter(|var| {
-                let found = RCall::new("exists")
-                    .arg(SEXP::scalar_string_from_str(var))
-                    .named_arg("envir", subset.env())
-                    .eval_base()
-                    .expect("exists() of a name");
-                !found.as_logical().unwrap_or(false)
-            })
-            .collect()
-    }
+    let vars = RCall::new("all.vars")
+        .quoted_arg(subset.expr())
+        .eval_base()
+        .expect("all.vars() of an expression");
+    let vars: Vec<String> = TryFromSexp::try_from_sexp(vars).expect("all.vars() gives strings");
+    let columns: Vec<String> = TryFromSexp::try_from_sexp(x.get_names()).unwrap_or_default();
+    vars.into_iter()
+        .filter(|var| !columns.contains(var))
+        .filter(|var| {
+            let found = RCall::new("exists")
+                .arg(SEXP::scalar_string_from_str(var))
+                .named_arg("envir", subset.env())
+                .eval_base()
+                .expect("exists() of a name");
+            !found.as_logical().unwrap_or(false)
+        })
+        .collect()
 }
 
 // endregion
@@ -578,17 +555,13 @@ pub fn quosure_roles(data: SEXP, cols: Missing<Quosure>, call: Call) -> NamedLis
         let value = if kept {
             expr
         } else {
-            // SAFETY: R's main thread; `RCall` roots every argument, and the
-            // builder roots the selection as it is pushed.
-            unsafe {
-                RCall::namespaced("tidyselect", "eval_select")
-                    .unwrap_or_else(|e| panic!("{e}"))
-                    .quoted_arg(quosure.sexp())
-                    .quoted_arg(data)
-                    .named_arg("allow_rename", SEXP::scalar_logical(false))
-                    .named_quoted_arg("error_call", call.sexp())
-                    .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
-            }
+            RCall::namespaced("tidyselect", "eval_select")
+                .unwrap_or_else(|e| panic!("{e}"))
+                .quoted_arg(quosure.sexp())
+                .quoted_arg(data)
+                .named_arg("allow_rename", SEXP::scalar_logical(false))
+                .named_quoted_arg("error_call", call.sexp())
+                .eval_with_handlers(REnv::base().as_sexp())
         };
         out.push_sexp(role.unwrap_or_default(), value);
     }

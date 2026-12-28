@@ -8568,6 +8568,36 @@ fn s3_method_param_filler_follows_the_methods_own_page() {
     );
 }
 
+#[test]
+fn s7_inlined_constructor_keeps_body_but_not_page_tags() {
+    let parsed = parse_impl(
+        ClassSystem::S7,
+        syn::parse_quote! {
+            /// A gauge.
+            impl Gauge {
+                /// Start a gauge.
+                /// @title Not the class title
+                /// @param level Starting level.
+                /// @returns The new gauge.
+                /// @examplesIf TRUE
+                /// Gauge(1)
+                pub fn new(level: f64) -> Self { unimplemented!() }
+            }
+        },
+    );
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    for tag in [
+        "@description A gauge.",
+        "Start a gauge.",
+        "@param level Starting level.",
+        "@returns The new gauge.",
+        "@examplesIf TRUE\n#' Gauge(1)",
+    ] {
+        assert_eq!(wrapper.matches(tag).count(), 1, "{tag}: {wrapper}");
+    }
+    assert!(!wrapper.contains("Not the class title"), "{wrapper}");
+}
+
 /// S7 renders constructor arguments into the class block, so the impl
 /// block's own tags decide: an `@inheritParams` there leaves undocumented
 /// constructor arguments to the inheritance source, while the constructor's
@@ -9776,6 +9806,34 @@ fn method_formals_reject_receiver_and_class_bindings() {
 // endregion
 
 // region: author doc text keeps its lines in the class generators
+
+#[test]
+fn s4_method_arguments_stay_with_the_generic_on_an_author_topic() {
+    let parsed = parse_impl(
+        ClassSystem::S4,
+        syn::parse_quote! {
+            impl Gauge {
+                /// @rdname gauge_adjustments
+                /// @param step The change,
+                ///   in percent.
+                /// @examples
+                /// s4_adjust(gauge, 2)
+                pub fn adjust(&self, step: f64) -> f64 { step }
+            }
+        },
+    );
+    let wrapper = generate_s4_r_wrapper(&parsed);
+    assert!(wrapper.contains("@rdname gauge_adjustments"), "{wrapper}");
+    assert!(
+        wrapper.contains(r"@details \code{s4_adjust(x, step, ...)}"),
+        "{wrapper}"
+    );
+    assert!(
+        wrapper.contains("\\item{\\code{step}}{The change,\n#'   in percent.}"),
+        "{wrapper}"
+    );
+    assert!(!wrapper.contains("@param step"), "{wrapper}");
+}
 
 /// A wrapped constructor `@param` on an S7 class stays inside the roxygen
 /// block: every line starts `#'`, none lands in wrappers.R as bare R code.
