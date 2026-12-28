@@ -53,7 +53,7 @@ configure.ac  →  configure  →  src/Makevars
 `tools/write-wrappers.R` derives the package name from `$(SHLIB)`, `dyn.load`s
 it with `MINIEXTENDR_WRAPPER_GEN=1` (so `R_init_<pkg>` only registers
 routines), and calls the two registered writers, which walk the
-`MX_R_WRAPPERS` distributed_slice and friends. Because an unchanged wrappers
+`MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS` distributed_slices and friends. Because an unchanged wrappers
 file keeps its mtime, make tracks the pass with the stamp, not with the file.
 Every native install takes this path, tarball installs included; only wasm32
 (whose `$(SHLIB)` host R cannot load) uses the files a host install generated.

@@ -25,16 +25,30 @@ use std::os::raw::c_void;
 // native-only, so the slices, their consumers, and the `wasm_registry_writer`
 // module are all `cfg(not(target_arch = "wasm32"))`-gated.
 
-/// R `.Call` method registrations (function + method C wrappers).
-///
-/// Each `#[miniextendr]` function or method emits an entry here.
+/// Standalone `.Call` registrations, including method wrappers.
+/// Use [`call_defs`] for the complete table, including free functions.
 #[cfg(not(target_arch = "wasm32"))]
 #[distributed_slice]
 pub static MX_CALL_DEFS: [R_CallMethodDef];
 
+/// One free function contributes an R wrapper and one or two native routines.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct FreeFunctionEntry {
+    /// Direct routine, followed by its optional frame entry.
+    pub calls: &'static [R_CallMethodDef],
+    /// Source text, priority and location for the normal wrapper writer.
+    pub wrapper: &'static RWrapperEntry,
+}
+
+/// Checked once per free function. The wasm writer gets the flattened calls.
+#[cfg(not(target_arch = "wasm32"))]
+#[distributed_slice]
+pub static MX_FREE_FUNCTIONS: [FreeFunctionEntry];
+
 /// R wrapper code fragments with priority for ordering. **Host-only.**
 ///
-/// Each `#[miniextendr]` function, impl block, or trait impl emits an entry.
+/// Standalone fragments only. Use [`collect_r_wrappers`] to include free
+/// functions and merged classes.
 /// Priorities ensure correct evaluation order when R sources the wrapper file
 /// (sidecar helpers must be defined before class definitions that reference them).
 #[cfg(not(target_arch = "wasm32"))]
@@ -172,14 +186,19 @@ pub static MX_CONVERSION_ERROR_CLASS: [ConversionErrorClassEntry];
 
 /// The `.Call` routines the package registers with R.
 ///
-/// Native: [`static@MX_CALL_DEFS`] and the [`static@MX_SIDECAR_SETTERS`] of every type
-/// whose fields R can write (#2292). The wasm snapshot is written from this
-/// list. wasm32: that snapshot, read from a `OnceLock` populated by
-/// `install_wasm_runtime_slices`.
+/// On the host this combines standalone routines, free functions (direct and
+/// optional frame entries), and the sidecar setters and bulk readers R can
+/// reach. Both native registration and the wasm snapshot use this list.
+/// On wasm32 it reads the snapshot installed by `install_wasm_runtime_slices`.
+/// Look up routines by name, not position: link order is unspecified.
 pub fn call_defs() -> Vec<R_CallMethodDef> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut defs = registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_NAMES);
+        defs.reserve(MX_FREE_FUNCTIONS.iter().map(|f| f.calls.len()).sum());
+        for f in MX_FREE_FUNCTIONS.iter() {
+            defs.extend_from_slice(f.calls);
+        }
         defs.extend(
             MX_SIDECAR_ACCESSORS
                 .iter()
@@ -2537,6 +2556,7 @@ pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
         merge_class_blocks(&MX_CLASS_BLOCKS, &MX_TRAIT_IMPLS).unwrap_or_else(|msg| panic!("{msg}"));
     let mut entries: Vec<WrapperFragment> = MX_R_WRAPPERS
         .iter()
+        .chain(MX_FREE_FUNCTIONS.iter().map(|f| f.wrapper))
         .map(WrapperFragment::from)
         .chain(classes)
         .chain(

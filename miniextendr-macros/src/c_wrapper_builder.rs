@@ -396,33 +396,46 @@ impl CWrapperContext {
         }
     }
 
-    /// Generates the complete output for this wrapper: an `extern "C-unwind"` function
-    /// and an `R_CallMethodDef` constant, both decorated with `#[cfg(...)]` attributes
-    /// if present.
-    ///
-    /// When `skip_wrapper` is set (for user-written `extern "C-unwind"` fns), only the
-    /// `R_CallMethodDef` is emitted — the fn body itself is already the C symbol.
-    pub fn generate(&self) -> TokenStream {
-        let call_method_def = self.generate_call_method_def();
+    /// A free function registers its native and R definitions together.
+    pub(crate) fn free_function_parts(&self) -> (TokenStream, TokenStream) {
+        let definition =
+            crate::call_method_def::call_method_def_value(&self.c_ident, self.call_arity());
+        (self.wrapper_tokens(), definition)
+    }
 
-        let cfg_attrs = &self.cfg_attrs;
-
+    fn wrapper_tokens(&self) -> TokenStream {
         if self.skip_wrapper {
-            // User-written extern "C-unwind" fn — only emit the registration entry
-            quote! {
-                #(#cfg_attrs)*
-                #call_method_def
-            }
+            return TokenStream::new();
+        }
+        let cfg_attrs = &self.cfg_attrs;
+        let wrapper = self.generate_wrapper();
+        quote! { #(#cfg_attrs)* #wrapper }
+    }
+
+    fn call_arity(&self) -> usize {
+        // When skip_wrapper is set, the user-written fn doesn't have the synthetic
+        // __miniextendr_call SEXP param — use the actual input count. Otherwise
+        // use build_c_params() which includes __miniextendr_call + self_sexp.
+        if self.skip_wrapper {
+            self.inputs
+                .iter()
+                .filter(|arg| matches!(arg, syn::FnArg::Typed(_)))
+                .count()
         } else {
-            let c_wrapper = self.generate_wrapper();
+            let (c_params, _, _) = self.build_c_params();
+            c_params.len()
+        }
+    }
 
-            quote! {
-                #(#cfg_attrs)*
-                #c_wrapper
-
-                #(#cfg_attrs)*
-                #call_method_def
-            }
+    /// A method registers its wrapper separately from the class fragment.
+    pub fn generate(&self) -> TokenStream {
+        let wrapper = self.wrapper_tokens();
+        let call_method_def = self.generate_call_method_def();
+        let cfg_attrs = &self.cfg_attrs;
+        quote! {
+            #wrapper
+            #(#cfg_attrs)*
+            #call_method_def
         }
     }
 
@@ -1012,18 +1025,7 @@ impl CWrapperContext {
     fn generate_call_method_def(&self) -> TokenStream {
         let fn_ident = &self.fn_ident;
         let c_ident = &self.c_ident;
-        // When skip_wrapper is set, the user-written fn doesn't have the synthetic
-        // __miniextendr_call SEXP param — use the actual input count. Otherwise
-        // use build_c_params() which includes __miniextendr_call + self_sexp.
-        let num_args = if self.skip_wrapper {
-            self.inputs
-                .iter()
-                .filter(|arg| matches!(arg, syn::FnArg::Typed(_)))
-                .count()
-        } else {
-            let (c_params, _, _) = self.build_c_params();
-            c_params.len()
-        };
+        let num_args = self.call_arity();
         // Use custom call_method_def_ident if set, otherwise use default naming
         let call_method_def_ident = self.call_method_def_ident.clone().unwrap_or_else(|| {
             if let Some(ref type_ident) = self.type_context {

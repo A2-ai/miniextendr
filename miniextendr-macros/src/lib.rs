@@ -40,7 +40,7 @@
 //! │  3. Generate:                                                            │
 //! │     ├── C wrapper: extern "C-unwind" fn C_<crate>_<name>(...) → SEXP     │
 //! │     ├── R wrapper: static R_WRAPPER_<name>: RWrapperEntry                  │
-//! │     └── Registration: const call_method_def_<name>: R_CallMethodDef      │
+//! │     └── Registration: one FreeFunctionEntry in MX_FREE_FUNCTIONS         │
 //! │  4. Original function preserved (with added attributes)                  │
 //! └──────────────────────────────────────────────────────────────────────────┘
 //!
@@ -109,8 +109,11 @@
 //! can't collide on a C symbol (#1273; helpers in `naming.rs`). For a
 //! function `my_func` in a crate `mypkg`:
 //! - C wrapper: `C_mypkg_my_func`
-//! - R wrapper registration: `R_WRAPPER_my_func`
-//! - Registration: `call_method_def_my_func`
+//! - Optional frame entry: `C_mypkg__mx_frame_my_func`
+//! - R wrapper: `R_WRAPPER_my_func`
+//!
+//! One `MX_FREE_FUNCTIONS` entry references the R wrapper and both routines
+//! (just the direct routine when there is no frame entry).
 //!
 //! For a type `MyType` with trait `Counter` in a crate `mypkg`:
 //! - Vtable: `__VTABLE_mypkg_Counter_FOR_MyType`
@@ -1614,7 +1617,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         c_wrapper_builder = c_wrapper_builder.strict();
     }
 
-    let c_wrapper = c_wrapper_builder.build().generate();
+    let (c_wrapper, direct_def) = c_wrapper_builder.build().free_function_parts();
 
     // region: R wrappers generation in `fn`
     // Build R formal parameters and call arguments using shared builder
@@ -1841,41 +1844,37 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         let values: Vec<syn::Ident> = (0..count)
             .map(|index| quote::format_ident!("value_{index}"))
             .collect();
-        let registration = crate::call_method_def::call_method_def(
-            &quote::format_ident!("CALL_METHOD_DEF"),
-            &frame_entry_ident,
-            1,
-        );
         let doc = format!(
             "Frame entry of [`{rust_ident}`]: forces its formals in the R wrapper's frame, \
              checks each one's type and length, calls [`{c_ident}`] with them and raises the \
              condition it returns."
         );
         quote::quote! {
-            #(#cfg_attrs)*
-            const _: () = {
-                #[doc = #doc]
-                #[unsafe(no_mangle)]
-                #[allow(non_snake_case)]
-                unsafe extern "C-unwind" fn #frame_entry_ident(
-                    __mx_frame: ::miniextendr_api::SEXP,
-                ) -> ::miniextendr_api::SEXP {
-                    static FORMALS: [::miniextendr_api::frame::Formal; #count] =
-                        [#(#formal_entries),*];
-                    // SAFETY: R calls this routine on its main thread with the
-                    // generated wrapper's frame, and this is its whole body.
-                    unsafe {
-                        ::miniextendr_api::frame::__mx_call(
-                            __mx_frame,
-                            &FORMALS,
-                            |[#(#values),*]| #c_ident(__mx_frame #(, #values)*),
-                        )
-                    }
+            #[doc = #doc]
+            #[unsafe(no_mangle)]
+            #[allow(non_snake_case)]
+            unsafe extern "C-unwind" fn #frame_entry_ident(
+                __mx_frame: ::miniextendr_api::SEXP,
+            ) -> ::miniextendr_api::SEXP {
+                static FORMALS: [::miniextendr_api::frame::Formal; #count] =
+                    [#(#formal_entries),*];
+                // SAFETY: R calls this routine on its main thread with the
+                // generated wrapper's frame, and this is its whole body.
+                unsafe {
+                    ::miniextendr_api::frame::__mx_call(
+                        __mx_frame,
+                        &FORMALS,
+                        |[#(#values),*]| #c_ident(__mx_frame #(, #values)*),
+                    )
                 }
-                #registration
-            };
+            }
         }
     });
+    let frame_def =
+        frame_wrapper.then(|| crate::call_method_def::call_method_def_value(&frame_entry_ident, 1));
+    // A user-specified C symbol may itself be named FUNCTION. Derive a
+    // different name so the static cannot shadow the routine it registers.
+    let registration = quote::format_ident!("__MX_FUNCTION_{}", c_ident);
 
     if frame_wrapper {
         r_call_args_strs = vec!["environment()".to_string()];
@@ -2399,20 +2398,28 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         #[doc = #fn_r_wrapper_doc]
         #original_item
 
-        // C wrapper
-        #(#cfg_attrs)*
         #c_wrapper
 
-        // Frame entry, for a wrapper that passes its frame
-        #frame_entry
+        #(#cfg_attrs)*
+        const _: () = {
+            #frame_entry
+            #[cfg(not(target_arch = "wasm32"))]
+            #[::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_FREE_FUNCTIONS)]
+            #[linkme(crate = ::miniextendr_api::linkme)]
+            #[allow(non_upper_case_globals)]
+            static #registration: ::miniextendr_api::registry::FreeFunctionEntry =
+                ::miniextendr_api::registry::FreeFunctionEntry {
+                    calls: &[#direct_def, #frame_def],
+                    wrapper: &#r_wrapper_generator,
+                };
+        };
 
-        // R wrapper (self-registers via distributed_slice)
+        // R wrapper
         #(#cfg_attrs)*
         #[doc = #r_wrapper_doc]
         #[doc = ::core::concat!("Wraps Rust function `", ::core::stringify!(#rust_ident), "`.")]
         #[doc = #source_loc_doc]
         #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-        #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_R_WRAPPERS), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         #[allow(non_snake_case)]
         static #r_wrapper_generator: ::miniextendr_api::registry::RWrapperEntry =
