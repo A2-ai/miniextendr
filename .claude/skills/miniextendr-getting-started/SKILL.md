@@ -63,11 +63,10 @@ Placing `#[miniextendr]` on a `pub fn` does three things automatically:
 1. Generates a `extern "C-unwind"` C wrapper that receives SEXPs, converts them
    to Rust types via `TryFromSexp`, calls your function, and converts the
    return value back to an SEXP via `IntoR`.
-2. Emits an entry into the `MX_CALL_DEFS` distributed_slice so the C wrapper
-   is registered with R at package load time via `R_init_<pkg>`.
-3. Emits an entry into the `MX_R_WRAPPERS` distributed_slice so that a
-   corresponding `.Call(C_<crate>_my_fn, ...)` R wrapper is generated into
-   `R/miniextendr-wrappers.R` at build time.
+2. Registers the C wrapper with R at package load time, through its entry in
+   the `MX_FREE_FUNCTIONS` distributed_slice, which `R_init_<pkg>` reads.
+3. Generates the R wrapper that calls it into `R/miniextendr-wrappers.R` at
+   build time, from the same entry.
 
 You write plain Rust. The macro handles all the FFI plumbing.
 
