@@ -1,6 +1,6 @@
 //! Classes renamed with `class = "..."`, reached from other expansions
 //! (#2265, #2266): a free function's `WrapAs*` return and a trait impl name
-//! the class by its R name, resolved at write time through `MX_CLASS_NAMES`.
+//! the class by its R name, resolved at write time through `MX_CLASS_BLOCKS`.
 //! So do the S4 and S7 trait statics (`RenamedShape_Area_unit()` and
 //! `RenamedPoint_Area_unit()`) and the S7 shortcut `RenamedPoint_area()` (#2285).
 

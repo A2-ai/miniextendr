@@ -173,6 +173,23 @@ fn class_name_index_preserves_case_distinct_r_class_names() {
     assert_eq!(index["Second"].r_class_name, "widget");
 }
 
+fn field_block(
+    rust_type: &'static str,
+    field_syntax: bool,
+    read_only_fields: bool,
+) -> ClassBlockEntry {
+    ClassBlockEntry {
+        class: ClassNameEntry {
+            rust_type,
+            r_class_name: rust_type,
+            class_system: "s3",
+            field_syntax,
+            read_only_fields,
+        },
+        ..widget_block(1, "", "")
+    }
+}
+
 /// A type's standalone sidecar accessors are written internal when one of
 /// its impl blocks gives the class field syntax, exported otherwise (#1900),
 /// and internal without the setters when that syntax is read-only (#2268).
@@ -213,21 +230,17 @@ fn sidecar_accessors_follow_the_field_syntax() {
             3,
         ),
     ];
-    let class = |rust_type, field_syntax, read_only_fields| ClassNameEntry {
-        rust_type,
-        r_class_name: rust_type,
-        class_system: "s3",
-        field_syntax,
-        read_only_fields,
-    };
     let classes = [
-        class("Fields", false, false),
-        class("Fields", true, false),
-        class("Plain", false, false),
-        class("Frozen", false, false),
-        class("Frozen", true, true),
+        field_block("Fields", false, false),
+        field_block("Fields", true, false),
+        field_block("Plain", false, false),
+        field_block("Frozen", false, false),
+        field_block("Frozen", true, true),
     ];
-    let fragments = sidecar_accessor_fragments(&accessors, &classes, &[]).unwrap();
+    // The name index collapses matching blocks; field policy must not.
+    let index = build_class_name_index(classes.iter().map(|block| &block.class));
+    assert_eq!(index.len(), 3);
+    let fragments = sidecar_accessor_fragments(&accessors, &classes).unwrap();
     let contents: Vec<&str> = fragments.iter().map(|f| f.content.as_ref()).collect();
     assert_eq!(
         contents,
@@ -240,7 +253,7 @@ fn sidecar_accessors_follow_the_field_syntax() {
     );
     // A type no impl block registers keeps its exported accessors.
     assert_eq!(
-        sidecar_accessor_fragments(&accessors, &[], &[]).unwrap()[0].content,
+        sidecar_accessor_fragments(&accessors, &[]).unwrap()[0].content,
         "exported Fields"
     );
 }
@@ -260,13 +273,12 @@ fn sidecar_integration_matches_the_concrete_class_impl() {
         source_line: 8,
     };
     let mut matched = widget_block(10, "", "");
-    matched.class_system = "s7";
+    matched.class.class_system = "s7";
     let mut other = widget_block(12, "", "");
     other.type_path = other_widget_path;
     for blocks in [&[][..], &[matched, other][..]] {
         assert_eq!(
-            sidecar_accessor_fragments(std::slice::from_ref(&entry), &[], blocks).unwrap()[0]
-                .content,
+            sidecar_accessor_fragments(std::slice::from_ref(&entry), blocks).unwrap()[0].content,
             "accessors"
         );
     }
@@ -296,17 +308,10 @@ fn read_only_fields_leave_their_setters_unregistered() {
         setter("Plain", c"set_Plain_a"),
         setter("Frozen", c"set_Frozen_b"),
     ];
-    let class = |rust_type, field_syntax, read_only_fields| ClassNameEntry {
-        rust_type,
-        r_class_name: rust_type,
-        class_system: "s3",
-        field_syntax,
-        read_only_fields,
-    };
     let classes = [
-        class("Fields", true, false),
-        class("Frozen", false, false),
-        class("Frozen", true, true),
+        field_block("Fields", true, false),
+        field_block("Frozen", false, false),
+        field_block("Frozen", true, true),
     ];
     let names = |defs: Vec<R_CallMethodDef>| -> Vec<String> {
         defs.iter()
@@ -357,7 +362,7 @@ fn all_equal_methods_follow_the_class() {
     };
     let entries = [entry("Fit"), entry("Shape")];
     let classes = [class("Fit", "fit_rec", "r6"), class("Shape", "Shape", "s7")];
-    let fragments = all_equal_fragments(&entries, &classes).unwrap();
+    let fragments = all_equal_fragments(&entries, &build_class_name_index(&classes)).unwrap();
     assert!(
         fragments
             .iter()
@@ -380,7 +385,10 @@ fn all_equal_methods_follow_the_class() {
     );
 
     // A class name R can't read as a name is quoted.
-    let quoted = all_equal_fragments(&[entry("Fit")], &[class("Fit", "fit-rec", "s3")]);
+    let quoted = all_equal_fragments(
+        &[entry("Fit")],
+        &build_class_name_index(&[class("Fit", "fit-rec", "s3")]),
+    );
     assert!(
         quoted.unwrap()[0]
             .content
@@ -520,7 +528,10 @@ fn all_equal_methods_need_a_pointer_class() {
         field_syntax: false,
         read_only_fields: false,
     }];
-    let Err(msg) = all_equal_fragments(&[entry("Loose", 1), entry("Rec", 2)], &classes) else {
+    let Err(msg) = all_equal_fragments(
+        &[entry("Loose", 1), entry("Rec", 2)],
+        &build_class_name_index(&classes),
+    ) else {
         panic!("expected the derives to be refused");
     };
     assert_eq!(
@@ -3088,10 +3099,14 @@ fn other_widget_path() -> &'static str {
 fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBlockEntry {
     ClassBlockEntry {
         calls: &[],
-        rust_type: "Widget",
+        class: ClassNameEntry {
+            rust_type: "Widget",
+            class_system: "env",
+            r_class_name: "Widget",
+            field_syntax: false,
+            read_only_fields: false,
+        },
         type_path: widget_path,
-        class_system: "env",
-        r_class_name: "Widget",
         source_file: "lib.rs",
         source_line: line,
         source_column: 6,
@@ -3393,10 +3408,10 @@ fn class_block(
     head: &'static str,
 ) -> ClassBlockEntry {
     let mut block = widget_block(line, head, "\n\n");
-    block.rust_type = rust_type;
-    block.r_class_name = rust_type;
+    block.class.rust_type = rust_type;
+    block.class.r_class_name = rust_type;
     block.type_path = path;
-    block.class_system = system;
+    block.class.class_system = system;
     block.settings = system;
     block
 }
@@ -3439,7 +3454,7 @@ fn merge_writes_the_typed_parent_as_the_attribute_names_it() {
     // on every block of the type or on some.
     for name in ["Widget", "Tool"] {
         let mut parent = widget();
-        parent.r_class_name = "Tool";
+        parent.class.r_class_name = "Tool";
         let mut named = gadget_block(60);
         named.parent_name = name;
         named.head = "\n\n";
@@ -3880,7 +3895,7 @@ const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
 #[test]
 fn trait_namespace_leaves_r6_instance_members_alone() {
     let mut block = widget_block(10, "", "");
-    block.class_system = "r6";
+    block.class.class_system = "r6";
     block.member_names = &["the R6 member `Probe`"];
     let entry = TraitImplEntry {
         class_system: "r6",
@@ -3913,7 +3928,7 @@ fn trait_namespace_checks_only_bindings_on_the_same_class() {
 #[test]
 fn trait_system_uses_the_concrete_type_and_accepts_s3() {
     let mut block = widget_block(10, "", "");
-    block.class_system = "r6";
+    block.class.class_system = "r6";
     let impls = [
         WIDGET_NAMESPACE,
         TraitImplEntry {
@@ -3989,7 +4004,7 @@ fn coercion_text(block: ClassBlockEntry, entry: TraitImplEntry) -> String {
 #[test]
 fn coercion_impl_takes_the_name_and_page_of_the_class() {
     let mut block = widget_block(10, "", "");
-    block.r_class_name = "gadget";
+    block.class.r_class_name = "gadget";
     assert_eq!(
         coercion_text(block, WIDGET_AS_DOUBLE),
         "# header\n\
@@ -4040,7 +4055,7 @@ fn coercion_impl_on_a_page_of_its_own() {
         ..WIDGET_AS_DOUBLE
     };
     let mut block = widget_block(10, "", "");
-    block.r_class_name = "gadget";
+    block.class.r_class_name = "gadget";
     assert_eq!(
         coercion_text(block, NAMED),
         "#' @rdname gadget\n#' @param x An object.\nas.double.gadget <- function(x, ...) 1"
@@ -4085,7 +4100,7 @@ fn coercion_impl_needs_a_class_with_rust_values() {
         "{msg}"
     );
     let mut vctrs = vctrs_widget_block(false);
-    vctrs.class_system = "vctrs";
+    vctrs.class.class_system = "vctrs";
     let msg = merge_class_blocks(&[vctrs], &[WIDGET_AS_DOUBLE])
         .err()
         .unwrap();
@@ -4241,7 +4256,7 @@ fn renamed_s3_widget_block(class_docs: &'static str) -> ClassBlockEntry {
          .__MX_CLASS_DOCS__\n.__MX_CLASS_DOC_LINES__\nNULL\n\n",
         "\nsize.widget_rec <- function(x, ...) 1\n\n",
     );
-    block.r_class_name = "widget_rec";
+    block.class.r_class_name = "widget_rec";
     block.settings = "s3, class = \"widget_rec\"";
     block.class_docs = class_docs;
     block.env =
