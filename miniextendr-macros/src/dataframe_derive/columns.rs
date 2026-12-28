@@ -1,5 +1,6 @@
 //! `#[miniextendr(dataframe(columns))]`: a projection over rooted R vectors.
 
+use super::{FrameColumn, assemble_columns};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -54,7 +55,7 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
     let sorted: Vec<_> = labels.into_iter().collect();
     let mut reads = TokenStream::new();
     let mut values = TokenStream::new();
-    let mut writes = TokenStream::new();
+    let mut writes = Vec::with_capacity(columns.len());
     let required = columns.iter().filter(|(_, _, optional)| !optional).count();
     let mut ncol = quote!(#required);
     for (i, (&(id, vector, optional), label)) in columns.iter().zip(&names).enumerate() {
@@ -63,14 +64,13 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
         if optional {
             values.extend(quote!(#id: #local,));
             ncol.extend(quote!(+ <usize as ::core::convert::From<bool>>::from(self.#id.is_some())));
-            writes.extend(quote! {
-                if let ::core::option::Option::Some(__mx_col) = self.#id {
-                    ::miniextendr_api::NamedListBuilder::push(&mut __mx_builder, #label, __mx_col);
-                }
-            });
+            writes.push(FrameColumn::Optional(label.clone(), quote!(self.#id)));
         } else {
             values.extend(quote!(#id: #local.expect("required column validated"),));
-            writes.extend(quote!(::miniextendr_api::NamedListBuilder::push(&mut __mx_builder, #label, self.#id);));
+            writes.push(FrameColumn::Fixed(
+                label.clone(),
+                quote!(::miniextendr_api::RVector::as_sexp(&self.#id)),
+            ));
         }
         reads.extend(quote! {
             let #local: ::core::option::Option<#vector> = __mx_projection.read(#index, #optional);
@@ -107,22 +107,7 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
             self.#fallback
         }
     };
-    let output = if required == columns.len() {
-        let columns = columns
-            .iter()
-            .map(|(id, _, _)| quote!(self.#id))
-            .collect::<Vec<_>>();
-        let list = crate::list_macro::fixed_list(quote!(), &columns, Some(&names), None);
-        quote!(#list.as_data_frame())
-    } else {
-        quote! {
-            let mut __mx_builder = ::miniextendr_api::NamedListBuilder::with_capacity(self.ncol());
-            #writes
-            let __mx_frame = __mx_builder.into_data_frame()?;
-            #empty_rows
-            ::core::result::Result::Ok(__mx_frame)
-        }
-    };
+    let list = assemble_columns(writes, Some(quote!(self.ncol())));
     if let Some(field) = row_count_field {
         fields.named.push(field);
     }
@@ -161,7 +146,9 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
 
         impl #impl_generics ::miniextendr_api::IntoDataFrame for #name #ty_generics #where_clause {
             fn into_dataframe(self) -> ::core::result::Result<::miniextendr_api::DataFrame, ::miniextendr_api::DataFrameError> {
-                #output
+                let __mx_frame = #list.as_data_frame()?;
+                #empty_rows
+                ::core::result::Result::Ok(__mx_frame)
             }
         }
 
