@@ -3873,8 +3873,8 @@ fn body_impl_inherits_names_and_skip_without_replacing_implementation_options() 
     assert!(methods[2].skip);
     let output = input.expand().unwrap().to_string();
     assert!(output.contains("custom_len"));
-    assert!(!output.contains("MX_CALL_DEFS"));
-    assert!(output.contains("MX_TRAIT_IMPLS"));
+    assert_eq!(output.matches("MX_TRAIT_IMPLS").count(), 1);
+    assert_eq!(output.matches("sys :: R_CallMethodDef {").count(), 2);
     assert!(!output.contains("Collection__hidden"));
 }
 

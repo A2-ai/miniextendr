@@ -1345,7 +1345,10 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
 /// The paths resolve a leading `Self` to the impl's type, since the entries
 /// are free functions; a function of the wrong signature is reported at the
 /// attribute's string.
-pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::TokenStream {
+pub(super) fn fallback_c_entries(
+    parsed_impl: &ParsedImpl,
+    calls: &mut Vec<proc_macro2::TokenStream>,
+) -> proc_macro2::TokenStream {
     use quote::{format_ident, quote, quote_spanned};
 
     let Some(fallback) = &parsed_impl.field_fallback else {
@@ -1380,8 +1383,7 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
         }
     };
     let c_ident = format_ident!("{}", crate::naming::sidecar_fallback_c_name(&type_name));
-    let def_ident = format_ident!("__MX_CALL_DEF_RDATA_FALLBACK_{type_name}");
-    let registration = crate::call_method_def::call_method_def(&def_ident, &c_ident, 3);
+    calls.push(crate::call_method_def::call_method_def_value(&c_ident, 3));
     let doc = format!(
         "Generated fallback of the field methods of Rust type `{type_name}` (`fallback = {:?}`).",
         fallback.get.value()
@@ -1422,9 +1424,6 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
                 )
             }
         }
-
-        #(#cfg_attrs)*
-        #registration
     };
 
     if let Some(names) = &fallback.names {
@@ -1441,8 +1440,7 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
             "{}",
             crate::naming::sidecar_fallback_names_c_name(&type_name)
         );
-        let def_ident = format_ident!("__MX_CALL_DEF_RDATA_NAMES_{type_name}");
-        let registration = crate::call_method_def::call_method_def(&def_ident, &c_ident, 1);
+        calls.push(crate::call_method_def::call_method_def_value(&c_ident, 1));
         let doc = format!(
             "Generated completions of the field fallback of Rust type `{type_name}` \
              (`fallback_names = {:?}`).",
@@ -1478,9 +1476,6 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
                     )
                 }
             }
-
-            #(#cfg_attrs)*
-            #registration
         });
     }
     entries

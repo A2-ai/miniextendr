@@ -197,6 +197,8 @@ fn field_block(
 fn sidecar_accessors_follow_the_field_syntax() {
     let entry =
         |rust_type, exported, internal, internal_read_only, source_line| SidecarAccessorsEntry {
+            readers: &[],
+            setters: &[],
             type_path: widget_path,
             integration_system: None,
             rust_type,
@@ -262,6 +264,8 @@ fn sidecar_accessors_follow_the_field_syntax() {
 #[test]
 fn sidecar_integration_matches_the_concrete_class_impl() {
     let entry = SidecarAccessorsEntry {
+        readers: &[],
+        setters: &[],
         rust_type: "Widget",
         type_path: widget_path,
         integration_system: Some("s7"),
@@ -284,61 +288,66 @@ fn sidecar_integration_matches_the_concrete_class_impl() {
     }
 }
 
-/// The routines R registers keep every `MX_CALL_DEFS` entry and leave out
-/// the sidecar setters of a type one of whose impl blocks makes its fields
-/// read-only, by the rule that picks the setter-less accessors (#2292).
-#[test]
-fn read_only_fields_leave_their_setters_unregistered() {
-    unsafe extern "C-unwind" fn routine() -> *mut c_void {
-        std::ptr::null_mut()
-    }
-    let def = |name: &'static std::ffi::CStr| R_CallMethodDef {
+const fn named_def(name: &'static std::ffi::CStr) -> R_CallMethodDef {
+    R_CallMethodDef {
         name: name.as_ptr(),
-        fun: Some(routine),
-        numArgs: 3,
+        fun: None,
+        numArgs: 2,
+    }
+}
+
+/// Even a later block can suppress all setters (#2292). Only an S3 class
+/// with field syntax needs the bulk reader, independently of write access.
+#[test]
+fn sidecar_calls_follow_all_class_blocks() {
+    const READERS: &[R_CallMethodDef] = &[named_def(c"get"), named_def(c"live")];
+    const SETTERS: &[R_CallMethodDef] = &[named_def(c"set_a"), named_def(c"set_b")];
+    let entry = SidecarAccessorsEntry {
+        readers: READERS,
+        setters: SETTERS,
+        rust_type: "Fields",
+        type_path: widget_path,
+        integration_system: None,
+        exported: "",
+        internal: "",
+        internal_read_only: "",
+        helpers: FieldHelpers {
+            list_def: Some(named_def(c"list")),
+            ..Default::default()
+        },
+        source_file: "fields.rs",
+        source_line: 1,
     };
-    let call_defs = [def(c"C_f"), def(c"C_Frozen__get_a")];
-    let setter = |rust_type, name| SidecarSetterEntry {
-        rust_type,
-        def: def(name),
-    };
-    let setters = [
-        setter("Fields", c"set_Fields_a"),
-        setter("Frozen", c"set_Frozen_a"),
-        setter("Plain", c"set_Plain_a"),
-        setter("Frozen", c"set_Frozen_b"),
-    ];
-    let classes = [
-        field_block("Fields", true, false),
-        field_block("Frozen", false, false),
-        field_block("Frozen", true, true),
-    ];
-    let names = |defs: Vec<R_CallMethodDef>| -> Vec<String> {
-        defs.iter()
+    let names = |classes: &[ClassBlockEntry]| {
+        let mut defs = Vec::new();
+        entry.append_calls(&mut defs, classes);
+        defs.into_iter()
             .map(|def| {
+                // SAFETY: all the test entries carry static C strings.
                 unsafe { std::ffi::CStr::from_ptr(def.name) }
                     .to_str()
                     .unwrap()
-                    .to_owned()
             })
-            .collect()
+            .collect::<Vec<_>>()
     };
+    assert_eq!(names(&[]), ["get", "live", "set_a", "set_b"]);
     assert_eq!(
-        names(registered_call_defs(&call_defs, &setters, &classes)),
-        ["C_f", "C_Frozen__get_a", "set_Fields_a", "set_Plain_a"]
+        names(&[
+            field_block("Fields", true, false),
+            field_block("Other", true, true)
+        ]),
+        ["get", "live", "set_a", "set_b", "list"]
     );
-    // A type no impl block registers keeps its setters.
     assert_eq!(
-        names(registered_call_defs(&call_defs, &setters, &[])),
-        [
-            "C_f",
-            "C_Frozen__get_a",
-            "set_Fields_a",
-            "set_Frozen_a",
-            "set_Plain_a",
-            "set_Frozen_b"
-        ]
+        names(&[
+            field_block("Fields", false, false),
+            field_block("Fields", true, true)
+        ]),
+        ["get", "live", "list"]
     );
+    let mut s4 = field_block("Fields", true, true);
+    s4.class.class_system = "s4";
+    assert_eq!(names(&[s4]), ["get", "live"]);
 }
 
 /// The `all.equal()` method of `#[derive(AllEqual)]` takes the R class
@@ -346,6 +355,7 @@ fn read_only_fields_leave_their_setters_unregistered() {
 #[test]
 fn all_equal_methods_follow_the_class() {
     let entry = |rust_type| AllEqualEntry {
+        call: named_def(c"equal"),
         rust_type,
         method: "\nfunction(target, current, ...) TRUE\n",
         docs: "#' Docs.",
@@ -514,6 +524,7 @@ fn an_s7_generic_gets_the_class_object() {
 #[test]
 fn all_equal_methods_need_a_pointer_class() {
     let entry = |rust_type, source_line| AllEqualEntry {
+        call: named_def(c"equal"),
         rust_type,
         method: "function(target, current, ...) TRUE",
         docs: "",

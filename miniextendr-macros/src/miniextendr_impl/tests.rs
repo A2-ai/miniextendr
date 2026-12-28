@@ -11218,9 +11218,10 @@ fn env_field_methods_with_a_fallback() {
 /// the names entry's `character(0)` for a pointer without its Rust value.
 #[test]
 fn field_fallback_c_entries() {
+    let mut calls = Vec::new();
     let entries = field_syntax::fallback_c_entries(&fallback_impl(
         "s3(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
-    ))
+    ), &mut calls)
     .to_string();
     let entry = crate::naming::sidecar_fallback_c_name("Engine");
     let names = crate::naming::sidecar_fallback_names_c_name("Engine");
@@ -11234,15 +11235,22 @@ fn field_fallback_c_entries() {
         ":: core :: option :: Option :: None => none".to_string(),
         "SidecarReceiver :: < Engine > :: try_resolve (x)".to_string(),
         "Engine :: column_names (__mx_value)".to_string(),
-        "__MX_CALL_DEF_RDATA_FALLBACK_Engine".to_string(),
-        "__MX_CALL_DEF_RDATA_NAMES_Engine".to_string(),
-        "numArgs : 3".to_string(),
-        "numArgs : 1".to_string(),
     ] {
         assert!(entries.contains(&expected), "{expected}: {entries}");
     }
     assert!(!entries.contains("Self ::"), "{entries}");
-    assert!(field_syntax::fallback_c_entries(&fallback_impl("s3(r_data_accessors)")).is_empty());
+    assert_eq!(calls.len(), 2);
+    for (def, symbol, arity) in [(&calls[0], entry, 3), (&calls[1], names, 1)] {
+        let def = def.to_string();
+        assert!(def.contains(&format!(r#"name : c"{symbol}""#)), "{def}");
+        assert!(def.contains(&format!("numArgs : {arity}")), "{def}");
+    }
+    calls.clear();
+    assert!(
+        field_syntax::fallback_c_entries(&fallback_impl("s3(r_data_accessors)"), &mut calls)
+            .is_empty()
+    );
+    assert!(calls.is_empty());
 }
 
 // endregion

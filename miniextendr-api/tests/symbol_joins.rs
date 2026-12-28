@@ -119,11 +119,10 @@ fn trait_routines_belong_to_their_impl_and_register_once() {
         let mut arities = Vec::new();
         for routine in entry.calls {
             arities.push(routine.numArgs);
-            // SAFETY: all three collections contain static C names, no sentinels.
+            // SAFETY: both collections contain static C names, no sentinels.
             let matches = |row: &&miniextendr_api::sys::R_CallMethodDef| unsafe {
                 std::ffi::CStr::from_ptr(row.name) == std::ffi::CStr::from_ptr(routine.name)
             };
-            assert_eq!(registry::MX_CALL_DEFS.iter().filter(matches).count(), 0);
             assert_eq!(calls.iter().filter(matches).count(), 1);
         }
         arities.sort_unstable();
@@ -153,6 +152,27 @@ pub struct Node_sub {
     _r: RSidecar,
     #[r_data]
     pub id: i32,
+}
+
+#[test]
+fn sidecar_readers_and_setters_belong_to_their_own_type() {
+    for (owner, suffix) in [("Node", "Node_sub_id"), ("Node_sub", "0_8_Node_sub_2_id")] {
+        let entry = registry::MX_SIDECAR_ACCESSORS
+            .iter()
+            .find(|entry| entry.rust_type == owner)
+            .unwrap();
+        for (calls, op, arity) in [(entry.readers, "get", 2), (entry.setters, "set", 3)] {
+            assert_eq!(calls.len(), 1);
+            let call = &calls[0];
+            // SAFETY: the generated entry holds a static C string literal.
+            let name = unsafe { std::ffi::CStr::from_ptr(call.name) };
+            assert_eq!(
+                name.to_bytes(),
+                format!("C_symbol_joins__mx_rdata_{op}_{suffix}").as_bytes()
+            );
+            assert_eq!(call.numArgs, arity);
+        }
+    }
 }
 
 #[miniextendr(c_symbol = "chosen__symbol")]
