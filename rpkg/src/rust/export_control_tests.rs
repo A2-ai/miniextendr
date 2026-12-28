@@ -22,6 +22,13 @@ pub fn export_control_noexport() -> &'static str {
     "noexport"
 }
 
+/// @noRd
+/// @export
+#[miniextendr(s3(generic = "print", class = "mx_hidden"), invisible)]
+pub fn show_hidden(x: f64, _dots: ...) -> f64 {
+    x
+}
+
 // region: vctrs class doc gating (#1180)
 //
 // The vctrs generator must gate every doc-emitting block on
