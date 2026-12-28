@@ -41,3 +41,6 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 An object holding zero.
 }
+\details{
+\code{MarkedS7()}: Create an object holding \code{value}.
+}

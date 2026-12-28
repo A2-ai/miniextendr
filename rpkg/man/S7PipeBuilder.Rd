@@ -45,4 +45,7 @@ per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
 }
+\details{
+\code{S7PipeBuilder()}: Create a new builder starting at zero.
+}
 \keyword{internal}

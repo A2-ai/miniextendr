@@ -677,6 +677,27 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // Skip if class has @noRd
     if !class_has_no_rd {
         if let Some(ctx) = parsed_impl.constructor_context() {
+            // The inline constructor has no roxygen block of its own. Keep
+            // the class description and page tags; describe construction in
+            // Details. Parameters still follow the class-first policy below.
+            for tag in &ctx.method.doc_tags {
+                match crate::roxygen::roxygen_tag_name(tag) {
+                    Some("description") => {
+                        let details = tag.replacen(
+                            "@description",
+                            &format!("@details \\code{{{class_name}()}}:"),
+                            1,
+                        );
+                        crate::roxygen::push_roxygen_tags_str(&mut lines, &[&details]);
+                    }
+                    Some(
+                        "details" | "return" | "returns" | "examples" | "examplesIf" | "example",
+                    ) => {
+                        crate::roxygen::push_roxygen_tags_str(&mut lines, &[tag]);
+                    }
+                    _ => {}
+                }
+            }
             let mx_doc = ctx.choice_param_docs();
             for formal in crate::roxygen::split_r_formals(&ctx.params) {
                 let param_name = crate::roxygen::formal_name(formal);

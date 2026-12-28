@@ -227,6 +227,25 @@ ctor_rd_aliases <- function(rd) {
   unlist(rd[vapply(rd, function(x) identical(attr(x, "Rd_tag"), "\\alias"), logical(1))])
 }
 
+test_that("an inlined S7 constructor keeps its help alongside the class description", {
+  rd <- ctor_rd_db()[["S7NonGenericCollision.Rd"]]
+  page <- paste(unlist(rd), collapse = "")
+  for (text in c(
+    "S7 class exercising the #1114 base-name-collision fix.",
+    "Create a gauge from a numeric vector.",
+    "Numeric vector held by the gauge.",
+    "A gauge that stores the supplied values.",
+    "S7NonGenericCollision(c(2, 3))"
+  )) {
+    matches <- gregexpr(text, page, fixed = TRUE)
+    expect_identical(regmatches(page, matches)[[1L]], text, info = text)
+  }
+  code <- utils::capture.output(tools::Rd2ex(rd))
+  expect_true("S7NonGenericCollision(c(2, 3))" %in% trimws(code))
+  gauge <- eval(parse(text = code))
+  expect_identical(S7NonGenericCollision_var(gauge), 5)
+})
+
 # Each page has its title and the impl docs.
 test_that("the impl docs of a class without a constructor reach its page", {
   db <- ctor_rd_db()

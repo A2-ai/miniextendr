@@ -25,6 +25,9 @@ S7NonGenericCollision_get(.mx_self, ...)
 
 \item{...}{Additional arguments; ignored by the fast-path shortcut.}
 }
+\value{
+A gauge that stores the supplied values.
+}
 \description{
 S7 class exercising the #1114 base-name-collision fix.
 
@@ -45,4 +48,10 @@ Calls the underlying Rust routine directly, bypassing \code{S7::S7_dispatch()}
 per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
+}
+\details{
+\code{S7NonGenericCollision()}: Create a gauge from a numeric vector.
+}
+\examples{
+S7NonGenericCollision(c(2, 3))
 }
