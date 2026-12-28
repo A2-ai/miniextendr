@@ -9777,6 +9777,34 @@ fn method_formals_reject_receiver_and_class_bindings() {
 
 // region: author doc text keeps its lines in the class generators
 
+#[test]
+fn s4_method_arguments_stay_with_the_generic_on_an_author_topic() {
+    let parsed = parse_impl(
+        ClassSystem::S4,
+        syn::parse_quote! {
+            impl Gauge {
+                /// @rdname gauge_adjustments
+                /// @param step The change,
+                ///   in percent.
+                /// @examples
+                /// s4_adjust(gauge, 2)
+                pub fn adjust(&self, step: f64) -> f64 { step }
+            }
+        },
+    );
+    let wrapper = generate_s4_r_wrapper(&parsed);
+    assert!(wrapper.contains("@rdname gauge_adjustments"), "{wrapper}");
+    assert!(
+        wrapper.contains(r"@details \code{s4_adjust(x, step, ...)}"),
+        "{wrapper}"
+    );
+    assert!(
+        wrapper.contains("\\item{\\code{step}}{The change,\n#'   in percent.}"),
+        "{wrapper}"
+    );
+    assert!(!wrapper.contains("@param step"), "{wrapper}");
+}
+
 /// A wrapped constructor `@param` on an S7 class stays inside the roxygen
 /// block: every line starts `#'`, none lands in wrappers.R as bare R code.
 #[test]

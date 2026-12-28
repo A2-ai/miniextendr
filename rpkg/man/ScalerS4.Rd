@@ -26,7 +26,13 @@ ScalerS4(v)
 
 \item{x}{A \code{ScalerS4} object}
 
+\item{x_factor}{Multiplier for the stored value.}
+
 \item{...}{Additional arguments passed to methods}
+
+\item{amount}{Integer to add to the stored value.}
+
+\item{mode}{Processing mode, either \code{fast} or \code{slow}.}
 }
 \description{
 S4 generic for trait method \code{Scaler::scale}
