@@ -101,6 +101,43 @@ test_that("dataframe(columns, exact) rejects extra columns", {
   expect_match(conditionMessage(err), "y")
 })
 
+test_that("exact projections keep column errors alongside bad names and extras", {
+  bad <- rawToChar(as.raw(255))
+  Encoding(bad) <- "bytes"
+  df <- structure(list("wrong", 1L, 1L, 1L), class = "data.frame", row.names = 1L,
+                  names = c("x", bad, "extra", bad))
+  msg <- conditionMessage(expect_error(typed_df_strict_sum_x(df)))
+  expect_match(msg, "column `x`", fixed = TRUE)
+  expect_match(msg, "marked as bytes, not text (elements 2, 4)", fixed = TRUE)
+  expect_match(msg, 'unexpected extra columns: ["extra"]', fixed = TRUE)
+
+  names(df)[1] <- "other"
+  msg <- conditionMessage(expect_error(typed_df_strict_sum_x(df)))
+  expect_match(msg, "missing required column `x`", fixed = TRUE)
+  expect_match(msg, 'unexpected extra columns: ["other", "extra"]', fixed = TRUE)
+
+  names(df) <- c("x", "x", NA_character_, "")
+  msg <- conditionMessage(expect_error(typed_df_strict_sum_x(df)))
+  expect_match(msg, 'duplicate name in list: "x"', fixed = TRUE)
+  expect_match(msg, "column `x`", fixed = TRUE)
+  expect_match(msg, 'unexpected extra columns: ["", ""]', fixed = TRUE)
+})
+
+test_that("open projections ignore unrelated labels but report all duplicate fields", {
+  df <- theoph_full(3L)
+  df$extra <- df$other <- 1:3
+  bad <- rawToChar(as.raw(255))
+  Encoding(bad) <- "bytes"
+  names(df)[6:7] <- c(bad, bad)
+  expect_identical(typed_df_theoph_nrow(df), 3L)
+  names(df)[6:7] <- c("subject", "weight")
+  names(df)[3] <- "other"
+  msg <- conditionMessage(expect_error(typed_df_theoph_nrow(df)))
+  expect_match(msg, 'duplicate name in list: "subject"', fixed = TRUE)
+  expect_match(msg, 'duplicate name in list: "weight"', fixed = TRUE)
+  expect_match(msg, "missing required column `dose`", fixed = TRUE)
+})
+
 test_that("tibbles work (inherit from data.frame)", {
   skip_if_not_installed("tibble")
   tb <- tibble::tibble(
