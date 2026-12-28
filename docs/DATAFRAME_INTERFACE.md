@@ -134,7 +134,8 @@ verbs. The trait's associated type `Companion` is the generated column struct
 `as_factor` fields (the factor's levels are checked, and `NA` is an error),
 column expansion (`[T; N]`, `Vec<T>` + `width`, `Vec<T>`/`Box<[T]>` + `expand`),
 struct-flatten (nested `DataFrameRow` fields, including several levels of nesting),
-map fields (`HashMap`/`BTreeMap`, one list-of-named-lists column read back whole),
+map fields (`HashMap`/`BTreeMap`, a named-list column for string keys or paired
+`<field>_keys` and `<field>_values` list-columns for other keys),
 and opaque list-columns (un-annotated `Vec<scalar>` / `Box<[scalar]>` fields stored
 as VECSXP list-columns — each row's element is deserialized via `Vec<elem>:
 TryFromSexp` and `.into()`-converted to the field container type). Each reader is the
@@ -154,6 +155,11 @@ to each active variant's field assemblers. Struct-flatten/nested-enum paths dens
 sub-frame (keeping only present rows) before recursing into the inner reader. `BTreeMap`
 round-trips byte-for-byte (sorted key order); `HashMap` preserves the key→value
 associations but not the (non-deterministic) column order.
+
+For paired map columns, each row that supplies the field must have as many keys as
+values. Both readers check the pairs before assembling rows. A mismatch reports the
+field, the two counts and the one-based row numbers together instead of silently
+dropping unmatched entries. Rows of enum variants without that field are ignored.
 
 A few shapes still have no reader and return a clear `DataFrameError` from
 `from_dataframe` (rather than failing to compile): borrowed fields (`&[T]` /

@@ -2410,7 +2410,7 @@ fn trait_constants_check_the_native_result_in_every_class_system() {
 
 /// The R names a trait impl builds from its class take the class's R name
 /// through the quiet placeholder, which the wrapper writer resolves through
-/// `MX_CLASS_NAMES` (the Rust name on a miss), so a `class = "..."` rename
+/// `MX_CLASS_BLOCKS` (the Rust name on a miss), so a `class = "..."` rename
 /// gives `Point_Bar_make()` and `Point_dup()` (#2285): the S4 and S7 flat statics
 /// and consts (definition, `@name`, the intro line), the S7 shortcuts
 /// (definition, `@name`, the advisory and `.mx_self` prose) and the S7 class variable

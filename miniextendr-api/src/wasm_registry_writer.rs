@@ -393,7 +393,7 @@ pub fn write_wasm_registry_to_file(path: &str) {
     let (call_defs, altrep_regs, trait_dispatches) = read_runtime_slices();
     let classes: Vec<_> = crate::registry::MX_CLASS_BLOCKS
         .iter()
-        .map(|block| ((block.type_path)(), block.r_class_name))
+        .map(|block| ((block.type_path)(), block.class.r_class_name))
         .collect();
     let content = format_wasm_registry(
         &call_defs,

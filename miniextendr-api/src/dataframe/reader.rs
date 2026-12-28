@@ -2,6 +2,7 @@
 //! neither a translated name nor a child of an ALTREP list is cached.
 
 use super::DataFrame;
+use crate::from_r::BatchedErrors;
 use crate::{OwnedProtect, SEXP, SexpExt};
 
 #[doc(hidden)]
@@ -10,6 +11,7 @@ pub struct ColumnReader<'a, I, const N: usize> {
     names: I,
     requested: &'static [&'static str; N],
     positions: [isize; N],
+    map_errors: BatchedErrors,
     pub nrow: usize,
 }
 
@@ -25,6 +27,7 @@ impl DataFrame {
             names: self.as_list().text_names(),
             requested,
             positions: [-1; N],
+            map_errors: BatchedErrors::default(),
             nrow: self.nrow(),
         }
     }
@@ -75,6 +78,34 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize> ColumnReader<'_,
             ));
         }
         Ok(values)
+    }
+
+    /// Check every present pair before zipping cells into maps. None means
+    /// this variant does not supply a pair; required cells are checked by
+    /// the variant reader. Accumulate across fields in declaration order.
+    pub fn check_map_lengths(
+        &mut self,
+        name: &str,
+        lengths: impl Fn(usize) -> Option<(usize, usize)>,
+    ) {
+        for row in 0..self.nrow {
+            if let Some((keys, values)) = lengths(row)
+                && keys != values
+            {
+                self.map_errors.push(row, || {
+                    format!("map column `{name}`: key count {keys}, value count {values}")
+                });
+            }
+        }
+    }
+
+    /// Report map shape errors before sequential or Rayon row assembly.
+    pub fn finish(self) -> Result<(), String> {
+        if self.map_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(self.map_errors.position_message("row"))
+        }
     }
 
     /// None denotes a non-list column, not a NULL cell in a list. The derive

@@ -402,7 +402,7 @@ five generators previously hand-rolled independently, unified by #1141 / #1219:
 
 `Type` in these names is the class's R name: a trait impl is a separate
 expansion that cannot see the type's `class = "..."`, so it names the class
-through the write-time placeholders resolved from `MX_CLASS_NAMES` (#2266 for
+through placeholders resolved from `MX_CLASS_BLOCKS` at write time (#2266 for
 class references; #2285 for the names built from the class, the S4 and S7 flat
 statics and the S7 shortcuts, via
 `method_context::class_name`). The `@rdname` page keeps the Rust name (#2144).
@@ -450,9 +450,11 @@ The generated class is named after the Rust type by default. Override with
 `#[miniextendr(r6, class = "OverrideName")]`. Other expansions that name the
 class (`WrapAs*` returns, trait impls, `inherit =` / `parent =`, `RSubclass`) emit a
 `.__MX_CLASS_REF_*` placeholder that the wrappers writer resolves to the
-override through `MX_CLASS_NAMES` (#2265, #2266), and so do the names a trait
+override through the class block index (#2265, #2266), and so do the names a trait
 impl builds from the class (`Override_Trait_member()`, `Override_method()`,
-#2285).
+#2285). Inspect each `ClassBlockEntry::class` when debugging split impls. The
+writer accepts matching names but rejects conflicting names or class systems;
+field access checks all blocks, even when their names agree.
 
 ### How do I implement a trait for multiple class systems?
 

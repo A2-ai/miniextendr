@@ -39,8 +39,8 @@ For every `#[miniextendr] pub fn foo(x: i32) -> String`, the macro generates:
 2. A `#[distributed_slice(MX_FREE_FUNCTIONS)]` entry containing the C function
    pointer and name string, registered with R at package load via `R_init_*`,
    and a reference to the R wrapper. (An inherent impl block
-   registers its methods and its share of the R class in one `MX_CLASS_BLOCKS`
-   entry; a trait method has its own entry in `MX_CALL_DEFS`.)
+   registers its methods, class name, field policy and R fragments in one
+   `MX_CLASS_BLOCKS` entry; a trait method has its own entry in `MX_CALL_DEFS`.)
 3. The R wrapper, a function string that calls `.Call(C_<crate>__mx_frame_foo, environment())`: a
    standalone function whose arguments are all plain formals passes its frame
    to a second registered routine, its frame entry, which forces the formals,
@@ -147,8 +147,8 @@ package library during the build. It calls
 `write_r_wrappers_to_file`, which:
 
 1. Emits the `.miniextendr_raise_condition` helper (hard-coded preamble).
-2. Iterates `collect_r_wrappers()`: reads `MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS`,
-   deduplicates, sorts by
+2. Collects the same fragments as `registry::collect_r_wrappers()`: merges
+   `MX_CLASS_BLOCKS`, adds free functions and standalone wrappers, deduplicates, sorts by
    `RWrapperPriority`, and topologically sorts S7 classes after the classes they name.
 3. Performs post-processing: replaces `.__MX_MATCH_ARG_CHOICES_*` placeholders
    with actual enum choices, `.__MX_CLASS_REF_*__` with resolved R class names,
@@ -237,8 +237,8 @@ no vtable: the impl becomes the `as.<class>()` S3 method that
    to detect types needing coercion (e.g., `bool` from `i32`), and calls
    `returns_invisibly` from `return_type_analysis.rs` and
    `detect_return_handling` from `c_wrapper_builder.rs`.
-3. The C wrapper is emitted: `extern "C-unwind" #[no_mangle] fn C_foo(...)` with
-   `with_r_unwind_protect` wrapping the body.
+3. The direct wrapper `C_<crate>_foo` takes two SEXPs: the call slot and `x`.
+   The frame entry `C_<crate>__mx_frame_foo` takes just the R environment.
 4. One `#[distributed_slice(MX_FREE_FUNCTIONS)]` entry registers the function's
    `.Call` routines (the direct one and, if it has one, the frame entry)
    together with its R wrapper, at `RWrapperPriority::Function`.
@@ -398,7 +398,7 @@ Cargo feature.
   `MethodDocBuilder`, shared `MethodContext` for all six class generators.
 - `miniextendr-macros/src/externalptr_derive.rs` — sidecar accessor C wrappers
   (no call slot); `numArgs = 1/2`.
-- `miniextendr-api/src/registry.rs` — `MX_CALL_DEFS`, `MX_R_WRAPPERS`,
+- `miniextendr-api/src/registry.rs`: `MX_FREE_FUNCTIONS`, `MX_CLASS_BLOCKS`, `call_defs`,
   `RWrapperPriority`, `collect_r_wrappers`, `miniextendr_write_wrappers`,
   `write_r_wrappers_to_file`.
 - `miniextendr-api/src/error_value.rs` — `make_rust_condition_value`;

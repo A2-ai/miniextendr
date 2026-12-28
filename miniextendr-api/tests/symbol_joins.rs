@@ -53,7 +53,7 @@ impl A {
 fn each_impl_registers_its_methods_once_even_with_a_constructor_fallback() {
     let blocks: Vec<_> = registry::MX_CLASS_BLOCKS
         .iter()
-        .filter(|block| block.rust_type == "A")
+        .filter(|block| block.class.rust_type == "A")
         .collect();
     assert_eq!(blocks.len(), 2);
     let constructor = blocks.iter().find(|block| block.demoted.is_some()).unwrap();
