@@ -97,6 +97,24 @@ test_that("re_map_b: BTreeMap map-column round-trips via reader", {
   expect_equal(rt, ref_df)
 })
 
+test_that("map length checks aggregate active variants before parallel assembly", {
+  df <- re_map_b_align()
+  # The Empty variant does not own tally. Its unused data must not contribute.
+  df$tally_keys[[2]] <- c("ignored", "also ignored")
+  df$tally_values[[2]] <- 1L
+  expect_equal(re_map_b_roundtrip(df), re_map_b_align())
+  df$tally_values[[1]] <- 1L
+  df$tally_values[[4]] <- 1:3
+  message <- paste0(
+    "map column `tally`: key count 2, value count 1 (row 1); ",
+    "map column `tally`: key count 1, value count 3 (row 4)"
+  )
+  expect_error(re_map_b_roundtrip(df), message, fixed = TRUE)
+  if (exists("re_map_b_roundtrip_par", mode = "function")) {
+    expect_error(re_map_b_roundtrip_par(df), message, fixed = TRUE)
+  }
+})
+
 test_that("re_map_h: HashMap map-column round-trips (order-independent)", {
   # HashMap iteration order is non-deterministic, so the round-trip is asserted
   # in Rust where map equality ignores order. See module docs in the Rust fixture.
