@@ -108,7 +108,7 @@ Step by step:
 4. When `$(SHLIB)` was relinked (or the wrappers file is missing),
    `tools/write-wrappers.R` `dyn.load`s it with `MINIEXTENDR_WRAPPER_GEN=1` and
    calls `miniextendr_write_wrappers()` and `miniextendr_write_wasm_registry()`.
-   They walk the `MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS` distributed_slices (and friends) and rewrite
+   They use the R wrapper and native routine collectors to rewrite
    `R/<pkg>-wrappers.R` / `src/rust/wasm_registry.rs` only when the content
    changed; the stamp `rust-target/.miniextendr-wrappers` records the pass.
 5. `stub.c` provides the minimal C translation unit R's build system requires.
@@ -131,7 +131,10 @@ static slices, declared in `miniextendr-api/src/registry.rs`:
   function: its direct `.Call` routine, its frame entry if it has one, and its
   R wrapper.
 - `MX_CLASS_BLOCKS` — one `ClassBlockEntry` per inherent impl block: its
-  methods' `.Call` routines and its share of the R class.
+  methods' `.Call` routines, class identity and field policy (`class`), and its
+  share of the R class. The writer builds one name index from these blocks.
+  Never use the deduplicated index to decide field access: a second block
+  can make the fields read-only.
 - `MX_CALL_DEFS` — the `R_CallMethodDef` entries of everything else, such as
   trait methods and coercions. `registry::call_defs` joins all routines, for
   `R_init_*` and for the wasm snapshot.
@@ -140,14 +143,13 @@ static slices, declared in `miniextendr-api/src/registry.rs`:
   unless an impl block of the type has `r_data_accessors = "read_only"`
   (`ClassNameEntry::read_only_fields`, #2292).
 - `MX_R_WRAPPERS` — the other R wrapper code fragments, with priority ordering.
-  `registry::collect_r_wrappers` joins them with those of the free functions;
+  `registry::collect_r_wrappers` joins them with free functions and merged classes;
   `miniextendr_write_wrappers()` writes the result to
   `R/miniextendr-wrappers.R` after the link.
 - `MX_ALTREP_REGISTRATIONS` — ALTREP class registration functions, called once
   at package init.
 - `MX_MATCH_ARG_CHOICES` — placeholder-to-choices map for R formal defaults.
 - `MX_MATCH_ARG_PARAM_DOCS` — placeholder-to-@param docs map.
-- `MX_CLASS_NAMES` — cross-type R class name resolution.
 - `MX_S7_SIDECAR_PROPS` — S7 property sidecar entries.
 - `MX_TRAIT_DISPATCH` — trait dispatch entries for universal query.
 
@@ -263,7 +265,7 @@ framework crates.
 - Changing the ordering or output format of `R/miniextendr-wrappers.R`? That
   is `miniextendr-api/src/registry.rs` (the `miniextendr_write_wrappers` /
   `collect_r_wrappers` entry points) or `miniextendr-macros` (the fragments
-  emitted into `MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS`).
+  emitted into `MX_FREE_FUNCTIONS`, `MX_CLASS_BLOCKS` and `MX_R_WRAPPERS`).
 - Adding a build-time source-level lint? That is `miniextendr-lint`.
 - Changing how end-user packages are scaffolded? That is `minirextendr`.
 - Changing the install-mode detection or configure flags? That is
