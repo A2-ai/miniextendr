@@ -2771,19 +2771,7 @@ fn enum_reader_field_value(
         EnumResolvedField::AutoExpandVec(data) => {
             let elem_ty = &data.elem_ty;
             let cols_var = format_ident!("__aev_{}", names.ident(&data.base_name));
-            let cells = if take {
-                quote! {
-                    ::core::iter::Iterator::filter_map(<[_]>::iter_mut(&mut #cols_var), |__c| {
-                        ::core::option::Option::take(&mut __c[__i])
-                    })
-                }
-            } else {
-                quote! {
-                    ::core::iter::Iterator::filter_map(<[_]>::iter(&#cols_var), |__c| {
-                        ::core::clone::Clone::clone(&__c[__i])
-                    })
-                }
-            };
+            let cells = super::expanded_cells(&cols_var, take);
             let col_ty = &col_types[&data.base_name];
             // Only the `SameColumn` step takes the element's span: the
             // `.into()` to the field's container stays the derive's, so Clippy
@@ -3019,35 +3007,11 @@ fn build_enum_reader(
 
     for (base_name, elem_ty) in &auto_expand_base_names {
         let cols_var = format_ident!("__aev_{}", names.ident(base_name));
-        let opt_elem_ty: syn::Type = syn::parse_quote!(::core::option::Option<#elem_ty>);
+        let prefix = format!("{base_name}_");
         extracts.push(quote! {
-            let mut #cols_var: ::std::vec::Vec<::std::vec::Vec<#opt_elem_ty>> = {
-                let mut __cols: ::std::vec::Vec<::std::vec::Vec<#opt_elem_ty>> = ::std::vec::Vec::new();
-                let mut __k: usize = 1;
-                loop {
-                    let __cn = ::std::format!("{}_{}", #base_name, __k);
-                    match __view.column_raw(&__cn) {
-                        ::core::option::Option::Some(__s) => {
-                            let __c: ::std::vec::Vec<#opt_elem_ty> =
-                                <::std::vec::Vec<#opt_elem_ty> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__s)
-                                    .map_err(|e| ::std::format!(
-                                        "column `{}` could not be converted: {}",
-                                        __cn, e
-                                    ))?;
-                            if __c.len() != __nrow {
-                                return ::core::result::Result::Err(::std::format!(
-                                    "column `{}` has length {} but data.frame has {} rows",
-                                    __cn, __c.len(), __nrow
-                                ));
-                            }
-                            ::std::vec::Vec::push(&mut __cols, __c);
-                            __k += 1;
-                        }
-                        ::core::option::Option::None => break,
-                    }
-                }
-                __cols
-            };
+            let mut #cols_var = __view.expanded_columns::<#elem_ty>(
+                #prefix, "could not be converted"
+            )?;
         });
     }
 

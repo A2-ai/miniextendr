@@ -823,6 +823,23 @@ struct Wide {
 }
 
 #[test]
+fn expanded_reader_roots_one_column_at_a_time() {
+    use miniextendr_api::dataframe::FromDataFrame;
+    with_r(|| {
+        let frame = vec![Wide {
+            id: 7,
+            values: ints(),
+        }]
+        .into_dataframe()
+        .unwrap();
+        let rows = under_headroom(|| Vec::<Wide>::from_dataframe(&frame).unwrap());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, 7);
+        assert_eq!(rows[0].values, ints());
+    });
+}
+
+#[test]
 fn dataframe_row_derive() {
     with_r(|| {
         let rows: Vec<Row> = ints()
