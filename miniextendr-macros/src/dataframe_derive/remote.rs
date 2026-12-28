@@ -113,6 +113,16 @@ pub(super) fn companion_impls(
                 #column_list
             }
         }
+        impl #impl_generics ::miniextendr_api::IntoR for #df_name #ty_generics #where_clause {
+            type Error = ::core::convert::Infallible;
+
+            #[inline]
+            fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, Self::Error> {
+                ::miniextendr_api::IntoR::try_into_sexp(
+                    ::miniextendr_api::dataframe::ColumnSource::into_column_list(self)
+                )
+            }
+        }
         impl #impl_generics ::miniextendr_api::IntoDataFrame for #df_name #ty_generics #where_clause {
             fn into_dataframe(self) -> ::core::result::Result<::miniextendr_api::DataFrame, ::miniextendr_api::DataFrameError> {
                 ::miniextendr_api::dataframe::adopt_column_list(

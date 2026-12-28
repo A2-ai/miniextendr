@@ -1477,44 +1477,49 @@ pub trait ColumnSource {
     /// Convert into a `data.frame`-shaped [`List`] (named columns, `data.frame` class,
     /// `row.names`).
     fn into_column_list(self) -> List;
+}
 
-    /// Extract named column SEXPs from this value.
-    ///
-    /// Returns `(name, raw SEXP)` per column. The assembled column list is
-    /// protected in `scope` before anything is read from it, so every returned
-    /// SEXP stays reachable (as an element of that list) for as long as `scope`
-    /// lives, across any number of later allocations (#1748).
-    ///
-    /// # Safety
-    ///
-    /// Must run on the R main thread, and `scope` must be the innermost live
-    /// [`ProtectScope`](crate::gc_protect::ProtectScope): its `Drop` unprotects
-    /// from the top of R's protect stack.
-    unsafe fn into_named_columns(
-        self,
-        scope: &crate::gc_protect::ProtectScope,
-    ) -> Vec<(String, crate::SEXP)>
-    where
-        Self: Sized,
-    {
-        use crate::SexpExt as _;
-        // SAFETY: R main thread and innermost scope (caller contract). Nothing
-        // allocates between building the list and protecting it.
-        let sexp = unsafe { scope.protect_raw(self.into_column_list().as_sexp()) };
-        let n = sexp.len();
-        let mut out = Vec::with_capacity(n);
-        let names_sexp = sexp.get_names();
-        let has_names = !names_sexp.is_nil();
-        for i in 0..(n as isize) {
-            let col_sexp = sexp.vector_elt(i);
-            let col_name = if has_names {
-                names_sexp.string_elt_str(i).unwrap_or("").to_string()
-            } else {
-                i.to_string()
-            };
-            out.push((col_name, col_sexp));
+/// Append a nested row's columns directly to the parent. A bare flatten uses
+/// an empty prefix. Optional children carry the positions of their present
+/// rows and the total parent row count, including when no child is present.
+///
+/// # Safety
+///
+/// Run on R's main thread with a live column list. For a scatter, each column
+/// must contain one value per index, and each index must be below the parent
+/// row count, which must fit in an R vector length.
+#[doc(hidden)]
+pub unsafe fn append_frame_columns(
+    parent: &mut crate::ListAccumulator,
+    columns: List,
+    prefix: &str,
+    scatter: Option<(&[usize], usize)>,
+) {
+    use std::fmt::Write as _;
+
+    // SAFETY: root the freshly assembled list before any R allocation (#1748).
+    let columns = unsafe { crate::OwnedProtect::new(columns.as_sexp()) };
+    let names = columns.get_names();
+    let mut name = prefix.to_owned();
+    for i in 0..columns.xlength() {
+        name.truncate(prefix.len());
+        if names.is_nil() {
+            write!(name, "{i}").unwrap();
+        } else {
+            name.push_str(names.string_elt_str(i).unwrap_or_default());
         }
-        out
+        let column = columns.vector_elt(i);
+        let value = match scatter {
+            // SAFETY: the caller supplies the scatter bounds. A lazy list can
+            // produce a fresh column, so keep it rooted through the allocation.
+            Some((indices, n)) => unsafe {
+                let source = crate::OwnedProtect::new(column);
+                crate::convert::scatter_column(*source, indices, n)
+            },
+            None => column,
+        };
+        // push_named roots the pending value before growth or name allocation.
+        parent.push_named(&name, value);
     }
 }
 // endregion
