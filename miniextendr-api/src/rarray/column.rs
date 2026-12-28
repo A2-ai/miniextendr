@@ -112,7 +112,7 @@ impl<'a, T: RVectorElement> MatrixSelection<'a, T> {
             self.values.len()
         };
         Iter {
-            source: Cow::Borrowed(self.values),
+            source: Cow::Borrowed(self.values).into(),
             remaining: (self.start..end).step_by(self.stride),
         }
     }
