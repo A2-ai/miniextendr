@@ -169,10 +169,9 @@ pub fn sum_sq(x: &[f64]) -> f64 {
 1. Must be `pub` and carry `#[miniextendr]`.
 2. If it lives in a new file, add `mod my_module;` to `lib.rs` — unreachable
    modules are silently skipped.
-3. The `///` doc comment is real roxygen: `@param`/`@return`/`@export` flow
-   into the generated wrapper and `man/`. Blank lines and indentation inside
-   a tag carry over: a blank line starts a new paragraph, and `@examples`
-   keeps its indent.
+3. Write R help in `///` comments. The macro turns them into a roxygen
+   block in the generated wrapper. Use `@title` for a descriptive title;
+   leading prose becomes the description. See `miniextendr-roxygen`.
 4. Rebuild: `minirextendr::miniextendr_build()`.
 
 R's distribution and special functions need no crate and no Cargo feature:
@@ -238,6 +237,7 @@ lives in `tools/detect-features.R`; configure passes the result to cargo via
 | Task | Skill |
 |---|---|
 | Build fails, function missing in R, segfault, GC bug, lint error | `miniextendr-debugging` |
+| Write R help in Rust, check examples or diagnose missing tags | `miniextendr-roxygen` |
 | R ↔ Rust type mapping, NA handling, Option, vectors | `miniextendr-conversions` |
 | Expose an external Rust value through Serde remote derive and public getters | `miniextendr-serde-remote` |
 | Expose a Rust struct as an R6/S3/S4/S7/vctrs class | `miniextendr-classes` |
