@@ -950,10 +950,13 @@ fn a_null_connection_that_cannot_open_raises_rs_message() {
         })";
         let open = unsafe { OwnedProtect::new(r_eval_str_global(fill).unwrap()) };
         let rs = "tryCatch(rawConnection(raw(), 'w'), error = conditionMessage)";
-        let rs = String::try_from_sexp(unsafe { r_eval_str_global(rs) }.unwrap()).unwrap();
+        let rs = String::try_from_sexp(r_eval_str_global(rs).unwrap()).unwrap();
         let refused = catch_condition(RNullConnection::new);
         for i in 0..open.xlength() {
-            unsafe { RCall::new("close").arg(open.vector_elt(i)).eval_base() }.unwrap();
+            RCall::new("close")
+                .arg(open.vector_elt(i))
+                .eval_base()
+                .unwrap();
         }
         assert_eq!(refused.err().unwrap().message, rs);
         drop(RNullConnection::new());

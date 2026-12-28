@@ -225,11 +225,11 @@ fn construction_and_unwinding_keep_roots_under_gc_torture() {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+                r_eval_str_global("gctorture(FALSE)").unwrap();
             }
         }
         let _reset = Reset;
-        unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+        r_eval_str_global("gctorture(TRUE)").unwrap();
         for _ in 0..4 {
             let drops = Arc::new(AtomicUsize::new(0));
             let owner = ExternalPtr::new(host(&drops, false));

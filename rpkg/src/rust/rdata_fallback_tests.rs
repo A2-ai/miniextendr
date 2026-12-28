@@ -282,9 +282,8 @@ impl FallbackEnv {
     /// @param f An R function of no arguments.
     pub fn hold(&mut self, f: SEXP) {
         use miniextendr_api::expression::RCall;
-        unsafe {
-            RCall::from_sexp(f).eval_with_handlers(miniextendr_api::sys::R_GlobalEnv);
-        }
+        RCall::from_sexp(f)
+            .eval_with_handlers(miniextendr_api::expression::REnv::global().as_sexp());
         self.kind.push('!');
     }
 }

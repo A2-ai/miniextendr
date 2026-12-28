@@ -80,13 +80,10 @@ pub trait Counter {
     /// cause (`e$parent`, #1874) survive the trait-ABI re-panic, the given
     /// call included.
     fn raise_error_with_parents(&self) {
-        // SAFETY: R's main thread, inside the vtable shim's boundary.
-        let r_cause = unsafe {
-            miniextendr_api::expression::r_eval_str_global(
-                "stop(errorCondition('r cause', class = 'cross_r_cause', row = 3L, \
+        let r_cause = miniextendr_api::expression::r_eval_str_global(
+            "stop(errorCondition('r cause', class = 'cross_r_cause', row = 3L, \
                  call = quote(read_row(3L))))",
-            )
-        }
+        )
         .expect_err("stop() raises");
         let rust_cause = miniextendr_api::condition::RCondition {
             message: "rust cause".into(),

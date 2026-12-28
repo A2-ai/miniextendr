@@ -999,14 +999,12 @@ impl TypedExternal for () {
 ///
 /// R's main thread, inside a miniextendr boundary.
 unsafe fn env_binding(env: SEXP, name: &str) -> Option<SEXP> {
-    unsafe {
-        if !env.is_environment() {
-            return None;
-        }
-        crate::expression::REnv::from_sexp(env)
-            .get(name)
-            .filter(|val| !val.is_null_or_nil())
+    if !env.is_environment() {
+        return None;
     }
+    crate::expression::REnv::from_sexp(env)
+        .get(name)
+        .filter(|val| !val.is_null_or_nil())
 }
 
 /// Attempt to unwrap a class-wrapped handle down to the bare `EXTPTRSXP` it

@@ -885,7 +885,7 @@ if slots >= 2 { call = subscript(call, j); }
 if let Missing::Present(drop) = drop {
     call = call.named_quoted_arg("drop", drop);
 }
-call.eval_with_handlers(R_BaseEnv)
+call.eval_with_handlers(REnv::base().as_sexp())
 ```
 
 Call it by name, as above: the list-style branch of `[.data.frame` calls

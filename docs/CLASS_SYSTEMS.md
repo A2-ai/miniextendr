@@ -687,6 +687,13 @@ S7::method(print, Point) <- function(x, ...) {
 }
 ```
 
+The constructor lives inside `S7::new_class()`, so its help belongs to the
+class page. Put the class description on the `impl` block. On `new`, describe
+how to construct the object and document its arguments, return value and
+examples. The constructor prose appears in Details, not in place of the class
+description. For example, `@examples` followed by `Point(3, 4)` shows how to
+call the class, not the Rust method.
+
 ### S7 subclass constructors
 
 An S7 subclass names its parent with
@@ -1636,12 +1643,20 @@ Method prose is emitted as `@description` (the class page supplies the
 The generator therefore adds `@title <R name>` (`run.Pipeline` above) to a
 split method unless the doc comment carries its own `@title`.
 
-Exception: R6 *instance* methods. They are emitted as `Class$set("public",
+Exception: *inherent* R6 instance methods. They are emitted as `Class$set("public",
 ...)` blocks, which roxygen2 folds into the class block (its R6 support
 introspects the generator and renders every method in the class page's
 Methods section). A method-level `@rdname` there would fail with "Block must
 contain only one @rdname", so the generator drops it; R6 static methods
 (`Class$fn`) split like any other.
+
+R6 trait methods live on a namespace attached to the generator, not in
+its public methods. Document the implementation in `impl Trait for Type`.
+The Details section shows the qualified call, such as
+`ScalerR6$Scaler$scale(.mx_self, x_factor)`, followed by its argument
+descriptions. Pass the object explicitly in `@examples`, for example
+`ScalerR6$Scaler$scale(ScalerR6$new(3), 2)`. The method name also identifies
+its result in Value.
 
 ### Impl-block doc tags
 

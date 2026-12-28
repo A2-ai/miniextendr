@@ -125,9 +125,7 @@ fn active_r6_environments_survive_gc_during_the_next_lookup() {
         struct ResetGc;
         impl Drop for ResetGc {
             fn drop(&mut self) {
-                unsafe {
-                    r_eval_str_global("gctorture(FALSE)").unwrap();
-                }
+                r_eval_str_global("gctorture(FALSE)").unwrap();
             }
         }
         let _reset = ResetGc;

@@ -11,18 +11,19 @@ use miniextendr_api::{IntoR, OwnedProtect, SEXP, SexpExt};
 
 /// Run R's collector, which also runs the finalizers it made ready.
 fn gc() {
-    unsafe { r_eval_str_global("invisible(gc())").unwrap() };
+    r_eval_str_global("invisible(gc())").unwrap();
 }
 
 /// How many environments from [`watched_env`] R has finalized.
 fn finalized() -> i32 {
-    unsafe { r_eval_str_global("mx_list_iter_finalized").unwrap() }.integer_elt(0)
+    r_eval_str_global("mx_list_iter_finalized")
+        .unwrap()
+        .integer_elt(0)
 }
 
 /// A new environment, held by nothing, whose finalizer counts itself.
 fn watched_env(_: i32) -> SEXP {
-    unsafe {
-        r_eval_str_global(
+    r_eval_str_global(
             "local({
                  e <- new.env()
                  reg.finalizer(e, function(e) mx_list_iter_finalized <<- mx_list_iter_finalized + 1L)
@@ -30,12 +31,11 @@ fn watched_env(_: i32) -> SEXP {
              })",
         )
         .unwrap()
-    }
 }
 
 #[test]
 fn yielded_objects_live_as_long_as_an_adapter_holds_them() {
-    r_test_utils::with_r_thread(|| unsafe {
+    r_test_utils::with_r_thread(|| {
         r_eval_str_global("mx_list_iter_finalized <- 0L").unwrap();
         let data = IterListData::from_iter((0..3).map(watched_env as fn(i32) -> SEXP), 3);
         data.elt(2);

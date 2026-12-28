@@ -1619,7 +1619,7 @@ fn expand_fn<T: From<proc_macro2::TokenStream>>(
         c_wrapper_builder = c_wrapper_builder.strict();
     }
 
-    let (c_wrapper, direct_def) = c_wrapper_builder.build().free_function_parts();
+    let (c_wrapper, direct_def) = c_wrapper_builder.build().registration_parts();
 
     // region: R wrappers generation in `fn`
     // Build R formal parameters and call arguments using shared builder

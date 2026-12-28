@@ -7,6 +7,9 @@
 \description{
 Default-mode counter (R6 wrapper with the full R-side type checks).
 }
+\details{
+\code{FastCounter$FastScale$scaled(.mx_self, k)}: The counter's value times \code{k}.
+}
 \keyword{internal}
 \section{Methods}{
 \subsection{Public methods}{

@@ -83,7 +83,7 @@ fn trait_returns_require_a_list_and_a_scalar_true_marker() {
 }
 
 fn identical(value: SEXP, expected: &str) -> bool {
-    let expected = Preserved::new(unsafe { r_eval_str_global(expected).unwrap() });
+    let expected = Preserved::new(r_eval_str_global(expected).unwrap());
     bool::from(unsafe { sys::R_compute_identical(value, expected.as_sexp(), 0) })
 }
 
@@ -326,7 +326,9 @@ const FRAME: &str = "local({
 
 /// How many times `bump()` ran.
 fn forced(state: SEXP) -> i32 {
-    let value = unsafe { REnv::from_sexp(state).get("forced") }.expect("`forced` is bound");
+    let value = REnv::from_sexp(state)
+        .get("forced")
+        .expect("`forced` is bound");
     i32::try_from_sexp(value).unwrap()
 }
 
@@ -420,7 +422,7 @@ fn lazy_dots_empty_and_forwarded() {
         assert_eq!(dots.names(), [None, Some("b")]);
         let scope = unsafe { ProtectScope::new() };
         let joined = dots
-            .try_forward(unsafe { RCall::new("c") }.arg_value(0.5))
+            .try_forward(RCall::new("c").arg_value(0.5))
             .expect("`c(0.5, ...)` evaluates");
         let joined = unsafe { scope.protect(joined) }.get();
         assert!(identical(joined, "c(0.5, 1, b = 2)"), "c(0.5, ...)");
@@ -429,7 +431,7 @@ fn lazy_dots_empty_and_forwarded() {
         let failing = frame.get();
         let dots = unsafe { LazyDots::__mx_from_wrapper_arg(&failing) };
         let error = dots
-            .try_forward(unsafe { RCall::new("c") })
+            .try_forward(RCall::new("c"))
             .expect_err("forcing `stop('nope')` fails");
         assert_eq!(error.message(), "nope");
     });

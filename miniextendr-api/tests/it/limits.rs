@@ -97,13 +97,15 @@ impl LimResize for LimPool {
 /// The condition that the C wrapper ending with `suffix` returns for the R
 /// value of `arg`, or `None` when it takes the argument.
 fn refusal(suffix: &str, arg: &str) -> Option<RCondition> {
-    let entry = miniextendr_api::registry::MX_CALL_DEFS
-        .iter()
+    let entry = miniextendr_api::registry::call_defs()
+        .into_iter()
         .find(|entry| {
-            !entry.name.is_null()
-                && unsafe { std::ffi::CStr::from_ptr(entry.name) }
-                    .to_bytes()
-                    .ends_with(suffix.as_bytes())
+            // SAFETY: the collector omits the null sentinel. A frame routine
+            // shares the suffix but takes a single environment, not values.
+            let name = unsafe { std::ffi::CStr::from_ptr(entry.name) }
+                .to_str()
+                .unwrap();
+            !name.contains("__mx_frame_") && name.ends_with(suffix)
         })
         .unwrap_or_else(|| panic!("`{suffix}` must be registered"));
     assert_eq!(entry.numArgs, 2);

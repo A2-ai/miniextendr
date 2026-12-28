@@ -385,7 +385,7 @@ pub fn view_value_after_gc(make_counter: SEXP) -> Option<i32> {
         let (view, weak) = {
             let scope = ProtectScope::new();
             let counter = RCall::from_sexp(make_counter)
-                .eval(sys::R_GlobalEnv)
+                .eval(miniextendr_api::expression::REnv::global().as_sexp())
                 .expect("make_counter() failed");
             let counter = scope.protect(counter).get();
             // The weak reference reports the collection without reading the

@@ -1,7 +1,7 @@
 //! Lists of objects a function borrows for the call (#2104): `Vec<&T>`,
 //! `Vec<&mut T>`, `Vec` of the views, and an `Option` of one of these.
 
-use miniextendr_api::expression::RCall;
+use miniextendr_api::expression::{RCall, REnv};
 use miniextendr_api::{
     ExternalPtr, ExternalPtrMut, ExternalPtrRef, List, OwnedProtect, SEXP, SliceView, miniextendr,
 };
@@ -74,9 +74,7 @@ impl ListedS3 {
 
 /// Calls the R function `f` with no arguments; an R error unwinds.
 fn call_back(f: SEXP) {
-    unsafe {
-        RCall::from_sexp(f).eval_with_handlers(miniextendr_api::sys::R_GlobalEnv);
-    }
+    RCall::from_sexp(f).eval_with_handlers(REnv::global().as_sexp());
 }
 
 /// Calls `f()` while holding `items` shared, then returns their sum.

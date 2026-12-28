@@ -41,7 +41,7 @@ use crate::{SEXP, SexpExt};
 ///
 /// Must be called from the R main thread.
 unsafe fn methods_namespace() -> Result<REnv, REvalError> {
-    unsafe { REnv::package_namespace("methods") }
+    REnv::package_namespace("methods")
 }
 
 /// Check if a SEXP is an S4 object.

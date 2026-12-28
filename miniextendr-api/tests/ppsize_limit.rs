@@ -331,7 +331,7 @@ fn rvalue_list_past_limit() {
 
 #[test]
 fn rcall_build_past_limit() {
-    with_limited_stack(|| unsafe {
+    with_limited_stack(|| {
         let call = (0..PAST_LIMIT).fold(RCall::new("c"), |call, i| {
             call.arg_value(i32::try_from(i).unwrap())
         });

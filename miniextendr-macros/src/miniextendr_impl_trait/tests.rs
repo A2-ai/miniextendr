@@ -1571,9 +1571,8 @@ fn trait_method_missing_default() {
             !result.contains("identical("),
             "{class_system:?}:\n{result}"
         );
-        // R6 trait methods and S4 methods document no arguments (see the
-        // choice docs below).
-        if !matches!(class_system, ClassSystem::R6 | ClassSystem::S4) {
+        // S4 trait methods forward only explicit parameter text.
+        if class_system != ClassSystem::S4 {
             assert!(
                 result.contains(crate::miniextendr_fn::MISSING_DEFAULT_PARAM_DOC),
                 "{class_system:?}:\n{result}"
@@ -1725,6 +1724,28 @@ fn static_choice_trait_method(tags: &[&str]) -> TraitMethod {
         fn pick(level: Missing<Option<String>>, n: i32) -> String
     );
     method
+}
+
+#[test]
+fn r6_trait_method_describes_the_namespace_call_without_top_level_params() {
+    let method = choice_trait_method_with(&[
+        "@description Pick a level.",
+        "@param n How many.",
+        "@return The level.",
+        "@examples\nFoo$Bar$pick(obj, 'low', 1L)",
+    ]);
+    let r = page_tag_wrapper(ClassSystem::R6, &[method]).unwrap();
+    for text in [
+        r"\code{Foo$Bar$pick(.mx_self, level, n)}",
+        "Pick a level.",
+        r"\item{\code{n}}{How many.}",
+        LEVEL_ITEM,
+        r"@return \code{Foo$Bar$pick()}: The level.",
+        "#' Foo$Bar$pick(obj, 'low', 1L)",
+    ] {
+        assert_eq!(r.matches(text).count(), 1, "{text}: {r}");
+    }
+    assert!(!r.contains("#' @param") && !r.contains("@R6method"), "{r}");
 }
 
 /// An env trait method has no `\usage`, so it is documented like an env

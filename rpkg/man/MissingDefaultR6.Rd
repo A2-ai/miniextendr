@@ -7,6 +7,13 @@
 \description{
 MissingDefaultR6 R6 Class
 }
+\details{
+\code{MissingDefaultR6$MissingDefaultTol$trait_tol(.mx_self, tol)}: \code{absent}, or the tolerance given.
+
+\describe{
+\item{\code{tol}}{Omitting the argument means the function's own handling.}
+}
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

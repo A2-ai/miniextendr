@@ -11,6 +11,13 @@ CounterTraitR6 R6 Class
 
 Static trait method MatrixCounter::default_value()
 }
+\details{
+\code{CounterTraitR6$MatrixCounter$custom_add(.mx_self, n)}
+
+\describe{
+\item{\code{n}}{Amount to add.}
+}
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

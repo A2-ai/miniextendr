@@ -23,6 +23,10 @@ pub struct A(i32);
 
 #[miniextendr(env)]
 impl A {
+    pub fn new(value: i32) -> Self {
+        Self(value)
+    }
+
     pub fn b(&self) -> i32 {
         self.0
     }
@@ -34,6 +38,40 @@ impl A {
 
     pub fn Read__b(&self) -> i32 {
         self.0 + 2
+    }
+}
+
+#[miniextendr(env)]
+impl A {
+    // Inferred in this block, then demoted to a static by the other block's new.
+    pub fn from_value(value: i32) -> Self {
+        Self(value)
+    }
+}
+
+#[test]
+fn each_impl_registers_its_methods_once_even_with_a_constructor_fallback() {
+    let blocks: Vec<_> = registry::MX_CLASS_BLOCKS
+        .iter()
+        .filter(|block| block.rust_type == "A")
+        .collect();
+    assert_eq!(blocks.len(), 2);
+    let constructor = blocks.iter().find(|block| block.demoted.is_some()).unwrap();
+    assert_eq!(constructor.calls.len(), 1);
+    let calls = registry::call_defs();
+    let methods: Vec<_> = blocks.iter().flat_map(|block| block.calls).collect();
+    assert_eq!(methods.len(), 5);
+    for method in methods {
+        // SAFETY: the macro emits static C string literals for every name.
+        let name = unsafe { std::ffi::CStr::from_ptr(method.name) };
+        let count = calls
+            .iter()
+            .filter(|row| {
+                // SAFETY: the collector omits the null sentinel.
+                unsafe { std::ffi::CStr::from_ptr(row.name) == name }
+            })
+            .count();
+        assert_eq!(count, 1, "{name:?}");
     }
 }
 

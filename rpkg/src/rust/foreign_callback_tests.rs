@@ -167,7 +167,7 @@ pub fn checked_callback_drops(env: SEXP) {
 }
 
 fn checked_eval(env: SEXP) {
-    unsafe { miniextendr_api::expression::eval_with_handlers(SEXP::symbol("input"), env) };
+    miniextendr_api::expression::eval_with_handlers(SEXP::symbol("input"), env);
 }
 
 /// Run another protected R operation while the original exit still owns
