@@ -19,6 +19,12 @@ use miniextendr_api::miniextendr;
 /// @return The number 3.
 ///
 ///   The second paragraph of the return value, indented.
+/// @importFrom stats median
+///   sd
+/// @importClassesFrom methods classRepresentation
+///   MethodDefinition
+/// @importMethodsFrom methods show
+///   initialize
 /// @examples
 /// x <- c(1, 2) |>
 ///   sum()

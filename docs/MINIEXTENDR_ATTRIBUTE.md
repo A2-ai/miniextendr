@@ -81,6 +81,10 @@ The `///` comment is read line by line into the wrapper's `#'` block:
   blank line as a code block, as rustdoc does.
 - `@title`, `@keywords`, `@concept` and `@aliases` fold a wrapped line onto
   one line.
+- To wrap `/// @importFrom stats median`, indent the remaining names on
+  the next line, for example `///   sd mad`. The same rule applies to
+  `@importClassesFrom` and `@importMethodsFrom`. A blank line, a line no
+  further indented than the tag or a new tag ends the list.
 - A single-line tag (`@export`, `@noRd`, `@rdname topic`, ...) ends at its
   line. The lines after it, up to the next tag, stay in rustdoc only.
 - rustdoc keeps the leading prose and those rustdoc-only lines, and drops
