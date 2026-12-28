@@ -722,9 +722,11 @@ impl<'a> LazyDots<'a> {
     /// forced here; the callee forces what it reads, or evaluates the
     /// expressions against its own data (a data-masking function).
     ///
-    /// Evaluated with [`eval_with_handlers`](crate::expression::eval_with_handlers), as `f(x, ...)` in the wrapper
-    /// would be: the caller's handlers see the callee's conditions, and an R
-    /// error unwinds through the Rust frames as the callee raised it.
+    /// Evaluated with
+    /// [`eval_with_handlers`](crate::expression::eval_with_handlers), as
+    /// `f(x, ...)` in the wrapper would be: the caller's handlers see the
+    /// callee's conditions, and an R error unwinds through the Rust frames as
+    /// the callee raised it.
     ///
     /// Arguments added with [`RCall::arg_value`] / [`RCall::named_value`] are
     /// values. A symbol or call added with [`RCall::arg`] is evaluated in the
@@ -744,9 +746,11 @@ impl<'a> LazyDots<'a> {
     /// [`Self::forward`], but an R error raised by the call comes back as
     /// `Err(`[`REvalError`]`)` instead of unwinding.
     ///
-    /// Evaluated with [`try_eval_with_handlers`](crate::expression::try_eval_with_handlers): warnings and messages still
-    /// reach the caller's handlers, and any other exit (a `tryCatch()`
-    /// handler's, a restart) unwinds as under [`Self::forward`].
+    /// Evaluated with
+    /// [`try_eval_with_handlers`](crate::expression::try_eval_with_handlers):
+    /// warnings and messages still reach the caller's handlers, and any other
+    /// exit (a `tryCatch()` handler's, a restart) unwinds as under
+    /// [`Self::forward`].
     pub fn try_forward(&self, call: RCall) -> Result<SEXP, REvalError> {
         let call = with_dots(call);
         call.try_eval_with_handlers(self.env)
