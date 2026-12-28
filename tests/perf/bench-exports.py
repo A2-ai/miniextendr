@@ -130,8 +130,41 @@ def build(pkg, env, n, edit):
     return dict(samples), elapsed, (pkg / 'src/mxbench.so').stat().st_size
 
 
+def footprint(work, runtime):
+    """Measure the fixed cost without a byte threshold tied to a Rust toolchain."""
+    pkg = scaffold(work, runtime, 'standalone')
+    src = pkg / 'src'
+    env = dict(os.environ, CARGO_PROFILE='release', CARGO_TARGET_DIR=str(pkg / 'rust-target'))
+    # A C name with a leading underscore also starts with __R in Mach-O.
+    (src / 'probe.c').write_text('void _ReaderForPackage(void) {}\n')
+    # Keep the no-export fixture free of unused imports.
+    lib = src / 'rust/lib.rs'
+    lib.write_text(lib.read_text().replace('use miniextendr_api::miniextendr;', ''))
+    run(pkg, env, pkg, 'autoconf')
+    print('exports\tdll_bytes\tpublic_symbols\trust_v0_symbols', flush=True)
+    darwin = sys.platform == 'darwin'
+    nm = ['nm', '-gUj'] if darwin else ['nm', '-D', '--defined-only', '--format=just-symbols']
+    for n in (0, 2):
+        generate(pkg, n, 0)
+        if n:
+            path = src / 'rust/exports.rs'
+            path.write_text('use miniextendr_api::miniextendr;\n' + path.read_text())
+        run(pkg, env, pkg, 'bash', './configure')
+        run(pkg, env, src, 'R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
+        run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0')
+        dll = src / 'mxbench.so'
+        names = subprocess.check_output([*nm, dll], text=True).splitlines()
+        prefix = '_' if darwin else ''
+        missing = {prefix + s for s in ('R_init_mxbench', '_ReaderForPackage')} - set(names)
+        if missing:
+            raise ValueError(f'Native exports lost: {missing}')
+        rust = sum(s.startswith(prefix + '_R') and s != prefix + '_ReaderForPackage' for s in names)
+        print(n, dll.stat().st_size, len(names), rust, sep='\t', flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--footprint', action='store_true', help='measure empty and two-export release DLLs')
     p.add_argument('--sizes', nargs='+', type=int, default=[10, 100, 1000, 5000])
     p.add_argument('--rounds', type=int, default=1)
     p.add_argument('--profile', choices=['release', 'dev'], default='release')
@@ -144,6 +177,8 @@ def main():
     root.mkdir(exist_ok=True, parents=True)
     work = Path(tempfile.mkdtemp(prefix='mx-exports-', dir=root))
     print(f'Fixtures and logs: {work}', file=sys.stderr)
+    if args.footprint:
+        return footprint(work, ROOT)
     cases = []
     for index, runtime in enumerate(args.runtime or [ROOT]):
         for variant in (['one', 'default'] if args.core else ['standalone']):
