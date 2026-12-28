@@ -5,7 +5,8 @@
 //! `r_data_accessors = "read_only"`, whose `$<-` / `[[<-` refuse every field
 //! with `miniextendr_read_only_field` (#2268).
 //!
-//! The methods call the helpers `#[derive(ExternalPtr)]` emits for the type
+//! S3 bare pointers use one native reader for both `$` and `[[`. Other
+//! receivers and writes call the helpers `#[derive(ExternalPtr)]` emits for the type
 //! (`.rdata_fields_T`, `.rdata_get_T`, `.rdata_set_T`, `.rdata_no_field_T`,
 //! `.rdata_read_only_T`, see
 //! `externalptr_derive::generate_field_syntax_helpers`), which call the
@@ -16,15 +17,13 @@
 //!
 //! No reader matches a prefix of a name (#1922). On an S3 bare pointer `$`
 //! and `[[` take an exact field name, and `[[` also a whole-number position
-//! in the field order (`subscriptOutOfBoundsError` past the last field,
-//! through the preamble's `.miniextendr_field_at`); an unknown name raises
+//! in field order (`subscriptOutOfBoundsError` past the last field). An unknown name raises
 //! `miniextendr_no_field` there, as a write does (#1921).
 //! `s3(r_data_accessors, lookup = "list")` keeps a list's other lenience
 //! (#1891): an unknown name or `NA` reads `NULL`, and `[[` takes a logical
 //! or a fractional position (truncated) as a list's does. In both, a `[[`
-//! index that is neither one name nor one position raises the preamble's
-//! `.miniextendr_field_index_error` (the type's `field_error` classes, then
-//! `notSubsettableError`, on the user's call) instead of reaching
+//! index that is neither one name nor one position raises the type's
+//! `field_error` classes, then `notSubsettableError`, on the user's call instead of reaching
 //! `[[.default` (#1920). The S3 class also gets `names()` (the field names),
 //! `as.list()` (every field, in order, `NULL` fields kept; #1890) and
 //! `.DollarNames()` (#1885), and S4 and env classes `.DollarNames()`. A name
@@ -65,9 +64,8 @@
 //!
 //! A field fallback (`fallback = "Self::f"`, #2150; see
 //! `miniextendr_impl::FieldFallback`) answers the names no field has
-//! on the bare pointer, through a `.Call` entry the impl block emits
-//! (`fallback_c_entries`): `$` and `[[` by name on S3 and S4 objects, and
-//! on an env object after its methods. The fallback's `None` reads what an
+//! on the bare pointer: inside the S3 reader, or through an impl's separate
+//! `.Call` on S4 and env objects (after methods on env objects). The fallback's `None` reads what an
 //! unknown name reads without it. Fields win,
 //! a position counts the fields only, `names()`, `as.list()` and the writes
 //! don't see it, and a list or environment receiver keeps its own elements
@@ -200,15 +198,6 @@ impl Helpers {
         lines.extend(guard(indent));
         lines.push(".__MX_END__".to_string());
         lines
-    }
-
-    /// Only a literal, unclassed name that selects a field can delegate
-    /// the live check. `substitute` keeps expressions and symbols unforced.
-    fn known_field(&self, index: &str) -> String {
-        format!(
-            "is.character(substitute({index})) && !is.object({index}) && length({index}) == 1L && !is.na(match({index}, {}))",
-            self.fields
-        )
     }
 
     /// The first check of every S3 reader under `restored(refuse =
@@ -566,25 +555,24 @@ pub(super) fn s3_field_methods(
     // environment receiver through R's `$`, which is exact there.
     s3_method_doc(&mut lines, parsed_impl, "$", on_page, register, &[x, name]);
     lines.push(format!("{} <- function(x, name) {{", def("$")));
-    lines.extend(h.every_read_check("x", Some(&h.known_field("name"))));
-    lines.push(format!("  if (is.na(match(name, {}))) {{", h.fields));
-    // What an unknown name reads on the bare pointer, and what the
-    // fallback's `None` reads (#2150).
-    let unknown = |name: &str| match parsed_impl.field_lookup {
-        FieldLookup::Strict => format!("{}({name}, environment(), {class_lit})", h.no_field),
-        FieldLookup::List => "return(NULL)".to_string(),
-    };
-    if fallback {
-        lines.push("    if (typeof(x) == \"externalptr\") {".to_string());
-        lines.extend(h.fallback_read("x", "name", "      "));
-        lines.push(format!("      {}", unknown("name")));
-        lines.push("    }".to_string());
+    let read =
+        crate::naming::sidecar_read_c_name(&crate::naming::ident_name(&parsed_impl.type_ident));
+    let list = if parsed_impl.field_lookup == FieldLookup::List {
+        "TRUE"
     } else {
-        lines.push(format!(
-            "    if (typeof(x) == \"externalptr\") {}",
-            unknown("name")
-        ));
-    }
+        "FALSE"
+    };
+    let pointer_read = |index: &str| {
+        let entry = format!(
+            "    .val <- .Call({read}, x, environment(), quote({index}), {class_lit}, {list})"
+        );
+        let result = "    return(if (inherits(.val, \"rust_condition_value\")) .miniextendr_field_value(.val, environment()) else .val)";
+        [entry, result.to_string(), "  }".to_string()]
+    };
+    lines.push("  if (typeof(x) == \"externalptr\") {".to_string());
+    lines.extend(pointer_read("name"));
+    lines.extend(h.every_read_check("x", None));
+    lines.push(format!("  if (is.na(match(name, {}))) {{", h.fields));
     lines.push("    if (is.list(x)) return(.subset2(x, name))".to_string());
     lines.push("    return(NextMethod())".to_string());
     lines.push("  }".to_string());
@@ -599,10 +587,8 @@ pub(super) fn s3_field_methods(
     // `[[`: on a bare pointer one exact name or one position. The default
     // takes a whole number only and refuses an unknown name with
     // `miniextendr_no_field`; `lookup = "list"` takes a number or a logical
-    // as a list's `[[` does (`NA` reads NULL, since a character vector's
-    // `[[NA]]` is `NA` where a list's is NULL; the rest through
-    // `.miniextendr_field_at`) and reads NULL for an unknown name. Any other
-    // index raises the bad-index error there (#1920). The bare pointer first
+    // as a list's `[[` does, and reads NULL for NA or an unknown name.
+    // Other indices raise the bad-index error (#1920). The bare pointer first
     // refuses any argument in `...` (#2174); `exact` is a formal, ignored
     // there. A list or environment receiver reaches its own `[[` for
     // everything but an exact field, with its dots and `exact = TRUE`
@@ -616,72 +602,22 @@ pub(super) fn s3_field_methods(
         &[x, i, dots, exact],
     );
     lines.push(format!("{} <- function({SUBSET_FORMALS}) {{", def("[[")));
-    lines.extend(h.every_read_check(
-        "x",
-        Some(&format!("!...length() && {}", h.known_field("i"))),
-    ));
     lines.push("  if (typeof(x) == \"externalptr\") {".to_string());
-    lines.push(dots_check(SUBSET_FORMALS, Some(&h.error_class), "    "));
-    let field_at = format!(
-        "      i <- .miniextendr_field_at({}, i, environment(), {})",
-        h.fields, h.error_class
-    );
-    match parsed_impl.field_lookup {
-        FieldLookup::List => {
-            lines.push("    if (is.character(i) && length(i) == 1L) {".to_string());
-            if fallback {
-                // `NA` reads NULL, as without the fallback.
-                lines.push(format!("      if (is.na(match(i, {}))) {{", h.fields));
-                lines.push("        if (!is.na(i)) {".to_string());
-                lines.extend(h.fallback_read("x", "i", "          "));
-                lines.push("        }".to_string());
-                lines.push("        return(NULL)".to_string());
-                lines.push("      }".to_string());
-            } else {
-                lines.push(format!(
-                    "      if (is.na(match(i, {}))) return(NULL)",
-                    h.fields
-                ));
-            }
-            lines.push(
-                "    } else if (length(i) == 1L && (is.numeric(i) || is.logical(i))) {".to_string(),
-            );
-            lines.push("      if (is.na(i)) return(NULL)".to_string());
-            lines.push(field_at);
-            lines.push(format!(
-                "    }} else .miniextendr_field_index_error({class_lit}, environment(), {})",
-                h.error_class
-            ));
-        }
-        FieldLookup::Strict => {
-            lines.push("    if (is.character(i) && length(i) == 1L && !is.na(i)) {".to_string());
-            if fallback {
-                lines.push(format!("      if (is.na(match(i, {}))) {{", h.fields));
-                lines.extend(h.fallback_read("x", "i", "        "));
-                lines.push(format!("        {}", unknown("i")));
-                lines.push("      }".to_string());
-            } else {
-                lines.push(format!(
-                    "      if (is.na(match(i, {}))) {}",
-                    h.fields,
-                    unknown("i")
-                ));
-            }
-            lines.push(
-                "    } else if (is.numeric(i) && length(i) == 1L && !is.na(i) && i == trunc(i)) {"
-                    .to_string(),
-            );
-            lines.push(field_at);
-            lines.push(format!(
-                "    }} else .miniextendr_field_index_error({class_lit}, environment(), {}, strict = TRUE)",
-                h.error_class
-            ));
-        }
-    }
-    lines.push(format!(
-        "  }} else if ({}) {{",
-        not_a_field_name("i", &h.fields)
-    ));
+    // On a refused call only, check liveness before the unused-dots error.
+    lines.push("    if (...length()) {".to_string());
+    lines.extend(h.live_check("x", "      "));
+    let check = crate::dots_policy::DotsPolicy::empty(Some(h.error_class.clone()))
+        .r_check_nonempty(SUBSET_FORMALS, Some("environment()"))
+        .expect("the method takes `...`");
+    lines.push(format!("      {check}"));
+    lines.push("    }".to_string());
+    // Only classed indexes need R's length/is.numeric/trunc dispatch.
+    lines.extend(pointer_read(&format!(
+        "if (is.object(i)) .miniextendr_field_object(i, {}, {class_lit}, {list}, environment(), {}) else i",
+        h.fields, h.error_class,
+    )));
+    lines.extend(h.every_read_check("x", None));
+    lines.push(format!("  if ({}) {{", not_a_field_name("i", &h.fields)));
     lines.push("    return(NextMethod(exact = TRUE))".to_string());
     lines.push("  }".to_string());
     lines.push(format!("  .val <- {}(x, i)", h.get));
@@ -1319,8 +1255,8 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
     Ok(())
 }
 
-/// The `.Call` entries of the impl's field fallback (#2150): `fallback =
-/// "Self::f"` as `C_<crate>__mx_rdata_fallback_<Type>(x, name, none)`, and
+/// The impl's field fallback (#2150): a Rust callback for the S3 reader,
+/// `C_<crate>__mx_rdata_fallback_<Type>(x, name, none)` for S4 and env, and
 /// `fallback_names = "Self::g"` as `C_<crate>__mx_rdata_names_<Type>(x)`.
 /// Nothing without a fallback.
 ///
@@ -1334,7 +1270,7 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
 /// and a running method holding the value mutably
 /// `miniextendr_borrow_conflict`.
 ///
-/// `none` is the value of `None`: the method passes its own frame, which the
+/// For S4 and env, `none` represents `None`: the method passes its own frame, which the
 /// entry returns untouched, so the entry holds no R value across an
 /// allocation and the method tells `None` from any value with
 /// `identical()`. `Some(v)` converts `v` with `IntoR`, so `Some(None)` of an
@@ -1373,58 +1309,77 @@ pub(super) fn fallback_c_entries(parsed_impl: &ParsedImpl) -> proc_macro2::Token
         &quote!(::core::option::Option::None),
         span,
     );
-    let value = quote_spanned! {span=>
-        match #get(__mx_value, &__mx_name) {
-            ::core::option::Option::Some(v) => #conversion,
-            ::core::option::Option::None => none,
-        }
-    };
-    let c_ident = format_ident!("{}", crate::naming::sidecar_fallback_c_name(&type_name));
-    let def_ident = format_ident!("__MX_CALL_DEF_RDATA_FALLBACK_{type_name}");
-    let registration = crate::call_method_def::call_method_def(&def_ident, &c_ident, 3);
-    let doc = format!(
-        "Generated fallback of the field methods of Rust type `{type_name}` (`fallback = {:?}`).",
-        fallback.get.value()
-    );
-    let mut entries = quote! {
-        #(#cfg_attrs)*
-        #[doc = #doc]
-        #[unsafe(no_mangle)]
-        #[allow(non_snake_case)]
-        unsafe extern "C-unwind" fn #c_ident(
-            x: ::miniextendr_api::SEXP,
-            name: ::miniextendr_api::SEXP,
-            none: ::miniextendr_api::SEXP,
-        ) -> ::miniextendr_api::SEXP {
-            let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
-            let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
-                || {
-                    // The readers pass one name, a string.
-                    let __mx_name: ::std::string::String =
-                        match ::miniextendr_api::TryFromSexp::try_from_sexp(name) {
-                            ::core::result::Result::Ok(name) => name,
-                            ::core::result::Result::Err(err) => {
-                                ::core::panic!("the field fallback takes one name: {err}")
-                            }
-                        };
-                    let __mx_owner = unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#ty>::resolve(x) };
-                    let __mx_data = __mx_owner.borrow();
-                    let __mx_value: &#ty = &__mx_data;
-                    #value
-                },
-                ::core::option::Option::None,
-            );
-            unsafe {
-                ::miniextendr_api::deferred_condition::finish(
-                    __miniextendr_deferred_mark,
-                    __miniextendr_value,
-                    ::core::option::Option::None,
-                )
+    let mut entries = if parsed_impl.class_system == ClassSystem::S3 {
+        // S3 calls the fallback within the native read. `None` is distinct
+        // from a successful `Some(NULL)`, without an R sentinel.
+        let read = quote_spanned! {span=>
+            match #get(__mx_value, __mx_name) {
+                ::core::option::Option::Some(v) => ::core::option::Option::Some(#conversion),
+                ::core::option::Option::None => ::core::option::Option::None,
+            }
+        };
+        quote! {
+            #(#cfg_attrs)*
+            impl #ty {
+                #[doc(hidden)]
+                pub(crate) const __MX_FIELD_FALLBACK: ::core::option::Option<::miniextendr_api::externalptr::SidecarFallback<Self>> =
+                    ::core::option::Option::Some(|__mx_value, __mx_name| #read);
             }
         }
+    } else {
+        let value = quote_spanned! {span=>
+            match #get(__mx_value, &__mx_name) {
+                ::core::option::Option::Some(v) => #conversion,
+                ::core::option::Option::None => none,
+            }
+        };
+        let c_ident = format_ident!("{}", crate::naming::sidecar_fallback_c_name(&type_name));
+        let def_ident = format_ident!("__MX_CALL_DEF_RDATA_FALLBACK_{type_name}");
+        let registration = crate::call_method_def::call_method_def(&def_ident, &c_ident, 3);
+        let doc = format!(
+            "Generated fallback of the field methods of Rust type `{type_name}` (`fallback = {:?}`).",
+            fallback.get.value()
+        );
+        quote! {
+            #(#cfg_attrs)*
+            #[doc = #doc]
+            #[unsafe(no_mangle)]
+            #[allow(non_snake_case)]
+            unsafe extern "C-unwind" fn #c_ident(
+                x: ::miniextendr_api::SEXP,
+                name: ::miniextendr_api::SEXP,
+                none: ::miniextendr_api::SEXP,
+            ) -> ::miniextendr_api::SEXP {
+                let __miniextendr_deferred_mark = ::miniextendr_api::deferred_condition::mark();
+                let __miniextendr_value = ::miniextendr_api::unwind_protect::with_r_unwind_protect(
+                    || {
+                        // The readers pass one name, a string.
+                        let __mx_name: ::std::string::String =
+                            match ::miniextendr_api::TryFromSexp::try_from_sexp(name) {
+                                ::core::result::Result::Ok(name) => name,
+                                ::core::result::Result::Err(err) => {
+                                    ::core::panic!("the field fallback takes one name: {err}")
+                                }
+                            };
+                        let __mx_owner = unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#ty>::resolve(x) };
+                        let __mx_data = __mx_owner.borrow();
+                        let __mx_value: &#ty = &__mx_data;
+                        #value
+                    },
+                    ::core::option::Option::None,
+                );
+                unsafe {
+                    ::miniextendr_api::deferred_condition::finish(
+                        __miniextendr_deferred_mark,
+                        __miniextendr_value,
+                        ::core::option::Option::None,
+                    )
+                }
+            }
 
-        #(#cfg_attrs)*
-        #registration
+            #(#cfg_attrs)*
+            #registration
+        }
     };
 
     if let Some(names) = &fallback.names {

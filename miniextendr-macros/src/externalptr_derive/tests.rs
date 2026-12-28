@@ -1035,7 +1035,7 @@ fn sidecar_fields_number_their_own_positions() {
     // pointer is read or refused (#1891).
     assert!(
         getter.contains(
-            "SidecarReceiver :: < Engine > :: resolve (x) . get (0usize , :: miniextendr_api :: externalptr :: sidecar_require_live (require_live) , | data | & data . keys ,)"
+            "SidecarReceiver :: < Engine > :: resolve (x) . get (0usize , require_live , | data | & data . keys ,)"
         ),
         "{getter}"
     );

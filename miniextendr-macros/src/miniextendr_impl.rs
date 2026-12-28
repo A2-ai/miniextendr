@@ -5532,10 +5532,7 @@ pub fn expand_impl(
     // The read-only form takes the standalone setters away too (#2268).
     let field_setters = field_syntax && parsed.r_data_accessors.setters();
     let unknown_field = field_syntax
-        && (parsed.r_data_accessors.writers()
-            || parsed.class_system == ClassSystem::S4
-            || (parsed.class_system == ClassSystem::S3
-                && parsed.field_lookup == FieldLookup::Strict));
+        && (parsed.r_data_accessors.writers() || parsed.class_system == ClassSystem::S4);
     let read_only_fields = field_syntax && parsed.r_data_accessors == RDataAccessors::ReadOnly;
     let settings = crate::vctrs_payload::pick(&renderings, |(_, settings)| quote!(#settings))
         .unwrap_or_else(|| {

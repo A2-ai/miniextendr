@@ -2307,6 +2307,12 @@ name no field has reads without a fallback:
 | S4 | `miniextendr_no_field` |
 | env | `NULL`; `$` tries the fields, then the methods, then the fallback, so a value of the fallback never hides a method |
 
+On an S3 pointer, `$` and `[[` share one native reader per type. Both
+`x$alpha` and `x[["alpha"]]` take one `.Call`, whether `alpha` names a
+field or the fallback supplies it. With `refuse = "every_read"`, the reader
+checks the pointer before forcing the index. List and environment receivers
+keep their own lookup for names that are not fields.
+
 The fallback answers only what no field does:
 
 - **Fields win.** A field hides a fallback name of the same name, so adding a
@@ -2341,9 +2347,7 @@ of the class one impl block defines, as the constructor is (see
 constructor, and spell the same `r_data_accessors` options without it on the
 others. A fallback on another block stops the install with the "two impl
 blocks each define the class" error; two blocks that both give one don't
-compile, since each emits the fallback's `.Call` entry
-(`C_<crate>__mx_rdata_fallback_<Type>`, "defined multiple times" or "symbol
-... is already defined").
+compile, since each defines the same callback (S3) or native entry (S4 and env).
 
 #### A restored pointer
 
