@@ -627,6 +627,39 @@ test_that("enquos() gives the expressions with rlang's syntax", {
   expect_error(miniextendr:::lazy_dots_enquos(data, missing_column), "missing_column")
 })
 
+test_that("enquos_with() chooses which empty arguments are dropped", {
+  empties <- miniextendr:::lazy_dots_enquos_empty
+  boom <- function() stop("forced")
+  name <- "made"
+
+  # An empty argument between two others.
+  expect_identical(empties("trailing", boom(), , b = boom()), c("=given", "=empty", "b=given"))
+  expect_identical(empties("none", boom(), , b = boom()), c("=given", "=empty", "b=given"))
+  expect_identical(empties("all", boom(), , b = boom()), c("=given", "b=given"))
+
+  # A trailing comma.
+  expect_identical(empties("trailing", boom(), ), "=given")
+  expect_identical(empties("none", boom(), ), c("=given", "=empty"))
+  expect_identical(empties("all", boom(), ), "=given")
+
+  # A named empty argument is always kept; names stay with their arguments.
+  for (ignore in c("trailing", "none", "all")) {
+    expect_identical(empties(ignore, a = , "{name}" := boom()), c("a=empty", "made=given"))
+    expect_identical(empties(ignore, boom(), a = ), c("=given", "a=empty"))
+    expect_identical(empties(ignore), character())
+  }
+  expect_identical(
+    empties("none", "{name}" := boom(), , !!!rlang::exprs(x = 1, 2), ),
+    c("made=given", "=empty", "x=given", "=given", "=empty")
+  )
+
+  # Through forwarded dots, and `{{ }}` of a missing argument.
+  outer <- function(...) empties("none", first = 1, ...)
+  expect_identical(outer(boom(), ), c("first=given", "=given", "=empty"))
+  embraced <- function(col) empties("none", {{ col }})
+  expect_identical(embraced(), "=empty")
+})
+
 test_that("list2() gives the values with rlang's syntax", {
   name <- "made"
   expect_identical(
@@ -635,6 +668,7 @@ test_that("list2() gives the values with rlang's syntax", {
   )
   expect_identical(miniextendr:::lazy_dots_list2(), rlang::list2())
   expect_error(miniextendr:::lazy_dots_list2(stop("held")), "held")
+  expect_error(miniextendr:::lazy_dots_list2(1, , 2), "empty")
 })
 
 # endregion
