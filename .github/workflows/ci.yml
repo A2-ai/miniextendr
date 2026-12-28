@@ -1015,6 +1015,10 @@ jobs:
       - name: Tests (root workspace)
         run: cargo test --workspace --locked --no-fail-fast
 
+      # The workspace step above covers the feature-off case.
+      - name: Discover feature-gated routines from a dependency
+        run: cargo test --locked -p registry-fixture --test host --features extra-routine
+
       # The ui_vctrs trybuild suite is `#[cfg(feature = "vctrs")]` and `vctrs`
       # is not a default feature, so the feature-less --workspace run above
       # compiles it to an empty test binary and its `.stderr` snapshots drift
