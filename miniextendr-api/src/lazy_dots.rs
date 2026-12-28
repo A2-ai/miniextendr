@@ -100,8 +100,7 @@
 //! pub fn my_results_group_by(data: SEXP, rest: LazyDots) -> Result<SEXP, String> {
 //!     let plain = plain_frame(data); // the data frame inside the object
 //!     // `dplyr::group_by(plain, ...)`; dplyr is only suggested.
-//!     let group_by = unsafe { RCall::namespaced("dplyr", "group_by") }
-//!         .map_err(|e| e.to_string())?;
+//!     let group_by = RCall::namespaced("dplyr", "group_by").map_err(|e| e.to_string())?;
 //!     Ok(rest.forward(group_by.arg(plain)))
 //! }
 //! ```
@@ -601,7 +600,7 @@ impl<'a> LazyDots<'a> {
     /// `R_GetDotType()` it reads; see [R versions](self#r-versions).
     ///
     /// ```ignore
-    /// use miniextendr_api::{DotState, LazyDots, SEXP, expression::RCall, miniextendr};
+    /// use miniextendr_api::{DotState, LazyDots, REnv, SEXP, expression::RCall, miniextendr};
     ///
     /// /// Evaluate the first element against the columns of `data`, then the
     /// /// environment it was written in, as `eval(expr, data, env)` does. The
@@ -611,14 +610,11 @@ impl<'a> LazyDots<'a> {
     ///     let DotState::Delayed { env } = rest.state(0) else {
     ///         panic!("`..1` is not an unforced promise");
     ///     };
-    ///     // SAFETY: inside the `#[miniextendr]` call.
-    ///     unsafe {
-    ///         RCall::new("eval")
-    ///             .quoted_arg(rest.expr(0))
-    ///             .arg(data)
-    ///             .arg(*env)
-    ///             .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
-    ///     }
+    ///     RCall::new("eval")
+    ///         .quoted_arg(rest.expr(0))
+    ///         .arg(data)
+    ///         .arg(*env)
+    ///         .eval_with_handlers(REnv::base().as_sexp())
     /// }
     /// ```
     ///
@@ -739,8 +735,7 @@ impl<'a> LazyDots<'a> {
     /// The value is unprotected.
     pub fn forward(&self, call: RCall) -> SEXP {
         let call = with_dots(call);
-        // SAFETY: as in `len`; the frame has a `...` binding.
-        unsafe { call.eval_with_handlers(self.env) }
+        call.eval_with_handlers(self.env)
     }
 
     /// [`Self::forward`], but an R error raised by the call comes back as
@@ -751,8 +746,7 @@ impl<'a> LazyDots<'a> {
     /// handler's, a restart) unwinds as under [`Self::forward`].
     pub fn try_forward(&self, call: RCall) -> Result<SEXP, REvalError> {
         let call = with_dots(call);
-        // SAFETY: as in `forward`.
-        unsafe { call.try_eval_with_handlers(self.env) }
+        call.try_eval_with_handlers(self.env)
     }
 
     /// The dots as quosures, `rlang::enquos(...)`: each expression as the user
@@ -1025,7 +1019,7 @@ impl std::fmt::Debug for LazyDots<'_> {
 ///
 /// R's main thread.
 unsafe fn rlang(function: &str) -> RCall {
-    unsafe { RCall::namespaced("rlang", function) }
+    RCall::namespaced("rlang", function)
         .unwrap_or_else(|e| panic!("`LazyDots::{function}()` needs the rlang package: {e}"))
 }
 
@@ -1040,7 +1034,7 @@ fn with_dots(call: RCall) -> RCall {
 ///
 /// R's main thread. Symbols are never collected.
 unsafe fn dot_symbol(i: usize) -> SEXP {
-    unsafe { crate::expression::RSymbol::new(&format!("..{}", i + 1)) }.as_sexp()
+    crate::expression::RSymbol::new(&format!("..{}", i + 1)).as_sexp()
 }
 
 /// An R vector index.
