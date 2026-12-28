@@ -36,10 +36,11 @@ For every `#[miniextendr] pub fn foo(x: i32) -> String`, the macro generates:
    value with `IntoR`. Panics are caught by `with_r_unwind_protect` and
    returned as a tagged SEXP value; the R wrapper raises a structured condition
    past the Rust boundary so destructors unwind cleanly.
-2. A `#[distributed_slice(MX_CALL_DEFS)]` entry containing the C function pointer
-   and name string, registered with R at package load via `R_init_*`.
-3. A `#[distributed_slice(MX_R_WRAPPERS)]` entry containing an R wrapper function
-   string that calls `.Call(C_<crate>__mx_frame_foo, environment())`: a
+2. A `#[distributed_slice(MX_FREE_FUNCTIONS)]` entry containing the C function
+   pointer and name string, registered with R at package load via `R_init_*`,
+   and a reference to the R wrapper. (A method has its own entry in
+   `MX_CALL_DEFS`, and its R text is part of the class.)
+3. The R wrapper, a function string that calls `.Call(C_<crate>__mx_frame_foo, environment())`: a
    standalone function whose arguments are all plain formals passes its frame
    to a second registered routine, its frame entry, which forces the formals,
    calls the C wrapper with them and raises the condition it returns
@@ -145,7 +146,8 @@ package library during the build. It calls
 `write_r_wrappers_to_file`, which:
 
 1. Emits the `.miniextendr_raise_condition` helper (hard-coded preamble).
-2. Iterates `collect_r_wrappers()`: reads `MX_R_WRAPPERS`, deduplicates, sorts by
+2. Iterates `collect_r_wrappers()`: reads `MX_FREE_FUNCTIONS` and `MX_R_WRAPPERS`,
+   deduplicates, sorts by
    `RWrapperPriority`, and topologically sorts S7 classes after the classes they name.
 3. Performs post-processing: replaces `.__MX_MATCH_ARG_CHOICES_*` placeholders
    with actual enum choices, `.__MX_CLASS_REF_*__` with resolved R class names,

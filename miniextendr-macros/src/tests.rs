@@ -535,6 +535,23 @@ fn rng_guard_parameter_checks() {
     }
 }
 
+/// Keep the number of linkme type checks independent of the calling convention.
+#[test]
+fn one_registration_per_free_function() {
+    use quote::quote;
+    for (attr, calls) in [(quote!(), 2), (quote!(c_symbol = "FUNCTION"), 1)] {
+        let expanded = super::expand_fn(attr, quote! { pub fn sample(x: i32) -> i32 { x } });
+        let tokens = normalize_tokens(expanded);
+        assert_eq!(tokens.matches("distributed_slice(").count(), 1, "{tokens}");
+        assert!(tokens.contains("registry::MX_FREE_FUNCTIONS"), "{tokens}");
+        assert_eq!(
+            tokens.matches("sys::R_CallMethodDef{").count(),
+            calls,
+            "{tokens}"
+        );
+    }
+}
+
 /// A function that takes the guard has the wrapper `rng` gives it, in C and in
 /// R: the state is loaded, passed, and saved after a panic too.
 #[test]

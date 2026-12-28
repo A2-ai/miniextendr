@@ -4,8 +4,8 @@
 //! On native installs, `tools/write-wrappers.R` loads the linked package `.so`, which runs
 //! [`crate::wasm_registry_writer::write_wasm_registry_to_file`] to emit
 //! Rust source listing every registered `.Call` routine
-//! ([`crate::registry::call_defs`]: `MX_CALL_DEFS` and the sidecar setters R
-//! may reach) and every `MX_ALTREP_REGISTRATIONS` / `MX_TRAIT_DISPATCH` entry
+//! ([`crate::registry::call_defs`]: including free functions and sidecar
+//! routines) and every `MX_ALTREP_REGISTRATIONS` / `MX_TRAIT_DISPATCH` entry
 //! as `extern "C-unwind" {}` declarations + ordinary `&[T]` static slices,
 //! plus the crate's `MX_CONVERSION_ERROR_CLASS` classes.
 //! On `wasm32-*` targets, the user crate compiles that
