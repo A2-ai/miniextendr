@@ -3,8 +3,8 @@
 //! whatever `#[dataframe(name = "...")]` calls it.
 use crate::r_test_utils;
 
-use miniextendr_api::DataFrameRow;
 use miniextendr_api::dataframe::{DataFrame, IntoDataFrame};
+use miniextendr_api::{DataFrameRow, IntoR};
 
 #[derive(Clone, DataFrameRow)]
 #[dataframe(name = "Places")]
@@ -103,7 +103,12 @@ fn nested_rows_build_renamed_companions() {
                 state: State::Off,
             },
         ];
+        let columns = || Visits::from(visits.clone());
         for frame in [
+            DataFrame::from_sexp(columns().try_into_sexp().unwrap()).unwrap(),
+            DataFrame::from_sexp(columns().into_sexp()).unwrap(),
+            // SAFETY: this closure runs on R's main thread.
+            DataFrame::from_sexp(unsafe { columns().into_sexp_unchecked() }).unwrap(),
             visits.as_slice().into_dataframe().unwrap(),
             #[cfg(feature = "rayon")]
             visits.clone().into_dataframe_par().unwrap(),
@@ -138,7 +143,12 @@ fn nested_rows_build_renamed_companions() {
                 state: State::On { level: 6 },
             },
         ];
+        let columns = || Steps::from(steps.clone());
         for frame in [
+            DataFrame::from_sexp(columns().try_into_sexp().unwrap()).unwrap(),
+            DataFrame::from_sexp(columns().into_sexp()).unwrap(),
+            // SAFETY: this closure runs on R's main thread.
+            DataFrame::from_sexp(unsafe { columns().into_sexp_unchecked() }).unwrap(),
             steps.as_slice().into_dataframe().unwrap(),
             #[cfg(feature = "rayon")]
             steps.clone().into_dataframe_par().unwrap(),

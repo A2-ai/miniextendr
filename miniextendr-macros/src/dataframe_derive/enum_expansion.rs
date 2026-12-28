@@ -952,12 +952,12 @@ pub(super) fn derive_enum_dataframe(
         for sc in &struct_cols {
             let column = col(names.ident(&sc.base_name));
             // `flatten` keeps the inner names (#2766).
-            let name = super::nested_column_name(&sc.base_name, sc.bare);
-            output.push(super::optional_row_columns(
+            output.push(expand_struct(
                 column,
-                name,
+                super::nested_prefix(&sc.base_name, sc.bare),
                 &sc.inner_ty,
                 borrowed_rows,
+                true,
             ));
         }
         output.extend(lists);
@@ -2580,9 +2580,10 @@ fn split_body(
                             let buf = format_ident!("__s_{}_{}", variant, pos);
                             output.push(expand_struct(
                                 quote! { #buf },
-                                super::nested_column_name(&data.base_name, data.bare),
+                                super::nested_prefix(&data.base_name, data.bare),
                                 &data.inner_ty,
                                 borrowed,
+                                false,
                             ));
                         }
                     }
