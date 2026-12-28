@@ -130,9 +130,11 @@ static slices, declared in `miniextendr-api/src/registry.rs`:
 - `MX_FREE_FUNCTIONS` — one `FreeFunctionEntry` per `#[miniextendr]` free
   function: its direct `.Call` routine, its frame entry if it has one, and its
   R wrapper.
+- `MX_CLASS_BLOCKS` — one `ClassBlockEntry` per inherent impl block: its
+  methods' `.Call` routines and its share of the R class.
 - `MX_CALL_DEFS` — the `R_CallMethodDef` entries of everything else, such as
-  methods. `registry::call_defs` joins all routines, for `R_init_*` and for the
-  wasm snapshot.
+  trait methods and coercions. `registry::call_defs` joins all routines, for
+  `R_init_*` and for the wasm snapshot.
 - `MX_SIDECAR_SETTERS` — the sidecar setters' `R_CallMethodDef` entries, each
   with its Rust type. Registered with the others (`registry::call_defs`)
   unless an impl block of the type has `r_data_accessors = "read_only"`

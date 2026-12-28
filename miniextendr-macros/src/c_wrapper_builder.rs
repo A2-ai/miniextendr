@@ -396,8 +396,8 @@ impl CWrapperContext {
         }
     }
 
-    /// A free function registers its native and R definitions together.
-    pub(crate) fn free_function_parts(&self) -> (TokenStream, TokenStream) {
+    /// Native code and its definition for a grouped registration.
+    pub(crate) fn registration_parts(&self) -> (TokenStream, TokenStream) {
         let definition =
             crate::call_method_def::call_method_def_value(&self.c_ident, self.call_arity());
         (self.wrapper_tokens(), definition)
