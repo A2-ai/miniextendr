@@ -130,6 +130,30 @@ fn with_grouped<T>(
     f(DataFrame::from_sexp(frame).expect("a data.frame"))
 }
 
+#[test]
+fn nested_projection_cannot_restore_a_dropped_grouping_key_by_renaming_an_alias() {
+    use miniextendr_api::{DataFrame, OwnedProtect, r_str};
+
+    r_test_utils::with_r_thread(|| {
+        let groups = groups_frame("id = 1:2, .rows = list(1:2, 3L)", 2);
+        for class in [GROUPED, ROWWISE] {
+            let code = format!(
+                "local({{ key <- c(1L, 1L, 2L); structure(list(id = key, child_id = key),
+                class = {class}, groups = {groups}, row.names = c(NA, -3L)) }})"
+            );
+            let raw = r_str!(code).unwrap();
+            // SAFETY: R thread, keep the evaluated frame alive during validation.
+            let guard = unsafe { OwnedProtect::new(raw) };
+            let frame = DataFrame::from_sexp(*guard).unwrap();
+            assert_eq!(frame.column_raw("id"), frame.column_raw("child_id"));
+            let child = frame.nested_frame("child_", None).unwrap();
+            assert_eq!(child.column_raw("id"), frame.column_raw("id"));
+            assert!(child.group_declaration().unwrap().is_none());
+            assert!(frame.group_declaration().unwrap().is_some());
+        }
+    });
+}
+
 fn declaration(
     class: &str,
     groups: &str,

@@ -16,7 +16,8 @@ use miniextendr_api::externalptr::ExternalPtr;
 use miniextendr_api::from_r::{SexpError, TryFromSexp};
 use miniextendr_api::gc_protect::{OwnedProtect, ProtectScope};
 use miniextendr_api::{
-    IntoR, LazyDots, NArgs, Preserved, SEXP, SEXPTYPE, SexpExt, WrapAsS3, miniextendr, sys,
+    IgnoreEmpty, IntoR, LazyDots, NArgs, Preserved, SEXP, SEXPTYPE, SexpExt, WrapAsS3, miniextendr,
+    sys,
 };
 
 // region: generated entry points
@@ -431,6 +432,77 @@ fn lazy_dots_empty_and_forwarded() {
             .try_forward(unsafe { RCall::new("c") })
             .expect_err("forcing `stop('nope')` fails");
         assert_eq!(error.message(), "nope");
+    });
+}
+
+#[test]
+fn lazy_dots_enquos_choose_the_empty_arguments() {
+    r_test_utils::with_r_thread(|| {
+        let installed = eval("requireNamespace('rlang', quietly = TRUE)");
+        if installed.get().as_logical() != Some(true) {
+            eprintln!("skipped: rlang is not installed");
+            return;
+        }
+        // Each argument as `(name, is empty)`. Every expression given would
+        // raise an error if anything evaluated it.
+        let read = |args: &str, ignore_empty: Option<IgnoreEmpty>| {
+            let frame = eval(&format!(
+                "local({{ name <- 'made'; (function(...) environment())({args}) }})"
+            ));
+            let env = frame.get();
+            let dots = unsafe { LazyDots::__mx_from_wrapper_arg(&env) };
+            let scope = unsafe { ProtectScope::new() };
+            let quosures = match ignore_empty {
+                Some(ignore_empty) => dots.enquos_with(&scope, ignore_empty),
+                None => dots.enquos(&scope),
+            };
+            // Only `scope` holds the quosures and their names.
+            unsafe { sys::R_gc() };
+            quosures
+                .iter()
+                .map(|(name, quosure)| {
+                    (
+                        name.unwrap_or("").to_owned(),
+                        quosure.expr() == SEXP::missing_arg(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let own = |expected: &[(&str, bool)]| {
+            expected
+                .iter()
+                .map(|(name, empty)| ((*name).to_owned(), *empty))
+                .collect::<Vec<_>>()
+        };
+        let (trailing, none, all) = (
+            Some(IgnoreEmpty::Trailing),
+            Some(IgnoreEmpty::None),
+            Some(IgnoreEmpty::All),
+        );
+
+        // An empty argument between two others.
+        let args = "stop('a'), , b = stop('b')";
+        let kept = own(&[("", false), ("", true), ("b", false)]);
+        assert_eq!(read(args, None), kept);
+        assert_eq!(read(args, trailing), kept);
+        assert_eq!(read(args, none), kept);
+        assert_eq!(read(args, all), own(&[("", false), ("b", false)]));
+
+        // A trailing comma after a computed name.
+        let args = "'{name}' := stop('a'), ";
+        assert_eq!(read(args, None), own(&[("made", false)]));
+        assert_eq!(read(args, trailing), own(&[("made", false)]));
+        assert_eq!(read(args, none), own(&[("made", false), ("", true)]));
+        assert_eq!(read(args, all), own(&[("made", false)]));
+
+        // A named empty argument is always kept.
+        for ignore_empty in [None, trailing, none, all] {
+            assert_eq!(
+                read("stop('a'), x = ", ignore_empty),
+                own(&[("", false), ("x", true)])
+            );
+            assert_eq!(read("", ignore_empty), []);
+        }
     });
 }
 

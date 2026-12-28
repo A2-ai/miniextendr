@@ -453,40 +453,28 @@ enum NestedReader {
 /// fields must exclude siblings, even when they share the same prefix.
 fn nested_frame(base: &str, ty: &syn::Type, bare: bool, mode: NestedReader) -> TokenStream {
     let prefix = nested_prefix(base, bare);
-    let belongs = if bare || matches!(mode, NestedReader::Optional) {
-        quote! { __n.strip_prefix(__prefix).is_some_and(|__name|
-            ::miniextendr_api::markers::is_frame_column(
-                <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS, __name
-            )
-        ) }
-    } else {
-        quote! { ::core::primitive::str::starts_with(__n, __prefix) }
-    };
-    let check = (!bare && !matches!(mode, NestedReader::Optional)).then(|| {
-        let suffix = if matches!(mode, NestedReader::Variant) {
-            ""
-        } else {
-            " in the data.frame"
+    if bare || matches!(mode, NestedReader::Optional) {
+        return quote! {
+            __view.nested_frame(#prefix, ::core::option::Option::Some(
+                <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS
+            ))
         };
-        quote! {
-            if __sel.is_empty() {
-                return ::core::result::Result::Err(::std::format!(
-                    "no columns with prefix `{}` found{}", __prefix, #suffix
-                ));
-            }
-        }
-    });
-    let strip = (!bare).then(|| quote! { .strip_prefix(__prefix) });
+    }
+    let suffix = if matches!(mode, NestedReader::Variant) {
+        ""
+    } else {
+        " in the data.frame"
+    };
     quote! {
-        __view.names().map_err(|__e| ::std::format!("the data.frame's column names: {}", __e))
-            .and_then(|__names| {
-                let __prefix: &str = #prefix;
-                let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter_map(
-                    <[_]>::iter(&__names), |__n| (#belongs).then_some(__n.as_str()),
-                ));
-                #check
-                ::core::result::Result::Ok(__view.select(&__sel) #strip)
-            })
+        __view.nested_frame(#prefix, ::core::option::Option::None).and_then(|__sub| {
+            if __sub.ncol() == 0 {
+                ::core::result::Result::Err(::std::format!(
+                    "no columns with prefix `{}` found{}", #prefix, #suffix
+                ))
+            } else {
+                ::core::result::Result::Ok(__sub)
+            }
+        })
     }
 }
 
