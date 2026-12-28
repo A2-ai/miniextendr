@@ -59,6 +59,7 @@ pub mod json_object;
 pub mod json_whole_numbers;
 pub mod language_alloc;
 pub mod lbfgsb;
+pub mod limits;
 pub mod list;
 pub mod list_accumulator;
 pub mod list_of_vectors;

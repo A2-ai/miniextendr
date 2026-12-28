@@ -1,6 +1,8 @@
 //! Fixtures for the limits of number arguments: `range` and `finite`, on
 //! functions, methods and trait methods, and the `InRange` / `Finite` types.
 
+use std::ops::Bound::Excluded;
+
 use miniextendr_api::convert::AsNumericVec;
 use miniextendr_api::{Finite, InRange, Missing, NonNa, miniextendr};
 
@@ -46,6 +48,20 @@ pub fn limits_typed(
     f64::from(*workers) + *level + lower.unwrap_or(0.0) + xs.iter().sum::<f64>()
 }
 
+/// @param level,workers,x Numbers with limits, some with their own message.
+#[miniextendr(noexport)]
+pub fn limits_message(
+    #[miniextendr(range = (Excluded(0.0), Excluded(1.0)))] level: f64,
+    #[miniextendr(range(1..=MAX_WORKERS, message = "`workers` must be from 1 to 24"))] workers: u32,
+    #[miniextendr(
+        range(0.0.., message = "`x` must not be negative"),
+        finite(message = "`x` must be finite")
+    )]
+    x: Vec<f64>,
+) -> f64 {
+    level + f64::from(workers) + x.iter().sum::<f64>()
+}
+
 /// Limits on methods.
 #[derive(miniextendr_api::ExternalPtr)]
 pub struct LimitsPool {
@@ -64,6 +80,15 @@ impl LimitsPool {
     #[miniextendr(range(by = 1..), finite(scale))]
     pub fn grown(&self, by: i32, scale: f64) -> f64 {
         (f64::from(self.workers) + f64::from(by)) * scale
+    }
+
+    /// @param by,scale Numbers with limits and their own messages.
+    #[miniextendr(
+        range(by(1.., message = "grow by 1 or more")),
+        finite(scale(message = "scale by a finite number"))
+    )]
+    pub fn stretched(&self, by: i32, scale: f64) -> f64 {
+        self.grown(by, scale)
     }
 
     /// @param by A number with limits.
