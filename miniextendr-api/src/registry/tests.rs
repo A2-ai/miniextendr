@@ -3087,6 +3087,7 @@ fn other_widget_path() -> &'static str {
 /// settings, definitions or member names.
 fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBlockEntry {
     ClassBlockEntry {
+        calls: &[],
         rust_type: "Widget",
         type_path: widget_path,
         class_system: "env",

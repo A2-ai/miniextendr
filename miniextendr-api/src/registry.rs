@@ -25,8 +25,8 @@ use std::os::raw::c_void;
 // native-only, so the slices, their consumers, and the `wasm_registry_writer`
 // module are all `cfg(not(target_arch = "wasm32"))`-gated.
 
-/// Standalone `.Call` registrations, including method wrappers.
-/// Use [`call_defs`] for the complete table, including free functions.
+/// Standalone `.Call` registrations, including trait wrappers.
+/// Use [`call_defs`] for the complete table, including free functions and inherent methods.
 #[cfg(not(target_arch = "wasm32"))]
 #[distributed_slice]
 pub static MX_CALL_DEFS: [R_CallMethodDef];
@@ -187,7 +187,7 @@ pub static MX_CONVERSION_ERROR_CLASS: [ConversionErrorClassEntry];
 /// The `.Call` routines the package registers with R.
 ///
 /// On the host this combines standalone routines, free functions (direct and
-/// optional frame entries), and the sidecar setters and bulk readers R can
+/// optional frame entries), inherent methods, and sidecar routines R can
 /// reach. Both native registration and the wasm snapshot use this list.
 /// On wasm32 it reads the snapshot installed by `install_wasm_runtime_slices`.
 /// Look up routines by name, not position: link order is unspecified.
@@ -195,9 +195,13 @@ pub fn call_defs() -> Vec<R_CallMethodDef> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut defs = registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_NAMES);
-        defs.reserve(MX_FREE_FUNCTIONS.iter().map(|f| f.calls.len()).sum());
-        for f in MX_FREE_FUNCTIONS.iter() {
-            defs.extend_from_slice(f.calls);
+        let groups = MX_FREE_FUNCTIONS
+            .iter()
+            .map(|f| f.calls)
+            .chain(MX_CLASS_BLOCKS.iter().map(|block| block.calls));
+        defs.reserve(groups.clone().map(<[_]>::len).sum());
+        for calls in groups {
+            defs.extend_from_slice(calls);
         }
         defs.extend(
             MX_SIDECAR_ACCESSORS
@@ -586,6 +590,8 @@ const PARENT_PLACEHOLDER: &str = "11.__mx_parent__";
 /// first. Every part is R source, framed by the newline the macro's raw
 /// string literal adds at each end.
 pub struct ClassBlockEntry {
+    /// All native methods in this impl, regardless of constructor selection.
+    pub calls: &'static [R_CallMethodDef],
     /// Rust type identifier as written in the impl, e.g. `"Counter"`.
     pub rust_type: &'static str,
     /// The type's `core::any::type_name`, which tells apart two types that

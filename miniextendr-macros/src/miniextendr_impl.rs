@@ -3852,13 +3852,26 @@ impl ParsedImpl {
 ///
 /// The wrapper runs on R's main thread.
 ///
-/// Also emits an `R_CallMethodDef` constant for R routine registration.
+/// Standalone coercions have no class block, so also register the routine
+/// directly. Inherent impls use `method_context` to group their routines.
 ///
 /// # Arguments
 ///
 /// * `parsed_impl` - The parsed impl block providing type identity, cfg attrs, and options
 /// * `method` - The parsed method to generate a wrapper for
 pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod) -> TokenStream {
+    let wrapper = match method_context(parsed_impl, method) {
+        Ok(context) => context.generate(),
+        Err(error) => return error.into_compile_error(),
+    };
+    let choices = generate_method_match_arg_entries(parsed_impl, method);
+    quote! { #wrapper #choices }
+}
+
+fn method_context(
+    parsed_impl: &ParsedImpl,
+    method: &ParsedMethod,
+) -> syn::Result<crate::c_wrapper_builder::CWrapperContext> {
     use crate::c_wrapper_builder::{CWrapperContext, ReturnHandling};
 
     let type_ident = &parsed_impl.type_ident;
@@ -4100,22 +4113,15 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
     };
 
     let attrs = &method.method_attrs;
-    let (return_pref, return_pref_span) = match attrs
+    let (return_pref, return_pref_span) = attrs
         .return_pref
-        .with_marker(attrs.return_pref_span, &method.sig.output)
-    {
-        Ok(resolved) => resolved,
-        Err(error) => return error.into_compile_error(),
-    };
-    let return_handling = match crate::apply_return_pref(
+        .with_marker(attrs.return_pref_span, &method.sig.output)?;
+    let return_handling = crate::apply_return_pref(
         return_handling,
         return_pref,
         return_pref_span,
         attrs.serialize || attrs.unwrap_in_r || method.return_wrap.is_some(),
-    ) {
-        Ok(handling) => handling,
-        Err(error) => return error.into_compile_error(),
-    };
+    )?;
 
     // Build the context using the builder
     let mut builder = CWrapperContext::builder(method_ident.clone(), c_ident)
@@ -4191,14 +4197,7 @@ pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod
         builder = builder.param_markers(rust_name.clone(), markers.clone());
     }
 
-    let c_wrapper_and_def = builder.build().generate();
-
-    let match_arg_entries = generate_method_match_arg_entries(parsed_impl, method);
-
-    quote! {
-        #c_wrapper_and_def
-        #match_arg_entries
-    }
+    Ok(builder.build())
 }
 
 /// Register enum choices, aliases, defaults and parameter documentation for
@@ -5437,10 +5436,19 @@ pub fn expand_impl(
     let cfg_attrs = &parsed.cfg_attrs;
 
     // Generate C wrappers for all included methods
-    let c_wrappers: Vec<TokenStream> = parsed
-        .included_methods()
-        .map(|m| generate_method_c_wrapper(&parsed, m))
-        .collect();
+    let mut c_wrappers = TokenStream::new();
+    let mut calls = Vec::new();
+    for method in parsed.included_methods() {
+        match method_context(&parsed, method) {
+            Ok(context) => {
+                let (wrapper, def) = context.registration_parts();
+                c_wrappers.extend(wrapper);
+                c_wrappers.extend(generate_method_match_arg_entries(&parsed, method));
+                calls.push(def);
+            }
+            Err(error) => c_wrappers.extend(error.into_compile_error()),
+        }
+    }
     // The `.Call` entries of the field fallback (#2150), which this block's
     // field methods call; only the block that defines the class has one.
     let fallback_entries = field_syntax::fallback_c_entries(&parsed);
@@ -5560,6 +5568,7 @@ pub fn expand_impl(
     let block_entry = |constructor: &str, inferred: bool, demoted, parts| {
         quote! {
             ::miniextendr_api::registry::ClassBlockEntry {
+                calls: __MX_METHOD_CALLS,
                 rust_type: ::core::stringify!(#type_ident),
                 type_path: || ::core::any::type_name::<#type_ident>(),
                 class_system: #class_system_str,
@@ -5617,7 +5626,7 @@ pub fn expand_impl(
         #param_warnings
 
         // C wrappers and call method defs
-        #(#c_wrappers)*
+        #c_wrappers
         #fallback_entries
 
         // Forwarding trait impls for as.<class>() coercion methods
@@ -5637,6 +5646,9 @@ pub fn expand_impl(
             };
             #parent_check
 
+            // Constructor selection only changes the R rendering. Both forms
+            // reference the same native definitions; only CLASS_BLOCK registers.
+            const __MX_METHOD_CALLS: &[::miniextendr_api::sys::R_CallMethodDef] = &[#(#calls),*];
             #demoted_static
 
             // The impl block's share of the R class, merged with the type's
