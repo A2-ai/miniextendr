@@ -1427,6 +1427,7 @@ fn generate_setter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                     crate::rust_conversion_builder::Expected::FromError(Some(&declared)),
                     crate::rust_conversion_builder::Expected::Literal,
                 ),
+                message: None,
                 quoted: &field_r_name,
                 param: "value",
                 nullable: crate::type_inspect::is_optional_type(ty),

@@ -1552,6 +1552,35 @@ fn parsed_fn_limits() {
     );
 }
 
+/// `range(.., message = "...")` and `finite(message = "...")` on a parameter,
+/// in one attribute or two, with the message on either side of the range.
+#[test]
+fn parsed_fn_limits_messages() {
+    let parsed = parsed_fn(quote::quote! {
+        fn f(
+            #[miniextendr(range(1..=24, message = "a"), finite)] a: f64,
+            #[miniextendr(range(message = "b", 0.0..), finite(message = "c"))] b: f64,
+            #[miniextendr(finite)]
+            #[miniextendr(finite(message = "d"))]
+            c: f64,
+            #[miniextendr(range((Excluded(0.0), Excluded(1.0))))] d: f64,
+        ) {}
+    });
+    let limits = |param: &str| {
+        let limits = &parsed.param_attrs(param).unwrap().limits;
+        (
+            limits.range.is_some(),
+            limits.range_message.as_deref(),
+            limits.finite,
+            limits.finite_message.as_deref(),
+        )
+    };
+    assert_eq!(limits("a"), (true, Some("a"), true, None));
+    assert_eq!(limits("b"), (true, Some("b"), true, Some("c")));
+    assert_eq!(limits("c"), (false, None, true, Some("d")));
+    assert_eq!(limits("d"), (true, None, false, None));
+}
+
 /// The C wrapper checks a `NonNa` argument before converting it and
 /// rebuilds the value unchecked after the conversion; the message is
 /// `no_na`'s, the author's when given.

@@ -68,6 +68,27 @@ test_that("the types refuse what the attributes refuse", {
   expect_error(f(1, 1, 1, NA_real_), "NA")
 })
 
+test_that("a custom message replaces the sentence and keeps the fields", {
+  f <- miniextendr:::limits_message
+  expect_identical(f(0.5, 2, c(1, 2)), 5.5)
+  e <- refused(f(0.5, 25, 1), "workers", "`workers` must be from 1 to 24")
+  expect_identical(e$rust_type, "u32")
+  e <- refused(f(0.5, 1, c(1, -1, NA)), "x", "`x` must not be negative")
+  expect_identical(e$index, 2:3)
+  refused(f(0.5, 1, c(1, Inf)), "x", "`x` must be finite")
+  p <- miniextendr:::LimitsPool$new(2)
+  expect_identical(p$stretched(1L, 2), 6)
+  refused(p$stretched(0L, 1), "by", "grow by 1 or more")
+  refused(p$stretched(1L, Inf), "scale", "scale by a finite number")
+})
+
+test_that("a pair of bounds leaves out its limits", {
+  f <- miniextendr:::limits_message
+  level <- "'level' must be a single double, above 0 and below 1: got "
+  refused(f(0, 1, 1), "level", paste0(level, "0"))
+  refused(f(1, 1, 1), "level", paste0(level, "1"))
+})
+
 test_that("methods and trait methods take limits", {
   pool <- miniextendr:::LimitsPool
   expect_error(pool$new(0), "'workers' must be a single non-negative number, from 1 to 24: got 0", fixed = TRUE)

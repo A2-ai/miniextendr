@@ -615,6 +615,8 @@ pub(crate) fn build_dots_validation_stmt(
 /// | `no_default` | `no_default(mode)` | Give a choice parameter a required R formal. |
 /// | `inherits = "data.frame"`, `not_inherits = "factor"` | `inherits(x = "data.frame")`, `not_inherits(x = "factor")` | Require or refuse an R class. |
 /// | `no_na` | `no_na(x)` | Refuse missing values. |
+/// | `range = 1..=24`, `range(1..=24, message = "...")` | `range(x = 1..=24)`, `range(x(1..=24, message = "..."))` | Refuse numbers outside a range. |
+/// | `finite`, `finite(message = "...")` | `finite(x)`, `finite(x(message = "..."))` | Refuse infinite numbers and `NaN`. |
 /// | `no_preconditions`, `preconditions` | `no_preconditions(x)`, `preconditions(x)` | Override the type guards that run in R for this argument. |
 ///
 /// ## Declared R formals (`r_name`)

@@ -1,0 +1,53 @@
+error: `range` needs the numbers the parameter takes: `range = 1..=24`, `range = 0.0..` or `range(1..=24, message = "...")`
+ --> tests/ui/fn_limits_message.rs:7:54
+  |
+7 | pub fn message_only(#[miniextendr(range(message = "m"))] x: f64) {}
+  |                                                      ^
+
+error: `range` needs the numbers the parameter takes: `range = 1..=24`, `range = 0.0..` or `range(1..=24, message = "...")`
+  --> tests/ui/fn_limits_message.rs:10:28
+   |
+10 | pub fn empty(#[miniextendr(range())] x: f64) {}
+   |                            ^^^^^^^
+
+error: `message` in `range(...)` must not be empty; leave it out to get the generated message
+  --> tests/ui/fn_limits_message.rs:13:59
+   |
+13 | pub fn empty_message(#[miniextendr(range(0.0.., message = ""))] x: f64) {}
+   |                                                           ^^
+
+error: a parameter has one `range`
+  --> tests/ui/fn_limits_message.rs:16:49
+   |
+16 | pub fn two_ranges(#[miniextendr(range(0.0..1.0, 2.0..3.0))] x: f64) {}
+   |                                                 ^^^^^^^^
+
+error: unknown `range` option `x`; expected the range and `message = "..."`
+  --> tests/ui/fn_limits_message.rs:19:46
+   |
+19 | pub fn unknown_range_key(#[miniextendr(range(x = 0.0..1.0))] x: f64) {}
+   |                                              ^
+
+error: unknown `finite` option; expected `message = "..."`
+  --> tests/ui/fn_limits_message.rs:22:48
+   |
+22 | pub fn unknown_finite_key(#[miniextendr(finite(msg = "m"))] x: f64) {}
+   |                                                ^^^
+
+error: `finite` is given more than one `message` on this parameter; give it once
+  --> tests/ui/fn_limits_message.rs:26:44
+   |
+26 |     #[miniextendr(finite(message = "one"), finite(message = "two"))] x: f64,
+   |                                            ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `range` needs the numbers the parameter takes: `range = 1..=24`, `range = 0.0..` or `range(1..=24, message = "...")`
+  --> tests/ui/fn_limits_message.rs:34:40
+   |
+34 |     #[miniextendr(range(x(message = "m")))]
+   |                                        ^
+
+error: unknown `finite` option; expected `message = "..."`
+  --> tests/ui/fn_limits_message.rs:44:28
+   |
+44 |     #[miniextendr(finite(y(msg = "m")))]
+   |                            ^^^

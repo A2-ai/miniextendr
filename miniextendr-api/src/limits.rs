@@ -23,9 +23,12 @@
 //!
 //! - `range` takes any [`RangeBounds`] expression of the parameter's number
 //!   type: `1..=24`, `0.0..1.0`, `0.0..`, `1..=MAX_WORKERS`, or a pair of
-//!   [`Bound`]s for an open lower end. A whole number needs no option of its
-//!   own: an integer type refuses a fraction.
+//!   [`Bound`]s to leave out the lower limit: `(Excluded(0.0), Excluded(1.0))`.
+//!   A whole number needs no option of its own: an integer type refuses a
+//!   fraction.
 //! - `finite` refuses `Inf`, `-Inf` and `NaN`.
+//! - `range(1..=24, message = "...")` and `finite(message = "...")` fail with
+//!   your message.
 //! - `NA` and `NaN` are outside every range. `None` (a `NULL`, or an `NA` that
 //!   the type reads as `None`) and an omitted `Missing` are not checked.
 //! - A vector is checked whole: the error lists every element outside.
@@ -35,7 +38,8 @@
 //! [`InRange<T, MIN, MAX>`](InRange) and [`Finite<T>`](Finite) are the same
 //! checks written in the parameter's type. The body receives a value that says
 //! what was checked. The limits of `InRange` are whole numbers, also for a
-//! double: `InRange<f64, 0, 1>`.
+//! double: `InRange<f64, 0, 1>`. A type holds no message, no fraction and no
+//! limit to leave out; write the attribute for those.
 
 use std::ops::{Bound, Deref, RangeBounds, RangeInclusive};
 

@@ -800,7 +800,7 @@ fn is_vector_valued(ty: &syn::Type) -> bool {
 }
 
 /// Record `from` as the message of `check`, which may have only one.
-fn merge_message(
+pub(crate) fn merge_message(
     into: &mut Option<String>,
     from: Option<String>,
     check: &str,
