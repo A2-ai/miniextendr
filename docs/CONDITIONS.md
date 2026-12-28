@@ -1173,13 +1173,13 @@ use miniextendr_api::{miniextendr, rust_error, SEXP};
 // 1. Returned as the `Err`: R's condition object, unchanged.
 #[miniextendr]
 pub fn summarise(df: SEXP) -> Result<SEXP, REvalError> {
-    unsafe { RCall::new("summary").arg(df).eval_base() }
+    RCall::new("summary").arg(df).eval_base()
 }
 
 // 2. The package's own condition, with R's message.
 #[miniextendr]
 pub fn summarise_own(df: SEXP) -> SEXP {
-    match unsafe { RCall::new("summary").arg(df).eval_base() } {
+    match RCall::new("summary").arg(df).eval_base() {
         Ok(value) => value,
         Err(e) => rust_error!(class = "pkg_summary_error", "{e}"),
     }
@@ -1188,7 +1188,9 @@ pub fn summarise_own(df: SEXP) -> SEXP {
 // 3. Through `RError`, for data fields or to carry it off R's main thread.
 #[miniextendr]
 pub fn summarise_with_data(df: SEXP) -> Result<SEXP, RError> {
-    unsafe { RCall::new("summary").arg(df).eval_base() }
+    RCall::new("summary")
+        .arg(df)
+        .eval_base()
         .map_err(|e| RError::from(e).class("pkg_summary_error").data("step", "summary"))
 }
 ```
@@ -1227,7 +1229,7 @@ a `SexpError` (a conversion's error, a standalone ALTREP provider's, see
 [RARRAY.md](RARRAY.md#element-access)), have R's message and R's condition as
 their parent; `RError::from(e)` keeps only the message.
 
-`unsafe { e.reraise() }` raises the caught condition at once, inside the
+`e.reraise()` raises the caught condition at once, inside the
 `#[miniextendr]` call, as the first form does once the function returns: it
 signals the condition again through base `stop(cond)`, and the Rust frames
 drop their values on the way out (#2163,

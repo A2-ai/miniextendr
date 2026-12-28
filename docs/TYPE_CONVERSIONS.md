@@ -1746,13 +1746,15 @@ a special (`quote`), what `is.function()` accepts. Anything else is refused,
 `f.call()` starts an `RCall` with the function as its head:
 
 ```rust
-use miniextendr_api::expression::REvalError;
-use miniextendr_api::{RFunction, SEXP, miniextendr, sys::R_BaseEnv};
+use miniextendr_api::expression::{REnv, REvalError};
+use miniextendr_api::{RFunction, SEXP, miniextendr};
 
 /// `f(x)`; an error in `f` is raised with its own message and classes.
 #[miniextendr]
 pub fn call_on(f: RFunction, x: f64) -> Result<SEXP, REvalError> {
-    unsafe { f.call().arg_value(x).try_eval_with_handlers(R_BaseEnv) }
+    f.call()
+        .arg_value(x)
+        .try_eval_with_handlers(REnv::base().as_sexp())
 }
 ```
 
