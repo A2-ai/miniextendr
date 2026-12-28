@@ -108,6 +108,12 @@ test-abi: _r-lib
     done
     Rscript -e '{{use_r_lib}}; source("tests/cross-package/test-mx-abi.R")'
 
+# On macOS with Xcode's LLVM tools, verify mixed and fully localized pairs.
+[group("r")]
+[working-directory("../..")]
+test-darwin-links: build-all test-abi
+    Rscript tests/cross-package/test-darwin-links.R "{{r_lib}}"
+
 # Run all tests
 test-all: test-producer test-consumer test-abi
 
