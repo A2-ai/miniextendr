@@ -26,6 +26,14 @@ rd_argument_items <- function(rd) {
   )
 }
 
+test_that("@noRd with @export registers a standalone S3 method without a page", {
+  ns <- readLines(system.file("NAMESPACE", package = "miniextendr"))
+  expect_true("S3method(print,mx_hidden)" %in% ns)
+  expect_null(shared_pages_rd_db[["print.mx_hidden.Rd"]])
+  result <- withVisible(print(structure(2, class = "mx_hidden")))
+  expect_identical(result, list(value = 2, visible = FALSE))
+})
+
 test_that("describeIn functions share the named help page in source order", {
   db <- shared_pages_rd_db
   aliases <- unlist(lapply(db, function(page) {
