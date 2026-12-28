@@ -426,6 +426,23 @@ fn nested_prefix(base: &str, bare: bool) -> String {
     }
 }
 
+/// Sequential assembly owns each cell. Only Rayon reads a shared column.
+fn expanded_cells(columns: &syn::Ident, take: bool) -> TokenStream {
+    if take {
+        quote! {
+            ::core::iter::Iterator::filter_map(<[_]>::iter_mut(&mut #columns), |__c| {
+                ::core::option::Option::take(&mut __c[__i])
+            })
+        }
+    } else {
+        quote! {
+            ::core::iter::Iterator::filter_map(<[_]>::iter(&#columns), |__c| {
+                ::core::clone::Clone::clone(&__c[__i])
+            })
+        }
+    }
+}
+
 enum NestedReader {
     Required,
     Optional,
@@ -3898,54 +3915,28 @@ fn derive_struct_dataframe(
                         }
                     });
                 }
-                // `Vec<T>`/`Box<[T]>` + `expand` → a runtime-determined number of
-                // columns `name_1..name_k`, each `Vec<Option<elem>>`. Discover them
-                // by walking `name_<i>` until the first gap, then flatten per row.
+                // Runtime-width expansion stops at the first missing suffix.
                 ResolvedField::AutoExpandVec(data) => {
                     let rust_name = &data.rust_name;
                     let elem_ty = &data.elem_ty;
                     let cols_var = format_ident!("__aev_{}", crate::naming::unraw(rust_name));
-                    let col_name_str = &data.col_name_str;
+                    let prefix = format!("{}_", data.col_name_str);
                     extracts.push(quote! {
-                        let #cols_var: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> = {
-                            let mut __cols: ::std::vec::Vec<::std::vec::Vec<::core::option::Option<#elem_ty>>> =
-                                ::std::vec::Vec::new();
-                            let mut __k: usize = 1;
-                            loop {
-                                let __cn = ::std::format!("{}_{}", #col_name_str, __k);
-                                match __view.column_raw(&__cn) {
-                                    ::core::option::Option::Some(__s) => {
-                                        let __c: ::std::vec::Vec<::core::option::Option<#elem_ty>> =
-                                            <::std::vec::Vec<::core::option::Option<#elem_ty>> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__s)
-                                                .map_err(|e| ::std::format!(
-                                                    "column `{}` could not be converted to the expected type: {}",
-                                                    __cn, e
-                                                ))?;
-                                        if __c.len() != __nrow {
-                                            return ::core::result::Result::Err(::std::format!(
-                                                "column `{}` has length {} but data.frame has {} rows",
-                                                __cn, __c.len(), __nrow
-                                            ));
-                                        }
-                                        ::std::vec::Vec::push(&mut __cols, __c);
-                                        __k += 1;
-                                    }
-                                    ::core::option::Option::None => break,
-                                }
-                            }
-                            __cols
-                        };
+                        let #cols_var = __view.expanded_columns::<#elem_ty>(
+                            #prefix, "could not be converted to the expected type"
+                        )?;
                     });
-                    // Both seq and par index by row (`__i`): the columns are a
-                    // `Vec<Vec<…>>`, so there is nothing to drain field-wise.
-                    let build = quote! {
-                        #rust_name: {
-                            let __mx_cells = ::core::iter::Iterator::filter_map(<[_]>::iter(&#cols_var), |__c| ::core::clone::Clone::clone(&__c[__i]));
-                            ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(__mx_cells))
+                    seq_decls.push(quote! { let mut #cols_var = #cols_var; });
+                    let build = |take| {
+                        let cells = expanded_cells(&cols_var, take);
+                        quote! {
+                            #rust_name: ::core::convert::Into::into(
+                                ::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(#cells)
+                            )
                         }
                     };
-                    seq_builds.push(build.clone());
-                    par_builds.push(build);
+                    seq_builds.push(build(true));
+                    par_builds.push(build(false));
                 }
                 // Nested `DataFrameRow` (#485): select the inner columns by
                 // prefix or, for `flatten`, by their own names. Strip any

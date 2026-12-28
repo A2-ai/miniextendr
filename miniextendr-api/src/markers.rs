@@ -100,7 +100,7 @@ impl<'a> FrameColumn<'a> {
     }
 }
 
-const fn is_column_index(name: &[u8], mut i: usize) -> bool {
+pub(crate) const fn is_column_index(name: &[u8], mut i: usize) -> bool {
     if i == name.len() || name[i] == b'0' {
         return false;
     }

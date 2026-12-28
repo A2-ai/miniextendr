@@ -833,6 +833,40 @@ fn string_conflicts_coerce_only_different_types() {
 }
 
 #[test]
+fn shared_expanded_fields_read_by_suffix_across_tags() {
+    r_test_utils::with_r_thread(|| {
+        let frame = vec![
+            Expanded::Qualified {
+                values: vec![1, 2, 3],
+            },
+            Expanded::Bare { values: vec![4] },
+        ]
+        .into_dataframe()
+        .unwrap();
+        for (columns, first) in [
+            (["values_3", "values_2", "kind", "values_1"], &[1, 2, 3][..]),
+            (["values_3", "values_1", "kind", "values_1"], &[1][..]),
+        ] {
+            let selected = frame.select(&columns);
+            let check = |rows: Vec<Expanded>| {
+                let [
+                    Expanded::Qualified { values: a },
+                    Expanded::Bare { values: b },
+                ] = rows.as_slice()
+                else {
+                    panic!("expected one row per tag");
+                };
+                assert_eq!(a, first);
+                assert_eq!(b, &[4]);
+            };
+            check(Vec::from_dataframe(&selected).unwrap());
+            #[cfg(feature = "rayon")]
+            check(Vec::from_dataframe_par(&selected).unwrap());
+        }
+    });
+}
+
+#[test]
 fn qualified_containers_merge_static_and_dynamic_columns() {
     r_test_utils::with_r_thread(|| {
         let frame = vec![

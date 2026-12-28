@@ -63,6 +63,27 @@ test_that("auto-expand Vec<f64> reader round-trips (ragged)", {
   expect_equal(out$values_3, df$values_3)
 })
 
+test_that("expanded fields use the first match in numeric order and stop at gaps", {
+  # The first missing suffix is 3. Neither invalid aliases nor later columns
+  # should be decoded, even when they have an incompatible type.
+  df <- structure(
+    list("a", 2, 1, "duplicate", "gap", "zero", "padded", "signed", "overflow", "sparse"),
+    names = c("name", "values_2", "values_1", "values_1", "values_4", "values_0",
+              "values_03", "values_+3", "values_18446744073709551616", "values_999999999"),
+    class = "data.frame", row.names = 1L
+  )
+  out <- reader_auto_roundtrip(df)
+  expect_identical(names(out), c("name", "values_1", "values_2"))
+  expect_identical(out$values_1, 1)
+  expect_identical(out$values_2, 2)
+
+  bad <- structure(list(name = "a", values_2 = c(2, 3), values_1 = 1),
+                   class = "data.frame", row.names = 1L)
+  expect_error(reader_auto_roundtrip(bad), "column `values_2` has length 2 but data.frame has 1 rows")
+  bad[["values_1"]] <- "not numeric"
+  expect_error(reader_auto_roundtrip(bad), "column `values_1` could not be converted to the expected type")
+})
+
 test_that("auto-expand Box<[i32]> reader round-trips (.into() conversion)", {
   df <- data.frame(
     tag = c("x", "y"),
