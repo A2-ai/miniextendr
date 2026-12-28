@@ -426,22 +426,50 @@ fn nested_prefix(base: &str, bare: bool) -> String {
     }
 }
 
-/// Only a prefixed sub-frame needs a name edit before the inner reader runs.
-fn nested_reader(base: &str, ty: &syn::Type, bare: bool) -> (String, TokenStream, TokenStream) {
-    if bare {
-        (
-            String::new(),
-            quote! { ::miniextendr_api::markers::is_frame_column(
-                <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS, __n
-            ) },
-            TokenStream::new(),
-        )
+enum NestedReader {
+    Required,
+    Optional,
+    Variant,
+}
+
+/// Pick the inner columns before reading rows. Bare fields and optional
+/// fields must exclude siblings, even when they share the same prefix.
+fn nested_frame(base: &str, ty: &syn::Type, bare: bool, mode: NestedReader) -> TokenStream {
+    let prefix = nested_prefix(base, bare);
+    let belongs = if bare || matches!(mode, NestedReader::Optional) {
+        quote! { __n.strip_prefix(__prefix).is_some_and(|__name|
+            ::miniextendr_api::markers::is_frame_column(
+                <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS, __name
+            )
+        ) }
     } else {
-        (
-            format!("{base}_"),
-            quote! { ::core::primitive::str::starts_with(__n, __prefix) },
-            quote! { .strip_prefix(__prefix) },
-        )
+        quote! { ::core::primitive::str::starts_with(__n, __prefix) }
+    };
+    let check = (!bare && !matches!(mode, NestedReader::Optional)).then(|| {
+        let suffix = if matches!(mode, NestedReader::Variant) {
+            ""
+        } else {
+            " in the data.frame"
+        };
+        quote! {
+            if __sel.is_empty() {
+                return ::core::result::Result::Err(::std::format!(
+                    "no columns with prefix `{}` found{}", __prefix, #suffix
+                ));
+            }
+        }
+    });
+    let strip = (!bare).then(|| quote! { .strip_prefix(__prefix) });
+    quote! {
+        __view.names().map_err(|__e| ::std::format!("the data.frame's column names: {}", __e))
+            .and_then(|__names| {
+                let __prefix: &str = #prefix;
+                let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter_map(
+                    <[_]>::iter(&__names), |__n| (#belongs).then_some(__n.as_str()),
+                ));
+                #check
+                ::core::result::Result::Ok(__view.select(&__sel) #strip)
+            })
     }
 }
 
@@ -3932,41 +3960,22 @@ fn derive_struct_dataframe(
                     let vec_var = format_ident!("__sf_{}", crate::naming::unraw(rust_name));
                     let it_var = format_ident!("__sfit_{}", crate::naming::unraw(rust_name));
                     let base = &data.col_name_str;
-                    let (prefix_lit, mut belongs, strip) = nested_reader(base, inner_ty, data.bare);
-                    let require_prefix = !data.bare && optional.is_none();
-                    let read = if optional.is_some() {
-                        // A sibling can share the prefix without being part of the row.
-                        belongs = quote! { __n.strip_prefix(__prefix).is_some_and(|__name|
-                            ::miniextendr_api::markers::is_frame_column(
-                                <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS, __name
-                            )
-                        ) };
-                        quote! { ::miniextendr_api::dataframe::read_optional_rows::<#inner_ty>(&__sub) }
+                    let (mode, read) = if optional.is_some() {
+                        (
+                            NestedReader::Optional,
+                            quote! { ::miniextendr_api::dataframe::read_optional_rows::<#inner_ty>(&__sub) },
+                        )
                     } else {
-                        quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(&__sub) }
+                        (
+                            NestedReader::Required,
+                            quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(&__sub) },
+                        )
                     };
+                    let frame = nested_frame(base, inner_ty, data.bare, mode);
                     extracts.push(quote! {
                         let #vec_var: ::std::vec::Vec<#ty> = {
-                            let __prefix: &str = #prefix_lit;
-                            let __names = match __view.names() {
-                                ::core::result::Result::Ok(__n) => __n,
-                                ::core::result::Result::Err(__e) => {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "struct column `{}`: the data.frame's column names: {}",
-                                        #base, __e
-                                    ));
-                                }
-                            };
-                            let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter_map(
-                                <[_]>::iter(&__names), |__n| (#belongs).then_some(__n.as_str()),
-                            ));
-                            if #require_prefix && __sel.is_empty() {
-                                return ::core::result::Result::Err(::std::format!(
-                                    "struct column `{}`: no columns with prefix `{}` found in the data.frame",
-                                    #base, __prefix
-                                ));
-                            }
-                            let __sub = __view.select(&__sel) #strip;
+                            let __sub = (#frame)
+                                .map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?;
                             (#read).map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?
                         };
                         if #vec_var.len() != __nrow {

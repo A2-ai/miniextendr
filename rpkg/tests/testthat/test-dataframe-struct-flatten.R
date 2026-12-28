@@ -303,6 +303,18 @@ test_that("optional nested rows preserve typed NA, factor levels and row order",
   expect_identical(miniextendr:::flat_optional_empty_expansion(), data.frame(id = 1L))
 })
 
+test_that("optional readers validate later columns even when every row is present", {
+  df <- miniextendr:::flat_optional_rows(1L, FALSE, TRUE)[rep(1L, 3L), ]
+  rownames(df) <- NULL
+  df$obs_count <- seq_len(nrow(df))
+  expect_identical(miniextendr:::flat_optional_roundtrip(df), df)
+  ragged <- unclass(df)
+  ragged$obs_label <- "x"
+  ragged$obs_estimate <- 1
+  class(ragged) <- "data.frame"
+  expect_error(miniextendr:::flat_optional_presence(ragged), "label.*length 1.*estimate.*length 1")
+})
+
 test_that("optional readers use only the nested columns and distinguish NaN from NA", {
   df <- miniextendr:::flat_optional_rows(3L, FALSE, FALSE)
   df$obs_extra <- TRUE

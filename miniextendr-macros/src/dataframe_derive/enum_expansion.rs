@@ -3051,11 +3051,7 @@ fn build_enum_reader(
         });
     }
 
-    // For each Struct field, build a densified sub-Vec<Option<Inner>>.
-    // Approach: for each struct field base_name, collect the present_in indices from
-    // the variant_infos, build a presence mask, select+strip_prefix the sub-frame,
-    // densify it via select_rows, recurse via DataFrameRow, scatter to
-    // Vec<Option<Inner>> of length __nrow.
+    // A shared struct field is present on every variant that contributes it.
     let mut seen_struct: std::collections::HashSet<String> = std::collections::HashSet::new();
     for vi in variant_infos {
         for erf in &vi.fields {
@@ -3064,7 +3060,8 @@ fn build_enum_reader(
             {
                 let inner_ty = &data.inner_ty;
                 let base = &data.base_name;
-                let (prefix_lit, belongs, strip) = super::nested_reader(base, inner_ty, data.bare);
+                let frame =
+                    super::nested_frame(base, inner_ty, data.bare, super::NestedReader::Variant);
                 let vec_var = format_ident!("__sf_{}", names.ident(&data.base_name));
 
                 // Collect the variant names that contribute this field (for the mask).
@@ -3079,54 +3076,10 @@ fn build_enum_reader(
                     .collect();
 
                 extracts.push(quote! {
-                    let mut #vec_var: ::std::vec::Vec<::core::option::Option<#inner_ty>> = {
-                        // Build presence mask: row i is present iff its tag is one of the
-                        // variants that contribute this Struct field.
-                        let __contributing: &[&str] = &[#(#contributing_variant_names),*];
-                        let __present_indices: ::std::vec::Vec<usize> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter(
-                            0..__nrow, |&__i| __contributing.contains(&__tag[__i].as_str()),
-                        ));
-
-                        let __inner_result: ::std::vec::Vec<#inner_ty> = if __present_indices.is_empty() {
-                            ::std::vec::Vec::new()
-                        } else {
-                            // Select the prefixed columns into a sub-frame, strip prefix,
-                            // densify to present rows only, then recurse via inner reader.
-                            let __prefix: &str = #prefix_lit;
-                            let __names = match __view.names() {
-                                ::core::result::Result::Ok(__n) => __n,
-                                ::core::result::Result::Err(__e) => {
-                                    return ::core::result::Result::Err(::std::format!(
-                                        "struct column `{}`: the data.frame's column names: {}",
-                                        #base, __e
-                                    ));
-                                }
-                            };
-                            let __sel: ::std::vec::Vec<&str> = ::core::iter::Iterator::collect(::core::iter::Iterator::filter_map(
-                                <[_]>::iter(&__names), |__n| (#belongs).then_some(__n.as_str()),
-                            ));
-                            if __sel.is_empty() && !__prefix.is_empty() {
-                                return ::core::result::Result::Err(::std::format!(
-                                    "struct column `{}`: no columns with prefix `{}` found",
-                                    #base, __prefix
-                                ));
-                            }
-                            let __sub_dense = __view.select(&__sel) #strip.select_rows(&__present_indices);
-                            <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(&__sub_dense)
-                                .map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?
-                        };
-
-                        // Scatter dense Vec<Inner> back to Vec<Option<Inner>> of length __nrow.
-                        let mut __result: ::std::vec::Vec<::core::option::Option<#inner_ty>> =
-                            ::core::iter::Iterator::collect(::core::iter::Iterator::map(0..__nrow, |_| ::core::option::Option::None));
-                        let mut __dense_iter = ::core::iter::IntoIterator::into_iter(__inner_result);
-                        for &__i in &__present_indices {
-                            __result[__i] = ::core::option::Option::Some(
-                                ::core::iter::Iterator::next(&mut __dense_iter).expect("dense iter must match present count")
-                            );
-                        }
-                        __result
-                    };
+                    let mut #vec_var = ::miniextendr_api::dataframe::read_variant_rows(
+                        &#tag_var, &[#(#contributing_variant_names),*], || { #frame },
+                        <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe,
+                    ).map_err(|__e| ::std::format!("struct column `{}`: {}", #base, __e))?;
                 });
             }
         }

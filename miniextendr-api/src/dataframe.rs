@@ -573,42 +573,16 @@ impl DataFrame {
     /// root before temporary protection is released.
     #[must_use]
     pub fn drop(&self, col: &str) -> DataFrame {
-        unsafe {
-            let names_sexp = self.as_sexp().get_names();
-            if names_sexp == SEXP::nil() {
-                return self.clone();
-            }
-            let ncol = names_sexp.xlength();
-            let drop_idx = self
-                .as_list()
-                .text_names()
-                .find_map(|(i, s)| (s == col).then_some(i));
-            let Some(drop_idx) = drop_idx else {
-                return self.clone();
-            };
-
-            let new_ncol = ncol - 1;
-            let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
-            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-
-            let mut j: isize = 0;
-            for i in 0..ncol {
-                if i == drop_idx {
-                    continue;
-                }
-                new_list.set_vector_elt(j, self.as_sexp().vector_elt(i));
-                new_names.set_string_elt(j, names_sexp.string_elt(i));
-                j += 1;
-            }
-
-            new_list.set_names(*new_names);
-            copy_frame_attrs(self.as_sexp(), *new_list, true);
-
-            DataFrame::from_built_sexp(*new_list)
-        }
+        let Some((skip, _)) = self.as_list().text_names().find(|&(_, name)| name == col) else {
+            return self.clone();
+        };
+        let n = self.as_sexp().xlength() - 1;
+        self.project_columns((0..n).map(|i| if i < skip { i } else { i + 1 }))
     }
 
     /// Keep only the named columns, in the order given. Unknown names are skipped.
+    /// A repeated request repeats the first matching column, even if the frame
+    /// itself has duplicate names.
     ///
     /// Keeps the frame's attributes and, while every grouping column is
     /// selected, its dplyr grouping; see [`drop`](Self::drop)'s frame-attribute
@@ -620,35 +594,55 @@ impl DataFrame {
     /// [`drop`](Self::drop)'s rooting note (#1247).
     #[must_use]
     pub fn select(&self, cols: &[&str]) -> DataFrame {
+        if self.as_sexp().get_names().is_nil() {
+            return self.clone();
+        }
+        let mut names = self.as_list().text_names();
+        if cols.len() <= 1 {
+            let index = cols.first().and_then(|want| names.find(|(_, s)| s == want));
+            return self.project_columns(index.map(|(i, _)| i).into_iter());
+        }
+
+        // Group equal requests without holding any R strings across ALTREP
+        // callbacks. Each group is filled by its first match in the frame.
+        let mut order: Vec<_> = (0..cols.len()).collect();
+        order.sort_unstable_by_key(|&j| cols[j]);
+        let mut indices = vec![-1; cols.len()];
+        let mut remaining = cols.len();
+        for (i, name) in names {
+            let start = order.partition_point(|&j| cols[j] < name);
+            for &j in &order[start..] {
+                if cols[j] != name || indices[j] >= 0 {
+                    break;
+                }
+                indices[j] = i;
+                remaining -= 1;
+            }
+            if remaining == 0 {
+                break;
+            }
+        }
+        indices.retain(|&i| i >= 0);
+        self.project_columns(indices.into_iter())
+    }
+
+    // Both select and drop take positions from this frame's names. Preserve
+    // the original CHARSXPs (including their encodings) and share the columns.
+    fn project_columns(&self, indices: impl ExactSizeIterator<Item = isize>) -> Self {
+        let n = isize::try_from(indices.len()).expect("ncol overflow");
+        // SAFETY: the source frame is rooted, the positions are in bounds,
+        // and both output vectors stay protected until the frame is rooted.
         unsafe {
-            let names_sexp = self.as_sexp().get_names();
-            if names_sexp == SEXP::nil() {
-                return self.clone();
+            let names = self.as_sexp().get_names();
+            let out = crate::OwnedProtect::new(SEXP::alloc_list(n));
+            let labels = crate::OwnedProtect::new(SEXP::alloc_strsxp(n));
+            for (to, from) in (0..n).zip(indices) {
+                out.set_vector_elt(to, self.as_sexp().vector_elt(from));
+                labels.set_string_elt(to, names.string_elt(from));
             }
-            let indices: Vec<isize> = cols
-                .iter()
-                .filter_map(|&want| {
-                    self.as_list()
-                        .text_names()
-                        .find_map(|(i, s)| (s == want).then_some(i))
-                })
-                .collect();
-
-            let new_ncol: isize = indices.len().try_into().expect("ncol overflow");
-            let new_list = crate::OwnedProtect::new(SEXP::alloc_list(new_ncol));
-            let new_names = crate::OwnedProtect::new(SEXP::alloc_strsxp(new_ncol));
-
-            for (j, &src_idx) in indices.iter().enumerate() {
-                let j_r: isize = j.try_into().expect("index overflow");
-                new_list.set_vector_elt(j_r, self.as_sexp().vector_elt(src_idx));
-                new_names.set_string_elt(j_r, names_sexp.string_elt(src_idx));
-            }
-
-            new_list.set_names(*new_names);
-            copy_frame_attrs(self.as_sexp(), *new_list, true);
-
-            // Root before the guards drop (see `drop` for the ordering argument).
-            DataFrame::from_built_sexp(*new_list)
+            out.set_names(*labels);
+            copy_frame_attrs(self.as_sexp(), *out, true);
+            Self::from_built_sexp(*out)
         }
     }
 
@@ -720,9 +714,15 @@ impl DataFrame {
     #[must_use]
     pub fn select_rows(&self, idx: &[usize]) -> DataFrame {
         let rows = Rows::checked(idx, self.nrow()).unwrap_or_else(|e| panic!("{e}"));
+        self.select_validated_rows(&rows)
+    }
+
+    // All callers construct positions from this frame's row count.
+    fn select_validated_rows(&self, rows: &Rows) -> Self {
+        // SAFETY: the frame is rooted and the positions fit its first axis.
         unsafe {
-            let out = select_frame_rows(self.as_sexp(), &rows);
-            DataFrame::from_built_sexp(*out)
+            let out = select_frame_rows(self.as_sexp(), rows);
+            Self::from_built_sexp(*out)
         }
     }
 
@@ -743,11 +743,7 @@ impl DataFrame {
         positions: impl FnOnce(std::ops::Range<usize>) -> I,
     ) -> Result<Self, SexpError> {
         let rows = Rows::project(self.nrow(), positions)?;
-        // SAFETY: the validated endpoints bound every selected row.
-        unsafe {
-            let out = select_frame_rows(self.as_sexp(), &rows);
-            Ok(Self::from_built_sexp(*out))
-        }
+        Ok(self.select_validated_rows(&rows))
     }
 
     /// Scan one native or nullable column once, keeping the rows for which
@@ -773,11 +769,7 @@ impl DataFrame {
             return Err(format!("column {name:?} must contain one value per row").into());
         }
         let rows = Rows::matching(&key, keep)?;
-        // SAFETY: every position was selected from a key of exactly nrow values.
-        unsafe {
-            let out = select_frame_rows(self.as_sexp(), &rows);
-            Ok(DataFrame::from_built_sexp(*out))
-        }
+        Ok(self.select_validated_rows(&rows))
     }
 
     /// Place `column` first, replacing the first occurrence of `name` if present.
@@ -1629,17 +1621,20 @@ pub fn read_optional_rows<T: DataFrameRow>(
     let mut present = vec![false; n];
     let mut ragged = Vec::new();
     for j in 0..df.as_sexp().xlength() {
-        let col = df.as_sexp().vector_elt(j);
+        // A list ALTREP may return a fresh column on every access. Keep it
+        // rooted across the length and element callbacks, one column at a time.
+        let col = unsafe { crate::OwnedProtect::new(df.as_sexp().vector_elt(j)) };
         // Check before probing or gathering. A data.frame can be malformed
         // even if its row.names are valid.
-        if col.len() != n {
+        let len = col.len();
+        if len != n {
             let name = df
                 .as_sexp()
                 .get_names()
                 .string_elt_str(j)
                 .unwrap_or_default()
                 .to_owned();
-            ragged.push((name, col.len()));
+            ragged.push((name, len));
             continue;
         }
         let ty = col.type_of();
@@ -1662,20 +1657,54 @@ pub fn read_optional_rows<T: DataFrameRow>(
             columns: ragged,
         });
     }
-    let indices: Vec<_> = (0..n).filter(|&i| present[i]).collect();
-    // Read even an empty dense frame, so all-None input still checks the
-    // inner schema and reports unsupported readers. Keep the handle rooted.
-    let dense = df.select_rows(&indices);
-    let rows = Vec::<T>::from_dataframe(&dense)?;
-    if rows.len() != indices.len() {
-        return Err(DataFrameError::Conversion(format!(
+    // Even an all-None input must check the inner schema.
+    read_selected_rows(df, Rows::from_mask(present), T::rows_from_dataframe)
+        .map_err(DataFrameError::Conversion)
+}
+
+/// A tagged field, unlike an optional struct, needs no columns when none
+/// of the variants that carry it occur in the input.
+#[doc(hidden)]
+pub fn read_variant_rows<T>(
+    tags: &[String],
+    variants: &[&str],
+    project: impl FnOnce() -> Result<DataFrame, String>,
+    // Use the derive's UFCS call rather than imposing another DataFrameRow
+    // bound here: a missing derive should produce one error on the field.
+    read: fn(&DataFrame) -> Result<Vec<T>, String>,
+) -> Result<Vec<Option<T>>, String> {
+    let rows = Rows::from_mask(tags.iter().map(|tag| variants.contains(&tag.as_str())));
+    if rows.len() == 0 {
+        return Ok(tags.iter().map(|_| None).collect());
+    }
+    let df = project()?;
+    if df.nrow() != tags.len() {
+        return Err(format!("{} tags for {} rows", tags.len(), df.nrow()));
+    }
+    read_selected_rows(&df, rows, read)
+}
+
+// A mask selects distinct positions in order, so equal lengths mean identity.
+fn read_selected_rows<T>(
+    df: &DataFrame,
+    selection: Rows,
+    read: fn(&DataFrame) -> Result<Vec<T>, String>,
+) -> Result<Vec<Option<T>>, String> {
+    let n = df.nrow();
+    let selected = (selection.len() != n).then(|| df.select_validated_rows(&selection));
+    let rows = read(selected.as_ref().unwrap_or(df))?;
+    if rows.len() != selection.len() {
+        return Err(format!(
             "nested reader returned {} rows for {} present values",
             rows.len(),
-            indices.len()
-        )));
+            selection.len()
+        ));
+    }
+    if selected.is_none() {
+        return Ok(rows.into_iter().map(Some).collect());
     }
     let mut out: Vec<_> = (0..n).map(|_| None).collect();
-    for (i, row) in indices.into_iter().zip(rows) {
+    for (i, row) in selection.positions(0).zip(rows) {
         out[i] = Some(row);
     }
     Ok(out)

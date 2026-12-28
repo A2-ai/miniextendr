@@ -4164,6 +4164,38 @@ fn selecting_from_a_time_series_gives_a_plain_vector() {
 }
 
 #[test]
+fn frame_selection_stops_at_the_first_match_for_every_requested_name() {
+    r_test_utils::with_r_thread(|| {
+        use std::{cell::Cell, rc::Rc};
+        let reads = Rc::new(Cell::new(0));
+        let calls = reads.clone();
+        let frame =
+            DataFrame::try_from_sexp(r("data.frame(a=1L,b=2L,c=3L,d=4L,e=5L)").get()).unwrap();
+        let names = RVector::indexed_fn(5, move |i| {
+            calls.set(calls.get() + 1);
+            ["x", "x", "y", "z", "spare"][i].to_owned()
+        })
+        .unwrap();
+        frame.as_sexp().set_names(names.as_sexp());
+        drop(names);
+        assert_eq!(frame.select(&[]).ncol(), 0);
+        assert_eq!(reads.get(), 0);
+        let selected = frame.select(&["y", "x", "x"]);
+        assert_eq!(reads.get(), 3);
+        assert_eq!(selected.names().unwrap(), ["y", "x", "x"]);
+        for (to, from) in [(0, 2), (1, 0), (2, 0)] {
+            assert_eq!(
+                selected.as_sexp().vector_elt(to),
+                frame.as_sexp().vector_elt(from)
+            );
+        }
+        drop(frame);
+        unsafe { sys::R_gc() };
+        assert_eq!(selected.column_index::<i32>(2).unwrap(), Some(1));
+    });
+}
+
+#[test]
 fn selection_shares_positions_with_lazy_names_after_gc() {
     r_test_utils::with_r_thread(|| {
         use std::{cell::Cell, rc::Rc};
