@@ -3189,6 +3189,8 @@ exportMethods(s4_tol)
 exportMethods(s4_topic_s4_value)
 exportMethods(s4_trait_Area_area)
 exportMethods(s4_trait_TopicProbe_topic_probe_value)
+importClassesFrom(methods,MethodDefinition)
+importClassesFrom(methods,classRepresentation)
 importFrom(R6,R6Class)
 importFrom(S7,
   S7_dispatch,
@@ -3218,6 +3220,10 @@ importFrom(methods,
   setGeneric,
   setMethod
 )
+importFrom(stats,
+  median,
+  sd
+)
 importFrom(vctrs,
   "%0%",
   field,
@@ -3244,4 +3250,6 @@ importFrom(vctrs,
   vec_ptype_full,
   vec_restore
 )
+importMethodsFrom(methods,initialize)
+importMethodsFrom(methods,show)
 useDynLib(miniextendr, .registration = TRUE)
