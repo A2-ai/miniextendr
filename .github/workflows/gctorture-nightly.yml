@@ -27,6 +27,9 @@ permissions:
   contents: read
 
 env:
+  # Posit Package Manager can serve source for a planned binary. Include
+  # its build headers when pak creates the lockfile, before installation.
+  PKG_INCLUDE_LINKINGTO: "TRUE"
   # sccache (#1651): keep one server for the whole job, so the end-of-job
   # stats cover it (the default 600 s idle timeout stopped the server before
   # the long R jobs finished, and their stats then read 0), and log the
