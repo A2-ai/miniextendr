@@ -23,16 +23,16 @@ call](#reading-a-call-pairlistext)).
 
 ```rust
 use miniextendr_api::expression::{RCall, REnv};
-use miniextendr_api::sys::Rf_mkString;
 
-unsafe {
-    // Call paste0("hello", " world") in base
-    let result = RCall::new("paste0")
-        .arg(Rf_mkString(c"hello".as_ptr()))
-        .arg(Rf_mkString(c" world".as_ptr()))
-        .eval(REnv::base().as_sexp())?;
-}
+// Call paste0("hello", " world") in base
+let result = RCall::new("paste0")
+    .arg_value("hello")
+    .arg_value(" world")
+    .eval(REnv::base().as_sexp())?;
 ```
+
+None of this needs `unsafe`; [What is checked, and what is
+yours](#what-is-checked-and-what-is-yours) says why.
 
 ## RSymbol
 
@@ -42,10 +42,10 @@ Wraps R's `Rf_install()` for interned symbols. Symbols are never garbage collect
 use miniextendr_api::expression::RSymbol;
 
 // From a Rust string (allocates a CString)
-let sym = unsafe { RSymbol::new("my_var") };
+let sym = RSymbol::new("my_var");
 
 // From a C string literal (zero allocation)
-let sym = unsafe { RSymbol::from_cstr(c"my_var") };
+let sym = RSymbol::from_cstr(c"my_var");
 
 // Use as SEXP
 let sexp = sym.as_sexp();
@@ -58,19 +58,17 @@ Builds R function calls with positional and named arguments.
 ```rust
 use miniextendr_api::expression::RCall;
 
-unsafe {
-    // Positional arguments
-    let result = RCall::new("sum")
-        .arg(my_vector_sexp)
-        .eval(env)?;
+// Positional arguments
+let result = RCall::new("sum")
+    .arg(my_vector_sexp)
+    .eval(env)?;
 
-    // Named arguments
-    let result = RCall::new("paste")
-        .arg(x_sexp)
-        .arg(y_sexp)
-        .named_arg("sep", sep_sexp)
-        .eval(env)?;
-}
+// Named arguments
+let result = RCall::new("paste")
+    .arg(x_sexp)
+    .arg(y_sexp)
+    .named_arg("sep", sep_sexp)
+    .eval(env)?;
 ```
 
 ### Rust values as arguments, and reading the result
@@ -80,12 +78,10 @@ unsafe {
 and read the result with `TryFromSexp`:
 
 ```rust
-let q: Vec<Option<f64>> = unsafe {
-    RCall::new("qt")
-        .arg_value(p)
-        .arg_value(df.to_vec())
-        .eval_as(stats.as_sexp())?
-};
+let q: Vec<Option<f64>> = RCall::new("qt")
+    .arg_value(p)
+    .arg_value(df.to_vec())
+    .eval_as(stats.as_sexp())?;
 ```
 
 Each converted value is rooted as it is added, and the result stays rooted
@@ -110,7 +106,7 @@ and what R reports about it:
 | `classes()` | the class vector, most specific first |
 | `inherits(class)` | whether `classes()` contains `class` |
 | `condition()` | the condition object |
-| `reraise()` (`unsafe`) | raise the condition again as R raised it, with `call()` as its call; inside a miniextendr boundary |
+| `reraise()` | raise the condition again as R raised it, with `call()` as its call |
 
 `Display` writes the message alone, and `REvalError` is a `std::error::Error`.
 Returned as a `#[miniextendr]` function's `Err`, it raises R's condition object
@@ -167,12 +163,10 @@ is evaluated before the function sees it. `quoted_arg(value)` /
 the symbol. `named_bound_arg(arg_name, name, value)` passes `arg_name = name`.
 
 ```rust
-let value = unsafe {
-    RCall::new("f")
-        .bound_arg("x", x)
-        .named_bound_arg("na.rm", "na_rm", flag)
-        .eval_with_handlers(env)
-};
+let value = RCall::new("f")
+    .bound_arg("x", x)
+    .named_bound_arg("na.rm", "na_rm", flag)
+    .eval_with_handlers(env);
 // An error in f() reports `f(x, na.rm = na_rm)`.
 ```
 
@@ -220,18 +214,20 @@ Provides handles to R's well-known environments:
 ```rust
 use miniextendr_api::expression::REnv;
 
-unsafe {
-    let global = REnv::global();                     // R_GlobalEnv
-    let base = REnv::base();                         // R_BaseEnv
-    let empty = REnv::empty();                       // R_EmptyEnv
-    let base_ns = REnv::base_namespace();            // R_BaseNamespace (for .Internal etc.)
-    let methods = REnv::package_namespace("methods")?; // getNamespace("methods")
-    let caller = REnv::caller();                     // calling environment (R_GetCurrentEnv)
+let global = REnv::global();                     // R_GlobalEnv
+let base = REnv::base();                         // R_BaseEnv
+let empty = REnv::empty();                       // R_EmptyEnv
+let base_ns = REnv::base_namespace();            // R_BaseNamespace (for .Internal etc.)
+let methods = REnv::package_namespace("methods")?; // getNamespace("methods")
+let caller = REnv::caller();                     // calling environment (R_GetCurrentEnv)
+let other = REnv::from_sexp(env_sexp);           // panics unless it is an environment
 
-    // Use as SEXP
-    let sexp = base.as_sexp();
-}
+// Use as SEXP
+let sexp = base.as_sexp();
 ```
+
+A handle does not root its environment. The well-known ones live for the
+session; keep any other reachable while you use the handle.
 
 Prefer `package_namespace(pkg)` over chasing symbols through
 `R_GlobalEnv`. The former mirrors `getNamespace(pkg)` and resolves
@@ -249,12 +245,10 @@ for an unbound name and `Some` of `NULL` for a name bound to `NULL`.
 `assign()` does.
 
 ```rust
-unsafe {
-    let ns = REnv::package_namespace("mypkg")?;
-    let helper = ns.get("helper").expect("mypkg defines helper");
-    let env = REnv::from_sexp(scope.new_env(REnv::base().as_sexp(), true, 2).get());
-    env.define("x", x);
-}
+let ns = REnv::package_namespace("mypkg")?;
+let helper = ns.get("helper").expect("mypkg defines helper");
+let env_root = Preserved::new(RCall::new("new.env").eval_base()?);
+REnv::from_sexp(*env_root).define("x", x);
 ```
 
 The same code runs on every R the crate supports: R 4.5 and later read with
@@ -263,7 +257,7 @@ promise binding (a lazy-loaded namespace function is one) and calls an active
 binding, so it is not a check for whether a name is bound. An R error raised
 while reading or binding (a failing promise or active binding, a locked
 environment or binding, the empty environment) unwinds to the miniextendr
-boundary as under `eval_with_handlers`, so call them inside one.
+boundary as under `eval_with_handlers`.
 
 The value `get` returns is unprotected. A plain binding or a forced promise
 keeps it reachable while the name stays bound to it; an active binding's value
@@ -314,17 +308,16 @@ matching `eval(parse(text = ...))`. Empty / whitespace-only input yields
 ```rust
 use miniextendr_api::expression::{r_eval_str, r_eval_str_global};
 
-unsafe {
-    // In a specific environment
-    let three = r_eval_str("1L + 2L", env)?;
+// In a specific environment
+let three = r_eval_str("1L + 2L", env)?;
 
-    // Convenience wrapper for R_GlobalEnv
-    let six = r_eval_str_global("local({ x <- 2; x * 3 })")?;
-}
+// Convenience wrapper for R_GlobalEnv
+let six = r_eval_str_global("local({ x <- 2; x * 3 })")?;
 ```
 
 An R evaluation error comes back as `Err(REvalError)`, caught as by
-`RCall::eval`, so it never longjmps through Rust frames. A parse failure
+`RCall::eval`, so it never longjmps through Rust frames. So does an error R's
+lexer raises, for a malformed escape (`"\xZZ"`) say. Any other parse failure
 (syntax error, incomplete input) raises no R condition; it comes back as an
 `REvalError` holding a `simpleError` built for it, whose message names the
 failure and the source (`incomplete R expression (unbalanced delimiter?): 1 +`).
@@ -339,9 +332,7 @@ Convenience wrapper for the R `$` extraction operator, replacing hand-rolled
 ```rust
 use miniextendr_api::expression::dollar_extract;
 
-unsafe {
-    let value = dollar_extract(list_sexp, "field_name")?;
-}
+let value = dollar_extract(list_sexp, "field_name")?;
 ```
 
 ## Reading options: `get_option`
@@ -427,16 +418,13 @@ exit unwinds the Rust frames (destructors run) and then reaches the caller's
 handler with the original condition. The result is unprotected.
 
 ```rust
-use miniextendr_api::expression::RCall;
-use miniextendr_api::sys::R_BaseEnv;
+use miniextendr_api::expression::{RCall, REnv};
 
-unsafe {
-    let selected = RCall::namespaced("tidyselect", "eval_select")?
-        .quoted_arg(cols.sexp())      // a `Quosure` parameter
-        .quoted_arg(data)
-        .named_quoted_arg("error_call", call.sexp())
-        .eval_with_handlers(R_BaseEnv);
-}
+let selected = RCall::namespaced("tidyselect", "eval_select")?
+    .quoted_arg(cols.sexp())      // a `Quosure` parameter
+    .quoted_arg(data)
+    .named_quoted_arg("error_call", call.sexp())
+    .eval_with_handlers(REnv::base().as_sexp());
 ```
 
 `try_eval_with_handlers(expr, env)` and `RCall::try_eval_with_handlers(env)`
@@ -447,18 +435,16 @@ R's condition (returned as the `Err`) or its own. Other exits (`tryCatch(warning
 leave through the Rust frames.
 
 ```rust
-let out = unsafe {
-    RCall::new("[")
-        .arg(frame)
-        .arg(i)
-        .named_arg("drop", drop)
-        .try_eval_with_handlers(R_BaseEnv)
-}
-.unwrap_or_else(|e| rust_error!(class = "pkg_subset_error", "{e}"));
+let out = RCall::new("[")
+    .arg(frame)
+    .arg(i)
+    .named_arg("drop", drop)
+    .try_eval_with_handlers(REnv::base().as_sexp())
+    .unwrap_or_else(|e| rust_error!(class = "pkg_subset_error", "{e}"));
 ```
 
-Both must run inside a miniextendr boundary on the main thread, and the unwind
-they start must not be caught with `catch_unwind` on the way. Details:
+The unwind they start ends at the miniextendr boundary, so don't catch it with
+`catch_unwind` on the way. Details:
 [QUOTED_ARGUMENTS.md](QUOTED_ARGUMENTS.md#handler-keeping-evaluation).
 
 ### R code under a foreign frame
@@ -475,14 +461,26 @@ exit back to R with the original condition or restart. Dropping the payload
 abandons the exit, and resuming it in a later call raises an error instead.
 The rustdoc of `call_unwinding` has the full pattern.
 
-## Safety Requirements
+## What is checked, and what is yours
 
-All functions in this module require:
+The functions of this module are safe to call:
 
-- Being called from the **R main thread** (they use R API calls)
-- `unsafe` blocks (they call into C)
+- **Thread.** Each checks for R's main thread before it calls R, in release
+  builds too, and panics on any other. `#[miniextendr]` functions and ALTREP
+  callbacks run on it.
+- **Roots.** `RCall` roots its function and arguments; every evaluator roots
+  the expression and the environment it is given for the evaluation.
+- **R errors.** An error comes back as `Err`, or leaves as a Rust unwind that
+  drops the frames it passes. Outside a miniextendr boundary, in an embedded R
+  say, such an exit is an ordinary Rust panic.
 
-Standalone `#[miniextendr]` functions already run on the main thread (they are the default), so these calls are safe there; they are also safe within ALTREP callbacks, which run on the main thread too.
+Yours is what every safe function that takes or returns a `SEXP` leaves to you.
+A `SEXP` is a bare pointer: pass one whose object is alive, and root a returned
+one (`Preserved`, `OwnedProtect`) before anything else allocates, or read it
+into a Rust value with `eval_as`.
+
+`Quosure::from_sexp` is still `unsafe`: it borrows from an object nothing in
+its signature roots. `Quosure::rooted(sexp, &scope)` is the safe form.
 
 ## Use Cases
 

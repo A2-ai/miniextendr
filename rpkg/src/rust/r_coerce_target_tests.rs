@@ -2,7 +2,7 @@
 //! `#[miniextendr(as = "...")]` methods, and `CoerceTargetsByTrait` with an
 //! impl of every `RCoerce*` trait.
 
-use miniextendr_api::expression::r_eval_str;
+use miniextendr_api::expression::{REnv, r_eval_str};
 use miniextendr_api::r_coerce::{
     RCoerceArray, RCoerceCharacter, RCoerceComplex, RCoerceDataFrame, RCoerceDataTable,
     RCoerceDate, RCoerceEnvironment, RCoerceError, RCoerceFunction, RCoerceInteger, RCoerceList,
@@ -88,31 +88,25 @@ impl CoerceTargets {
     /// One row of days and hours.
     #[miniextendr(as = "tibble")]
     pub fn as_tibble(&self) -> Result<SEXP, RCoerceError> {
-        // SAFETY: R's main thread, and the base environment is always reachable.
-        unsafe {
-            r_eval_str(
-                &format!("tibble::tibble(days = {0}L, hours = {0}L * 24L)", self.days),
-                sys::R_BaseEnv,
-            )
-            .map_err(|e| RCoerceError::Custom(e.to_string()))
-        }
+        r_eval_str(
+            &format!("tibble::tibble(days = {0}L, hours = {0}L * 24L)", self.days),
+            REnv::base().as_sexp(),
+        )
+        .map_err(|e| RCoerceError::Custom(e.to_string()))
     }
 
     /// One row of days and hours.
     #[miniextendr(as = "data.table")]
     pub fn as_data_table(&self) -> Result<SEXP, RCoerceError> {
-        // SAFETY: R's main thread, and the base environment is always reachable.
-        unsafe {
-            r_eval_str(
-                &format!(
-                    "getExportedValue(\"data.table\", \"data.table\")\
+        r_eval_str(
+            &format!(
+                "getExportedValue(\"data.table\", \"data.table\")\
                      (days = {0}L, hours = {0}L * 24L)",
-                    self.days
-                ),
-                sys::R_BaseEnv,
-            )
-            .map_err(|e| RCoerceError::Custom(e.to_string()))
-        }
+                self.days
+            ),
+            REnv::base().as_sexp(),
+        )
+        .map_err(|e| RCoerceError::Custom(e.to_string()))
     }
 
     /// Whether there are any days.
@@ -210,11 +204,11 @@ impl CoerceTargets {
     /// A function that adds the days to its argument.
     #[miniextendr(as = "function")]
     pub fn as_function(&self) -> Result<SEXP, RCoerceError> {
-        // SAFETY: R's main thread, and the base environment is always reachable.
-        unsafe {
-            r_eval_str(&format!("function(x) x + {}L", self.days), sys::R_BaseEnv)
-                .map_err(|e| RCoerceError::Custom(e.to_string()))
-        }
+        r_eval_str(
+            &format!("function(x) x + {}L", self.days),
+            REnv::base().as_sexp(),
+        )
+        .map_err(|e| RCoerceError::Custom(e.to_string()))
     }
 }
 

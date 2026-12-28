@@ -103,9 +103,7 @@ impl SidecarEnv {
 /// borrow and leave the object borrowed.)
 fn call_back(f: SEXP) {
     use miniextendr_api::expression::RCall;
-    unsafe {
-        RCall::from_sexp(f).eval_with_handlers(miniextendr_api::sys::R_GlobalEnv);
-    }
+    RCall::from_sexp(f).eval_with_handlers(miniextendr_api::expression::REnv::global().as_sexp());
 }
 
 /// Test creating a SidecarEnv with all sidecar field types.

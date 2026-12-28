@@ -72,7 +72,7 @@ fn local_task_drop_closes_owned_connections_back_in_r() {
     use crate::expression::r_eval_str_global;
     use crate::txt_progress_bar::RTxtProgressBar;
 
-    with_r_thread(|| unsafe {
+    with_r_thread(|| {
         let count = || {
             r_eval_str_global("nrow(showConnections(all = TRUE))")
                 .unwrap()

@@ -252,7 +252,7 @@ impl SEXP {
     pub fn symbol(name: &str) -> SEXP {
         if name.is_ascii() {
             // ASCII denotes the same symbol in native and UTF-8 encodings.
-            return unsafe { crate::expression::RSymbol::new(name) }.as_sexp();
+            return crate::expression::RSymbol::new(name).as_sexp();
         }
         assert!(
             !name.as_bytes().contains(&0),

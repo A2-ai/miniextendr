@@ -15,8 +15,7 @@ impl IntoR for CallsR {
     type Error = REvalError;
 
     fn try_into_sexp(self) -> Result<SEXP, REvalError> {
-        // SAFETY: R's main thread; the function is the View's rooted argument.
-        unsafe { RCall::from_sexp(self.0).eval_base() }
+        RCall::from_sexp(self.0).eval_base()
     }
 }
 

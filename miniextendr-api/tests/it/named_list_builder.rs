@@ -14,11 +14,11 @@ fn with_gctorture(f: impl FnOnce()) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+            r_eval_str_global("gctorture(FALSE)").unwrap();
         }
     }
     let _reset = Reset;
-    unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+    r_eval_str_global("gctorture(TRUE)").unwrap();
     f();
 }
 
@@ -30,7 +30,7 @@ fn allocation_burst() {
 }
 
 fn assert_r_identical(value: SEXP, expected: &str) {
-    let reference = Preserved::new(unsafe { r_eval_str_global(expected).unwrap() });
+    let reference = Preserved::new(r_eval_str_global(expected).unwrap());
     let identical = bool::from(unsafe { sys::R_compute_identical(value, reference.as_sexp(), 0) });
     if !identical {
         eprintln!(
@@ -52,15 +52,9 @@ fn mixed_values_raw_sexps_names_and_list_finish() {
             list.push("logical", true);
             list.push("text", "hello");
             // Fresh, unrooted values, including one that triggers growth.
-            list.push_sexp("factor", unsafe {
-                r_eval_str_global("factor(c('a', 'b'))").unwrap()
-            });
-            list.push_sexp("date", unsafe {
-                r_eval_str_global("as.Date('2026-10-10')").unwrap()
-            });
-            list.push_sexp("nested", unsafe {
-                r_eval_str_global("list(x = 7L)").unwrap()
-            });
+            list.push_sexp("factor", r_eval_str_global("factor(c('a', 'b'))").unwrap());
+            list.push_sexp("date", r_eval_str_global("as.Date('2026-10-10')").unwrap());
+            list.push_sexp("nested", r_eval_str_global("list(x = 7L)").unwrap());
             list.push_sexp("null", SEXP::nil());
             list.rename(0, "ids");
             list.names_mut()[3] = "label".into();
@@ -84,7 +78,7 @@ fn list_finish_stays_rooted_while_attributes_are_set() {
         with_gctorture(|| {
             let mut list = NamedListBuilder::new();
             list.push("a", vec![1, 2]);
-            list.push_sexp("b", unsafe { r_eval_str_global("list(x = 'y')").unwrap() });
+            list.push_sexp("b", r_eval_str_global("list(x = 'y')").unwrap());
             let built = list.into_list();
             allocation_burst();
             // Each link allocates (the class vector, the symbol, the value)
@@ -139,16 +133,16 @@ fn built_list_reads_through_its_list_view_and_is_handed_to_r() {
             // alive while R evaluates a call on it, and while the class and the
             // attribute allocate afterwards.
             let built = built.set_class(&["three_parts", "list"]);
-            let names: Vec<String> =
-                unsafe { RCall::new("names").arg(built.as_sexp()).eval_base_as() }.unwrap();
+            let names: Vec<String> = RCall::new("names")
+                .arg(built.as_sexp())
+                .eval_base_as()
+                .unwrap();
             assert_eq!(names, ["id", "label", "missing"]);
-            let inherits: bool = unsafe {
-                RCall::new("inherits")
-                    .arg(built.as_sexp())
-                    .arg_value("three_parts")
-                    .eval_base_as()
-            }
-            .unwrap();
+            let inherits: bool = RCall::new("inherits")
+                .arg(built.as_sexp())
+                .arg_value("three_parts")
+                .eval_base_as()
+                .unwrap();
             assert!(inherits);
             let built = built.set_attr("source", "rust");
             allocation_burst();
@@ -318,8 +312,8 @@ fn built_data_frame_no_op_and_empty_edits() {
 fn frame_roots_survive_input_clone_and_group_drop_order() {
     r_test_utils::with_r_thread(|| {
         with_gctorture(|| {
-            // SAFETY: on the R thread; frame admission immediately roots the result.
-            let raw = unsafe { r_eval_str_global("data.frame(a = 1:2, b = c('x', 'y'))").unwrap() };
+            // Frame admission immediately roots the result.
+            let raw = r_eval_str_global("data.frame(a = 1:2, b = c('x', 'y'))").unwrap();
             let frame = DataFrame::try_from_sexp(raw).unwrap();
             allocation_burst();
             let object = miniextendr_api::RObject::from(frame);
@@ -406,7 +400,7 @@ fn missing_row_names_use_the_first_axis_and_classed_rows() {
             ("NULL", 0),
         ] {
             let code = format!("structure(list(m={expr}), class='data.frame')");
-            let frame = DataFrame::from_sexp(unsafe { r_eval_str_global(&code).unwrap() }).unwrap();
+            let frame = DataFrame::from_sexp(r_eval_str_global(&code).unwrap()).unwrap();
             assert_eq!(frame.nrow(), rows);
         }
     });
@@ -417,9 +411,10 @@ fn classed_columns_dispatch_nrow_during_promotion() {
     r_test_utils::with_r_thread(|| {
         with_gctorture(|| {
             let mut list = NamedListBuilder::new();
-            list.push_sexp("nested", unsafe {
-                r_eval_str_global("data.frame(a=1:3, b=4:6)").unwrap()
-            });
+            list.push_sexp(
+                "nested",
+                r_eval_str_global("data.frame(a=1:3, b=4:6)").unwrap(),
+            );
             list.push("v", vec![0; 3]);
             let frame = list.into_data_frame().unwrap();
             allocation_burst();
@@ -500,7 +495,7 @@ fn a_list_is_edited_as_a_copy() {
     r_test_utils::with_r_thread(|| {
         with_gctorture(|| {
             let source = "structure(list(a = 1L, 2, b = 'x'), class = c('m', 'list'), note = 'n')";
-            let given = Preserved::new(unsafe { r_eval_str_global(source).unwrap() });
+            let given = Preserved::new(r_eval_str_global(source).unwrap());
             let mut edited = NamedListBuilder::from(List::try_from_sexp(*given).unwrap());
             assert_eq!(edited.names(), ["a", "", "b"]);
             edited.set("b", vec![1.5, 2.5]);
@@ -517,7 +512,7 @@ fn a_list_is_edited_as_a_copy() {
             );
             assert_r_identical(*given, source);
 
-            let plain = unsafe { r_eval_str_global("list(1, 2)").unwrap() };
+            let plain = r_eval_str_global("list(1, 2)").unwrap();
             let plain = Preserved::new(plain);
             let mut classed =
                 NamedListBuilder::from(List::try_from_sexp(*plain).unwrap()).set_class(&["point"]);

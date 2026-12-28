@@ -53,12 +53,10 @@ fn eval(src: &str) -> OwnedProtect {
 
 /// `value`'s R object as R prints its source, for a failure message.
 fn deparse(value: &OwnedProtect) -> String {
-    let lines = unsafe {
-        miniextendr_api::expression::RCall::new("deparse")
-            .arg(value.get())
-            .eval_base()
-            .expect("deparse() should not fail")
-    };
+    let lines = miniextendr_api::expression::RCall::new("deparse")
+        .arg(value.get())
+        .eval_base()
+        .expect("deparse() should not fail");
     let lines = unsafe { OwnedProtect::new(lines) };
     Vec::<String>::try_from_sexp(lines.get())
         .expect("deparse() returns strings")

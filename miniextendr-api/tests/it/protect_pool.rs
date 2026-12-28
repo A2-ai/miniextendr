@@ -9,13 +9,13 @@ use miniextendr_api::{IntoR, Preserved, ProtectScope, Protector, sys};
 
 /// Run R's collector, which also runs the finalizers it made ready.
 fn gc() {
-    unsafe { r_eval_str_global("invisible(gc())").unwrap() };
+    r_eval_str_global("invisible(gc())").unwrap();
 }
 
 /// A new environment held by nothing but the returned handle. Its finalizer
 /// sets the global logical `flag`, which starts `FALSE`.
 fn watched_env(flag: &str) -> Preserved {
-    Preserved::new(unsafe {
+    Preserved::new(
         r_eval_str_global(&format!(
             "{flag} <- FALSE
              local({{
@@ -24,20 +24,21 @@ fn watched_env(flag: &str) -> Preserved {
                  e
              }})"
         ))
-        .unwrap()
-    })
+        .unwrap(),
+    )
 }
 
 /// Whether the finalizer of the [`watched_env`] for `flag` has run.
 fn finalized(flag: &str) -> bool {
-    unsafe { r_eval_str_global(&format!("isTRUE({flag})")).unwrap() }
+    r_eval_str_global(&format!("isTRUE({flag})"))
+        .unwrap()
         .as_logical()
         .unwrap()
 }
 
 /// Remove the global `flag` a [`watched_env`] set.
 fn remove_flag(flag: &str) {
-    unsafe { r_eval_str_global(&format!("rm({flag})")).unwrap() };
+    r_eval_str_global(&format!("rm({flag})")).unwrap();
 }
 
 #[test]
@@ -256,10 +257,10 @@ fn insert_keeps_a_fresh_value_alive_while_the_pool_grows() {
         // Under gctorture every allocation collects, including the one that
         // grows the pool. `into_sexp` releases the handle's root without
         // allocating, so `fresh` is rooted by nothing until the pool holds it.
-        unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+        r_eval_str_global("gctorture(TRUE)").unwrap();
         let fresh = env.into_sexp();
         let key = pool.insert(fresh);
-        unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+        r_eval_str_global("gctorture(FALSE)").unwrap();
 
         unsafe { sys::R_gc() };
         gc();

@@ -1175,14 +1175,13 @@ fn array_try_map_preserves_dimnames_and_column_major_error_positions() {
             }
         });
         assert_eq!(out.dims(), [2, 3]);
-        // SAFETY: both arrays root the label lists and this runs on R's thread.
-        assert!(unsafe {
+        assert!(
             RCall::from_cstr(c"identical")
                 .arg(out.as_sexp().get_dimnames())
                 .arg(a.as_sexp().get_dimnames())
                 .eval_base_as::<bool>()
                 .unwrap()
-        });
+        );
         assert_eq!(out.get([0, 2]).unwrap(), 5.0);
         let message = out.get([1, 1]).unwrap_err().to_string();
         assert!(
@@ -1325,14 +1324,13 @@ fn array_try_zip_map_checks_shape_before_reads_and_keeps_left_labels() {
         let y = RMatrix::from_fn([2, 3], |ij| if ij == [1, 1] { 0 } else { 2 }).unwrap();
         let result = x.try_zip_map(&y, ratio).unwrap();
         assert_eq!(result.dims(), [2, 3]);
-        // SAFETY: both arrays root their attributes on the R thread.
-        assert!(unsafe {
+        assert!(
             RCall::from_cstr(c"identical")
                 .arg(result.as_sexp().get_dimnames())
                 .arg(x.as_sexp().get_dimnames())
                 .eval_base_as::<bool>()
                 .unwrap()
-        });
+        );
         let msg = result.get([1, 1]).unwrap_err().to_string();
         assert!(msg.contains("zero divisor (element 4)"), "{msg}");
         assert_eq!(result.get([0, 2]).unwrap(), 2.5);
@@ -4036,13 +4034,11 @@ fn a_detached_frame_equals_the_selection_and_holds_no_view() {
             let view = frame.select_rows(&idx);
             let plain = view.detach().unwrap();
             assert!(!holds_altrep(plain.as_sexp()), "{} rows", idx.len());
-            let same = unsafe {
-                RCall::new("identical")
-                    .arg(view.as_sexp())
-                    .arg(plain.as_sexp())
-                    .eval_base()
-                    .unwrap()
-            };
+            let same = RCall::new("identical")
+                .arg(view.as_sexp())
+                .arg(plain.as_sexp())
+                .eval_base()
+                .unwrap();
             assert_eq!(same.as_logical(), Some(true), "{} rows", idx.len());
         }
         // Nothing lazy: the same object.

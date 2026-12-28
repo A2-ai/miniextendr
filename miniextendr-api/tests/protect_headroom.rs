@@ -217,10 +217,8 @@ fn an_r_error_from_evaluated_code_reaches_the_caller_unchanged() {
     with_r(|| {
         let before = protect_stack_depth();
         let call = Preserved::new(
-            unsafe {
-                r_eval_str_global("quote(stop(errorCondition('boom', class = 'headroom_test')))")
-            }
-            .unwrap(),
+            r_eval_str_global("quote(stop(errorCondition('boom', class = 'headroom_test')))")
+                .unwrap(),
         );
         // The error leaves `eval_with_handlers` as a Rust unwind, passes the
         // harness, and `with_r_unwind_protect_or_raise` resumes it.
@@ -754,17 +752,24 @@ fn named_list_builder() {
 fn rcall_build() {
     with_r(|| {
         let values = ints();
-        let lengths = under_headroom(|| unsafe {
+        let lengths = under_headroom(|| {
             let call = values
                 .into_iter()
                 .fold(RCall::new("list"), |call, value| call.arg_value(value));
             let original = Preserved::new(call.build());
             // Copying the published spine on append must stay flat too.
             let extended = call.named_value("extra", 42);
-            (original.xlength(), extended.build().xlength())
+            // So must evaluating it, every argument reachable only from it.
+            unsafe { sys::R_gc() };
+            let value = extended.eval_base().unwrap();
+            (
+                original.xlength(),
+                extended.build().xlength(),
+                value.xlength(),
+            )
         });
-        // Lengths include the function.
-        assert_eq!(lengths, (N as isize + 1, N as isize + 2));
+        // Lengths of calls include the function.
+        assert_eq!(lengths, (N as isize + 1, N as isize + 2, N as isize + 1));
     });
 }
 
@@ -775,7 +780,7 @@ fn rcall_bound_args() {
             .into_iter()
             .map(|i| (format!("mx_bound_{i}"), i))
             .collect();
-        let len = under_headroom(|| unsafe {
+        let len = under_headroom(|| {
             values
                 .iter()
                 .fold(RCall::new("list"), |call, (name, value)| {

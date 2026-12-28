@@ -11,11 +11,11 @@ fn with_gctorture<T>(f: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            unsafe { r_eval_str_global("gctorture(FALSE)").unwrap() };
+            r_eval_str_global("gctorture(FALSE)").unwrap();
         }
     }
     let _reset = Reset;
-    unsafe { r_eval_str_global("gctorture(TRUE)").unwrap() };
+    r_eval_str_global("gctorture(TRUE)").unwrap();
     f()
 }
 

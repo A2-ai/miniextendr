@@ -188,8 +188,7 @@ use miniextendr_api::{LazyDots, SEXP, expression::RCall, miniextendr};
 #[miniextendr(s3(generic = "group_by", class = "my_results"))]
 pub fn my_results_group_by(data: SEXP, rest: LazyDots) -> Result<SEXP, String> {
     let plain = plain_frame(data); // the data frame inside the object
-    let group_by = unsafe { RCall::namespaced("dplyr", "group_by") }
-        .map_err(|e| e.to_string())?;
+    let group_by = RCall::namespaced("dplyr", "group_by").map_err(|e| e.to_string())?;
     Ok(rest.forward(group_by.arg(plain)))
 }
 ```
@@ -228,20 +227,18 @@ Built against R 4.6 or later, `state(i)` reads whether element `i` is empty, a v
 A forwarded element is a chain of promises, and `state(i)` reports the innermost: `Forced` once the forwarding function forced it, and otherwise `Delayed` with the frame where the element was first written, the environment `expr(i)` (the innermost expression too) evaluates in. So `expr(i)` and `env` together evaluate an element against data without forcing it, as `eval(expr, data, env)` does:
 
 ```rust
-use miniextendr_api::{DotState, LazyDots, SEXP, expression::RCall, miniextendr};
+use miniextendr_api::{DotState, LazyDots, REnv, SEXP, expression::RCall, miniextendr};
 
 #[miniextendr]
 pub fn eval_first(data: SEXP, rest: LazyDots) -> SEXP {
     let DotState::Delayed { env } = rest.state(0) else {
         panic!("`..1` is not an unforced promise");
     };
-    unsafe {
-        RCall::new("eval")
-            .quoted_arg(rest.expr(0))
-            .arg(data)
-            .arg(*env)
-            .eval_with_handlers(miniextendr_api::sys::R_BaseEnv)
-    }
+    RCall::new("eval")
+        .quoted_arg(rest.expr(0))
+        .arg(data)
+        .arg(*env)
+        .eval_with_handlers(REnv::base().as_sexp())
 }
 ```
 

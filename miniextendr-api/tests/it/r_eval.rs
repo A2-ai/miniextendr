@@ -170,7 +170,7 @@ fn rejected_symbol_names_leave_the_embedded_session_usable() {
     use std::ffi::CString;
     use std::panic::catch_unwind;
 
-    r_test_utils::with_r_thread(|| unsafe {
+    r_test_utils::with_r_thread(|| {
         let longest = "x".repeat(10_000);
         let too_long = format!("{longest}x");
         assert_eq!(RSymbol::new(&longest).as_sexp(), SEXP::symbol(&longest));
@@ -239,14 +239,12 @@ fn r_call_value_suite() {
 /// `arg_value` / `named_value` convert Rust values in place, and
 /// `eval_base_as` reads the result back.
 fn test_arg_value_and_named_value() {
-    let pasted: Vec<String> = unsafe {
-        RCall::new("paste")
-            .arg_value("a")
-            .arg_value(vec![1i32, 2])
-            .named_value("sep", "-")
-            .eval_base_as()
-    }
-    .expect("paste() evaluates");
+    let pasted: Vec<String> = RCall::new("paste")
+        .arg_value("a")
+        .arg_value(vec![1i32, 2])
+        .named_value("sep", "-")
+        .eval_base_as()
+        .expect("paste() evaluates");
     assert_eq!(pasted, ["a-1", "a-2"]);
 }
 
@@ -304,14 +302,12 @@ fn test_eval_then_append() {
 /// collection at every allocation.
 fn test_arg_value_rooted_under_gctorture() {
     r_str!("gctorture(TRUE)").expect("gctorture(TRUE)");
-    let joined: Result<Vec<String>, _> = unsafe {
-        RCall::new("paste")
-            .arg_value(vec!["x".to_string(), "y".to_string()])
-            .arg_value(vec![1.5f64, 2.5])
-            .arg_value(vec![Some(3i32), None])
-            .named_value("sep", ":")
-            .eval_base_as()
-    };
+    let joined: Result<Vec<String>, _> = RCall::new("paste")
+        .arg_value(vec!["x".to_string(), "y".to_string()])
+        .arg_value(vec![1.5f64, 2.5])
+        .arg_value(vec![Some(3i32), None])
+        .named_value("sep", ":")
+        .eval_base_as();
     r_str!("gctorture(FALSE)").expect("gctorture(FALSE)");
     assert_eq!(joined.expect("paste() evaluates"), ["x:1.5:3", "y:2.5:NA"]);
 }
@@ -320,18 +316,18 @@ fn test_arg_value_rooted_under_gctorture() {
 fn test_eval_as_in_env() {
     let env = fresh_env();
     r_str!("twice <- function(x) x * 2", env = env.get()).expect("defining twice() works");
-    let doubled: Vec<f64> = unsafe {
-        RCall::new("twice")
-            .arg_value(vec![1.0f64, 21.0])
-            .eval_as(env.get())
-    }
-    .expect("twice() evaluates");
+    let doubled: Vec<f64> = RCall::new("twice")
+        .arg_value(vec![1.0f64, 21.0])
+        .eval_as(env.get())
+        .expect("twice() evaluates");
     assert_eq!(doubled, [2.0, 42.0]);
 }
 
 /// An R error comes back as the caught condition, as from `eval`.
 fn test_eval_as_r_error() {
-    let err = unsafe { RCall::new("stop").arg_value("boom").eval_base_as::<i32>() }
+    let err = RCall::new("stop")
+        .arg_value("boom")
+        .eval_base_as::<i32>()
         .expect_err("stop() raises");
     assert_eq!(err.message(), "boom");
     assert!(err.inherits("simpleError"));
@@ -340,12 +336,10 @@ fn test_eval_as_r_error() {
 /// A result `T` can't read is a `simpleError` with the conversion's message
 /// and no call.
 fn test_eval_as_unreadable_result() {
-    let err = unsafe {
-        RCall::new("list")
-            .arg_value(1i32)
-            .eval_base_as::<Vec<f64>>()
-    }
-    .expect_err("a list is not a double vector");
+    let err = RCall::new("list")
+        .arg_value(1i32)
+        .eval_base_as::<Vec<f64>>()
+        .expect_err("a list is not a double vector");
     assert!(!err.message().is_empty());
     assert_eq!(err.classes(), ["simpleError", "error", "condition"]);
     assert!(err.call().is_none());
@@ -403,8 +397,11 @@ fn test_nested_error_has_no_traceback() {
 
     let old = r_str!("options(showErrorCalls = TRUE)").expect("options() evaluates");
     let old = unsafe { miniextendr_api::OwnedProtect::new(old) };
-    let err = unsafe { RCall::new("f").eval(env.get()) }.expect_err("f() raises");
-    unsafe { RCall::new("options").arg(old.get()).eval_base() }.expect("options restored");
+    let err = RCall::new("f").eval(env.get()).expect_err("f() raises");
+    RCall::new("options")
+        .arg(old.get())
+        .eval_base()
+        .expect("options restored");
 
     assert_eq!(err.message(), "boom");
     let call = err.call().expect("stop() inside g() has a call");
@@ -444,7 +441,7 @@ fn test_err_parts_carry_the_r_condition() {
 /// `REnv::package_namespace` for a package that is not installed returns R's
 /// `packageNotFoundError`, message included.
 fn test_missing_package_condition() {
-    let err = unsafe { REnv::package_namespace("mxNoSuchPackage1861") }
+    let err = REnv::package_namespace("mxNoSuchPackage1861")
         .map(|_| ())
         .expect_err("no such package");
     assert!(err.inherits("packageNotFoundError"), "{:?}", err.classes());
@@ -469,7 +466,7 @@ fn test_error_survives_gc() {
         env = env.get()
     )
     .expect("defining the function works");
-    let err = unsafe { RCall::new("h").eval(env.get()) }.expect_err("h() raises");
+    let err = RCall::new("h").eval(env.get()).expect_err("h() raises");
     for _ in 0..5 {
         r_str!("invisible(lapply(1:200, function(i) paste(i, 'x'))); gc()").expect("gc runs");
     }
@@ -559,8 +556,7 @@ fn test_namespaced_invalid_names() {
         ("ba\0se", "sum", "package name contains a NUL byte"),
         ("base", "su\0m", "function name contains a NUL byte"),
     ] {
-        // SAFETY: the suite runs on the embedded R thread.
-        let Err(err) = (unsafe { RCall::namespaced(pkg, fun) }) else {
+        let Err(err) = RCall::namespaced(pkg, fun) else {
             panic!("accepted a name containing NUL");
         };
         assert_eq!(err.message(), message);
@@ -619,9 +615,9 @@ fn test_r_interpolation() {
     assert_eq!(direct.as_integer(), Some(42));
     let fallback = r!(env: env; { .tmp <- #x; .tmp + mx_interp_0 }).expect("fallback");
     assert_eq!(fallback.as_integer(), Some(42));
-    let frame = unsafe { REnv::from_sexp(env) };
-    assert!(!unsafe { frame.exists(".tmp") });
-    assert!(!unsafe { frame.exists("mx_interp__0") });
+    let frame = REnv::from_sexp(env);
+    assert!(!frame.exists(".tmp"));
+    assert!(!frame.exists("mx_interp__0"));
 
     let v = vec![40i32, 2];
     let indexed = r!(#v[1L] + list(a = #v[2L])$a).expect("index and field lookup");

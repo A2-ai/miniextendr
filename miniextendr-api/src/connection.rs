@@ -1467,17 +1467,14 @@ fn read_console_line(line: &mut Vec<u8>) -> std::io::Result<()> {
             "RStdin can only be read on R's main thread",
         ));
     }
-    // SAFETY: R's main thread (checked above). The `stdin()` call is an
-    // argument of the `readLines()` call, which evaluates it. `eval_base`
-    // returns an R error as `Err`.
-    let lines = unsafe {
-        RCall::from_cstr(c"readLines")
-            .arg(RCall::from_cstr(c"stdin").build())
-            .named_arg("n", SEXP::scalar_integer(1))
-            .named_arg("warn", SEXP::scalar_logical(false))
-            .eval_base()
-    }
-    .map_err(|e| std::io::Error::other(format!("reading R's stdin() failed: {e}")))?;
+    // The `stdin()` call is an argument of the `readLines()` call, which
+    // evaluates it.
+    let lines = RCall::from_cstr(c"readLines")
+        .arg(RCall::from_cstr(c"stdin").build())
+        .named_arg("n", SEXP::scalar_integer(1))
+        .named_arg("warn", SEXP::scalar_logical(false))
+        .eval_base()
+        .map_err(|e| std::io::Error::other(format!("reading R's stdin() failed: {e}")))?;
     if !lines.is_empty() {
         // `lines` is unprotected: copy the bytes out before anything allocates.
         let text = unsafe { CStr::from_ptr(lines.string_elt(0).r_char()) };
@@ -1810,7 +1807,7 @@ impl RNullConnection {
 // Must be called from the R main thread, with `sexp` rooted.
 unsafe fn close_r_connection(sexp: SEXP) {
     use crate::expression::RCall;
-    let _ = unsafe { RCall::new("close").arg(sexp).eval_base() };
+    let _ = RCall::new("close").arg(sexp).eval_base();
 }
 
 impl Default for RNullConnection {

@@ -96,12 +96,10 @@ fn nullable_bits_roundtrip_r_logicals() {
             assert_eq!(bits.len(), expected.len(), "{src}");
             assert_eq!(bits.__mx_has_na(), expected.contains(&None), "{src}");
             assert_eq!(bits.iter().collect::<Vec<_>>(), expected, "{src}");
-            let identical = unsafe {
-                RCall::new("identical")
-                    .arg(*input)
-                    .arg_value(bits)
-                    .eval_base_as::<bool>()
-            };
+            let identical = RCall::new("identical")
+                .arg(*input)
+                .arg_value(bits)
+                .eval_base_as::<bool>();
             assert!(identical.unwrap(), "{src}");
         }
     });
