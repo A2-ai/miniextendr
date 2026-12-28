@@ -547,12 +547,9 @@ macro_rules! report_growth {
 /// Both forms evaluate to `Result<SEXP, REvalError>`; the `SEXP` is **unprotected**
 /// (protect it before further allocations).
 ///
-/// # Safety
-///
-/// `code` and `env` are evaluated first, outside the macro's `unsafe` block, so
-/// an unsafe operation in them still needs the caller's own `unsafe`. Must be
-/// reached from the R main thread — the underlying FFI is `#[r_ffi_checked]`,
-/// so a call from another thread panics before it reaches R.
+/// The macro needs no `unsafe` and hides none: an unsafe operation in `code` or
+/// `env` still needs the caller's own. A call from another thread than R's main
+/// thread panics before it reaches R.
 ///
 /// # Example
 ///
@@ -567,22 +564,16 @@ macro_rules! report_growth {
 macro_rules! r_str {
     ($code:expr $(,)?) => {
         match $code {
-            // A caller's own `unsafe` block may already surround the macro.
-            #[allow(unused_unsafe)]
-            code => unsafe {
-                $crate::expression::r_eval_str(
-                    ::core::convert::AsRef::<str>::as_ref(&code),
-                    $crate::sys::R_GlobalEnv,
-                )
-            },
+            code => {
+                $crate::expression::r_eval_str_global(::core::convert::AsRef::<str>::as_ref(&code))
+            }
         }
     };
     ($code:expr, env = $env:expr $(,)?) => {
         match ($code, $env) {
-            #[allow(unused_unsafe)]
-            (code, env) => unsafe {
+            (code, env) => {
                 $crate::expression::r_eval_str(::core::convert::AsRef::<str>::as_ref(&code), env)
-            },
+            }
         }
     };
 }
@@ -643,9 +634,9 @@ macro_rules! r_str {
 /// `a + b`) but preserves token order and literal contents, which is all R's
 /// parser needs. String literals keep their quotes.
 ///
-/// # Safety
-///
-/// Expands to an `unsafe` block; see [`r_str!`].
+/// Like [`r_str!`] it needs no `unsafe` and panics off R's main thread. Its
+/// expansion has an `unsafe` block, which also covers the `env` expression:
+/// compute an `env` that needs `unsafe` before the macro.
 ///
 /// # Example
 ///
