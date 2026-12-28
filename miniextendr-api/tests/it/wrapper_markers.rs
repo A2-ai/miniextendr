@@ -24,13 +24,15 @@ use miniextendr_api::{
 /// The registered `.Call` entry whose name ends with `suffix`, with its arity
 /// checked.
 fn entry(suffix: &str, arity: i32) -> unsafe extern "C-unwind" fn() -> *mut core::ffi::c_void {
-    let entry = miniextendr_api::registry::MX_CALL_DEFS
-        .iter()
+    let entry = miniextendr_api::registry::call_defs()
+        .into_iter()
         .find(|entry| {
-            !entry.name.is_null()
-                && unsafe { std::ffi::CStr::from_ptr(entry.name) }
-                    .to_bytes()
-                    .ends_with(suffix.as_bytes())
+            // SAFETY: the collector omits the null sentinel. A frame routine
+            // shares the suffix but takes a single environment, not values.
+            let name = unsafe { std::ffi::CStr::from_ptr(entry.name) }
+                .to_str()
+                .unwrap();
+            !name.contains("__mx_frame_") && name.ends_with(suffix)
         })
         .unwrap_or_else(|| panic!("`{suffix}` must be registered"));
     assert_eq!(entry.numArgs, arity);
@@ -51,9 +53,9 @@ unsafe fn call1(suffix: &str, arg: SEXP) -> SEXP {
 /// The generated R wrapper of the function `name`.
 fn r_wrapper(name: &str) -> &'static str {
     let head = format!("{name} <- function(");
-    miniextendr_api::registry::MX_R_WRAPPERS
+    miniextendr_api::registry::MX_FREE_FUNCTIONS
         .iter()
-        .map(|entry| entry.content)
+        .map(|entry| entry.wrapper.content)
         .find(|content| content.contains(&head))
         .unwrap_or_else(|| panic!("`{name}` must have an R wrapper"))
 }
