@@ -2801,12 +2801,6 @@ fn enum_reader_field_value(
                 {
                     let __keys = #keys;
                     let __vals = #vals;
-                    if __keys.len() != __vals.len() {
-                        return ::core::result::Result::Err(::std::format!(
-                            "variant `{}` row {}: map column `{}` has {} keys but {} values",
-                            #variant_name_str, __i, #base, __keys.len(), __vals.len()
-                        ));
-                    }
                     ::core::iter::Iterator::collect::<#map_ty>(::core::iter::zip(__keys, __vals))
                 }
             }
@@ -2976,6 +2970,16 @@ fn build_enum_reader(
         });
     }
 
+    // A shared field belongs to every variant that declares it. Ignore
+    // cells on the other variants, even when the input contains data there.
+    let contributors = |owns: &dyn Fn(&EnumResolvedField) -> bool| {
+        variant_infos
+            .iter()
+            .filter(|vi| vi.fields.iter().any(owns))
+            .map(|vi| vi.name.to_string())
+            .collect::<Vec<_>>()
+    };
+
     // A shared struct field is present on every variant that contributes it.
     let mut seen_struct: std::collections::HashSet<String> = std::collections::HashSet::new();
     for vi in variant_infos {
@@ -2989,16 +2993,9 @@ fn build_enum_reader(
                     super::nested_frame(base, inner_ty, data.bare, super::NestedReader::Variant);
                 let vec_var = format_ident!("__sf_{}", names.ident(&data.base_name));
 
-                // Collect the variant names that contribute this field (for the mask).
-                let contributing_variant_names: Vec<String> = variant_infos
-                    .iter()
-                    .filter(|vi2| {
-                        vi2.fields.iter().any(
-                            |f| matches!(f, EnumResolvedField::Struct(d) if d.base_name == *base),
-                        )
-                    })
-                    .map(|vi2| vi2.name.to_string())
-                    .collect();
+                let contributing_variant_names = contributors(
+                    &|field| matches!(field, EnumResolvedField::Struct(d) if d.base_name == *base),
+                );
 
                 extracts.push(quote! {
                     let mut #vec_var = ::miniextendr_api::dataframe::read_variant_rows(
@@ -3030,6 +3027,20 @@ fn build_enum_reader(
                     format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "values"));
                 extracts.push(super::map_reader(&keys_var, &keys_name, &data.key_ty, true));
                 extracts.push(super::map_reader(&vals_var, &vals_name, &data.val_ty, true));
+                let base = &data.base_name;
+                let variants = contributors(
+                    &|field| matches!(field, EnumResolvedField::Map(d) if d.base_name == *base),
+                );
+                extracts.push(quote! {
+                    __mx_reader.check_map_lengths(#base, |__i| {
+                        if ![#(#variants),*].contains(&#tag_var[__i].as_str()) {
+                            return ::core::option::Option::None;
+                        }
+                        ::core::option::Option::Some((
+                            #keys_var[__i].as_ref()?.len(), #vals_var[__i].as_ref()?.len(),
+                        ))
+                    });
+                });
             }
         }
     }
@@ -3075,7 +3086,6 @@ fn build_enum_reader(
 
     // region: sequential body
     let seq_body = quote! {
-        #(#extracts)*
         let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
         for __i in 0..__nrow {
             match #tag_var[__i].as_str() {
@@ -3100,7 +3110,6 @@ fn build_enum_reader(
         quote! {
             use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
             ::miniextendr_api::optionals::parallel::ensure_pool();
-            #(#extracts)*
             let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
             let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| -> ::core::result::Result<Self, ::std::string::String> {
                 match #tag_var[__i].as_str() {
@@ -3125,6 +3134,7 @@ fn build_enum_reader(
     Some(super::row_readers(
         seq_body,
         par_body,
+        &extracts,
         std::iter::once(tag_col_name).chain(fixed),
     ))
 }

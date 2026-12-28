@@ -3960,6 +3960,11 @@ fn derive_struct_dataframe(
 
                     extracts.push(map_reader(&keys_var, &keys_col_name, key_ty, false));
                     extracts.push(map_reader(&vals_var, &vals_col_name, val_ty, false));
+                    extracts.push(quote! {
+                        __mx_reader.check_map_lengths(#base, |__i| {
+                            ::core::option::Option::Some((#keys_var[__i].len(), #vals_var[__i].len()))
+                        });
+                    });
 
                     seq_decls.push(quote! { let mut #keys_it_var = ::core::iter::IntoIterator::into_iter(#keys_var); });
                     seq_decls.push(quote! { let mut #vals_it_var = ::core::iter::IntoIterator::into_iter(#vals_var); });
@@ -3995,7 +4000,6 @@ fn derive_struct_dataframe(
             quote! {
                 use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
                 ::miniextendr_api::optionals::parallel::ensure_pool();
-                #(#extracts)*
                 let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
                 let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| Self { #(#par_builds),* });
                 ::core::result::Result::Ok(__mx_rayon::ParallelIterator::collect(__mx_rows))
@@ -4003,7 +4007,6 @@ fn derive_struct_dataframe(
         });
 
         let seq_body = quote! {
-            #(#extracts)*
             #(#seq_decls)*
             let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
             for #seq_counter in 0..__nrow {
@@ -4014,6 +4017,7 @@ fn derive_struct_dataframe(
         row_readers(
             seq_body,
             par_body,
+            &extracts,
             flat_cols.iter().map(|col| col.col_name_str.as_str()),
         )
     } else {
@@ -4656,17 +4660,23 @@ fn map_reader(var: &syn::Ident, name: &str, ty: &syn::Type, optional: bool) -> T
 fn row_readers<'a>(
     seq: TokenStream,
     par: Option<TokenStream>,
+    extracts: &[TokenStream],
     names: impl Iterator<Item = &'a str>,
 ) -> TokenStream {
     let mut names: Vec<_> = names.collect();
     names.sort_unstable();
     names.dedup();
     let setup = if names.is_empty() {
-        quote!(let __nrow = __view.nrow();)
+        quote! {
+            let __nrow = __view.nrow();
+            #(#extracts)*
+        }
     } else {
         quote! {
             let mut __mx_reader = __view.column_reader(&[#(#names),*]);
             let __nrow = __mx_reader.nrow;
+            #(#extracts)*
+            __mx_reader.finish()?;
         }
     };
     let parallel = par.map(|body| {
