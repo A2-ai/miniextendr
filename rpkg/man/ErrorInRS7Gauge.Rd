@@ -70,4 +70,7 @@ per-call dispatch overhead matters. \strong{Footgun:} this shortcut does not
 perform subclass dispatch: a method override defined on a child class
 will \emph{not} be honoured. Use the generic when subclassing is possible.
 }
+\details{
+\code{ErrorInRS7Gauge()}: Create a new gauge.
+}
 \keyword{internal}

@@ -53,6 +53,9 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 Infer the source class from the static method's parameter.
 }
+\details{
+\code{TypedConversion()}: Construct a typed conversion example.
+}
 \section{Conversion from \code{ConvertInput}}{
 
 \code{S7::convert(from, TypedConversion)} converts a source object to this class.

@@ -687,6 +687,13 @@ S7::method(print, Point) <- function(x, ...) {
 }
 ```
 
+The constructor lives inside `S7::new_class()`, so its help belongs to the
+class page. Put the class description on the `impl` block. On `new`, describe
+how to construct the object and document its arguments, return value and
+examples. The constructor prose appears in Details, not in place of the class
+description. For example, `@examples` followed by `Point(3, 4)` shows how to
+call the class, not the Rust method.
+
 ### S7 subclass constructors
 
 An S7 subclass names its parent with

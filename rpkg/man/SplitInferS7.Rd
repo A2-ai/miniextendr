@@ -36,3 +36,6 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 \code{SplitInferS7_from_value()} is another name for the constructor \code{SplitInferS7()}.
 }
+\details{
+\code{SplitInferS7()}: Create an object holding \code{value}.
+}

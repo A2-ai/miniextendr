@@ -59,3 +59,6 @@ The value a new object starts from by default.
 An object holding twice \code{half}. The first block's \code{new} is the
 constructor, so this stays a static method.
 }
+\details{
+\code{SplitS7()}: Create an object holding \code{value}.
+}

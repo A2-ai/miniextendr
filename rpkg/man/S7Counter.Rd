@@ -64,4 +64,7 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 A static method that returns a default counter (value = 0).
 }
+\details{
+\code{S7Counter()}: Creates a new counter with the given initial value.
+}
 \keyword{internal}

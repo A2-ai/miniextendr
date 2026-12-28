@@ -62,6 +62,9 @@ Getter and setter functions for \verb{#[r_data]} fields on \code{NullS7}.
 
 S7 class registration for NullS7 with property-based sidecar accessors.
 }
+\details{
+\code{NullS7()}: Create a new NullS7; every field takes \code{NULL} for unset.
+}
 \section{Additional properties}{
 
 \describe{

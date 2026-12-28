@@ -43,3 +43,6 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 
 Parse an object from text.
 }
+\details{
+\code{InferS7()}: Create an object holding \code{value}.
+}

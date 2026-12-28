@@ -43,6 +43,9 @@ Getter and setter functions for \verb{#[r_data]} fields on \code{ReadOnlyS7}.
 
 S7 class registration for ReadOnlyS7 with property-based sidecar accessors.
 }
+\details{
+\code{ReadOnlyS7()}: Create a new ReadOnlyS7.
+}
 \section{Additional properties}{
 
 \describe{
