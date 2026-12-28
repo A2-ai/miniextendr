@@ -29,6 +29,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # Posit Package Manager can serve source for a planned binary. Include
+  # its build headers when pak creates the lockfile, before installation.
+  PKG_INCLUDE_LINKINGTO: "TRUE"
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   # CARGO_INCREMENTAL=0 — sccache can't cache rustc outputs when Cargo's
