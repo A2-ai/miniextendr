@@ -530,6 +530,11 @@ test-exhaustive:
 test-api *cargo_flags:
     cargo test --locked --no-fail-fast -p miniextendr-api "$@"
 
+# Test linked registration across crates, with and without the optional routine
+test-registration:
+    cargo test --locked -p registry-fixture --test host
+    cargo test --locked -p registry-fixture --test host --features extra-routine
+
 # Run proc-macro unit tests only (use just test-ui for compiler snapshots)
 [positional-arguments]
 test-macros *cargo_flags:
