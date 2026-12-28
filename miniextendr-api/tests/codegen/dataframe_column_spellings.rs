@@ -246,6 +246,58 @@ fn suffixed_and_nested_labels_survive_both_reader_and_split_paths() {
     });
 }
 
+#[derive(Clone, Debug, PartialEq, DataFrameRow)]
+#[dataframe(tag = "source")]
+pub enum Entry {
+    Debit { item: Item },
+    Credit { item: Item },
+    Skip,
+}
+
+#[test]
+fn shared_nested_fields_follow_their_tags_across_selection_pages() {
+    r_test_utils::with_r_thread(|| {
+        for period in [1, 2, 5, 1031] {
+            let entries: Vec<_> = (0..2053)
+                .map(|cost| match cost % period {
+                    0 => Entry::Debit {
+                        item: Item { cost },
+                    },
+                    1 if period > 2 => Entry::Credit {
+                        item: Item { cost },
+                    },
+                    _ => Entry::Skip,
+                })
+                .collect();
+            let df = entries.as_slice().into_dataframe().unwrap();
+            assert_eq!(Vec::<Entry>::from_dataframe(&df).unwrap(), entries);
+            #[cfg(feature = "rayon")]
+            assert_eq!(Vec::<Entry>::from_dataframe_par(&df).unwrap(), entries);
+        }
+        let absent = vec![Entry::Skip]
+            .into_dataframe()
+            .unwrap()
+            .select(&["source"]);
+        assert_eq!(
+            Vec::<Entry>::from_dataframe(&absent).unwrap(),
+            [Entry::Skip]
+        );
+        let missing = vec![Entry::Debit {
+            item: Item { cost: 1 },
+        }]
+        .into_dataframe()
+        .unwrap()
+        .select(&["source"]);
+        let error = Vec::<Entry>::from_dataframe(&missing)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("struct column `item`: no columns with prefix `item_` found"),
+            "{error}"
+        );
+    });
+}
+
 /// A struct's tag adds no `_tag` field, so a column may use that label.
 #[derive(Clone, DataFrameRow)]
 #[dataframe(tag = "kind")]

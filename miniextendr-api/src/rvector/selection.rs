@@ -398,6 +398,17 @@ impl Rows {
         Ok(Self::Indexed(Rc::from(indices)))
     }
 
+    /// One flag per source row, already in order and without repeats.
+    pub(crate) fn from_mask(mask: impl IntoIterator<Item = bool>) -> Self {
+        let mut rows = Matches::default();
+        for (i, keep) in mask.into_iter().enumerate() {
+            if keep {
+                rows.push(i);
+            }
+        }
+        rows.into()
+    }
+
     pub(crate) fn matching<T: MapElement>(
         v: &RVector<T>,
         mut keep: impl FnMut(&T) -> bool,
@@ -436,7 +447,7 @@ impl Rows {
         }
     }
 
-    pub(super) fn positions(&self, start: usize) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn positions(&self, start: usize) -> impl Iterator<Item = usize> + '_ {
         let mut bitmap = match self {
             Self::Bitmap(bits) => Some(bits.positions(start)),
             _ => None,

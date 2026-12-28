@@ -720,9 +720,15 @@ impl DataFrame {
     #[must_use]
     pub fn select_rows(&self, idx: &[usize]) -> DataFrame {
         let rows = Rows::checked(idx, self.nrow()).unwrap_or_else(|e| panic!("{e}"));
+        self.select_validated_rows(&rows)
+    }
+
+    // All callers construct positions from this frame's row count.
+    fn select_validated_rows(&self, rows: &Rows) -> Self {
+        // SAFETY: the frame is rooted and the positions fit its first axis.
         unsafe {
-            let out = select_frame_rows(self.as_sexp(), &rows);
-            DataFrame::from_built_sexp(*out)
+            let out = select_frame_rows(self.as_sexp(), rows);
+            Self::from_built_sexp(*out)
         }
     }
 
@@ -743,11 +749,7 @@ impl DataFrame {
         positions: impl FnOnce(std::ops::Range<usize>) -> I,
     ) -> Result<Self, SexpError> {
         let rows = Rows::project(self.nrow(), positions)?;
-        // SAFETY: the validated endpoints bound every selected row.
-        unsafe {
-            let out = select_frame_rows(self.as_sexp(), &rows);
-            Ok(Self::from_built_sexp(*out))
-        }
+        Ok(self.select_validated_rows(&rows))
     }
 
     /// Scan one native or nullable column once, keeping the rows for which
@@ -773,11 +775,7 @@ impl DataFrame {
             return Err(format!("column {name:?} must contain one value per row").into());
         }
         let rows = Rows::matching(&key, keep)?;
-        // SAFETY: every position was selected from a key of exactly nrow values.
-        unsafe {
-            let out = select_frame_rows(self.as_sexp(), &rows);
-            Ok(DataFrame::from_built_sexp(*out))
-        }
+        Ok(self.select_validated_rows(&rows))
     }
 
     /// Place `column` first, replacing the first occurrence of `name` if present.
@@ -1629,17 +1627,20 @@ pub fn read_optional_rows<T: DataFrameRow>(
     let mut present = vec![false; n];
     let mut ragged = Vec::new();
     for j in 0..df.as_sexp().xlength() {
-        let col = df.as_sexp().vector_elt(j);
+        // A list ALTREP may return a fresh column on every access. Keep it
+        // rooted across the length and element callbacks, one column at a time.
+        let col = unsafe { crate::OwnedProtect::new(df.as_sexp().vector_elt(j)) };
         // Check before probing or gathering. A data.frame can be malformed
         // even if its row.names are valid.
-        if col.len() != n {
+        let len = col.len();
+        if len != n {
             let name = df
                 .as_sexp()
                 .get_names()
                 .string_elt_str(j)
                 .unwrap_or_default()
                 .to_owned();
-            ragged.push((name, col.len()));
+            ragged.push((name, len));
             continue;
         }
         let ty = col.type_of();
@@ -1662,20 +1663,54 @@ pub fn read_optional_rows<T: DataFrameRow>(
             columns: ragged,
         });
     }
-    let indices: Vec<_> = (0..n).filter(|&i| present[i]).collect();
-    // Read even an empty dense frame, so all-None input still checks the
-    // inner schema and reports unsupported readers. Keep the handle rooted.
-    let dense = df.select_rows(&indices);
-    let rows = Vec::<T>::from_dataframe(&dense)?;
-    if rows.len() != indices.len() {
-        return Err(DataFrameError::Conversion(format!(
+    // Even an all-None input must check the inner schema.
+    read_selected_rows(df, Rows::from_mask(present), T::rows_from_dataframe)
+        .map_err(DataFrameError::Conversion)
+}
+
+/// A tagged field, unlike an optional struct, needs no columns when none
+/// of the variants that carry it occur in the input.
+#[doc(hidden)]
+pub fn read_variant_rows<T>(
+    tags: &[String],
+    variants: &[&str],
+    project: impl FnOnce() -> Result<DataFrame, String>,
+    // Use the derive's UFCS call rather than imposing another DataFrameRow
+    // bound here: a missing derive should produce one error on the field.
+    read: fn(&DataFrame) -> Result<Vec<T>, String>,
+) -> Result<Vec<Option<T>>, String> {
+    let rows = Rows::from_mask(tags.iter().map(|tag| variants.contains(&tag.as_str())));
+    if rows.len() == 0 {
+        return Ok(tags.iter().map(|_| None).collect());
+    }
+    let df = project()?;
+    if df.nrow() != tags.len() {
+        return Err(format!("{} tags for {} rows", tags.len(), df.nrow()));
+    }
+    read_selected_rows(&df, rows, read)
+}
+
+// A mask selects distinct positions in order, so equal lengths mean identity.
+fn read_selected_rows<T>(
+    df: &DataFrame,
+    selection: Rows,
+    read: fn(&DataFrame) -> Result<Vec<T>, String>,
+) -> Result<Vec<Option<T>>, String> {
+    let n = df.nrow();
+    let selected = (selection.len() != n).then(|| df.select_validated_rows(&selection));
+    let rows = read(selected.as_ref().unwrap_or(df))?;
+    if rows.len() != selection.len() {
+        return Err(format!(
             "nested reader returned {} rows for {} present values",
             rows.len(),
-            indices.len()
-        )));
+            selection.len()
+        ));
+    }
+    if selected.is_none() {
+        return Ok(rows.into_iter().map(Some).collect());
     }
     let mut out: Vec<_> = (0..n).map(|_| None).collect();
-    for (i, row) in indices.into_iter().zip(rows) {
+    for (i, row) in selection.positions(0).zip(rows) {
         out[i] = Some(row);
     }
     Ok(out)

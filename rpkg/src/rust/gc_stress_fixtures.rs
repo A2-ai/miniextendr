@@ -643,6 +643,8 @@ pub fn gc_stress_dataframe_optional_rows() {
     use crate::dataframe_struct_flatten_test::{
         flat_optional_presence, flat_optional_roundtrip, flat_optional_rows,
     };
+    let dense = flat_optional_roundtrip(flat_optional_rows(1, false, true));
+    assert_eq!(flat_optional_presence(dense), [Some(true)]);
     let frame = flat_optional_rows(3, false, true);
     let restored = flat_optional_roundtrip(frame);
     assert_eq!(
