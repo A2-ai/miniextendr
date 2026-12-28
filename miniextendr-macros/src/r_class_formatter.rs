@@ -171,7 +171,7 @@ pub(crate) fn class_ref_or_verbatim(name: &str) -> String {
 /// The R name of the class that `system` wraps a value in, for the Rust type
 /// `name`, in an expansion other than the class's own impl block (a
 /// `WrapAs*` return, a trait impl): a write-time placeholder the wrappers
-/// writer resolves through `MX_CLASS_NAMES`, so a `class = "..."` rename
+/// writer resolves through `MX_CLASS_BLOCKS`, so a `class = "..."` rename
 /// applies there too (#2265, #2266). The class system stays the caller's;
 /// only the name comes from the registry.
 ///

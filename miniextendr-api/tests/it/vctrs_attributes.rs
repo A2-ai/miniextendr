@@ -397,7 +397,7 @@ fn both_forms_of_the_impl_block_generate_the_same_r_code() {
     fn block(rust_type: &str) -> [String; 4] {
         let entry = MX_CLASS_BLOCKS
             .iter()
-            .find(|entry| entry.rust_type == rust_type)
+            .find(|entry| entry.class.rust_type == rust_type)
             .unwrap_or_else(|| panic!("no block for {rust_type}"));
         [entry.settings, entry.head, entry.members, entry.class_docs].map(|part| {
             // Source comments give the line of the method.

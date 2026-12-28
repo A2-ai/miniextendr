@@ -5569,10 +5569,8 @@ pub fn expand_impl(
         quote! {
             ::miniextendr_api::registry::ClassBlockEntry {
                 calls: __MX_METHOD_CALLS,
-                rust_type: ::core::stringify!(#type_ident),
+                class: CLASS_NAME,
                 type_path: || ::core::any::type_name::<#type_ident>(),
-                class_system: #class_system_str,
-                r_class_name: #r_class_name_str,
                 source_file: ::core::file!(),
                 source_line: #source_line_lit,
                 source_column: #source_col_lit,
@@ -5648,18 +5646,7 @@ pub fn expand_impl(
 
             // Constructor selection only changes the R rendering. Both forms
             // reference the same native definitions; only CLASS_BLOCK registers.
-            const __MX_METHOD_CALLS: &[::miniextendr_api::sys::R_CallMethodDef] = &[#(#calls),*];
-            #demoted_static
-
-            // The impl block's share of the R class, merged with the type's
-            // other impl blocks by the wrapper writer.
-            #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_CLASS_BLOCKS), linkme(crate = ::miniextendr_api::linkme))]
-            static CLASS_BLOCK: ::miniextendr_api::registry::ClassBlockEntry = #class_block;
-
-            // Class name registration for cross-reference placeholder resolution.
-            // Maps the Rust type name to the R-visible class name at link time.
-            #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_CLASS_NAMES), linkme(crate = ::miniextendr_api::linkme))]
-            static CLASS_NAME: ::miniextendr_api::registry::ClassNameEntry =
+            const CLASS_NAME: ::miniextendr_api::registry::ClassNameEntry =
                 ::miniextendr_api::registry::ClassNameEntry {
                     rust_type: ::core::stringify!(#type_ident),
                     r_class_name: #r_class_name_str,
@@ -5667,6 +5654,13 @@ pub fn expand_impl(
                     field_syntax: #field_syntax,
                     read_only_fields: #read_only_fields,
                 };
+            const __MX_METHOD_CALLS: &[::miniextendr_api::sys::R_CallMethodDef] = &[#(#calls),*];
+            #demoted_static
+
+            // The impl block's share of the R class, merged with the type's
+            // other impl blocks by the wrapper writer.
+            #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_CLASS_BLOCKS), linkme(crate = ::miniextendr_api::linkme))]
+            static CLASS_BLOCK: ::miniextendr_api::registry::ClassBlockEntry = #class_block;
         };
     };
 

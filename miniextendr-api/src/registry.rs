@@ -20,7 +20,7 @@ use std::os::raw::c_void;
 // back them with a `OnceLock` populated from the user crate's
 // `wasm_registry.rs` snapshot at `R_init_*` time (see
 // `install_wasm_runtime_slices` below). The host-only slices (MX_R_WRAPPERS,
-// MX_MATCH_ARG_*, MX_CLASS_NAMES, MX_CLASS_BLOCKS, MX_S7_SIDECAR_PROPS, ...) are
+// MX_MATCH_ARG_*, MX_CLASS_BLOCKS, MX_S7_SIDECAR_PROPS, ...) are
 // only consumed by the wrapper-gen pass — that pass is itself
 // native-only, so the slices, their consumers, and the `wasm_registry_writer`
 // module are all `cfg(not(target_arch = "wasm32"))`-gated.
@@ -93,25 +93,13 @@ pub static MX_MATCH_ARG_CHOICES: [MatchArgChoicesEntry];
 #[distributed_slice]
 pub static MX_MATCH_ARG_PARAM_DOCS: [MatchArgParamDocEntry];
 
-/// Class name entries mapping Rust type names to R-visible class names. **Host-only.**
-///
-/// Each `#[miniextendr]` impl block emits an entry. During
-/// `write_r_wrappers_to_file`, the `.__MX_CLASS_REF_*<RustName>__`
-/// placeholders other expansions write where they name the class (see
-/// `resolve_class_refs`) are replaced with the registered R class name
-/// (which may differ when `class = "Override"` is set on the impl block).
-/// Package load reads it too: [`call_defs`] leaves out the sidecar setters
-/// of a type whose entry has [`ClassNameEntry::read_only_fields`] (#2292).
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice]
-pub static MX_CLASS_NAMES: [ClassNameEntry];
-
 /// The R class parts of every `#[miniextendr(env|r6|s3|s4|s7|vctrs)]` impl
 /// block. **Host-only.**
 ///
 /// [`collect_r_wrappers`] merges the blocks of each Rust type into one class
 /// fragment: the class is defined once and every block's members attach to it
-/// (#1776).
+/// (#1776). Each block carries its own [`ClassNameEntry`]. Sidecar policy
+/// uses every block, not the deduplicated class index used for name lookup.
 #[cfg(not(target_arch = "wasm32"))]
 #[distributed_slice]
 pub static MX_CLASS_BLOCKS: [ClassBlockEntry];
@@ -194,7 +182,7 @@ pub static MX_CONVERSION_ERROR_CLASS: [ConversionErrorClassEntry];
 pub fn call_defs() -> Vec<R_CallMethodDef> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut defs = registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_NAMES);
+        let mut defs = registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_BLOCKS);
         let groups = MX_FREE_FUNCTIONS
             .iter()
             .map(|f| f.calls)
@@ -206,7 +194,7 @@ pub fn call_defs() -> Vec<R_CallMethodDef> {
         defs.extend(
             MX_SIDECAR_ACCESSORS
                 .iter()
-                .filter(|entry| entry.bulk_reader(&MX_CLASS_NAMES))
+                .filter(|entry| entry.bulk_reader(&MX_CLASS_BLOCKS))
                 .filter_map(|entry| entry.helpers.list_def),
         );
         defs
@@ -226,7 +214,7 @@ pub fn call_defs() -> Vec<R_CallMethodDef> {
 fn registered_call_defs(
     call_defs: &[R_CallMethodDef],
     setters: &[SidecarSetterEntry],
-    classes: &[ClassNameEntry],
+    classes: &[ClassBlockEntry],
 ) -> Vec<R_CallMethodDef> {
     let mut defs = call_defs.to_vec();
     defs.extend(
@@ -243,10 +231,10 @@ fn registered_call_defs(
 /// then not written ([`sidecar_accessor_fragments`]) and its setter
 /// routines not registered ([`registered_call_defs`], #2292).
 #[cfg(not(target_arch = "wasm32"))]
-fn read_only_fields(classes: &[ClassNameEntry], rust_type: &str) -> bool {
+fn read_only_fields(classes: &[ClassBlockEntry], rust_type: &str) -> bool {
     classes
         .iter()
-        .any(|class| class.rust_type == rust_type && class.read_only_fields)
+        .any(|block| block.class.rust_type == rust_type && block.class.read_only_fields)
 }
 
 #[inline]
@@ -302,7 +290,7 @@ pub(crate) fn receiver_r_class<T: 'static>() -> Option<&'static str> {
         MX_CLASS_BLOCKS
             .iter()
             .find(|block| (block.type_path)() == path)
-            .map(|block| block.r_class_name)
+            .map(|block| block.class.r_class_name)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -510,9 +498,6 @@ pub struct ClassNameEntry {
     pub read_only_fields: bool,
 }
 
-// SAFETY: &'static str fields and bools — immutable and valid for program lifetime.
-unsafe impl Sync for ClassNameEntry {}
-
 /// The line of [`ClassBlockEntry::head`] where the class's roxygen block
 /// takes the [`ClassBlockEntry::class_doc_lines`] of every impl block of the
 /// type. Spelled the same as `miniextendr_macros`'s `CLASS_DOC_LINES_MARKER`.
@@ -592,15 +577,11 @@ const PARENT_PLACEHOLDER: &str = "11.__mx_parent__";
 pub struct ClassBlockEntry {
     /// All native methods in this impl, regardless of constructor selection.
     pub calls: &'static [R_CallMethodDef],
-    /// Rust type identifier as written in the impl, e.g. `"Counter"`.
-    pub rust_type: &'static str,
+    /// Class identity and field policy for this block, before class merging.
+    pub class: ClassNameEntry,
     /// The type's `core::any::type_name`, which tells apart two types that
     /// share an identifier. The blocks of one type are merged by it.
     pub type_path: fn() -> &'static str,
-    /// R-visible class name (`class = "..."`, else the type's identifier).
-    pub r_class_name: &'static str,
-    /// The class system used to generate this block's R code.
-    pub class_system: &'static str,
     /// Source file of the impl block (`file!()`).
     pub source_file: &'static str,
     /// Line of the impl's type in `source_file`.
@@ -819,11 +800,12 @@ unsafe impl Sync for SidecarAccessorsEntry {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SidecarAccessorsEntry {
-    fn bulk_reader(&self, classes: &[ClassNameEntry]) -> bool {
+    fn bulk_reader(&self, classes: &[ClassBlockEntry]) -> bool {
         self.helpers.list_def.is_some()
-            && classes
-                .iter()
-                .any(|c| c.rust_type == self.rust_type && c.field_syntax && c.class_system == "s3")
+            && classes.iter().any(|block| {
+                let c = &block.class;
+                c.rust_type == self.rust_type && c.field_syntax && c.class_system == "s3"
+            })
     }
 }
 
@@ -898,10 +880,13 @@ pub struct ReexportEntry {
     pub source_column: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type ClassIndex<'a> = std::collections::HashMap<&'a str, &'a ClassNameEntry>;
+
 /// Build the `rust_type → ClassNameEntry` lookup used by every placeholder
 /// resolver in `write_r_wrappers_to_file`.
 ///
-/// Each `#[miniextendr]` impl block of a type registers a `ClassNameEntry`
+/// Each `#[miniextendr]` impl block of a type carries a `ClassNameEntry`
 /// (#1242, #1776) — the class name is a property of the *type*, so identical
 /// duplicates collapse here. *Conflicting* registrations (same `rust_type`,
 /// different `r_class_name` or `class_system` — e.g. two blocks with
@@ -912,12 +897,12 @@ pub struct ReexportEntry {
 /// types must also have distinct R class names: otherwise their class bindings
 /// and generated methods overwrite each other when the package loads (#1677).
 ///
-/// Host-only like `MX_CLASS_NAMES` itself — the consumers all live in the
+/// Host-only like `MX_CLASS_BLOCKS` itself — the consumers all live in the
 /// wrapper-writing path, which never runs on wasm32.
 #[cfg(not(target_arch = "wasm32"))]
 fn build_class_name_index<'a>(
     entries: impl IntoIterator<Item = &'a ClassNameEntry>,
-) -> std::collections::HashMap<&'a str, &'a ClassNameEntry> {
+) -> ClassIndex<'a> {
     use std::collections::hash_map::Entry;
     let mut index = std::collections::HashMap::new();
     let mut r_class_names = std::collections::HashMap::new();
@@ -1136,7 +1121,6 @@ pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo)
 #[cfg(not(target_arch = "wasm32"))]
 fn sidecar_accessor_fragments(
     accessors: &[SidecarAccessorsEntry],
-    classes: &[ClassNameEntry],
     blocks: &[ClassBlockEntry],
 ) -> Result<Vec<WrapperFragment>, String> {
     let mut fragments = Vec::new();
@@ -1146,7 +1130,7 @@ fn sidecar_accessor_fragments(
             let path = (entry.type_path)();
             if let Some(block) = blocks
                 .iter()
-                .filter(|block| (block.type_path)() == path && block.class_system != system)
+                .filter(|block| (block.type_path)() == path && block.class.class_system != system)
                 .min_by_key(|block| (block.source_file, block.source_line))
             {
                 errors.push(format!(
@@ -1154,19 +1138,19 @@ fn sidecar_accessor_fragments(
                      its {} class impl at {}:{}. Use #[externalptr({})] on the type.",
                     entry.source_file,
                     entry.source_line,
-                    block.class_system,
+                    block.class.class_system,
                     block.source_file,
                     block.source_line,
-                    block.class_system
+                    block.class.class_system
                 ));
                 continue;
             }
         }
-        let content = if classes
+        let content = if blocks
             .iter()
-            .any(|class| class.rust_type == entry.rust_type && class.field_syntax)
+            .any(|b| b.class.rust_type == entry.rust_type && b.class.field_syntax)
         {
-            let frozen = read_only_fields(classes, entry.rust_type);
+            let frozen = read_only_fields(blocks, entry.rust_type);
             let mut text = if frozen {
                 entry.internal_read_only
             } else {
@@ -1187,7 +1171,7 @@ fn sidecar_accessor_fragments(
             if methods.any(|b| b.unknown_field) {
                 text.push_str(h.no_field);
             }
-            if entry.bulk_reader(classes) {
+            if entry.bulk_reader(blocks) {
                 text.push_str(h.list);
             }
             text.push_str(h.live);
@@ -1224,9 +1208,8 @@ fn sidecar_accessor_fragments(
 #[cfg(not(target_arch = "wasm32"))]
 fn all_equal_fragments(
     entries: &[AllEqualEntry],
-    classes: &[ClassNameEntry],
+    index: &ClassIndex<'_>,
 ) -> Result<Vec<WrapperFragment>, String> {
-    let index = build_class_name_index(classes);
     let mut errors = Vec::new();
     let mut fragments = Vec::new();
     for entry in entries {
@@ -1706,7 +1689,7 @@ fn class_part(part: &str) -> &str {
 fn class_block_name(block: &ClassBlockEntry) -> String {
     format!(
         "`impl {}` ({}:{})",
-        block.rust_type, block.source_file, block.source_line
+        block.class.rust_type, block.source_file, block.source_line
     )
 }
 
@@ -1777,21 +1760,21 @@ fn merge_class_blocks(
     let mut class_owner: HashMap<&'static str, (&'static str, &ClassBlockEntry)> = HashMap::new();
     for (path, type_blocks) in &types {
         for block in type_blocks {
-            match class_owner.get(block.r_class_name) {
+            match class_owner.get(block.class.r_class_name) {
                 Some(&(owner, first)) if owner != *path => {
                     errors.push(format!(
                         "miniextendr: R class `{}` is claimed by two Rust types, `{owner}` \
                          ({}) and `{path}` ({}). Their class objects and methods would \
                          overwrite each other when the package loads; give one a distinct \
                          `class = \"...\"`.",
-                        block.r_class_name,
+                        block.class.r_class_name,
                         class_block_name(first),
                         class_block_name(block),
                     ));
                 }
                 Some(_) => {}
                 None => {
-                    class_owner.insert(block.r_class_name, (path, block));
+                    class_owner.insert(block.class.r_class_name, (path, block));
                 }
             }
         }
@@ -1840,12 +1823,12 @@ fn merge_class_blocks(
                      as the one that is missing from this build.",
                     coercion.generic, entry.default_topic,
                 )),
-                Some(block) if block.class_system == "vctrs" => errors.push(format!(
+                Some(block) if block.class.class_system == "vctrs" => errors.push(format!(
                     "miniextendr: {name} takes `&self`, but {} makes `{}` a vctrs class, whose \
                      objects are R vectors without a Rust value. Convert them with \
                      `vctrs::vec_cast()` methods.",
                     class_block_name(block),
-                    block.r_class_name,
+                    block.class.r_class_name,
                 )),
                 Some(_) => coercion_methods
                     .entry((path, coercion.generic))
@@ -1858,7 +1841,7 @@ fn merge_class_blocks(
             && let Some(&i) = type_index.get(path)
         {
             let inherent = types[i].1[0];
-            if entry.class_system != inherent.class_system {
+            if entry.class_system != inherent.class.class_system {
                 errors.push(format!(
                     "miniextendr: {} trait impl `{} for {path}` at {}:{} conflicts with its \
                      {} class impl at {}:{}. Use the class's system on the trait impl, or \
@@ -1867,7 +1850,7 @@ fn merge_class_blocks(
                     entry.trait_name,
                     entry.wrapper.source_file,
                     entry.wrapper.source_line,
-                    inherent.class_system,
+                    inherent.class.class_system,
                     inherent.source_file,
                     inherent.source_line,
                 ));
@@ -1913,7 +1896,7 @@ fn merge_class_blocks(
                      these settings shape every block's methods: spell the same class \
                      system and options, `class = \"...\"`, `internal` / `noexport` and \
                      `@noRd` / `@keywords internal` on each block (#1776).",
-                    first.rust_type,
+                    first.class.rust_type,
                     first.settings,
                     class_block_name(first),
                     block.settings,
@@ -1925,7 +1908,7 @@ fn merge_class_blocks(
         // `RSubclass` names the parent once for the type, an attribute on each
         // block. An attribute may use the parent's R name in place of its Rust
         // name, which only the registry can tell from another class's.
-        let option = if first.class_system == "r6" {
+        let option = if first.class.class_system == "r6" {
             "r6(inherit"
         } else {
             "s7(parent"
@@ -1948,7 +1931,7 @@ fn merge_class_blocks(
                         "miniextendr: the impl blocks of `{0}` disagree on the parent class: \
                          {a}, {b}. The blocks are merged into one class (#1776): name the same \
                          parent on each block, or once with `impl RSubclass for {0}`.",
-                        first.rust_type,
+                        first.class.rust_type,
                     ));
                 }
             }
@@ -1958,28 +1941,30 @@ fn merge_class_blocks(
                  it is no class. Add the block. A class that is not a Rust type of this package \
                  is named by `{option} = \"...\")` instead.",
                 class_block_name(first),
-                first.class_system,
+                first.class.class_system,
             )),
-            (Some(parent_path), Some(parent)) if parent.class_system != first.class_system => {
+            (Some(parent_path), Some(parent))
+                if parent.class.class_system != first.class.class_system =>
+            {
                 errors.push(format!(
                     "miniextendr: `impl RSubclass for {path}` makes `{parent_path}` the parent \
                      of the class on {}, but the two use different class systems: `{}` there, \
                      `{}` on {}.",
                     class_block_name(first),
-                    first.class_system,
-                    parent.class_system,
+                    first.class.class_system,
+                    parent.class.class_system,
                     class_block_name(parent),
                 ));
             }
             (Some(parent_path), Some(parent)) => {
                 for block in &type_blocks {
                     let name = block.parent_name;
-                    if !["", parent.rust_type, parent.r_class_name].contains(&name) {
+                    if !["", parent.class.rust_type, parent.class.r_class_name].contains(&name) {
                         errors.push(format!(
                             "miniextendr: `{}` has two parents: `{option} = {name:?})` on {}, \
                              and `{parent_path}` in `impl RSubclass for {path}`. Keep one of \
                              them.",
-                            first.rust_type,
+                            first.class.rust_type,
                             class_block_name(block),
                         ));
                     }
@@ -1998,7 +1983,7 @@ fn merge_class_blocks(
                  {} has {}. A type's impl blocks merge into one class, and only one of \
                  them may have a constructor or S7 properties: move what {} has into \
                  {} (#1776).",
-                first.rust_type,
+                first.class.rust_type,
                 class_block_name(a),
                 a.defines.join(" and "),
                 class_block_name(b),
@@ -2021,7 +2006,7 @@ fn merge_class_blocks(
                              The later definition would replace the earlier one when the \
                              package loads; rename one with \
                              `#[miniextendr(r_name = \"...\")]` (#1776).",
-                            first.rust_type,
+                            first.class.rust_type,
                             class_block_name(previous),
                             class_block_name(block),
                         ));
@@ -2039,8 +2024,8 @@ fn merge_class_blocks(
         // instance member has a different key and can share the name.
         let trait_namespaces = namespaces.remove(*path).unwrap_or_default();
         for entry in &trait_namespaces {
-            let name = format!("`{}${}`", definer.r_class_name, entry.trait_name);
-            if definer.class_system == "r6" && entry.r6_generator_binding {
+            let name = format!("`{}${}`", definer.class.r_class_name, entry.trait_name);
+            if definer.class.class_system == "r6" && entry.r6_generator_binding {
                 errors.push(format!(
                     "miniextendr: the trait namespace {name} at {}:{} would overwrite \
                      the R6 generator's own `{}` binding. Rename the trait.",
@@ -2068,7 +2053,7 @@ fn merge_class_blocks(
         let (mut content, topic) =
             merged_class_content(definer, &type_blocks, !trait_namespaces.is_empty());
         if let Some(parent) = parent {
-            let name = parent.rust_type;
+            let name = parent.class.rust_type;
             content = content.replace(PARENT_PLACEHOLDER, &format!("{}.{name}__", name.len()));
         }
         if content.contains(".__MX_IF_") {
@@ -2078,7 +2063,7 @@ fn merge_class_blocks(
             content = resolve_field_sections(
                 &content,
                 entry.is_some_and(|e| !e.helpers.live.is_empty()),
-                entry.is_some_and(|e| e.bulk_reader(&MX_CLASS_NAMES)),
+                entry.is_some_and(|e| e.bulk_reader(blocks)),
             );
         }
         topics.insert(*path, (definer, topic));
@@ -2097,7 +2082,10 @@ fn merge_class_blocks(
                     source_line: block.source_line,
                     content: std::borrow::Cow::Owned(format!(
                         "# Generated from Rust impl `{}` ({}:{}:{})\n{conversions}",
-                        block.rust_type, block.source_file, block.source_line, block.source_column,
+                        block.class.rust_type,
+                        block.source_file,
+                        block.source_line,
+                        block.source_column,
                     )),
                 });
             }
@@ -2113,14 +2101,14 @@ fn merge_class_blocks(
                     CoercionDocs::Undocumented => coercion.undocumented,
                     CoercionDocs::Local => coercion.local,
                 };
-                content.replace(COERCION_CLASS_PLACEHOLDER, definer.r_class_name)
+                content.replace(COERCION_CLASS_PLACEHOLDER, definer.class.r_class_name)
             }
             // Without a class the coercion is refused above.
             _ => entry.wrapper.content.to_owned(),
         };
         let (class, topic) = class.map_or(
             (entry.default_topic, entry.default_topic),
-            |(definer, topic)| (definer.r_class_name, topic.as_str()),
+            |(definer, topic)| (definer.class.r_class_name, topic.as_str()),
         );
         fragments.push(WrapperFragment {
             content: std::borrow::Cow::Owned(resolve_class_member_docs(&content, class, topic)),
@@ -2265,7 +2253,7 @@ fn class_doc_conflicts(definer: &ClassBlockEntry, blocks: &[&ClassBlockEntry]) -
                      has `@title {first_value}`, {} has `@title {value}`. A type's impl \
                      blocks merge into one class with one help page: keep one `@title` \
                      (#1776).",
-                    definer.rust_type,
+                    definer.class.rust_type,
                     class_block_name(first),
                     class_block_name(block),
                 ));
@@ -2299,7 +2287,7 @@ fn class_doc_conflicts(definer: &ClassBlockEntry, blocks: &[&ClassBlockEntry]) -
                  which defines the class, has {page}, and {} has `@{name} {value}`. The \
                  block that defines the class decides its page: move `@{name} {value}` \
                  into {}, or remove it (#1776).",
-                definer.rust_type,
+                definer.class.rust_type,
                 class_block_name(definer),
                 class_block_name(block),
                 class_block_name(definer),
@@ -2356,7 +2344,7 @@ fn resolve_class_constructor<'a>(
             "miniextendr: `{}` has several methods that could be its constructor, and none \
              is declared: {}. Mark the constructor with `#[miniextendr(constructor)]` \
              (or name it `new`); the others stay static factory methods.",
-            blocks[0].rust_type,
+            blocks[0].class.rust_type,
             listed.join("; "),
         ));
     }
@@ -2525,7 +2513,7 @@ fn merged_class_content(
         }
         content.push_str(&format!(
             "# Generated from Rust impl `{}` ({}:{}:{})\n",
-            block.rust_type, block.source_file, block.source_line, block.source_column
+            block.class.rust_type, block.source_file, block.source_line, block.source_column
         ));
         content.push_str(text.trim_start_matches('\n'));
         previous = Some(block);
@@ -2535,9 +2523,9 @@ fn merged_class_content(
         .iter()
         .find(|tag| tag.name() == "rdname")
         .map(|tag| tag.value())
-        .unwrap_or_else(|| definer.r_class_name.to_owned());
+        .unwrap_or_else(|| definer.class.r_class_name.to_owned());
     (
-        resolve_class_member_docs(&content, definer.r_class_name, &topic),
+        resolve_class_member_docs(&content, definer.class.r_class_name, &topic),
         topic,
     )
 }
@@ -2558,20 +2546,26 @@ fn merged_class_content(
 /// Host-only — wasm32 doesn't run wrapper-gen.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
+    collect_wrappers_and_classes().0
+}
+
+/// Resolve class identities once for all passes over this wrapper file.
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_wrappers_and_classes() -> (Vec<std::borrow::Cow<'static, str>>, ClassIndex<'static>) {
     let classes =
         merge_class_blocks(&MX_CLASS_BLOCKS, &MX_TRAIT_IMPLS).unwrap_or_else(|msg| panic!("{msg}"));
+    let class_index = build_class_name_index(MX_CLASS_BLOCKS.iter().map(|b| &b.class));
     let mut entries: Vec<WrapperFragment> = MX_R_WRAPPERS
         .iter()
         .chain(MX_FREE_FUNCTIONS.iter().map(|f| f.wrapper))
         .map(WrapperFragment::from)
         .chain(classes)
         .chain(
-            sidecar_accessor_fragments(&MX_SIDECAR_ACCESSORS, &MX_CLASS_NAMES, &MX_CLASS_BLOCKS)
+            sidecar_accessor_fragments(&MX_SIDECAR_ACCESSORS, &MX_CLASS_BLOCKS)
                 .unwrap_or_else(|msg| panic!("{msg}")),
         )
         .chain(
-            all_equal_fragments(&MX_ALL_EQUAL, &MX_CLASS_NAMES)
-                .unwrap_or_else(|msg| panic!("{msg}")),
+            all_equal_fragments(&MX_ALL_EQUAL, &class_index).unwrap_or_else(|msg| panic!("{msg}")),
         )
         .chain(reexport_fragment(&MX_REEXPORTS))
         .collect();
@@ -2622,9 +2616,9 @@ pub fn collect_r_wrappers() -> Vec<std::borrow::Cow<'static, str>> {
         .collect();
 
     // Topological sort for the classes an S7 class names
-    sort_s7_classes(&mut result, &build_class_name_index(MX_CLASS_NAMES.iter()));
+    sort_s7_classes(&mut result, &class_index);
 
-    result
+    (result, class_index)
 }
 
 // region: standalone-function pages (#1590)
@@ -2899,7 +2893,7 @@ fn source_file_stem(path: &str) -> Option<String> {
 /// for that property, as a property of an unregistered type does (#3023).
 fn sort_s7_classes(
     entries: &mut Vec<std::borrow::Cow<'static, str>>,
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+    class_index: &ClassIndex<'_>,
 ) {
     use std::collections::HashMap;
 
@@ -3786,7 +3780,7 @@ enum ClassRefForm {
 #[cfg(not(target_arch = "wasm32"))]
 fn register_s3_methods_of_s7_classes(
     content: &str,
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+    class_index: &ClassIndex<'_>,
     hand_written: &[&str],
 ) -> String {
     use std::collections::HashSet;
@@ -3896,7 +3890,7 @@ fn register_s3_methods_of_s7_classes(
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_class_refs(
     content: &str,
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+    class_index: &ClassIndex<'_>,
 ) -> (String, std::collections::BTreeSet<String>) {
     const PREFIX: &str = ".__MX_CLASS_REF_";
     const CTOR_PREFIX: &str = ".__MX_CLASS_REF_CTOR.";
@@ -3976,10 +3970,7 @@ fn wrap_class_pointer(entry: &ClassNameEntry, expr: &str) -> String {
 /// positives, and write time is where we know whether `<RustName>` is
 /// registered in this package.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_scalar_return_wrappers(
-    content: &str,
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
-) -> String {
+fn resolve_scalar_return_wrappers(content: &str, class_index: &ClassIndex<'_>) -> String {
     resolve_wrap_return_markers(content, ".__MX_WRAP_RETURN_", |result, name, expr| {
         if let Some(entry) = class_index.get(name) {
             result.push_str(&wrap_class_pointer(entry, expr));
@@ -3994,10 +3985,7 @@ fn resolve_scalar_return_wrappers(
 /// (#1374), where a missing element must pass through as `NULL`.
 /// An unregistered type keeps its original value, including any atomic NAs.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_list_return_wrappers(
-    content: &str,
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
-) -> String {
+fn resolve_list_return_wrappers(content: &str, class_index: &ClassIndex<'_>) -> String {
     resolve_wrap_return_markers(content, ".__MX_WRAP_LIST_RETURN_", |result, name, expr| {
         let optional = name.strip_prefix("OPTIONAL.");
         let Some(entry) = class_index.get(optional.unwrap_or(name)) else {
@@ -4654,7 +4642,7 @@ fn write_r_wrappers_with_bindings(
     content.push_str("\n\n");
     content.push_str(FRAME_CALL_HELPER);
     content.push('\n');
-    let fragments = collect_r_wrappers();
+    let (fragments, class_index) = collect_wrappers_and_classes();
     append_used_wrapper_helpers(&mut content, &fragments);
     content.push_str(&conversion_error_class_binding());
     content.push_str("\n\n");
@@ -4726,7 +4714,6 @@ fn write_r_wrappers_with_bindings(
     // registered R class names ([`resolve_class_refs`]). The names no class
     // registers are checked against the hand-written R files below.
     let unresolved_class_refs = {
-        let class_index = build_class_name_index(MX_CLASS_NAMES.iter());
         let (resolved, unresolved) = resolve_class_refs(&content, &class_index);
         content = resolved;
         unresolved
@@ -4738,7 +4725,6 @@ fn write_r_wrappers_with_bindings(
     // prefixes are non-overlapping, so pass order does not matter — each
     // resolver only consumes its own markers.
     {
-        let class_index = build_class_name_index(MX_CLASS_NAMES.iter());
         content = resolve_scalar_return_wrappers(&content, &class_index);
         content = resolve_list_return_wrappers(&content, &class_index);
     }
@@ -4755,7 +4741,7 @@ fn write_r_wrappers_with_bindings(
     // An S3 method of an S7 class dispatches only under `pkg::Class` (#3031).
     content = register_s3_methods_of_s7_classes(
         &content,
-        &build_class_name_index(MX_CLASS_NAMES.iter()),
+        &class_index,
         &hand_written
             .iter()
             .map(|file| file.text.as_str())
@@ -4794,10 +4780,9 @@ fn write_r_wrappers_with_bindings(
     // an S7 shortcut vs a `#[derive(ExternalPtr)]` sidecar accessor, or two S7
     // impl blocks on the same type -- are only visible here, where every name
     // set is assembled. We resolve the sidecar-accessor prefix through
-    // MX_CLASS_NAMES so a `class = "Override"` is honoured, then scan the final
+    // MX_CLASS_BLOCKS so a `class = "Override"` is honoured, then scan the final
     // content. This runs after all placeholder resolution so names are final.
     {
-        let class_index = build_class_name_index(MX_CLASS_NAMES.iter());
         let accessor_producers = sidecar_accessor_names(&MX_S7_SIDECAR_PROPS, &class_index);
         if let Err(msg) = detect_duplicate_wrapper_defs(&content, &accessor_producers) {
             panic!("{msg}");
@@ -5067,7 +5052,7 @@ fn scan_digits(haystack: &[u8], from: usize) -> Option<usize> {
 /// `<prefix>_get_<field>` and `<prefix>_set_<field>` (no setter for a
 /// read-only field, #2268), where `<prefix>` is the
 /// R-visible class name. That equals the Rust type name unless the impl block
-/// set `class = "Override"`, in which case `MX_CLASS_NAMES` carries the
+/// set `class = "Override"`, in which case `MX_CLASS_BLOCKS` carries the
 /// override. We resolve through `class_index` so the names we attribute match
 /// what actually lands in the wrapper file.
 ///
@@ -5076,7 +5061,7 @@ fn scan_digits(haystack: &[u8], from: usize) -> Option<usize> {
 #[cfg(not(target_arch = "wasm32"))]
 fn sidecar_accessor_names(
     sidecar_props: &[SidecarPropEntry],
-    class_index: &std::collections::HashMap<&str, &ClassNameEntry>,
+    class_index: &ClassIndex<'_>,
 ) -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
     for entry in sidecar_props {

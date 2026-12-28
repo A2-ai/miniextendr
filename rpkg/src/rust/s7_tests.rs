@@ -401,7 +401,7 @@ impl S7OverrideShape {
 ///
 /// The generated wrapper must say `parent = Shape`, not `parent = S7OverrideShape`,
 /// because the placeholder `.__MX_CLASS_REF_S7OverrideShape__` is resolved to
-/// `Shape` via the `MX_CLASS_NAMES` entry emitted by the parent's `#[miniextendr]`.
+/// `Shape` via the `MX_CLASS_BLOCKS` entry emitted by the parent's `#[miniextendr]`.
 #[derive(miniextendr_api::ExternalPtr)]
 pub struct S7OverrideCircle {
     radius: f64,
@@ -483,7 +483,7 @@ impl MxS7Tagged {
 //
 // `S7PropInner` is a plain S7 class. `S7PropOuter` has a getter returning
 // `S7PropInner`, exercising the `.__MX_S7_PROP_CLASS_<Type>__` placeholder
-// and its write-time resolution against `MX_CLASS_NAMES`. Before #154 the
+// and its write-time resolution against `MX_CLASS_BLOCKS`. Before #154 the
 // getter's return type would have fallen through to `S7::class_any`; now
 // the property constraint pins to `S7PropInner`.
 
