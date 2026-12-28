@@ -341,16 +341,23 @@ impl ScalerR6 {
 
 #[miniextendr(r6)]
 impl Scaler for ScalerR6 {
-    /// `no_na(...)` on a trait method: `x_factor = NA` is refused in R.
+    /// Multiply the stored value in place.
+    /// @param x_factor A non-missing multiplier.
+    /// @return The updated numeric value.
+    /// @examples
+    /// ScalerR6$Scaler$scale(ScalerR6$new(3), 2)
     #[miniextendr(no_na(x_factor))]
     fn scale(&mut self, x_factor: f64) -> f64 {
         self.value *= x_factor;
         self.value
     }
+    /// Add an integer to the stored value.
+    /// @param amount Integer to add.
     fn bump(&mut self, amount: i32) -> f64 {
         self.value += f64::from(amount);
         self.value
     }
+    /// Select a processing mode.
     #[miniextendr(choices(mode = "fast, slow"))]
     fn set_mode(&mut self, mode: String) -> String {
         self.mode = mode.clone();

@@ -7,6 +7,13 @@
 \description{
 EitherRoutesR6 R6 Class
 }
+\details{
+\code{EitherRoutesR6$RouteTiers$tiers(.mx_self, tiers)}: Describe tier names or a number.
+
+\describe{
+\item{\code{tiers}}{One or more of "low", "mid", "high", or a number.}
+}
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

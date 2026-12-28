@@ -10,6 +10,9 @@ CloneableR6 R6 Class
 
 Static trait method RDefault::default()
 }
+\details{
+\code{CloneableR6$RClone$clone(.mx_self)}: Create a deep copy of this value.
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

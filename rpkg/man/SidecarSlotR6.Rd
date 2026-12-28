@@ -58,6 +58,15 @@ Getter and setter functions for \verb{#[r_data]} fields on \code{SidecarSlotR6}.
 
 R6 class with typed \verb{Sidecar<T>} fields.
 }
+\details{
+\code{SidecarSlotR6$RDisplay$as_r_string(.mx_self)}: Convert to a user-friendly string.
+
+\code{SidecarSlotR6$SidecarKeys$set_owner_keys(.mx_self, x)}
+
+\describe{
+\item{\code{x}}{The new keys.}
+}
+}
 \section{Active bindings}{
   \if{html}{\out{<div class="r6-active-bindings">}}
   \describe{

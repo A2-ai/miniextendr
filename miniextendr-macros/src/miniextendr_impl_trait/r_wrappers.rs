@@ -218,7 +218,8 @@ const PAGE_TAGS: &[&str] = &[
 ];
 
 /// Whether the body of a block without `\usage` (an env trait method, a
-/// `Type$Trait$method` static of S3 and vctrs) forwards the author tag
+/// `Type$Trait$method` static of S3 and vctrs, or an R6 trait instance
+/// method) forwards the author tag
 /// `tag`: every tag but the [`PAGE_TAGS`], which [`own_block_page_lines`]
 /// forwards, `@title`, which the structural split-page title owns, and a bare
 /// `@export`, which would export the member itself
@@ -250,6 +251,58 @@ fn namespace_member_body_lines(
         type_str,
         Some(&choice_docs),
         label,
+    )
+}
+
+/// R6 trait methods belong to the generator's namespace, not to its
+/// `public_methods`. Show the call with its explicit receiver and keep its
+/// parameters out of the class page's top-level Arguments.
+fn r6_instance_body_lines(
+    ctx: &TraitMethodContext<'_>,
+    type_str: &str,
+    target: &str,
+    formals: &str,
+) -> Vec<String> {
+    let choices = ctx.choice_param_docs();
+    let tags = &ctx.method.doc_tags;
+    if choices.is_empty() && !tags.iter().any(|tag| forwarded_body_tag(tag)) {
+        return Vec::new();
+    }
+    let names = crate::roxygen::split_r_formals(formals)
+        .into_iter()
+        .map(crate::roxygen::formal_name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let escape = |s: &str| s.replace('\\', "\\\\").replace('%', "\\%");
+    let target_rd = escape(target);
+    let mut details = format!("@details \\code{{{target_rd}({})}}", escape(&names));
+    let mut body = Vec::new();
+    for tag in tags {
+        match crate::roxygen::roxygen_tag_name(tag) {
+            Some("description") => {
+                details.push_str(": ");
+                details.push_str(
+                    tag.trim_start()
+                        .trim_start_matches("@description")
+                        .trim_start(),
+                );
+            }
+            // Value is shared by the class and all its trait namespaces.
+            Some(name @ ("return" | "returns")) => {
+                let text = &tag.trim_start()[name.len() + 1..];
+                body.push(format!("@{name} \\code{{{target_rd}()}}:{text}"));
+            }
+            _ => body.push(tag.clone()),
+        }
+    }
+    body.push(details);
+    crate::r_class_formatter::describe_params_lines(
+        &body,
+        forwarded_body_tag,
+        &ctx.params,
+        type_str,
+        Some(&choices),
+        target,
     )
 }
 
@@ -1452,17 +1505,12 @@ fn generate_trait_r6_r_wrapper(
             format!(".mx_self, {}", ctx.params)
         };
 
-        // Namespace-member roxygen — a `$<-` assignment target, so roxygen emits
-        // no `\usage` and needs no per-formal `@param` docs (#1141; Env puts
-        // them in a `\describe{}` list of the page's description instead).
-        // No `@param` lines on purpose, generated or the method's own: roxygen2
-        // renders a per-method Arguments list on an R6 page only for a member of
-        // the generator's `public_methods` (`r6_extract_methods`; an explicit
-        // `@R6method Type$method` tag warns "can't find matching R6 method" for
-        // anything else), and a trait method is not one. A `@param` here lands
-        // in a top-level `\arguments` of the class page, detached from any
-        // usage (so `R CMD check` never flags it) and merged by name with every
-        // other trait method's parameters, the last block winning.
+        lines.extend(r6_instance_body_lines(
+            &ctx,
+            &type_str,
+            &target,
+            &full_params,
+        ));
         lines.extend(own_block_page_lines(
             method,
             &type_str,

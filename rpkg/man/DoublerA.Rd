@@ -11,6 +11,11 @@ DoublerA R6 Class
 
 Static trait method Doubler::spawn()
 }
+\details{
+\code{DoublerA$Doubler$doubled(.mx_self)}: Instance method returning a plain scalar.
+
+\code{DoublerA$Doubler$duplicate(.mx_self)}: Instance factory returning \code{Self} — must be re-wrapped into a classed object.
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{
