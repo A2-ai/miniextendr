@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -130,36 +131,60 @@ def build(pkg, env, n, edit):
     return dict(samples), elapsed, (pkg / 'src/mxbench.so').stat().st_size
 
 
-def footprint(work, runtime):
+def elf_script(src, names):
+    # This is deliberately a two-link experiment, never a package install rule.
+    candidates = sorted(s for s in names if re.fullmatch(r'_R[a-zA-Z0-9_]+', s))
+    decoded = subprocess.check_output(['c++filt', '-s', 'rust', '-n'], text=True,
+                                      input=''.join(s + '\n' for s in candidates)).splitlines()
+    if len(candidates) != len(decoded):
+        raise ValueError('Unexpected Rust demangler output')
+    private = {s for s, d in zip(candidates, decoded) if s != d}
+    if not private or '_ReaderForPackage' in private:
+        raise ValueError('Expected Rust v0 definitions and a public C sentinel')
+    (src / 'local.map').write_text('{ local:\n' + ''.join(f'  {s};\n' for s in sorted(private)) + '};\n')
+    return private
+
+
+def footprint(work, runtime, elf):
     """Measure the fixed cost without a byte threshold tied to a Rust toolchain."""
     pkg = scaffold(work, runtime, 'standalone')
     src = pkg / 'src'
     env = dict(os.environ, CARGO_PROFILE='release', CARGO_TARGET_DIR=str(pkg / 'rust-target'))
-    # A C name with a leading underscore also starts with __R in Mach-O.
     (src / 'probe.c').write_text('void _ReaderForPackage(void) {}\n')
-    # Keep the no-export fixture free of unused imports.
     lib = src / 'rust/lib.rs'
     lib.write_text(lib.read_text().replace('use miniextendr_api::miniextendr;', ''))
     run(pkg, env, pkg, 'autoconf')
-    print('exports\tdll_bytes\tpublic_symbols\trust_v0_symbols', flush=True)
+    print('exports\tlink\tdll_bytes\tpublic_symbols\trust_v0_symbols', flush=True)
     darwin = sys.platform == 'darwin'
-    nm = ['nm', '-gUj'] if darwin else ['nm', '-D', '--defined-only', '--format=just-symbols']
+    nm = ['nm', '-gUj'] if darwin else ['nm', '-D', '--defined-only', '-j']
+    template = src / 'Makevars.in'
+    original = template.read_text()
     for n in (0, 2):
         generate(pkg, n, 0)
         if n:
             path = src / 'rust/exports.rs'
             path.write_text('use miniextendr_api::miniextendr;\n' + path.read_text())
-        run(pkg, env, pkg, 'bash', './configure')
-        run(pkg, env, src, 'R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
-        run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0')
-        dll = src / 'mxbench.so'
-        names = subprocess.check_output([*nm, dll], text=True).splitlines()
-        prefix = '_' if darwin else ''
-        missing = {prefix + s for s in ('R_init_mxbench', '_ReaderForPackage')} - set(names)
-        if missing:
-            raise ValueError(f'Native exports lost: {missing}')
-        rust = sum(s.startswith(prefix + '_R') and s != prefix + '_ReaderForPackage' for s in names)
-        print(n, dll.stat().st_size, len(names), rust, sep='\t', flush=True)
+        for mode in (('standard', 'elf-local') if elf else ('standard',)):
+            flags = '' if mode == 'standard' else '\nPKG_LIBS += -Wl,--version-script=local.map,--gc-sections\n'
+            template.write_text(original + flags)
+            run(pkg, env, pkg, 'bash', './configure')
+            run(pkg, env, src, 'R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
+            run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0')
+            dll = src / 'mxbench.so'
+            names = set(subprocess.check_output([*nm, dll], text=True).splitlines())
+            prefix = '_' if darwin else ''
+            missing = {prefix + s for s in ('R_init_mxbench', '_ReaderForPackage')} - names
+            if missing:
+                raise ValueError(f'Native exports lost: {missing}')
+            rust = sum(s.startswith(prefix + '_R') and s != prefix + '_ReaderForPackage' for s in names)
+            print(n, mode, dll.stat().st_size, len(names), rust, sep='\t', flush=True)
+            if elf:
+                wrappers = [(pkg / f).read_bytes() for f in ('R/mxbench-wrappers.R', 'src/rust/wasm_registry.rs')]
+                if mode == 'standard':
+                    public = names - elf_script(src, names)
+                    expected = wrappers
+                elif names != public or wrappers != expected:
+                    raise ValueError(f'ELF registration or export mismatch: {names ^ public}')
 
 
 def main():
@@ -170,15 +195,18 @@ def main():
     p.add_argument('--profile', choices=['release', 'dev'], default='release')
     p.add_argument('--core', action='store_true', help='compare monorepo core CGU=1 with the Cargo default')
     p.add_argument('--runtime', type=Path, action='append', help='checkout to compile against; repeat for A/B')
+    p.add_argument('--elf', action='store_true', help='compare a test-only ELF version script and section GC')
     args = p.parse_args()
+    if args.elf and not sys.platform.startswith('linux'):
+        p.error('--elf requires a native Linux runner')
     if min(args.sizes + [args.rounds]) < 1:
         p.error('sizes and rounds must be positive')
     root = Path(os.environ.get('CARGO_TARGET_DIR', Path.home() / '.cargo-target')).resolve()
     root.mkdir(exist_ok=True, parents=True)
     work = Path(tempfile.mkdtemp(prefix='mx-exports-', dir=root))
     print(f'Fixtures and logs: {work}', file=sys.stderr)
-    if args.footprint:
-        return footprint(work, ROOT)
+    if args.footprint or args.elf:
+        return footprint(work, ROOT, args.elf)
     cases = []
     for index, runtime in enumerate(args.runtime or [ROOT]):
         for variant in (['one', 'default'] if args.core else ['standalone']):
