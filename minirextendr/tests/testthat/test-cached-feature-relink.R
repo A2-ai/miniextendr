@@ -42,11 +42,6 @@ test_that("cached feature switches relink libraries and regenerate wrappers", {
     package <- basename(pkg)
     suppressMessages(create_miniextendr_package(pkg, open = FALSE, rstudio = FALSE))
     makevars <- readLines(sources[[layout]])
-    if (layout == "rpkg") {
-      # Only rpkg's own configure.ac fills in this macOS link switch.
-      expect_true(any(grepl("@DEV_LINK_FLAGS@", makevars, fixed = TRUE)))
-      makevars <- sub("@DEV_LINK_FLAGS@ ", "", makevars, fixed = TRUE)
-    }
     writeLines(makevars, file.path(pkg, "src/Makevars.in"))
     # Seed the registration directive that roxygen normally supplies before an
     # end-user build; exported R names are unnecessary for namespace probes.

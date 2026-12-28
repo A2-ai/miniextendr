@@ -44,6 +44,9 @@
 //!   does.
 //! - A joined tag (`@title`, `@keywords`, `@concept`, `@aliases`) folds its
 //!   wrapped lines onto one line.
+//! - `@importFrom`, `@importClassesFrom` and `@importMethodsFrom` keep
+//!   consecutive lines indented further than the tag.
+//!   A blank line or a return to the tag's indentation ends the name list.
 //! - A single-line tag (`@export`, `@noRd`, `@rdname topic`, ...) ends at its
 //!   line. Lines after it, up to the next tag, are rustdoc only.
 //! - Rustdoc keeps the leading prose and the rustdoc-only lines, and drops
@@ -59,8 +62,7 @@
 
 use std::collections::HashSet;
 
-/// Tags that allow multi-line content (continuation lines appended).
-/// All other tags are treated as single-line.
+/// Tags that accept every line up to the next tag, regardless of indentation.
 const MULTILINE_TAGS: &[&str] = &[
     "examples",
     "description",
@@ -88,6 +90,8 @@ const MULTILINE_TAGS: &[&str] = &[
     // NAMESPACE directives, free text).
     "examplesIf",
     "usage",
+    "eval",
+    "templateVar",
     "rawRd",
     "rawNamespace",
     "evalRd",
@@ -123,25 +127,6 @@ const JOINED_TAGS: &[&str] = &["title", "keywords", "concept", "aliases"];
 /// topic would silently change which page a function lands on.
 fn is_bare_topic_tag(tag: &str) -> bool {
     matches!(tag, "@name" | "@rdname")
-}
-
-/// Check if a tag name supports multi-line content.
-fn is_multiline_tag(tag: &str) -> bool {
-    // Extract the tag name from "@tagname ..." or "@tagname"
-    let tag_name = tag
-        .strip_prefix('@')
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or("");
-    MULTILINE_TAGS.contains(&tag_name)
-}
-
-/// Check if a tag's continuation lines are joined with a space (see [`JOINED_TAGS`]).
-fn is_joined_tag(tag: &str) -> bool {
-    let tag_name = tag
-        .strip_prefix('@')
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or("");
-    JOINED_TAGS.contains(&tag_name)
 }
 
 // region: doc lines
@@ -253,20 +238,23 @@ enum OpenTag {
     /// topic ([`is_bare_topic_tag`]): the non-blank lines, folded onto one
     /// line. A bare topic tag takes one line, then it is `Single`.
     Joined { bare_topic: bool },
+    /// The three import-from tags accept only lines indented past the tag.
+    ImportFrom { indent: usize },
     /// Any other tag: its own line only.
     Single,
 }
 
 impl OpenTag {
-    fn of(tag_line: &str) -> Self {
-        if is_multiline_tag(tag_line) {
-            Self::Multi
-        } else if is_joined_tag(tag_line) {
-            Self::Joined { bare_topic: false }
-        } else if is_bare_topic_tag(tag_line) {
-            Self::Joined { bare_topic: true }
-        } else {
-            Self::Single
+    fn of(line: &str) -> Self {
+        let tag_line = line.trim_start();
+        match roxygen_tag_name(tag_line) {
+            Some("importFrom" | "importClassesFrom" | "importMethodsFrom") => Self::ImportFrom {
+                indent: line.len() - tag_line.len(),
+            },
+            Some(name) if MULTILINE_TAGS.contains(&name) => Self::Multi,
+            Some(name) if JOINED_TAGS.contains(&name) => Self::Joined { bare_topic: false },
+            _ if is_bare_topic_tag(tag_line) => Self::Joined { bare_topic: true },
+            _ => Self::Single,
         }
     }
 }
@@ -279,7 +267,7 @@ fn classify(lines: &[DocLine]) -> Vec<LineRole> {
     for line in lines {
         let text = line.text.trim_start();
         let role = if text.starts_with('@') {
-            open = Some(OpenTag::of(text));
+            open = Some(OpenTag::of(&line.text));
             LineRole::TagStart
         } else {
             match open {
@@ -291,7 +279,13 @@ fn classify(lines: &[DocLine]) -> Vec<LineRole> {
                     }
                     LineRole::TagBody
                 }
-                Some(OpenTag::Single) => LineRole::Rustdoc,
+                Some(OpenTag::ImportFrom { indent }) if line.text.len() - text.len() > indent => {
+                    LineRole::TagBody
+                }
+                Some(OpenTag::ImportFrom { .. } | OpenTag::Single) => {
+                    open = Some(OpenTag::Single);
+                    LineRole::Rustdoc
+                }
             }
         };
         roles.push(role);
@@ -480,7 +474,10 @@ fn explicit_roxygen_tags_from_attrs(attrs: &[syn::Attribute]) -> Vec<String> {
                 let Some(last) = tags.last_mut() else {
                     continue;
                 };
-                if is_multiline_tag(last) {
+                if matches!(
+                    OpenTag::of(last),
+                    OpenTag::Multi | OpenTag::ImportFrom { .. }
+                ) {
                     if line.text.is_empty() {
                         pending_blanks += 1;
                     } else {

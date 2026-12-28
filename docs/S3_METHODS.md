@@ -525,7 +525,7 @@ pub fn format_percent(x: SEXP, _dots: ...) -> Vec<String> {
 What the macro does:
 
 1. Emits an R wrapper named `format.percent` (the `<generic>.<class>` convention).
-2. Adds `#' @method format percent` to the roxygen block. `devtools::document()` picks that up and writes `S3method(format, percent)` into `NAMESPACE`. You do not call `.S3method()` yourself.
+2. Adds `#' @method format percent` and, by default for a `pub fn`, `#' @export`. With both tags, roxygen2 writes `S3method(format,percent)` into `NAMESPACE`. You do not call `.S3method()` yourself.
 3. Registers the underlying C entry point via `distributed_slice`, same as every other `#[miniextendr]` function.
 
 Your Rust function receives exactly the arguments R dispatches with. For most S3 generics that is `(x, ...)`, so the first param is typed (`SEXP`, or a concrete type with `TryFromSexp`) and the last is `_dots: ...` to absorb the R-level `...`. If the generic takes more positional arguments (`vec_cast(x, to, ...)`), list them in order. A dotted one takes its R name with `r_name`, so the method keeps the generic's formals and their order, as `tools::checkS3methods()` expects:
@@ -542,6 +542,34 @@ pub fn as_data_frame_percent(
 ```
 
 `as.data.frame(p, NULL, TRUE)` then passes `row.names` and `optional` by position, as for a method written in R.
+
+### Register a standalone method without a help page
+
+For a base generic like `print`, use **both** `@noRd` and `@export`:
+
+```rust
+/// @noRd
+/// @export
+#[miniextendr(s3(generic = "print", class = "mx_hidden"), invisible)]
+pub fn show_hidden(x: f64, _dots: ...) -> f64 {
+    x
+}
+```
+
+After you regenerate the wrappers and run roxygen2, `NAMESPACE` contains
+`S3method(print,mx_hidden)` and there is no `man/print.mx_hidden.Rd`.
+This example tests dispatch: it returns the number invisibly without
+printing it.
+
+In R, `@export` alone can register a method without creating a page. On a
+Rust function, miniextendr can supply a title and parameter text, so
+`@export` alone still produces help. `@noRd` alone suppresses both the
+page and the automatic `@export`, leaving the method unregistered.
+
+To share existing help, use `@rdname topic` instead. For a dedicated page,
+write a title, parameter descriptions, a return value and examples. See
+[Documentation pages for standalone methods](#documentation-pages-for-standalone-methods).
+For delayed registration of `pkg::generic`, see the next section.
 
 ### Generics from a Suggests package
 

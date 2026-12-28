@@ -547,6 +547,7 @@ S3method(pm_s3_reseed,PmS3)
 S3method(print, "miniextendr::S3OnS7", print.S3OnS7)
 S3method(print,PrintedCounter)
 S3method(print,S3OnS7)
+S3method(print,mx_hidden)
 S3method(print,mx_receipt)
 S3method(quiet_nudge_gauge,VisibilityGauge)
 S3method(quota_check,QuotaChecker)
@@ -3189,6 +3190,8 @@ exportMethods(s4_tol)
 exportMethods(s4_topic_s4_value)
 exportMethods(s4_trait_Area_area)
 exportMethods(s4_trait_TopicProbe_topic_probe_value)
+importClassesFrom(methods,MethodDefinition)
+importClassesFrom(methods,classRepresentation)
 importFrom(R6,R6Class)
 importFrom(S7,
   S7_dispatch,
@@ -3218,6 +3221,10 @@ importFrom(methods,
   setGeneric,
   setMethod
 )
+importFrom(stats,
+  median,
+  sd
+)
 importFrom(vctrs,
   "%0%",
   field,
@@ -3244,4 +3251,6 @@ importFrom(vctrs,
   vec_ptype_full,
   vec_restore
 )
+importMethodsFrom(methods,initialize)
+importMethodsFrom(methods,show)
 useDynLib(miniextendr, .registration = TRUE)

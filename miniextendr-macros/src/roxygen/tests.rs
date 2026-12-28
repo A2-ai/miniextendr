@@ -1208,6 +1208,32 @@ fn test_push_multiline_tag() {
 }
 
 #[test]
+fn eval_and_template_var_keep_line_breaks_until_the_next_tag() {
+    let attrs = rustdoc_attrs(&[
+        "@eval paste0(",
+        "  # A comment must not swallow the expression.",
+        r#"  "@return A number.""#,
+        ")",
+        "@templateVar rule First sentence.",
+        "  Second sentence.",
+        "@template rules",
+        "@templateVar label Input",
+        r#"@eval "@title Demo""#,
+    ]);
+    assert_eq!(
+        explicit_roxygen_tags_from_attrs(&attrs),
+        [
+            "@eval paste0(\n  # A comment must not swallow the expression.\n  \"@return A number.\"\n)",
+            "@templateVar rule First sentence.\n  Second sentence.",
+            "@template rules",
+            "@templateVar label Input",
+            r#"@eval "@title Demo""#,
+        ]
+    );
+    assert!(kept_docs(&attrs).is_empty());
+}
+
+#[test]
 fn test_describein_keeps_continuation_lines() {
     // `@describeIn topic description` may wrap; the wrapped part is the rest
     // of the description and must not be dropped (#1476). The continuation
@@ -2218,6 +2244,58 @@ fn rustdoc_attrs(lines: &[&str]) -> Vec<syn::Attribute> {
 
 fn explicit_tags(lines: &[&str]) -> Vec<String> {
     explicit_roxygen_tags_from_attrs(&rustdoc_attrs(lines))
+}
+
+#[test]
+fn import_from_keeps_only_indented_continuations() {
+    for tag in ["importFrom", "importClassesFrom", "importMethodsFrom"] {
+        let first = format!("@{tag} pkg first");
+        let attrs = rustdoc_attrs(&[&first, "  second", "  third", "Rust only.", "@export"]);
+        assert_eq!(
+            explicit_roxygen_tags_from_attrs(&attrs),
+            [format!("{first}\n  second\n  third"), "@export".to_string()]
+        );
+        assert_eq!(kept_docs(&attrs), [" Rust only."]);
+    }
+}
+
+#[test]
+fn import_lists_stop_at_tags_blank_lines_and_matching_indent() {
+    let attrs = rustdoc_attrs(&[
+        "@importFrom stats median",
+        "  sd mad",
+        "  @importFrom utils head",
+        "  Rust-only note.",
+        "    Still Rust.",
+        "@importFrom utils tail",
+        "",
+        "    Rust code.",
+        "@import stats",
+        "  Not imported.",
+        "@export",
+        "  Not exported.",
+    ]);
+    assert_eq!(
+        explicit_roxygen_tags_from_attrs(&attrs),
+        [
+            "@importFrom stats median\n  sd mad",
+            "@importFrom utils head",
+            "@importFrom utils tail",
+            "@import stats",
+            "@export",
+        ]
+    );
+    assert_eq!(
+        kept_docs(&attrs),
+        [
+            "   Rust-only note.",
+            "     Still Rust.",
+            "",
+            "     Rust code.",
+            "   Not imported.",
+            "   Not exported.",
+        ]
+    );
 }
 
 #[test]

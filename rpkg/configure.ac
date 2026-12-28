@@ -578,15 +578,20 @@ if test -z "$CARGO_ENV_RUST_TARGET"; then
   CARGO_ENV_RUST_TARGET=`"$RUSTC" -vV 2>/dev/null | $SED -n 's/^host: //p'`
 fi
 
-dnl The integration package's macOS debug link otherwise retains every Rust
-dnl monomorphization. Hide Rust v0 names (Mach-O adds one leading underscore)
-dnl so dead stripping can keep __eh_frame within the 24-bit unwind offset.
-dnl Preserve all C exports, including registration and wrapper writers.
-DEV_LINK_FLAGS=
-case "$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE" in
-  *-apple-darwin:dev) DEV_LINK_FLAGS="-Wl,-dead_strip,-unexported_symbol,'__R*'" ;;
+dnl Darwin: preserve public C symbols while letting ld discard unused Rust code.
+dnl Host R cannot load wasm side modules. Do not pass Darwin flags to cross links.
+AC_ARG_VAR([MINIEXTENDR_DEAD_STRIP], [Set to 0 to disable Darwin Rust symbol localization])
+RUST_LINK_DEP=
+RUST_LINK_ARG=
+case "$host_os:$CARGO_ENV_RUST_TARGET:$MINIEXTENDR_DEAD_STRIP" in
+  darwin*:*-apple-darwin:0) ;;
+  darwin*:*-apple-darwin:*)
+    RUST_LINK_DEP='../rust-target/rust-link.rsp'
+    RUST_LINK_ARG="@$RUST_LINK_DEP"
+    ;;
 esac
-AC_SUBST([DEV_LINK_FLAGS])
+AC_SUBST([RUST_LINK_DEP])
+AC_SUBST([RUST_LINK_ARG])
 
 dnl Uppercase + s/-/_/g, e.g. aarch64-apple-darwin -> AARCH64_APPLE_DARWIN.
 CARGO_ENV_RUST_TARGET_UPPER=`echo "$CARGO_ENV_RUST_TARGET" | tr 'a-z-' 'A-Z_'`

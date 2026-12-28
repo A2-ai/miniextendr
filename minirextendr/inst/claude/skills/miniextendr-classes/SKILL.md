@@ -144,8 +144,9 @@ the blocks.
 - **vctrs dispatch**: the generated methods register on generics that the
   `@importFrom vctrs ...` lines bring into NAMESPACE. If vctrs dispatch fails,
   check those lines survived your last `document()` run.
-- **Method documentation**: `///` doc comments with `@param`/`@return` flow
-  into `man/` per method.
+- **Method documentation**: put `@param`, `@return` and `@examples` on the
+  method. Check where each appears on the generated page, especially when
+  several methods share it. See `miniextendr-roxygen`.
 
 ## Per-system notes
 

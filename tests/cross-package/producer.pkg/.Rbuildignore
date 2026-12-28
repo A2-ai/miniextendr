@@ -1,5 +1,6 @@
 ^LICENSE\.md$
 ^dev$
+^man-roxygen$
 
 # Build artifacts and generated files
 ^rust-target$

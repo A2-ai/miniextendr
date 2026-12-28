@@ -21,6 +21,7 @@ Common helpers from `tests/cross-package/justfile`:
 - `just build-all` - install both packages in dependency order
 - `just test-all` - run both test suites and the C ABI regression
 - `just test-abi` - compare the source and installed headers, then compile and run the C caller
+- `just test-darwin-links` - on macOS with Xcode's LLVM tools, relink each installed fixture's archive in a temporary library and run the C caller with only the producer, only the consumer, then both localized. The check compares the actual export set to the ordinary DLL minus the exact Rust definitions.
 - `just sync-headers` - copy `rpkg/inst/include/mx_abi.h` to both fixtures; run `just build-all` afterward
 - `just clean` - remove build artifacts and the package library
 - `just bench-interop` - run `bench-interop.R` against the installed packages

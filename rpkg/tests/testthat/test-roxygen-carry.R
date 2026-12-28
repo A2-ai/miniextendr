@@ -49,6 +49,19 @@ test_that("a markdown list in the leading prose stays a list", {
   )
 })
 
+test_that("wrapped import tags put every name in NAMESPACE", {
+  path <- getNamespaceInfo("miniextendr", "path")
+  ns <- parseNamespaceFile(basename(path), dirname(path))
+  from <- function(entries, package) {
+    unlist(lapply(entries, function(entry) {
+      if (is.list(entry) && identical(entry[[1L]], package)) entry[[2L]]
+    }))
+  }
+  expect_true(all(c("median", "sd") %in% from(ns$imports, "stats")))
+  expect_true(all(c("classRepresentation", "MethodDefinition") %in% from(ns$importClasses, "methods")))
+  expect_true(all(c("show", "initialize") %in% from(ns$importMethods, "methods")))
+})
+
 test_that("an example keeps its indentation and runs", {
   rd <- roxygen_carry_rd()
   examples <- roxygen_carry_section(rd, "\\examples")

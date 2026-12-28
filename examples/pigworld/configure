@@ -593,6 +593,9 @@ ac_unique_file="src/rust/lib.rs"
 ac_subst_vars='LTLIBOBJS
 LIBOBJS
 CARGO_NET_GIT_FETCH_WITH_CLI
+RUST_LINK_ARG
+RUST_LINK_DEP
+MINIEXTENDR_DEAD_STRIP
 VENDOR_OUT_CARGO
 VENDOR_OUT_USER_SET
 VENDOR_OUT
@@ -686,6 +689,7 @@ ENV_RUSTFLAGS
 CARGO_HOME
 CARGO_BUILD_TARGET
 VENDOR_OUT
+MINIEXTENDR_DEAD_STRIP
 CARGO_NET_GIT_FETCH_WITH_CLI'
 
 
@@ -1322,6 +1326,8 @@ Some influential environment variables:
               Cargo build target triple (e.g. aarch64-apple-darwin)
   VENDOR_OUT  Shared vendor cache root (optional; entries are keyed by
               vendor.tar.xz contents)
+  MINIEXTENDR_DEAD_STRIP
+              Set to 0 to disable Darwin Rust symbol localization
   CARGO_NET_GIT_FETCH_WITH_CLI
               Fetch cargo git deps via the system git CLI; "true" works around
               in-tree rustls/CA issues (default true)
@@ -2745,6 +2751,19 @@ CARGO_ENV_RUST_TARGET="$CARGO_BUILD_TARGET"
 if test -z "$CARGO_ENV_RUST_TARGET"; then
   CARGO_ENV_RUST_TARGET=`"$RUSTC" -vV 2>/dev/null | $SED -n 's/^host: //p'`
 fi
+
+
+RUST_LINK_DEP=
+RUST_LINK_ARG=
+case "$host_os:$CARGO_ENV_RUST_TARGET:$MINIEXTENDR_DEAD_STRIP" in
+  darwin*:*-apple-darwin:0) ;;
+  darwin*:*-apple-darwin:*)
+    RUST_LINK_DEP='../rust-target/rust-link.rsp'
+    RUST_LINK_ARG="@$RUST_LINK_DEP"
+    ;;
+esac
+
+
 
 CARGO_ENV_RUST_TARGET_UPPER=`echo "$CARGO_ENV_RUST_TARGET" | tr 'a-z-' 'A-Z_'`
 

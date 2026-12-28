@@ -12,9 +12,18 @@ producer_prose_links_probe(x)
 \arguments{
 \item{x}{An integer scalar, doubled by \code{\link[=producer_int_twice]{producer_int_twice()}}.}
 }
+\value{
+Twice the input plus one.
+}
 \description{
 Leading prose written for roxygen2: \code{Cargo.toml} sets
 \code{roxygen_prose_links = "keep"}, so \code{\link[=producer_int_twice]{producer_int_twice()}} and
 \code{\link[=producer_count_twice]{producer_count_twice()}} stay links on the generated page, as in the
 \verb{@param} below. Under the default they would lose their brackets.
+}
+\details{
+The input is doubled. One is added to the result.
+}
+\examples{
+producer_prose_links_probe(2L)
 }

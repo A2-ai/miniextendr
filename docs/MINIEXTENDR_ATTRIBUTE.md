@@ -73,14 +73,19 @@ The `///` comment is read line by line into the wrapper's `#'` block:
   ([rustdoc-only links](#rustdoc-only-links)).
 - A tag runs from its `@tag` line to the next one.
 - A multi-line tag (`@description`, `@details`, `@param`, `@return`,
-  `@examples`, `@examplesIf`, `@section`, ...) keeps its blank lines, which
-  start a new roxygen2 paragraph (or leave a blank line in an example). It
-  also keeps the indentation of its continuation lines, less the one space
-  after `///`. Trailing blank lines are dropped.
+  `@examples`, `@examplesIf`, `@eval`, `@templateVar`, `@section`, ...)
+  keeps its line breaks, so a `#` comment in R code ends at the newline.
+  Blank lines start a new paragraph or leave a blank line in an example.
+  Continuation lines keep their indentation, less the one space after `///`.
+  Trailing blank lines are dropped.
 - roxygen2 markdown reads a continuation indented 4 or more spaces after a
   blank line as a code block, as rustdoc does.
 - `@title`, `@keywords`, `@concept` and `@aliases` fold a wrapped line onto
   one line.
+- To wrap `/// @importFrom stats median`, indent the remaining names on
+  the next line, for example `///   sd mad`. The same rule applies to
+  `@importClassesFrom` and `@importMethodsFrom`. A blank line, a line no
+  further indented than the tag or a new tag ends the list.
 - A single-line tag (`@export`, `@noRd`, `@rdname topic`, ...) ends at its
   line. The lines after it, up to the next tag, stay in rustdoc only.
 - rustdoc keeps the leading prose and those rustdoc-only lines, and drops

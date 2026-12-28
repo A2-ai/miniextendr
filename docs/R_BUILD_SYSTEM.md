@@ -322,6 +322,19 @@ Key design decisions:
    configuration change relinks and regenerates the wrappers; a no-op install
    leaves the `.so` untouched.
 
+### Native macOS links
+
+The linker normally treats exported functions as reachable, even when the
+package never calls them. After Cargo builds the archive, `tools/link-rust.R`
+uses Xcode's `llvm-nm` and `llvm-cxxfilt` to identify Rust v0 definitions.
+The linker gets an exact list of names to hide plus `-dead_strip`. It still
+extracts the archive member containing the registrations. A prefix wildcard
+would also hide C functions such as `_ReaderForPackage`.
+
+If the tools cannot identify Rust symbols, the response file passes no flags.
+To compare with an ordinary link, set `MINIEXTENDR_DEAD_STRIP=0` when running
+`R CMD INSTALL`. This setting has no effect on Windows, Linux or webR.
+
 ### Our Makevars.win (Windows)
 
 ```makefile
