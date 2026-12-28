@@ -20,6 +20,18 @@ test_that("fixed-array [T; N] reader round-trips", {
   expect_equal(out$coords_3, df$coords_3)
 })
 
+test_that("fixed readers preserve first matches and declaration-order errors", {
+  df <- structure(list(3, 99, 2, 1, 7L), class = "data.frame", row.names = 1L,
+                  names = c("coords_3", "coords_3", "coords_2", "coords_1", "id"))
+  out <- reader_fixed_roundtrip(df)
+  expect_identical(out$id, 7L)
+  expect_identical(out$coords_3, 3)
+  names(df)[3] <- "unused"
+  expect_error(reader_fixed_roundtrip(df), "column `coords_2` is missing", fixed = TRUE)
+  df$id <- "wrong"
+  expect_error(reader_fixed_roundtrip(df), "column `id` could not be converted", fixed = TRUE)
+})
+
 test_that("pinned-width Vec<f64> reader round-trips (trailing NA padding preserved)", {
   df <- data.frame(
     name = c("a", "b", "c"),

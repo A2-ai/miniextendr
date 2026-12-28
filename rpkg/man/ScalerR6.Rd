@@ -6,8 +6,33 @@
 \alias{ScalerR6$Scaler$bump}
 \alias{ScalerR6$Scaler$set_mode}
 \title{ScalerR6 R6 Class}
+\value{
+\code{ScalerR6$Scaler$scale()}: The updated numeric value.
+}
 \description{
 ScalerR6 R6 Class
+}
+\details{
+\code{ScalerR6$Scaler$scale(.mx_self, x_factor)}: Multiply the stored value in place.
+
+\describe{
+\item{\code{x_factor}}{A non-missing multiplier.}
+}
+
+\code{ScalerR6$Scaler$bump(.mx_self, amount)}: Add an integer to the stored value.
+
+\describe{
+\item{\code{amount}}{Integer to add.}
+}
+
+\code{ScalerR6$Scaler$set_mode(.mx_self, mode)}: Select a processing mode.
+
+\describe{
+\item{\code{mode}}{One of "fast", "slow".}
+}
+}
+\examples{
+ScalerR6$Scaler$scale(ScalerR6$new(3), 2)
 }
 \section{Methods}{
 \subsection{Public methods}{

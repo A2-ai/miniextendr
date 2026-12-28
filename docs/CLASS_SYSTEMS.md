@@ -1636,12 +1636,20 @@ Method prose is emitted as `@description` (the class page supplies the
 The generator therefore adds `@title <R name>` (`run.Pipeline` above) to a
 split method unless the doc comment carries its own `@title`.
 
-Exception: R6 *instance* methods. They are emitted as `Class$set("public",
+Exception: *inherent* R6 instance methods. They are emitted as `Class$set("public",
 ...)` blocks, which roxygen2 folds into the class block (its R6 support
 introspects the generator and renders every method in the class page's
 Methods section). A method-level `@rdname` there would fail with "Block must
 contain only one @rdname", so the generator drops it; R6 static methods
 (`Class$fn`) split like any other.
+
+R6 trait methods live on a namespace attached to the generator, not in
+its public methods. Document the implementation in `impl Trait for Type`.
+The Details section shows the qualified call, such as
+`ScalerR6$Scaler$scale(.mx_self, x_factor)`, followed by its argument
+descriptions. Pass the object explicitly in `@examples`, for example
+`ScalerR6$Scaler$scale(ScalerR6$new(3), 2)`. The method name also identifies
+its result in Value.
 
 ### Impl-block doc tags
 
@@ -1679,12 +1687,14 @@ member itself) flows through, and their `@param` lines and choice text go into
 a `\describe` list. S4 and S7 statics
 (`Type_Trait_method()`) get `@param` lines, generated ones included. R6
 constructor and instance methods are documented on the class page whatever
-their tags, so they keep the generated line. The one exception is class
-systems whose
-methods are registered by assignment (S4 `setMethod()`, S7 `S7::method()`),
-where per-method `@param` would document arguments roxygen2 cannot see in
-`\usage`; those generators drop method `@param` tags to keep `R CMD check`
-quiet.
+their tags, so they keep the generated line.
+
+For an S4 instance method, `setMethod()` adds no method call to `\usage`.
+The generator puts explicit `@param` text in Details under the call, for
+example `s4_add(x, delta, ...)`. Two methods can describe `delta` differently
+without adding it to the constructor's Arguments. A method-level `@rdname`
+moves that list with the method. S7 method assignments still omit `@param`
+lines where roxygen2 cannot match them to a usage entry.
 
 A tag that flows through keeps its blank lines and indentation, as on a
 function; see

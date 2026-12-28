@@ -1,4 +1,4 @@
-error: `range` needs the numbers the parameter takes: `range = 1..=24` or `range = 0.0..`
+error: `range` needs the numbers the parameter takes: `range = 1..=24`, `range = 0.0..` or `range(1..=24, message = "...")`
  --> tests/ui/fn_limits.rs:6:32
   |
 6 | pub fn no_limits(#[miniextendr(range)] x: f64) -> f64 {

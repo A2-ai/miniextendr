@@ -7,6 +7,13 @@
 \description{
 EitherRoutePlanner R6 Class
 }
+\details{
+\code{EitherRoutePlanner$RouteLevel$level(.mx_self, level)}: Describe a level name or a number.
+
+\describe{
+\item{\code{level}}{One of "low", "mid", "high", or a number.}
+}
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{

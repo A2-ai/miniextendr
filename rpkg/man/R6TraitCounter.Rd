@@ -14,6 +14,17 @@ R6TraitCounter inherent methods (constructor and getters).
 
 \code{R6TraitCounter$new_r6trait()}: \code{R6TraitCounter$new_r6trait()} is another name for the constructor \code{R6TraitCounter$new()}.
 }
+\details{
+\code{R6TraitCounter$Counter$value(.mx_self)}: Get the current value.
+
+\code{R6TraitCounter$Counter$increment(.mx_self)}: Increment the counter by 1.
+
+\code{R6TraitCounter$Counter$checked_add(.mx_self, n)}
+
+\describe{
+\item{\code{n}}{Amount to add.}
+}
+}
 \section{Methods}{
 \subsection{Public methods}{
   \itemize{
