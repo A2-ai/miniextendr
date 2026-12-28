@@ -4196,6 +4196,51 @@ fn frame_selection_stops_at_the_first_match_for_every_requested_name() {
 }
 
 #[test]
+fn derived_reader_stops_on_conversion_failure_and_keeps_first_match() {
+    use miniextendr_api::{DataFrameRow, FromDataFrame};
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Record {
+        id: i32,
+        pair: [i32; 2],
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let frame = |expr| {
+            let calls = reads.clone();
+            let frame = DataFrame::try_from_sexp(r(expr).get()).unwrap();
+            let names = RVector::indexed_fn(5, move |i| {
+                calls.set(calls.get() + 1);
+                ["pair_2", "pair_2", "id", "pair_1", "unused"][i].to_owned()
+            })
+            .unwrap();
+            frame.as_sexp().set_names(names.as_sexp());
+            frame
+        };
+        let bad = frame("data.frame(a=2L,b=99L,c='wrong',d=1L,e=0L)");
+        let err = Vec::<Record>::from_dataframe(&bad).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("column `id` could not be converted"),
+            "{err}"
+        );
+        assert_eq!(reads.replace(0), 3);
+
+        let good = frame("data.frame(a=2L,b=99L,c=7L,d=1L,e=0L)");
+        let expected = [Record {
+            id: 7,
+            pair: [1, 2],
+        }];
+        assert_eq!(Vec::<Record>::from_dataframe(&good).unwrap(), expected);
+        assert_eq!(reads.get(), 4);
+        #[cfg(feature = "rayon")]
+        assert_eq!(Vec::<Record>::from_dataframe_par(&good).unwrap(), expected);
+    });
+}
+
+#[test]
 fn nested_projection_keeps_lazy_suffixes_and_first_matches_after_gc() {
     r_test_utils::with_r_thread(|| {
         let frame = DataFrame::try_from_sexp(r("data.frame(a=1L,b=2L,c=3L,d=4L)").get()).unwrap();
