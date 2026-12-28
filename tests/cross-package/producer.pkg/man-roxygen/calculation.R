@@ -1,0 +1,1 @@
+#' @details <%= gsub("[[:space:]]+", " ", explanation) %>
