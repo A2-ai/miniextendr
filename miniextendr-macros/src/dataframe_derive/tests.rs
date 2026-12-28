@@ -564,7 +564,8 @@ fn optional_struct_uses_the_inner_schema_and_nullable_companion() {
     assert!(code.contains(
         "< geom :: Point as :: miniextendr_api :: dataframe :: DataFrameRow > :: COLUMNS"
     ));
-    assert!(code.contains("scatter_column"));
+    assert!(code.contains("append_frame_columns"));
+    assert!(code.contains("__present_idx"));
     assert!(code.contains("read_optional_rows"));
     assert!(code.contains("fn rows_from_dataframe ("));
     assert!(!code.contains("fn rows_from_dataframe_par ("));

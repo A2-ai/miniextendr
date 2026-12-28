@@ -612,7 +612,7 @@ identify all invalid rows.
 
 #### Nested `DataFrameRow` enum fields
 
-When an enum variant field is itself a `DataFrameRow` enum, it flattens into prefixed columns at `into_dataframe()` time. The companion struct holds `Vec<Option<Inner>>` and builds the inner companion from the present rows with `From<Vec<Inner>>` → `into_named_columns()` → scatter to full-length column via `scatter_column`, which keeps each column's attributes (a factor column of the inner type stays a factor, `NA` in absent-variant rows).
+When an enum variant field is itself a `DataFrameRow` enum, the companion holds `Vec<Option<Inner>>`. It builds the child columns from the present rows and appends them directly to the parent. Each column keeps its attributes as it is scattered into the parent rows. For example, a factor stays a factor, with `NA` for rows of other variants.
 
 | Mode | Rust field annotation | Companion struct type | R column(s) | NA behavior |
 |------|-----------------------|-----------------------|-------------|-------------|

@@ -382,6 +382,8 @@ jobs:
             # it is built from is in the `r` list.
             showcase:
               - 'examples/pigworld/**'
+              - 'tests/perf/bench-exports.py'
+              - 'tests/perf/check-exports.R'
             docs:
               - 'rpkg/man/**'
               - '**/*.rs'
@@ -2054,6 +2056,9 @@ jobs:
       - name: Configure Linux
         run: |
           echo "LD_LIBRARY_PATH=$(R RHOME)/lib" >> "$GITHUB_ENV"
+
+      - name: Compare normal and localized ELF exports in a temporary scaffold
+        run: just bench-exports --elf
 
       - name: Build and test cross-package packages
         working-directory: tests/cross-package
