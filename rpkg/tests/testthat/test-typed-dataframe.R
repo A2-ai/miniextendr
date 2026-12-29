@@ -26,6 +26,28 @@ test_that("typed_df_theoph_nrow returns row count for a valid data.frame", {
   expect_identical(typed_df_theoph_nrow(df0), 0L)
 })
 
+test_that("typed projections count matrix and array rows, not their cells", {
+  df <- theoph_full(2L)
+  df$subject <- matrix(1:6, 2L, 3L)
+  df$flag <- I(array(1:8, c(2L, 2L, 2L)))
+  expect_identical(typed_df_theoph_nrow(df), 2L)
+  out <- miniextendr:::typed_df_project(df)
+  expect_identical(out$subject, df$subject)
+  expect_identical(out$flag, df$flag)
+  expect_identical(nrow(out), 2L)
+  expect_identical(typed_df_strict_sum_x(structure(
+    list(x = matrix(1:4, 2L, 2L)), class = "data.frame", row.names = 1:2
+  )), 10L)
+
+  bad <- unclass(theoph_full(4L))
+  bad$subject <- matrix(1:4, 2L, 2L)
+  bad$flag <- matrix(1:4, 1L, 4L)
+  class(bad) <- "data.frame"
+  msg <- conditionMessage(expect_error(typed_df_theoph_nrow(bad)))
+  expect_match(msg, "column `subject`: expected 4 rows, got 2", fixed = TRUE)
+  expect_match(msg, "column `flag`: expected 4 rows, got 1", fixed = TRUE)
+})
+
 test_that("typed_df_theoph_sum_conc folds the numeric column", {
   df <- theoph_full(5L)
   expect_equal(

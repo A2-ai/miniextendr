@@ -20,6 +20,63 @@ fn check_independent(make: impl Fn() -> DataFrame, expected: &[&str]) {
 }
 
 #[test]
+fn projection_matrix_rows_are_independent_of_cell_count() {
+    use miniextendr_api::{RVector, TryFromSexp};
+
+    #[::miniextendr_api::miniextendr(dataframe(columns))]
+    struct Required {
+        x: RVector<i32>,
+    }
+
+    #[::miniextendr_api::miniextendr(dataframe(columns))]
+    struct Optional {
+        x: Option<RVector<i32>>,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        for (rows, cells, expr) in [
+            (
+                2,
+                6,
+                "structure(list(x=matrix(1:6,2,3)),class='data.frame',row.names=1:2)",
+            ),
+            (
+                3,
+                0,
+                "structure(list(x=matrix(integer(),3,0)),class='data.frame',row.names=1:3)",
+            ),
+            (
+                0,
+                0,
+                "structure(list(x=matrix(integer(),0,3)),class='data.frame',row.names=integer())",
+            ),
+        ] {
+            let object = unsafe {
+                miniextendr_api::OwnedProtect::new(
+                    miniextendr_api::expression::r_eval_str_global(expr).unwrap(),
+                )
+            };
+            let df = DataFrame::try_from_sexp(object.get()).unwrap();
+            let required = Required::try_from(&df).unwrap();
+            let optional = Optional::try_from(&df).unwrap();
+            assert_eq!(required.nrow(), rows);
+            assert_eq!(optional.nrow(), rows);
+            assert_eq!(required.x.len(), cells);
+            for projected in [
+                required.into_dataframe().unwrap(),
+                optional.into_dataframe().unwrap(),
+            ] {
+                assert_eq!(projected.nrow(), rows);
+                assert_eq!(
+                    projected.as_sexp().vector_elt(0),
+                    object.get().vector_elt(0)
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn optional_projection_labels_follow_fields_not_output_positions() {
     use miniextendr_api::{DataFrameError, RVector};
 
