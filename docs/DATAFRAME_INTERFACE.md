@@ -103,6 +103,13 @@ let df   = rows.into_dataframe_par()?;          // #777 flattened (column,row-ra
 let rows = Vec::<Point>::from_dataframe_par(&df)?; // #765 off-main-thread row assembly
 ```
 
+The parallel reader converts and validates columns on R's main thread.
+Workers then move cells from fixed columns into rows in input order. This
+includes strings, list cells, fixed arrays, `width` fields and paired map
+columns. Runtime-width `expand` fields still read shared columns by index.
+Rows containing nested structs or factors use the sequential reader so those
+fields need not be `Send`.
+
 Dropping `_par` (building without the `rayon` feature) degrades cleanly to the
 sequential call — the verb name is stable across feature sets.
 
