@@ -1967,18 +1967,25 @@ pub(super) fn expanded_elem_idents(key: &str, n: usize) -> Vec<syn::Ident> {
 
 // region: Generated column lists
 
-/// A literal label and its value, or a block emitting a runtime number
-/// of columns into __mx_columns. Expansion order is R column order.
+/// Expansion order is R column order. Optional projection fields have
+/// fixed labels but only consume an output position when present.
 enum FrameColumn {
     Fixed(String, TokenStream),
+    Optional(String, TokenStream),
     Expand(TokenStream),
 }
 
-/// A fixed schema uses the same direct fill as list!. When only part of
-/// the schema is fixed, index its name table independently of the output
-/// positions. Even a very wide expansion needs just one rooted accumulator.
-fn assemble_frame(columns: Vec<FrameColumn>, rows: TokenStream) -> TokenStream {
-    let dynamic = columns.iter().any(|c| matches!(c, FrameColumn::Expand(_)));
+/// A fixed schema uses the same direct fill as list!. For dynamic lists
+/// the label table is indexed independently of the output positions.
+fn assemble_columns(columns: Vec<FrameColumn>, capacity: Option<TokenStream>) -> TokenStream {
+    let push_static = |index: usize, value: TokenStream| {
+        quote! {
+            ::miniextendr_api::ListAccumulator::push_static(
+                &mut __mx_columns, &__MX_NAMES, #index, #value,
+            );
+        }
+    };
+    let dynamic = columns.iter().any(|c| !matches!(c, FrameColumn::Fixed(..)));
     let mut names = Vec::new();
     let mut values = Vec::new();
     for column in columns {
@@ -1987,20 +1994,31 @@ fn assemble_frame(columns: Vec<FrameColumn>, rows: TokenStream) -> TokenStream {
                 let index = names.len();
                 names.push(name);
                 values.push(if dynamic {
-                    quote! {
-                        ::miniextendr_api::ListAccumulator::push_static(
-                            &mut __mx_columns, &__MX_NAMES, #index, #value,
-                        );
-                    }
+                    push_static(index, value)
                 } else {
                     value
+                });
+            }
+            FrameColumn::Optional(name, field) => {
+                let push = push_static(
+                    names.len(),
+                    quote!(::miniextendr_api::RVector::as_sexp(&__mx_col)),
+                );
+                names.push(name);
+                values.push(quote! {
+                    if let ::core::option::Option::Some(__mx_col) = #field {
+                        #push
+                    }
                 });
             }
             FrameColumn::Expand(block) => values.push(block),
         }
     }
-    let list = if dynamic {
-        let capacity = names.len();
+    if dynamic {
+        let capacity = capacity.unwrap_or_else(|| {
+            let fixed = names.len();
+            quote!(#fixed)
+        });
         let template = (!names.is_empty()).then(|| {
             quote! {
                 static __MX_NAMES: ::miniextendr_api::list::StaticStrings =
@@ -2011,13 +2029,16 @@ fn assemble_frame(columns: Vec<FrameColumn>, rows: TokenStream) -> TokenStream {
             #template
             let mut __mx_columns = ::miniextendr_api::ListAccumulator::named(#capacity);
             #(#values)*
-            *__mx_columns.into_list()
+            __mx_columns.into_list()
         }}
     } else {
-        let list = crate::list_macro::fixed_list(TokenStream::new(), &values, Some(&names), None);
-        quote! { (*#list) }
-    };
-    quote! { #list.set_data_frame_class().set_row_names_int(#rows) }
+        crate::list_macro::fixed_list(TokenStream::new(), &values, Some(&names), None)
+    }
+}
+
+fn assemble_frame(columns: Vec<FrameColumn>, rows: TokenStream) -> TokenStream {
+    let list = assemble_columns(columns, None);
+    quote! { (*#list).set_data_frame_class().set_row_names_int(#rows) }
 }
 
 /// Struct rows and split partitions both expand dense sequences, padding

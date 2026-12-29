@@ -179,3 +179,12 @@ test_that("typed projections batch bad lengths, types and missing columns", {
   expect_match(msg, "missing required column `conc`")
   expect_match(msg, "column `flag`: expected 3 rows, got 1")
 })
+
+test_that("optional projection names stay private across changes in width", {
+  narrow <- theoph_full(3L)
+  wide <- theoph_with_flag(3L)
+  first <- miniextendr:::typed_df_project(wide)
+  names(first)[1L] <- "edited"
+  expect_identical(miniextendr:::typed_df_project(narrow), narrow)
+  expect_identical(miniextendr:::typed_df_project(wide), wide)
+})
