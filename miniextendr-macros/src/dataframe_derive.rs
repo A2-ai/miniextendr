@@ -3981,10 +3981,11 @@ fn derive_struct_dataframe(
 
                     extracts.push(map_reader(&keys_var, &keys_col_name, key_ty, false));
                     extracts.push(map_reader(&vals_var, &vals_col_name, val_ty, false));
+                    let unique = unique_map_keys(map_ty);
                     extracts.push(quote! {
-                        __mx_reader.check_map_lengths(#base, |__i| {
-                            ::core::option::Option::Some((#keys_var[__i].len(), #vals_var[__i].len()))
-                        });
+                        __mx_reader.check_map(#base, |__i| {
+                            ::core::option::Option::Some((#keys_var[__i].as_slice(), #vals_var[__i].len()))
+                        }, #unique);
                     });
 
                     seq_decls.push(quote! { let mut #keys_it_var = ::core::iter::IntoIterator::into_iter(#keys_var); });
@@ -4645,6 +4646,23 @@ pub(super) struct VariantInfo {
 // endregion
 
 // region: Shared frame readers and enum expansion
+
+/// The same key bounds as the map itself, including `Ord` without `Hash`.
+fn unique_map_keys(ty: &syn::Type) -> TokenStream {
+    let ordered = matches!(field_type(ty), syn::Type::Path(path)
+        if path.path.segments.last().is_some_and(|s| s.ident == "BTreeMap"));
+    let set = if ordered {
+        quote!(::std::collections::BTreeSet)
+    } else {
+        quote!(::std::collections::HashSet)
+    };
+    quote! {
+        |__keys| {
+            let mut __seen = #set::new();
+            ::core::iter::Iterator::all(&mut __keys.iter(), |__key| __seen.insert(__key))
+        }
+    }
+}
 
 /// Struct maps treat NULL cells as empty. In an enum they mark an absent variant.
 fn map_reader(var: &syn::Ident, name: &str, ty: &syn::Type, optional: bool) -> TokenStream {

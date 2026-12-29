@@ -332,6 +332,19 @@ test_that("paired map columns reject unequal lengths instead of dropping entries
   expect_equal(lengths(with_int_map_roundtrip(df)$tally_keys), integer(5))
 })
 
+test_that("map keys must be unique within a row, not across rows", {
+  df <- data.frame(id = 1:4)
+  df$tally_keys <- I(list(c(7L, 7L), 1:10, c(4L, 5L, 4L), c(1:10, 1L)))
+  df$tally_values <- I(lapply(df$tally_keys, as.double))
+  msg <- "map column `tally`: duplicate keys (rows 1, 3, 4)"
+  expect_error(with_int_map_roundtrip(df), msg, fixed = TRUE)
+  if (exists("with_int_map_roundtrip_par", mode = "function")) {
+    expect_error(with_int_map_roundtrip_par(df), msg, fixed = TRUE)
+  }
+  df$tally_keys <- I(list(7:8, 1:10, 4:6, 1:11))
+  expect_identical(unclass(with_int_map_roundtrip(df)$tally_keys), unclass(df$tally_keys))
+})
+
 test_that("non-String-keyed map gctorture fixture exercises empty-map row", {
   expect_no_error(miniextendr:::gc_stress_reader_int_map())
 })
