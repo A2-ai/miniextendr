@@ -79,7 +79,10 @@ Handwritten projections get `FromDataFrame` too: implement
 `TryFrom<&DataFrame, Error = DataFrameError>` for the projection, not both
 traits. A parallel read uses the same conversion for projections.
 
-`nrow()` counts rows and `ncol()` counts present columns. If every field is
+`nrow()` counts rows and `ncol()` counts present columns. Validation, `nrow()`
+and writing all use R's `NROW` for each column. A 2 by 3 matrix is a two-row
+column; the `RVector` still has six cells in R's column-major order, and writing
+the projection preserves the dimensions. If every field is
 optional, the macro adds a private row count so a projection with no columns
 can still represent a nonempty frame. Put `#[derive(Default)]` below the
 attribute to construct an empty projection in Rust and then set its fields.
@@ -155,6 +158,12 @@ to each active variant's field assemblers. Struct-flatten/nested-enum paths dens
 sub-frame (keeping only present rows) before recursing into the inner reader. `BTreeMap`
 round-trips byte-for-byte (sorted key order); `HashMap` preserves the key→value
 associations but not the (non-deterministic) column order.
+
+Fixed fields and `expand` fields in one row schema share a scan of the frame's
+names. The first `expand` field finishes the scan, including names needed by
+later fields. Each expansion uses its own numeric suffix order, starting at `_1`
+and stopping at its first gap. For example, `x_1`, `x_3`, `y_2`, `y_1` yield
+one value for `x` and two for `y`. Duplicate names use their first occurrence.
 
 For paired map columns, each row that supplies the field must have as many keys as
 values, and the keys must be unique within that row. Both readers report mismatched

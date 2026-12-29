@@ -424,53 +424,6 @@ impl DataFrame {
         T::try_from_sexp(child.get()).map(Some)
     }
 
-    /// Read a derived `expand` field in numeric suffix order, up to the first
-    /// gap. The prefix includes the separator. Keep only positions across R
-    /// calls, never borrowed names or unrooted column values.
-    #[doc(hidden)]
-    pub fn expanded_columns<T>(
-        &self,
-        prefix: &str,
-        conversion_error: &str,
-    ) -> Result<Vec<Vec<Option<T>>>, String>
-    where
-        Vec<Option<T>>:
-            TryFromSexp<Access: crate::from_r::access::RawReadable, Error: std::fmt::Display>,
-    {
-        let mut positions = Vec::new();
-        for (i, name) in self.as_list().text_names() {
-            if let Some(suffix) = name.strip_prefix(prefix)
-                && crate::markers::is_column_index(suffix.as_bytes(), 0)
-                && let Ok(k) = suffix.parse::<usize>()
-            {
-                positions.push((k, usize::try_from(i).expect("nonnegative list position")));
-            }
-        }
-        // Sort by position within each suffix so duplicate names retain the
-        // first match. A large sparse suffix never determines an allocation.
-        positions.sort_unstable();
-        positions.dedup_by_key(|(k, _)| *k);
-        let nrow = self.nrow();
-        let mut columns = Vec::with_capacity(positions.len());
-        for (k, i) in positions {
-            if k != columns.len() + 1 {
-                break;
-            }
-            let column = self
-                .column_index::<Vec<Option<T>>>(i)
-                .map_err(|e| format!("column `{prefix}{k}` {conversion_error}: {e}"))?
-                .expect("position from this frame's names");
-            if column.len() != nrow {
-                return Err(format!(
-                    "column `{prefix}{k}` has length {} but data.frame has {nrow} rows",
-                    column.len()
-                ));
-            }
-            columns.push(column);
-        }
-        Ok(columns)
-    }
-
     /// Get the raw SEXP of the first matching column, without rooting it.
     #[inline]
     pub fn column_raw(&self, name: &str) -> Option<SEXP> {
@@ -1913,8 +1866,10 @@ pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
 
 /// R's NROW counts the first axis, not all cells. Ordinary vectors and
 /// arrays need only metadata; classed columns can override dim or length.
+/// R's own vector classes have no such methods, so a factor or a date does
+/// not pay for a call.
 fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
-    if !column.is_object() {
+    if !column.is_object() || has_only_base_vector_classes(column.get()) {
         let dim = column.get_dim();
         return if dim.is_nil() {
             Ok(column.len())
@@ -1927,6 +1882,17 @@ fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
         .quoted_arg(column.get())
         .eval_base_as::<usize>()
         .map_err(|e| DataFrameError::Conversion(e.to_string()))
+}
+
+fn has_only_base_vector_classes(column: SEXP) -> bool {
+    const PLAIN: [&str; 6] = ["factor", "ordered", "Date", "POSIXct", "POSIXt", "difftime"];
+    let class = column.get_class();
+    class.is_character()
+        && (0..class.xlength()).all(|i| {
+            class
+                .string_elt_str(i)
+                .is_some_and(|name| PLAIN.contains(&name))
+        })
 }
 // endregion
 

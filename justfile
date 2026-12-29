@@ -1841,6 +1841,11 @@ vendor-sync-check:
 lint-sync-check:
     cargo check --manifest-path=miniextendr-lint/Cargo.toml
 
+# Trace authored doc tags after wrapper generation; optionally save every tag.
+roxygen-inventory report="":
+    Rscript --vanilla scripts/test-roxygen-inventory.R
+    Rscript --vanilla scripts/roxygen-inventory.R {{if report == "" { "" } else { quote(report) }}}
+
 # Verify the committed NAMESPACE / man are in sync with #[miniextendr] Rust source,
 # and that the host wrapper-gen pass produces non-stub generated files.
 #

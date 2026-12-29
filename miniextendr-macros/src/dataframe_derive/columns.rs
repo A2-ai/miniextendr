@@ -80,7 +80,7 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
     let mut empty_rows = TokenStream::new();
     let mut row_count_field = None;
     let nrow = if let Some((id, _, _)) = columns.iter().find(|(_, _, optional)| !optional) {
-        quote!(self.#id.len())
+        quote!(::miniextendr_api::RVector::column_rows(&self.#id).unwrap_or(0))
     } else {
         let mut fallback = String::from("__mx_empty_rows");
         while columns
@@ -102,7 +102,7 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
         let ids = columns.iter().map(|(id, _, _)| id);
         quote! {
             #(if let ::core::option::Option::Some(__mx_col) = &self.#ids {
-                return __mx_col.len();
+                return ::miniextendr_api::RVector::column_rows(__mx_col).unwrap_or(0);
             })*
             self.#fallback
         }

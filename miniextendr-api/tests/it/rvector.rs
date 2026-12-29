@@ -4192,6 +4192,69 @@ fn frame_selection_stops_at_the_first_match_for_every_requested_name() {
 }
 
 #[test]
+fn mixed_reader_shares_one_lazy_scan_across_expansion_bases() {
+    use miniextendr_api::{DataFrameRow, FromDataFrame};
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Mixed {
+        id: i32,
+        #[dataframe(expand, rename = "v_2")]
+        second: Vec<i32>,
+        #[dataframe(expand)]
+        v: Vec<i32>,
+        end: i32,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let frame = |expr| {
+            let calls = reads.clone();
+            let frame = DataFrame::try_from_sexp(r(expr).get()).unwrap();
+            let names = RVector::indexed_fn(9, move |i| {
+                calls.set(calls.get() + 1);
+                [
+                    "v_2_1", "v_2", "id", "v_1", "end", "v_2_1", "v_2_3", "v_2_02", "unused",
+                ][i]
+                    .to_owned()
+            })
+            .unwrap();
+            frame.as_sexp().set_names(names.as_sexp());
+            frame
+        };
+        let bad = frame("data.frame(a=10L,b=2L,c='bad',d=1L,e=8L,f=90L,g=30L,h=20L,i=0L)");
+        let err = Vec::<Mixed>::from_dataframe(&bad).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("column `id` could not be converted"),
+            "{err}"
+        );
+        assert_eq!(reads.replace(0), 3);
+
+        let input = "data.frame(a=10L,b=2L,c=7L,d=1L,e=8L,f=90L,g=30L,h=20L,i=0L)";
+        let expected = [Mixed {
+            id: 7,
+            second: vec![10],
+            v: vec![1, 2],
+            end: 8,
+        }];
+        assert_eq!(
+            Vec::<Mixed>::from_dataframe(&frame(input)).unwrap(),
+            expected
+        );
+        assert_eq!(reads.replace(0), 9);
+        #[cfg(feature = "rayon")]
+        {
+            assert_eq!(
+                Vec::<Mixed>::from_dataframe_par(&frame(input)).unwrap(),
+                expected
+            );
+            assert_eq!(reads.get(), 9);
+        }
+    });
+}
+
+#[test]
 fn derived_reader_stops_on_conversion_failure_and_keeps_first_match() {
     use miniextendr_api::{DataFrameRow, FromDataFrame};
     use std::{cell::Cell, rc::Rc};
