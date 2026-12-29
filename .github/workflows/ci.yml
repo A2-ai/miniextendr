@@ -490,6 +490,9 @@ jobs:
         with:
           lfs: true
 
+      - name: Test performance summaries
+        run: python3 tests/perf/test_compare.py
+
       - name: Install just
         uses: taiki-e/install-action@just
 
@@ -1607,6 +1610,24 @@ jobs:
       - name: Print the sccache server log
         if: always()
         uses: ./.github/actions/sccache-log
+
+  performance-summary:
+    name: Compare weekly measurements
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [r-tests, minirextendr]
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare with the last available successful main schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/perf/compare.py "$RUNNER_TEMP/current" --ci >> "$GITHUB_STEP_SUMMARY"
 
   # ===========================================================================
   # R Package: Test suite (Linux only)
