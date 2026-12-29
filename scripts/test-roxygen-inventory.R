@@ -22,3 +22,84 @@ writeLines(c("\\name{combined}", "\\value{Different text.}"), file.path(pkg, "ma
 rows <- inventory(pkg, "wrapper.R")
 stopifnot(identical(rows$status, c("rendered", "review wrapper", "review Rd",
                                    "noRd", "no origin", "no topic")))
+
+# A tag on a second impl moves to the class header. A method on that impl
+# must not borrow a match from the constructor or from a different topic.
+writeLines(c(
+  "impl Split {",
+  "/// @param x Same words.", "fn new() {}", "}",
+  "/// @title Shared heading", "/// @param value First value.", "impl Split {",
+  "/// @param x Same words.", "fn missing() {}", "}",
+  "/// @title Shared heading", "impl Other {}",
+  "/// @details See [helper()] and [these notes](crate::notes()) and [`a`][self::a].",
+  "fn links() {}",
+  "/// @details See [helper()] and [wrong label](crate::notes()).", "fn lost() {}",
+  "pub struct Sidecar {", "/// @field item Default text.", "pub item: String,", "}",
+  "/// @field item Actual text.", "impl Sidecar {}"
+), file.path(pkg, "src/rust/classes.rs"))
+writeLines(c(
+  "# Generated from Rust impl `Split` (classes.rs:1:6)", "# Split::new (classes.rs:3:8)",
+  "#' @title Shared heading", "#' @name Split", "#' @rdname Split",
+  "#' @param value First value.", "Split <- list()",
+  "#' @param x Same words.",
+  "# Generated from Rust impl `Split` (classes.rs:7:6)",
+  "# Split::missing (classes.rs:9:8)", "#' @rdname Split",
+  "# Generated from Rust impl `Other` (classes.rs:12:6)", "#' @name Other",
+  "# Generated from Rust source (classes.rs:14:1)",
+  "#' @details See [helper()] and these notes and `a`.", "links <- function() {}",
+  "# Generated from Rust source (classes.rs:16:1)",
+  "#' @details See [helper()] and wrong label.", "lost <- function() {}",
+  "# Generated from Rust impl `Sidecar` (classes.rs:22:6)",
+  "#' @name Sidecar", "#' @field item Actual text."
+), file.path(pkg, "R/classes.R"))
+writeLines(c("\\name{Split}", "\\title{Shared heading}",
+             "\\arguments{\\item{value}{First value.}\\item{x}{Same words.}}"),
+           file.path(pkg, "man/split.Rd"))
+writeLines(c("\\name{links}", "\\details{See \\code{\\link[=helper]{helper()}} and these notes and \\code{a}.}"),
+           file.path(pkg, "man/links.Rd"))
+writeLines(c("\\name{lost}", "\\details{See \\code{\\link[=helper]{helper()}} and another label.}"),
+           file.path(pkg, "man/lost.Rd"))
+sidecar <- file.path(pkg, "man/sidecar.Rd")
+writeLines(c("\\name{Sidecar}", "\\describe{\\item{\\code{item}}{Actual text.}}"), sidecar)
+class_rows <- function() {
+  rows <- inventory(pkg, "classes.R")
+  rows[rows$file == "classes.rs", ]
+}
+classes <- class_rows()
+stopifnot(identical(classes$status, c("rendered", "rendered", "rendered", "review wrapper",
+                                     "review wrapper", "rendered", "review Rd",
+                                     "overridden field", "rendered")))
+# An unrelated impl immediately below a struct cannot override that struct's field.
+path <- file.path(pkg, "src/rust/classes.rs")
+original <- readLines(path)
+writeLines(sub("struct Sidecar", "struct Unrelated", original), path)
+stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "rendered")))
+writeLines(original, path)
+# An override must reach the right field, not just some prose on the page.
+writeLines(c("\\name{Sidecar}", "\\describe{\\item{\\code{other}}{Actual text.}}"), sidecar)
+stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "review Rd")))
+
+# A competing title has to come from a wrapper on this page. In particular,
+# a shared page must not hide a missing title just because it has @rdname.
+writeLines(c("/// @title First heading", "fn first() {}",
+             "/// @title Second heading", "fn second() {}"), file.path(pkg, "src/rust/titles.rs"))
+writeLines(c("# Generated from Rust fn `first` (titles.rs:2:1)",
+             "#' @title First heading", "#' @rdname together",
+             "# Generated from Rust fn `second` (titles.rs:4:1)",
+             "#' @title Second heading", "#' @rdname together"), file.path(pkg, "R/titles.R"))
+heading_status <- function(title) {
+  writeLines(c("\\name{together}", title), file.path(pkg, "man/headings.Rd"))
+  rows <- inventory(pkg, "titles.R")
+  rows$status[rows$file == "titles.rs"]
+}
+stopifnot(identical(heading_status("\\title{First heading}"), c("rendered", "shared title")),
+          identical(heading_status("\\title{Unrelated heading}"), rep("review Rd", 2)),
+          identical(words("\\title{as.\\if{html}{\\out{<class>}}() Test}"), "as class Test"))
+
+# Saving the report must precede the error. The fixture has one missing
+# wrapper comment, one missing Rd description and one absent topic.
+report <- tempfile()
+output <- capture.output(err <- tryCatch(check_inventory(rows, report), error = identity))
+stopifnot(inherits(err, "error"), length(output) == 3L,
+          all(output %in% readLines(report)), length(readLines(report)) == nrow(rows))
+check_inventory(rows[rows$status %in% c("rendered", "noRd", "no origin"), ])

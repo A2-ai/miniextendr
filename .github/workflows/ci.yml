@@ -546,10 +546,12 @@ jobs:
         # Generate the wrappers in source mode before sealing inst/vendor.tar.xz.
         run: just wrappers-sync-check
 
-      - name: Trace authored roxygen tags into the regenerated help
+      - name: Check authored roxygen tags against regenerated help
+        id: roxygen
         run: just roxygen-inventory "$RUNNER_TEMP/roxygen-inventory.txt"
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && steps.roxygen.outcome != 'skipped' }}
         with:
           name: roxygen-inventory
           path: ${{ runner.temp }}/roxygen-inventory.txt
