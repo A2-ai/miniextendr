@@ -24,7 +24,7 @@ pub use group::{GroupDeclaration, GroupKey, GroupedDataFrame, RealKey, group_row
 
 mod reader;
 #[doc(hidden)]
-pub use reader::ColumnReader;
+pub use reader::{ColumnProjection, ColumnReader};
 
 mod shape;
 pub use shape::{DataFrameShape, SplitResults};

@@ -1,5 +1,6 @@
 //! `#[miniextendr(dataframe(columns))]`: a projection over rooted R vectors.
 
+use super::{FrameColumn, assemble_columns};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -54,63 +55,27 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
     let sorted: Vec<_> = labels.into_iter().collect();
     let mut reads = TokenStream::new();
     let mut values = TokenStream::new();
-    let mut writes = TokenStream::new();
+    let mut writes = Vec::with_capacity(columns.len());
     let required = columns.iter().filter(|(_, _, optional)| !optional).count();
     let mut ncol = quote!(#required);
     for (i, (&(id, vector, optional), label)) in columns.iter().zip(&names).enumerate() {
         let index = sorted.partition_point(|name| name < label);
         let local = format_ident!("__mx_column_{i}");
-        let missing = if optional {
+        if optional {
             values.extend(quote!(#id: #local,));
             ncol.extend(quote!(+ <usize as ::core::convert::From<bool>>::from(self.#id.is_some())));
-            writes.extend(quote! {
-                if let ::core::option::Option::Some(__mx_col) = self.#id {
-                    ::miniextendr_api::NamedListBuilder::push(&mut __mx_builder, #label, __mx_col);
-                }
-            });
-            quote!()
+            writes.push(FrameColumn::Optional(label.clone(), quote!(self.#id)));
         } else {
             values.extend(quote!(#id: #local.expect("required column validated"),));
-            writes.extend(quote!(::miniextendr_api::NamedListBuilder::push(&mut __mx_builder, #label, self.#id);));
-            quote!(::std::vec::Vec::push(&mut __mx_errors, ::std::format!("missing required column `{}`", #label));)
-        };
+            writes.push(FrameColumn::Fixed(
+                label.clone(),
+                quote!(::miniextendr_api::RVector::as_sexp(&self.#id)),
+            ));
+        }
         reads.extend(quote! {
-            let #local = match __mx_positions[#index] {
-                ::core::option::Option::Some(__mx_pos) => __mx_df.column_index::<#vector>(
-                    <usize as ::core::convert::TryFrom<isize>>::try_from(__mx_pos).expect("nonnegative column index")
-                ),
-                ::core::option::Option::None => ::core::result::Result::Ok(::core::option::Option::None),
-            };
-            let #local = match #local {
-                ::core::result::Result::Ok(::core::option::Option::Some(__mx_col)) => {
-                    if __mx_col.len() != __mx_rows {
-                        ::std::vec::Vec::push(&mut __mx_errors, ::std::format!("column `{}`: expected {} rows, got {}", #label, __mx_rows, __mx_col.len()));
-                    }
-                    ::core::option::Option::Some(__mx_col)
-                }
-                ::core::result::Result::Ok(::core::option::Option::None) => {
-                    #missing
-                    ::core::option::Option::None
-                }
-                ::core::result::Result::Err(__mx_err) => {
-                    ::std::vec::Vec::push(&mut __mx_errors, ::std::format!("column `{}`: {}", #label, __mx_err));
-                    ::core::option::Option::None
-                }
-            };
+            let #local: ::core::option::Option<#vector> = __mx_projection.read(#index, #optional);
         });
     }
-    let exact = exact.then(|| quote! {
-        let mut __mx_present = 0usize;
-        for __mx_entry in __mx_positions {
-            __mx_present += <usize as ::core::convert::From<bool>>::from(__mx_entry.is_some());
-        }
-        if __mx_df.ncol() != __mx_present {
-            let mut __mx_extras = __mx_df.names().map_err(|__mx_err|
-                ::miniextendr_api::DataFrameError::Conversion(::std::format!("column names: {}", __mx_err)))?;
-            __mx_extras.retain(|__mx_name| [#(#sorted),*].binary_search(&__mx_name.as_str()).is_err());
-            ::std::vec::Vec::push(&mut __mx_errors, ::std::format!("unexpected extra columns: {:?}", __mx_extras));
-        }
-    });
     // Only an all-optional projection can lose the last column carrying its row count.
     let mut empty_rows = TokenStream::new();
     let mut row_count_field = None;
@@ -142,22 +107,7 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
             self.#fallback
         }
     };
-    let output = if required == columns.len() {
-        let columns = columns
-            .iter()
-            .map(|(id, _, _)| quote!(self.#id))
-            .collect::<Vec<_>>();
-        let list = crate::list_macro::fixed_list(quote!(), &columns, Some(&names), None);
-        quote!(#list.as_data_frame())
-    } else {
-        quote! {
-            let mut __mx_builder = ::miniextendr_api::NamedListBuilder::with_capacity(self.ncol());
-            #writes
-            let __mx_frame = __mx_builder.into_data_frame()?;
-            #empty_rows
-            ::core::result::Result::Ok(__mx_frame)
-        }
-    };
+    let list = assemble_columns(writes, Some(quote!(self.ncol())));
     if let Some(field) = row_count_field {
         fields.named.push(field);
     }
@@ -175,16 +125,9 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
         impl #impl_generics ::core::convert::TryFrom<&::miniextendr_api::DataFrame> for #name #ty_generics #where_clause {
             type Error = ::miniextendr_api::DataFrameError;
             fn try_from(__mx_df: &::miniextendr_api::DataFrame) -> ::core::result::Result<Self, Self::Error> {
-                let __mx_rows = __mx_df.nrow();
-                let __mx_positions = __mx_df.as_list().__mx_field_positions([#(#sorted),*])
-                    .map_err(|__mx_err| ::miniextendr_api::DataFrameError::Conversion(::std::format!("{}: {}", ::core::stringify!(#name), __mx_err)))?;
-                let mut __mx_errors = ::std::vec::Vec::new();
+                let mut __mx_projection = __mx_df.column_projection(&[#(#sorted),*], #exact);
                 #reads
-                #exact
-                if !__mx_errors.is_empty() {
-                    return ::core::result::Result::Err(::miniextendr_api::DataFrameError::Conversion(
-                        ::std::format!("{}: {}", ::core::stringify!(#name), <[_]>::join(&__mx_errors, "; "))));
-                }
+                let __mx_rows = __mx_projection.finish(::core::stringify!(#name))?;
                 ::core::result::Result::Ok(Self { #values })
             }
         }
@@ -203,7 +146,9 @@ pub(crate) fn expand(mut item: syn::ItemStruct, exact: bool) -> syn::Result<Toke
 
         impl #impl_generics ::miniextendr_api::IntoDataFrame for #name #ty_generics #where_clause {
             fn into_dataframe(self) -> ::core::result::Result<::miniextendr_api::DataFrame, ::miniextendr_api::DataFrameError> {
-                #output
+                let __mx_frame = #list.as_data_frame()?;
+                #empty_rows
+                ::core::result::Result::Ok(__mx_frame)
             }
         }
 

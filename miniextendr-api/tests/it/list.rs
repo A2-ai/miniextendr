@@ -1043,6 +1043,40 @@ struct ExactColumns {
 }
 
 #[test]
+fn typed_columns_visit_each_lazy_name_once_and_batch_independent_failures() {
+    use miniextendr_api::{DataFrame, RVector, expression::r_eval_str_global};
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let frame = DataFrame::try_from_sexp(
+            r_eval_str_global(
+                "structure(list(a=1:2, b=1:3, c=1:3, d=1:3, e=1:3, f=1:3), class='data.frame', row.names=1:3)",
+            )
+            .unwrap()
+        )
+        .unwrap();
+        let reads = Rc::new([const { Cell::new(0) }; 6]);
+        let counts = reads.clone();
+        let names = RVector::indexed_fn(6, move |i| {
+            counts[i].set(counts[i].get() + 1);
+            ["id", "other", "group", "id", "other", "id"][i].to_owned()
+        })
+        .unwrap();
+        frame.as_sexp().set_names(names.as_sexp());
+        let err = ExactColumns::try_from(&frame).err().unwrap().to_string();
+        assert_eq!(reads.each_ref().map(Cell::get), [1; 6]);
+        assert_eq!(err.matches("duplicate name").count(), 1, "{err}");
+        for part in [
+            r#"duplicate name in list: "id""#,
+            r#"extra columns: ["other", "other"]"#,
+            "`id`: expected 3 rows, got 2",
+            "column `group`",
+        ] {
+            assert!(err.contains(part), "{err}");
+        }
+    });
+}
+
+#[test]
 fn typed_columns_keep_lazy_fields_across_gc_and_return_them_in_order() {
     use miniextendr_api::{IntoDataFrame, NamedListBuilder, RVector, sys};
     use std::{cell::Cell, rc::Rc};

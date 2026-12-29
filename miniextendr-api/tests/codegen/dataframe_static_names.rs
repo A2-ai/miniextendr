@@ -19,6 +19,63 @@ fn check_independent(make: impl Fn() -> DataFrame, expected: &[&str]) {
     }
 }
 
+#[test]
+fn optional_projection_labels_follow_fields_not_output_positions() {
+    use miniextendr_api::{DataFrameError, RVector};
+
+    #[::miniextendr_api::miniextendr(dataframe(columns))]
+    struct Projected {
+        #[dataframe(rename = "dose.mg")]
+        dose: Option<RVector<i32>>,
+        id: RVector<i32>,
+        #[dataframe(rename = "κ")]
+        group: Option<RVector<i32>>,
+        r#type: RVector<i32>,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let values = RVector::<i32>::try_from(vec![1, 2, 3]).unwrap();
+        for (dose, group, expected) in [
+            (false, true, vec!["id", "κ", "type"]),
+            (true, false, vec!["dose.mg", "id", "type"]),
+            (false, false, vec!["id", "type"]),
+            (true, true, vec!["dose.mg", "id", "κ", "type"]),
+        ] {
+            check_independent(
+                || {
+                    let output = Projected {
+                        dose: dose.then(|| values.clone()),
+                        id: values.clone(),
+                        group: group.then(|| values.clone()),
+                        r#type: values.clone(),
+                    }
+                    .into_dataframe()
+                    .unwrap();
+                    assert_eq!(output.nrow(), 3);
+                    for i in 0..output.as_sexp().xlength() {
+                        assert_eq!(output.as_sexp().vector_elt(i), values.as_sexp());
+                    }
+                    output
+                },
+                &expected,
+            );
+        }
+        let bad = Projected {
+            dose: None,
+            id: values,
+            group: Some(vec![1].try_into().unwrap()),
+            r#type: vec![1, 2].try_into().unwrap(),
+        };
+        let DataFrameError::UnequalLengths { expected, columns } =
+            bad.into_dataframe().unwrap_err()
+        else {
+            panic!("expected row counts for both mismatched columns");
+        };
+        assert_eq!(expected, 3);
+        assert_eq!(columns, [("κ".to_owned(), 1), ("type".to_owned(), 2)]);
+    });
+}
+
 #[derive(Clone, DataFrameRow)]
 #[dataframe(tag = "κ")]
 struct Fixed<'a> {

@@ -315,6 +315,23 @@ test_that("BTreeMap<i32, f64> parallel list-columns round-trip (parallel)", {
   expect_equal(unclass(out_par$tally_values), unclass(out_seq$tally_values))
 })
 
+test_that("paired map columns reject unequal lengths instead of dropping entries", {
+  df <- data.frame(id = 1:5)
+  df$tally_keys <- I(list(1:2, 3L, integer(), 5:6, 7:8))
+  df$tally_values <- I(list(10, c(20, 30), numeric(), NULL, 40))
+  message <- paste0(
+    "map column `tally`: key count 2, value count 1 (rows 1, 5); ",
+    "map column `tally`: key count 1, value count 2 (row 2); ",
+    "map column `tally`: key count 2, value count 0 (row 4)"
+  )
+  expect_error(with_int_map_roundtrip(df), message, fixed = TRUE)
+  if (exists("with_int_map_roundtrip_par", mode = "function")) {
+    expect_error(with_int_map_roundtrip_par(df), message, fixed = TRUE)
+  }
+  df$tally_keys <- df$tally_values <- I(list(NULL, NULL, NULL, NULL, NULL))
+  expect_equal(lengths(with_int_map_roundtrip(df)$tally_keys), integer(5))
+})
+
 test_that("non-String-keyed map gctorture fixture exercises empty-map row", {
   expect_no_error(miniextendr:::gc_stress_reader_int_map())
 })
