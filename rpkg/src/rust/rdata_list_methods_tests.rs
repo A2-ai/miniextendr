@@ -40,11 +40,13 @@ pub struct ListRecord {
 
     /// No R field, so no method sees it.
     secret: i32,
+    reads: std::cell::Cell<i32>,
 }
 
 impl ListRecord {
     /// `level * 2`.
     fn doubled(&self) -> i32 {
+        self.reads.set(self.reads.get() + 1);
         self.level * 2
     }
 
@@ -59,7 +61,7 @@ impl ListRecord {
     s3(
         r_data_accessors,
         lookup = "list",
-        list_methods,
+        list_methods(selective),
         fallback = "Self::setting"
     ),
     class = "list_record"
@@ -76,8 +78,16 @@ impl ListRecord {
             label: None,
             child: Sidecar::new(child),
             secret: 99,
+            reads: std::cell::Cell::new(0),
         }
     }
+}
+
+/// Number of evaluations of the computed field.
+/// @param x A `list_record`.
+#[miniextendr(noexport)]
+pub fn list_record_reads(x: &ListRecord) -> i32 {
+    x.reads.get()
 }
 
 /// Reads a `list_record` argument by reference.

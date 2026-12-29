@@ -313,6 +313,7 @@ fn sidecar_calls_follow_all_class_blocks() {
         internal_read_only: "",
         helpers: FieldHelpers {
             list_def: Some(named_def(c"list")),
+            assign_def: Some(named_def(c"assign")),
             ..Default::default()
         },
         source_file: "fields.rs",
@@ -343,6 +344,16 @@ fn sidecar_calls_follow_all_class_blocks() {
             field_block("Fields", false, false),
             field_block("Fields", true, true)
         ]),
+        ["get", "live", "list"]
+    );
+    let mut writable = field_block("Fields", true, false);
+    writable.batch_setter = true;
+    assert_eq!(
+        names(std::slice::from_ref(&writable)),
+        ["get", "live", "set_a", "set_b", "list", "assign"]
+    );
+    assert_eq!(
+        names(&[writable, field_block("Fields", true, true)]),
         ["get", "live", "list"]
     );
     let mut s4 = field_block("Fields", true, true);
@@ -3110,6 +3121,7 @@ fn widget_block(line: u32, head: &'static str, members: &'static str) -> ClassBl
         source_line: line,
         source_column: 6,
         field_setters: false,
+        batch_setter: false,
         unknown_field: false,
         settings: "env",
         parent_name: "",
@@ -4563,12 +4575,9 @@ fn wrapper_names_attribute_definitions_to_their_member() {
 
 #[test]
 fn field_sections_select_only_the_enabled_paths() {
-    let input = "read\n.__MX_IF_LIVE__\nlive\n.__MX_END__\n.__MX_IF_BULK__\nbulk\n.__MX_ELSE__\nmixed\n.__MX_END__\n";
-    assert_eq!(resolve_field_sections(input, false, false), "read\nmixed\n");
-    assert_eq!(
-        resolve_field_sections(input, true, true),
-        "read\nlive\nbulk\n"
-    );
+    let input = "read\n.__MX_IF_LIVE__\nlive\n.__MX_END__\nend\n";
+    assert_eq!(resolve_field_sections(input, false), "read\nend\n");
+    assert_eq!(resolve_field_sections(input, true), "read\nlive\nend\n");
 }
 
 #[test]

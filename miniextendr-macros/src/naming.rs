@@ -319,10 +319,15 @@ pub(crate) fn sidecar_getter_c_name(type_name: &str, field_name: &str) -> String
     format!("C_{prefix}__mx_rdata_get_{suffix}")
 }
 
-/// One S3 `as.list` entry for a type exposing only sidecars.
+/// One S3 list projection entry for a type with public fields.
 pub(crate) fn sidecar_list_c_name(type_name: &str) -> String {
     let prefix = crate_prefix();
     format!("C_{prefix}__mx_rdata_list_{type_name}")
+}
+
+/// One native entry for `[<-` on writable list-like S3 pointers.
+pub(crate) fn sidecar_assign_c_name(type_name: &str) -> String {
+    format!("C_{}__mx_rdata_assign_{type_name}", crate_prefix())
 }
 
 /// `C_<crate>__mx_rdata_set_<Type>_<field>` — sidecar field setter C symbol.

@@ -1360,6 +1360,37 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
     }
 }
 
+/// Check a single replacement and stage it without modifying the receiver.
+fn prepare_update(slot: &SidecarSlot) -> TokenStream {
+    if !slot.has_r_setter() {
+        let why = slot.read_only_reason();
+        return quote::quote!(::core::result::Result::Err(#why));
+    }
+    let ty = sidecar_inner_type(&slot.ty).unwrap_or(&slot.ty);
+    let why = format!(
+        "cannot convert to {}",
+        crate::type_inspect::type_display(ty)
+    );
+    let field = &slot.name;
+    let change = match slot.kind {
+        SlotKind::Sidecar(index) => quote::quote! {
+            .map(|_| ::miniextendr_api::externalptr::FieldUpdate::Slot(#index, value))
+        },
+        SlotKind::Conversion => quote::quote! {
+            .map(|mut new_value| ::miniextendr_api::externalptr::FieldUpdate::Swap(
+                ::std::boxed::Box::new(move |data: &mut Self| {
+                    ::core::mem::swap(&mut data.#field, &mut new_value);
+                })
+            ))
+        },
+        SlotKind::Computed(_) => unreachable!(),
+    };
+    quote::quote! {
+        <#ty as ::miniextendr_api::TryFromSexp>::try_from_sexp(value)
+            #change.map_err(|_| #why)
+    }
+}
+
 /// Generate the token stream for a sidecar setter function body.
 ///
 /// Stores the incoming R SEXP `value` in the slot. The strategy depends on the
@@ -1795,7 +1826,7 @@ fn r6_read_only_refusal(slot: &SidecarSlot, classes: &[String], hint: Option<&st
 
 /// A list of direct slots can be read in one borrow. A converted or
 /// computed field can call R, raise conditions or observe earlier reads, so
-/// those types keep the ordered getter loop.
+/// those types use the ordered reader table.
 fn list_slots(slots: &[&SidecarSlot]) -> Option<Vec<usize>> {
     slots
         .iter()
@@ -1938,15 +1969,11 @@ fn generate_field_syntax_helpers(
     } else {
         String::new()
     };
-    let list = if list_slots(pub_slots).is_some() {
-        format!(
-            "{} <- function(x) .Call({}, x)\n",
-            rdata_helper_name(RDataHelper::List, type_name),
-            crate::naming::sidecar_list_c_name(type_name)
-        )
-    } else {
-        String::new()
-    };
+    let list = format!(
+        "{} <- function(x, index = NULL) .Call({}, x, index)\n",
+        rdata_helper_name(RDataHelper::List, type_name),
+        crate::naming::sidecar_list_c_name(type_name)
+    );
     let set = format!(
         "{} <- function(x, name, value) switch(name,\n{})\n",
         rdata_helper_name(RDataHelper::Set, type_name),
@@ -2268,6 +2295,18 @@ fn generate_sidecar_accessors(
         let r_name = &slot.r_name;
         quote::quote!(::miniextendr_api::externalptr::SidecarReader { name: #r_name, get: #get })
     });
+    let updates = pub_slots.iter().enumerate().map(|(i, slot)| {
+        let prepare = prepare_update(slot);
+        quote::quote!(#i => #prepare,)
+    });
+    let assign = Ident::new(
+        &crate::naming::sidecar_assign_c_name(&name_symbol),
+        Span::call_site(),
+    );
+    let assign_def = crate::call_method_def::call_method_def_value(&assign, 3);
+    let assign_body = guarded_getter(quote::quote! {
+        unsafe { ::miniextendr_api::externalptr::assign_s3_fields::<#name>(x, index, values) }
+    });
     let every_read = restored.every_read;
     let hint = field_error.no_field_hint.as_ref().map(|hint| quote::quote! {
         const NO_FIELD_HINT: ::core::option::Option<&'static str> = ::core::option::Option::Some(#hint);
@@ -2291,6 +2330,16 @@ fn generate_sidecar_accessors(
             const READERS: &'static [::miniextendr_api::externalptr::SidecarReader] = &[#(#fields),*];
             const EVERY_READ: bool = #every_read;
             #hint
+            unsafe fn prepare_update(k: usize, value: ::miniextendr_api::SEXP) -> ::core::result::Result<
+                ::miniextendr_api::externalptr::FieldUpdate<Self>, &'static str> {
+                match k { #(#updates)* _ => ::core::unreachable!() }
+            }
+        }
+
+        #[unsafe(no_mangle)]
+        #[allow(non_snake_case)]
+        unsafe extern "C-unwind" fn #assign(x: ::miniextendr_api::SEXP, index: ::miniextendr_api::SEXP, values: ::miniextendr_api::SEXP) -> ::miniextendr_api::SEXP {
+            #assign_body
         }
 
         #[unsafe(no_mangle)]
@@ -2303,25 +2352,28 @@ fn generate_sidecar_accessors(
         }
     });
 
-    let list_def = if let Some(indices) = list_slots(&pub_slots) {
-        let c_name = crate::naming::sidecar_list_c_name(&name_str);
-        let entry = Ident::new(&c_name, Span::call_site());
-        let def = crate::call_method_def::call_method_def_value(&entry, 1);
-        let body = guarded_getter(quote::quote! {
-            unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }
-                .get_all(&[#(#indices),*])
-        });
-        c_functions.push(quote::quote! {
-            #[unsafe(no_mangle)]
-            #[allow(non_snake_case)]
-            unsafe extern "C-unwind" fn #entry(x: ::miniextendr_api::SEXP) -> ::miniextendr_api::SEXP {
-                #body
-            }
-        });
-        quote::quote!(::core::option::Option::Some(#def))
-    } else {
-        quote::quote!(::core::option::Option::None)
-    };
+    let entry = Ident::new(
+        &crate::naming::sidecar_list_c_name(&name_str),
+        Span::call_site(),
+    );
+    let list_def = crate::call_method_def::call_method_def_value(&entry, 2);
+    let direct = list_slots(&pub_slots).map(|indices| quote::quote! {
+        if index.is_nil() {
+            return unsafe { ::miniextendr_api::externalptr::SidecarReceiver::<#name>::resolve(x) }
+                .get_all(&[#(#indices),*]);
+        }
+    });
+    let body = guarded_getter(quote::quote! {
+        #direct
+        unsafe { ::miniextendr_api::externalptr::project_s3_fields::<#name>(x, index) }
+    });
+    c_functions.push(quote::quote! {
+        #[unsafe(no_mangle)]
+        #[allow(non_snake_case)]
+        unsafe extern "C-unwind" fn #entry(x: ::miniextendr_api::SEXP, index: ::miniextendr_api::SEXP) -> ::miniextendr_api::SEXP {
+            #body
+        }
+    });
 
     // The liveness check of `restored(refuse = "every_read")` (#1901): the
     // field methods ask it before a read that reaches no accessor. `raise`
@@ -2479,7 +2531,7 @@ fn generate_sidecar_accessors(
                 internal_read_only: #internal_read_only,
                 helpers: ::miniextendr_api::registry::FieldHelpers {
                     set: #set, no_field: #no_field, read_only: #read_only,
-                    has_refusal: #has_refusal, list: #list, live: #live, list_def: #list_def, read_def: ::core::option::Option::Some(#read_def),
+                    assign_def: ::core::option::Option::Some(#assign_def), has_refusal: #has_refusal, list: #list, live: #live, list_def: ::core::option::Option::Some(#list_def), read_def: ::core::option::Option::Some(#read_def),
                 },
                 source_file: ::core::file!(),
                 source_line: #source_line_lit,

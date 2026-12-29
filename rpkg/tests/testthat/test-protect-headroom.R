@@ -298,3 +298,10 @@ test_that("collecting an iterator does not protect one entry per value", {
   out <- fits_headroom(function() miniextendr:::collect_scale(input, 2))
   expect_identical(out, input * 2)
 })
+
+test_that("a large S3 field selection needs no protection entry per position", {
+  x <- new_list_record(7L)
+  index <- rep.int(1:4, 1250L)
+  expected <- as.list(x)[index]
+  expect_identical(fits_headroom(function() x[index]), expected)
+})

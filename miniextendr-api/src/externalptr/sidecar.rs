@@ -1003,11 +1003,122 @@ pub type SidecarFallback<T> = fn(&T, &str) -> Option<SEXP>;
 /// The derive supplies one table for the concrete type. The impl block that
 /// defines the fallback shadows the default with its own inherent constant.
 #[doc(hidden)]
-pub trait SidecarFields: TypedExternal {
+pub trait SidecarFields: TypedExternal + Sized {
     const READERS: &'static [SidecarReader];
+    /// # Safety
+    /// The replacement is rooted for the entire transaction on R's thread.
+    unsafe fn prepare_update(k: usize, value: SEXP) -> Result<FieldUpdate<Self>, &'static str>;
     const EVERY_READ: bool;
     const NO_FIELD_HINT: Option<&'static str> = None;
     const __MX_FIELD_FALLBACK: Option<SidecarFallback<Self>> = None;
+}
+
+/// A validated field update. A swap leaves the previous Rust value in the
+/// closure until all changes are installed and the owner borrow has ended.
+#[doc(hidden)]
+pub enum FieldUpdate<T> {
+    Slot(usize, SEXP),
+    Swap(Box<dyn FnMut(&mut T)>),
+}
+
+/// Convert every replacement before acquiring the exclusive write borrow.
+/// No getter, user conversion, or destructor runs between the writes.
+///
+/// # Safety
+/// In a guarded entry on R's thread, with all three inputs rooted.
+#[doc(hidden)]
+pub unsafe fn assign_s3_fields<T: SidecarFields>(x: SEXP, index: SEXP, values: SEXP) -> SEXP {
+    let owner = unsafe { SidecarReceiver::<T>::resolve(x) };
+    owner.check_write(true);
+    let n = index.xlength();
+    let invalid = |message: &str| field_error::<T>(message, "miniextendr_field_assignment");
+    if !index.is_integer() || values.type_of() != SEXPTYPE::VECSXP || n != values.xlength() {
+        return invalid("supply a list with one replacement per selected field");
+    }
+    // Even an ALTREP list can synthesize a fresh value on every access.
+    let roots = unsafe { crate::gc_protect::OwnedProtect::new(SEXP::alloc_list(n)) };
+    let mut seen = vec![false; T::READERS.len()];
+    let mut updates = Vec::new();
+    let mut errors = Vec::new();
+    for i in 0..n {
+        let position = usize::try_from(index.integer_elt(i))
+            .ok()
+            .and_then(|k| k.checked_sub(1));
+        let Some(k) = position.filter(|k| *k < T::READERS.len()) else {
+            errors.push(format!("replacement {}: unknown or missing field", i + 1));
+            continue;
+        };
+        let name = T::READERS[k].name;
+        if std::mem::replace(&mut seen[k], true) {
+            errors.push(format!("`{name}` is selected twice"));
+            continue;
+        }
+        let value = values.vector_elt(i);
+        roots.set_vector_elt(i, value);
+        match unsafe { T::prepare_update(k, value) } {
+            Ok(change) => updates.push(change),
+            Err(why) => errors.push(format!("`{name}`: {why}")),
+        }
+    }
+    if !errors.is_empty() {
+        return invalid(&errors.join("; "));
+    }
+    // Conversion can re-enter R. Resolve the current storage again.
+    let (prot, live) = owner.checked_prot(true);
+    let mut data = live.expect("a live receiver was required").borrow_mut();
+    for change in &mut updates {
+        match change {
+            FieldUpdate::Slot(slot, value) => {
+                data.__mx_visit_sidecars(&mut |i, _, field| {
+                    if i == *slot {
+                        field.__mx_discard_pending();
+                    }
+                });
+                prot.set_vector_elt(prot_index(*slot), *value);
+            }
+            FieldUpdate::Swap(swap) => swap(&mut data),
+        }
+    }
+    x
+}
+
+/// Read mixed fields in declaration order. A non-NULL index is the integer
+/// projection of the R subscript. Evaluate each selected getter once; R
+/// restores the order, repetitions, and missing elements from this sparse list.
+///
+/// # Safety
+/// Called inside a guarded entry with `x` and `index` rooted by R.
+#[doc(hidden)]
+pub unsafe fn project_s3_fields<T: SidecarFields>(x: SEXP, index: SEXP) -> SEXP {
+    let fields = T::READERS;
+    let mut selected = vec![index.is_nil(); fields.len()];
+    if !index.is_nil() {
+        assert!(index.is_integer(), "expected field positions");
+        for i in 0..index.xlength() {
+            if let Some(position) = usize::try_from(index.integer_elt(i))
+                .ok()
+                .and_then(|k| k.checked_sub(1))
+            {
+                selected[position] = true;
+            }
+        }
+    }
+    // Root each result in the output before another getter or a lazy marker
+    // can allocate. No owner borrow spans a user callback.
+    let n = R_xlen_t::try_from(fields.len()).expect("too many fields");
+    let out = unsafe { crate::gc_protect::OwnedProtect::new(SEXP::alloc_list(n)) };
+    for (at, (reader, take)) in (0..n).zip(fields.iter().zip(selected)) {
+        if take {
+            let value = unsafe { (reader.get)(x, true) };
+            out.set_vector_elt(at, value);
+            if crate::error_value::is_condition_candidate(value)
+                && crate::error_value::has_condition_marker(value)
+            {
+                return value;
+            }
+        }
+    }
+    *out
 }
 
 /// Lookup errors historically come from `errorCondition()` in R. Preserve

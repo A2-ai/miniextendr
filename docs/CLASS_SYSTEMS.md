@@ -2132,8 +2132,8 @@ exactly. A second index (even `x[[field, ]]`) or another argument raises
 and `as.list(x)` returns a named list in that order. When all exposed
 fields are `Sidecar<T>` slots, one native call checks the pointer, flushes
 pending values and copies the public slots into a new list. If any exposed
-field needs conversion or a computed getter, the method reads the fields
-individually in declaration order. Both paths keep `NULL` elements and omit
+field needs conversion or a computed getter, one native call runs the getters
+in declaration order without keeping a borrow across them. Both paths keep `NULL` elements and omit
 private fields. `lapply(x, f)` and `vapply(x, f, ...)` iterate these values
 (`length(x)` stays a pointer's `1` unless the class has
 [`list_methods`](#the-other-list-operations)). On a list or environment receiver
@@ -2161,7 +2161,7 @@ The class can't define these methods itself next to the option: the impl
 block is refused at compile time when one of its methods is a method the
 option generates (`$`, `[[`, `names`, `as.list`, `.DollarNames`, `$<-` and
 `[[<-` on S3, plus `length`, `[`, `c`, `unlist` and `with` under
-`list_methods`, or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
+`list_methods` (also `[<-` when writable), or `$`, `[[`, `.DollarNames`, `$<-` and `[[<-` on S4). A class
 that writes its own `$<-` or `[[<-` takes `r_data_accessors = "get"`, which
 generates the readers only. The impl block needs no constructor. A package that builds its
 objects itself (`structure(make_engine(), class = "engine")`) writes
@@ -2191,7 +2191,7 @@ like a list, but `length(x)` is 1, and `x[1]`, `rev(x)`, `head(x)` and
 impl Record { /* ... */ }
 ```
 
-It generates five more S3 methods. Each gives for the pointer what the
+It generates five more S3 methods, plus `[<-` on writable classes. Each gives for the pointer what the
 operation gives for `as.list(x)`, so a private field and a name only the
 class's `fallback` answers are not there, and a computed field is:
 
@@ -2214,13 +2214,37 @@ class's `fallback` answers are not there, and a computed field is:
   class, because `unlist(as.list(x))` does. The result is then a list, as it
   is for any list with an element that is not a vector.
 - `x[i]` refuses a second index or any other argument, as `x[[i]]` does.
-- `x[i] <- value` has no method: R refuses it (`object of type 'externalptr'
-  is not subsettable`) and the object keeps its fields. Write one field at a
-  time, with `x$name <- value` or `x[["name"]] <- value`.
-- On a list or an environment carrying the pointer in `.ptr` all five are R's
+- On a list or an environment carrying the pointer in `.ptr` the methods are R's
   own, as `names()` and `as.list()` are.
 - A restored pointer of a type with `restored(refuse = "every_read")` is
   refused by all five, `length()` included.
+
+**Selective reads.** With plain `list_methods`, `x[i]` calls every getter,
+including those omitted by `i`. Opt in to `list_methods(selective)` when it
+is safe to skip unselected getters, including their side effects and errors:
+
+```rust,ignore
+#[miniextendr(s3(r_data_accessors, lookup = "list", list_methods(selective)))]
+impl Record { /* ... */ }
+```
+
+R resolves the index once using the names and positions of the public fields.
+The selected getters run once each in declaration order. Repetitions, result
+order, missing names and `NULL` values follow list subsetting. `x[]` and
+`as.list(x)` still read the entire record.
+
+**Batch replacement.** Both modes with writable `r_data_accessors` support
+`x[c("lower", "upper")] <- list(10, 20)` on a live pointer. Supply one list
+element per selected field in selection order, without recycling. Names on
+the replacement list do not remap the fields. To store `NULL` use `list(NULL)`
+with a field whose type accepts it. The pointer is shared: aliases see a
+successful update too.
+
+Unknown, missing, repeated, computed and read-only fields are rejected.
+All replacements are validated before the first write. If several fail,
+`miniextendr_field_assignment` reports them together and no replacement is
+committed. This guarantee covers the field writes, not side effects of
+arbitrary code in an index, a replacement expression or a custom conversion.
 
 The object is still a pointer. These call no method, or ask for a real list,
 so they need `as.list(x)`: `for (e in x)`, `is.list(x)` (`FALSE`),
