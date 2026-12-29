@@ -62,6 +62,32 @@ pub unsafe fn raise_init_panic() -> ! {
     }
 }
 
+/// The generator link aliases this hidden symbol to `R_init__mx_writers`.
+/// Unlike `package_init`, this never publishes pointers into a temporary DLL.
+///
+/// # Safety
+/// Only R's loader may call this, with its live DLL descriptor on the R thread.
+#[cfg(mx_split_writers)]
+#[unsafe(no_mangle)]
+unsafe extern "C-unwind" fn miniextendr_init_writers(dll: *mut DllInfo) {
+    // As in miniextendr_init!, cover the runtime setup before the R guard too.
+    let result = std::panic::catch_unwind(|| {
+        crate::miniextendr_runtime_init();
+        crate::unwind_protect::with_r_unwind_protect_or_raise(
+            || unsafe {
+                crate::registry::register_writers(dll);
+                R_useDynamicSymbols(dll, Rboolean::FALSE);
+                R_forceSymbols(dll, Rboolean::TRUE);
+            },
+            None,
+        );
+    });
+    if let Err(payload) = result {
+        drop(payload);
+        unsafe { raise_init_panic() }
+    }
+}
+
 /// Initialize a miniextendr R package.
 ///
 /// This performs all initialization steps in the correct order:

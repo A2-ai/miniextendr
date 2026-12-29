@@ -1036,35 +1036,47 @@ pub unsafe extern "C-unwind" fn miniextendr_register_routines(dll: *mut DllInfo)
 
     // 2. Build call method defs with null sentinel
     let mut call_defs: Vec<R_CallMethodDef> = self::call_defs();
-    // Always register the wrapper-gen entry points so they're visible
-    // via getNativeSymbolInfo even when R_forceSymbols(TRUE) is set. wasm32
-    // doesn't run wrapper-gen (it's host-only), so these are gated off there.
+    // The ordinary host DLL doubles as the generator. A split runtime must not
+    // reference either function, even behind a run-time wrapper_gen test.
+    #[cfg(not(any(target_arch = "wasm32", mx_split_writers)))]
+    call_defs.extend(writer_defs());
+    unsafe { register_calls(dll, &mut call_defs) };
+}
+
+/// The temporary generator has no package routines, ALTREP or trait ABI setup.
+#[cfg(mx_split_writers)]
+pub(crate) unsafe fn register_writers(dll: *mut DllInfo) {
+    unsafe { register_calls(dll, &mut Vec::from(writer_defs())) };
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn writer_defs() -> [R_CallMethodDef; 2] {
     // SAFETY: DL_FUNC is Option<extern "C-unwind" fn() -> *mut c_void> — R's
     // standard erased function pointer. The actual signature (SEXP -> SEXP) is
     // ABI-compatible; R dispatches based on numArgs.
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        call_defs.push(R_CallMethodDef {
+    [
+        R_CallMethodDef {
             name: c"miniextendr_write_wrappers".as_ptr(),
             fun: unsafe {
-                std::mem::transmute::<
-                    *const (),
-                    Option<unsafe extern "C-unwind" fn() -> *mut c_void>,
-                >(miniextendr_write_wrappers as *const ())
+                std::mem::transmute::<*const (), Option<unsafe extern "C-unwind" fn() -> *mut c_void>>(
+                    miniextendr_write_wrappers as *const (),
+                )
             },
             numArgs: 1,
-        });
-        call_defs.push(R_CallMethodDef {
+        },
+        R_CallMethodDef {
             name: c"miniextendr_write_wasm_registry".as_ptr(),
             fun: unsafe {
-                std::mem::transmute::<
-                    *const (),
-                    Option<unsafe extern "C-unwind" fn() -> *mut c_void>,
-                >(miniextendr_write_wasm_registry as *const ())
+                std::mem::transmute::<*const (), Option<unsafe extern "C-unwind" fn() -> *mut c_void>>(
+                    miniextendr_write_wasm_registry as *const (),
+                )
             },
             numArgs: 1,
-        });
-    }
+        },
+    ]
+}
+
+unsafe fn register_calls(dll: *mut DllInfo, call_defs: &mut Vec<R_CallMethodDef>) {
     call_defs.push(R_CallMethodDef {
         name: std::ptr::null(),
         fun: None,

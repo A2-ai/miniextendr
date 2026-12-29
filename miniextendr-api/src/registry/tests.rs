@@ -3,6 +3,23 @@ use crate::match_arg::MatchArgAlias;
 
 #[test]
 #[cfg(not(target_arch = "wasm32"))]
+fn writer_table_contains_only_the_two_one_argument_writers() {
+    let defs = writer_defs();
+    let expected = [
+        c"miniextendr_write_wrappers",
+        c"miniextendr_write_wasm_registry",
+    ];
+    assert_eq!(defs.len(), expected.len());
+    for (def, name) in defs.iter().zip(expected) {
+        // SAFETY: the writer table uses static C string literals.
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(def.name) }, name);
+        assert!(def.fun.is_some());
+        assert_eq!(def.numArgs, 1);
+    }
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
 fn optional_preamble_helpers_follow_fragment_dependencies() {
     use std::borrow::Cow;
     let render = |fragment: &'static str| {

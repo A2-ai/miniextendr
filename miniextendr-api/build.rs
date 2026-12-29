@@ -26,6 +26,16 @@ fn main() -> Result<(), String> {
         println!("cargo::metadata=blas_lapack=1");
     }
 
+    // Only the package Makevars sets this, after configure selects the native
+    // Darwin two-link recipe. A user's opt-in must not change unrelated builds.
+    println!("cargo::rustc-check-cfg=cfg(mx_split_writers)");
+    println!("cargo::rerun-if-env-changed=MX_DARWIN_WRITER_LINK");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && env::var("MX_DARWIN_WRITER_LINK").as_deref() == Ok("1")
+    {
+        println!("cargo::rustc-cfg=mx_split_writers");
+    }
+
     // Ensure rebuild on feature changes
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_NONAPI");
     Ok(())
