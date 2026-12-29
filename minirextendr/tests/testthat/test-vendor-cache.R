@@ -131,7 +131,7 @@ test_that("a built package cleans its build directories in source mode and a che
   }
 })
 
-test_that("two tarball installs share vendor and Cargo caches and rebuild only the package", {
+test_that("relocated source and shared-vendor installs rebuild only the package", {
   skip_on_cran()
   skip_on_os("windows")
   skip_if_no_local_repo()
@@ -185,7 +185,19 @@ test_that("two tarball installs share vendor and Cargo caches and rebuild only t
   install <- function(path, label) run(file.path(R.home("bin"), "R"),
     c("CMD", "INSTALL", "--no-multiarch", "--no-byte-compile", "-l",
       shQuote(library), shQuote(path)), label)
+  expect_only_package <- function(output) {
+    lines <- strsplit(output, "\n", fixed = TRUE)[[1L]]
+    compiled <- grep("^[[:space:]]*Compiling ", lines, value = TRUE)
+    expect_identical(length(compiled), 1L, info = output)
+    expect_match(compiled, "Compiling cacheprobe ", fixed = TRUE)
+    expect_false(grepl("warning:", output, fixed = TRUE), info = output)
+    expect_match(output, "Generating R wrappers", fixed = TRUE)
+  }
+  # Installers unpack the same sources at a different path for every build.
+  relocated <- file.path(root, "relocated")
+  fs::dir_copy(pkg, relocated)
   install(pkg, "source-install")
+  expect_only_package(install(relocated, "relocated-source-install")$output)
   # The explicit vendor step, then the build: bootstrap.R never vendors.
   suppressMessages(miniextendr_vendor(pkg))
   tarball <- devtools::build(pkg, path = root, binary = FALSE, vignettes = FALSE, manual = FALSE)
@@ -207,20 +219,15 @@ test_that("two tarball installs share vendor and Cargo caches and rebuild only t
   expect_true(dir.exists(target))
   second <- install(packages[[2L]], "second-shared-install")
   expect_identical(tools::md5sum(sources), before)
-  lines <- strsplit(second$output, "\n", fixed = TRUE)[[1L]]
-  compiled <- grep("^[[:space:]]*Compiling ", lines, value = TRUE)
-  expect_identical(length(compiled), 1L, info = second$output)
-  expect_match(compiled, "Compiling cacheprobe ", fixed = TRUE)
-  expect_false(grepl("warning:", second$output, fixed = TRUE), info = second$output)
-  expect_match(second$output, "Generating R wrappers", fixed = TRUE)
+  expect_only_package(second$output)
   expect_true(dir.exists(target))
   expect_identical(readLines(file.path(cache, "caller-owned")), "keep me")
   probe <- file.path(root, "probe.R")
   writeLines(sprintf('stopifnot(identical(loadNamespace("cacheprobe", lib.loc = %s)$value(), 7L))',
                      deparse(library)), probe)
   run(file.path(R.home("bin"), "Rscript"), shQuote(probe), "verify-runtime")
-  message(sprintf("Shared vendor install times: first %.2fs; second %.2fs (%d crate rebuilt)",
-                  first$elapsed, second$elapsed, length(compiled)))
+  message(sprintf("Shared vendor install times: first %.2fs; second %.2fs (1 crate rebuilt)",
+                  first$elapsed, second$elapsed))
   # The same newly frozen tarball still installs without either cache opt-in.
   ordinary <- withr::with_envvar(c(VENDOR_OUT = NA, CARGO_TARGET_DIR = NA),
     install(tarball, "ordinary-tarball-install"))
