@@ -1512,6 +1512,14 @@ fn normalize_source_locs_noop_on_plain_text() {
 }
 
 #[test]
+fn normalize_source_locs_skips_calls_but_keeps_nested_attributions() {
+    let calls = "f(g(x), h(λ))\n".repeat(4096);
+    let input = format!("{calls}(bad\nfile.rs:1:2) ((src/λ.rs:3:4)) (tail)");
+    let expected = format!("{calls}(bad\nfile.rs:1:2) ((src/λ.rs:_:_)) (tail)");
+    assert_eq!(normalize_source_locs(&input), expected);
+}
+
+#[test]
 fn normalize_source_locs_single_attribution() {
     let input = "# Generated from Rust fn `foo` (lib.rs:42:8)";
     let result = normalize_source_locs(input);
