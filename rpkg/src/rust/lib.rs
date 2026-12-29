@@ -820,7 +820,8 @@ impl miniextendr_api::altrep_data::AltrepSerialize for LazyIntSeqData {
 /// Elements are computed on demand; materialization is deferred until
 /// R needs the full data pointer.
 /// @rdname altrep_constructors
-/// @param from Start value.
+/// @param from First value of `lazy_int_seq()` or `altrep_compact_int()`,
+///   as in `seq(from, by = step, length.out = length_out)`.
 /// @param to End value (inclusive).
 /// @param by Step size.
 /// @return An ALTREP integer vector.
@@ -875,7 +876,6 @@ pub extern "C-unwind" fn C_lazy_int_seq_is_materialized(x: SEXP) -> SEXP {
 
 /// Create a compact integer ALTREP from a lazy arithmetic sequence with printing on materialization.
 /// @rdname altrep_constructors
-/// @param from Starting value. Matches base R's `seq(from, by, length.out=)`.
 /// @param step Step between elements (`by` in base R's `seq()`).
 /// @param length_out Number of elements (`length.out` in base R's `seq()`).
 /// @return An ALTREP integer vector.
@@ -900,7 +900,12 @@ pub fn altrep_compact_int(from: i32, step: i32, length_out: i32) -> LazyIntSeqDa
 
 /// Create an ALTREP real vector from a double vector.
 /// @rdname altrep_constructors
-/// @param x A double vector.
+/// @param x Input to the `altrep_from_*()` constructor: a double vector for
+///   `altrep_from_doubles()`, a character vector for `altrep_from_strings()`,
+///   a logical vector for `altrep_from_logicals()`, a raw vector for
+///   `altrep_from_raw()`, an integer vector for `altrep_from_integers()`, or
+///   an R list (VECSXP) for `altrep_from_list()`. The character and logical
+///   constructors preserve `NA` values.
 /// @return An ALTREP real vector.
 /// @export
 #[miniextendr]
@@ -910,7 +915,6 @@ pub fn altrep_from_doubles(x: Vec<f64>) -> InferredVecRealData {
 
 /// Create an ALTREP string vector from a character vector (NA-preserving).
 /// @rdname altrep_constructors
-/// @param x A character vector (may contain NA values).
 /// @return An ALTREP string vector.
 /// @export
 #[miniextendr]
@@ -920,7 +924,6 @@ pub fn altrep_from_strings(x: Vec<Option<String>>) -> StringVecData {
 
 /// Create an ALTREP logical vector from a logical vector (NA-preserving).
 /// @rdname altrep_constructors
-/// @param x A logical vector (may contain NA values).
 /// @return An ALTREP logical vector.
 /// @export
 #[miniextendr]
@@ -930,7 +933,6 @@ pub fn altrep_from_logicals(x: Vec<Logical>) -> LogicalVecData {
 
 /// Create an ALTREP raw vector from raw bytes.
 /// @rdname altrep_constructors
-/// @param x A raw vector.
 /// @return An ALTREP raw vector.
 /// @export
 #[miniextendr]
@@ -940,7 +942,6 @@ pub fn altrep_from_raw(x: &[u8]) -> SimpleVecRawData {
 
 /// Create an ALTREP integer vector from an integer vector.
 /// @rdname altrep_constructors
-/// @param x An integer vector.
 /// @return An ALTREP integer vector.
 /// @export
 #[miniextendr]
@@ -950,7 +951,6 @@ pub fn altrep_from_integers(x: Vec<i32>) -> SimpleVecIntData {
 
 /// Create an ALTREP list from an R list, preserving the original SEXP.
 /// @rdname altrep_constructors
-/// @param x An R list (VECSXP).
 /// @return An ALTREP list.
 /// @export
 #[miniextendr]
@@ -1216,7 +1216,8 @@ impl AltStringData for LazyStringData {
 /// Create a lazy string ALTREP that computes elements on demand.
 /// @rdname lazy_string_altrep
 /// @param prefix String prefix for generated elements.
-/// @param n Number of elements.
+/// @param n Number of strings for `lazy_string()` or total number of bytes
+///   for `repeating_raw()`, not the number of pattern repetitions.
 /// @return An ALTREP string vector.
 /// @export
 #[miniextendr]
@@ -1257,7 +1258,6 @@ impl AltRawData for RepeatingRawData {
 /// Create a repeating raw byte pattern ALTREP vector.
 /// @rdname lazy_string_altrep
 /// @param pattern A raw vector containing the byte pattern to repeat.
-/// @param n Total length of the resulting vector.
 /// @return An ALTREP raw vector.
 /// @export
 #[miniextendr]
@@ -1309,9 +1309,10 @@ impl AltComplexData for UnitCircleData {
     }
 }
 
-/// Create a complex ALTREP of n points on the unit circle (e^(i*2*pi*k/n)).
+/// Create a complex ALTREP of `n` points on the unit circle (`exp(i*2*pi*k/n)`).
 /// @rdname altrep_special
-/// @param n Number of points on the unit circle.
+/// @param n Number of points on the unit circle for `unit_circle()`. For
+///   `boxed_ints()` and `leaked_ints()`, the integers run from 1 through `n`.
 /// @return An ALTREP complex vector.
 /// @export
 #[miniextendr]
@@ -1583,7 +1584,6 @@ impl miniextendr_api::altrep_data::AltrepSerialize for BoxedIntsData {
 
 /// Create an ALTREP integer vector backed by a boxed slice (`Box<[i32]>`).
 /// @rdname altrep_special
-/// @param n Number of elements (generates 1..=n).
 /// @return An ALTREP integer vector.
 /// @export
 #[miniextendr]
@@ -1646,7 +1646,6 @@ pub fn static_ints() -> SEXP {
 
 /// Create an ALTREP integer vector from a leaked Box (demonstrates Box::leak for 'static lifetime).
 /// @rdname altrep_special
-/// @param n Number of elements (generates 1..=n).
 /// @return An ALTREP integer vector.
 /// @export
 #[miniextendr]
@@ -2056,7 +2055,8 @@ impl miniextendr_api::altrep_data::AltIntegerData for SparseIntIterData {
 /// and will return NA.
 ///
 /// @rdname sparse_altrep
-/// @param from Start value (inclusive).
+/// @param from Inclusive start of `sparse_iter_int()` or first value of
+///   `sparse_iter_real()`, as in `seq(from, by = step, length.out = length_out)`.
 /// @param to End value (exclusive).
 /// @return An ALTREP integer vector.
 /// @export
@@ -2165,7 +2165,6 @@ impl miniextendr_api::altrep_data::AltRealData for SparseRealIterData {
 
 /// Create a sparse real iterator ALTREP with arithmetic progression.
 /// @rdname sparse_altrep
-/// @param from Start value. Matches base R's `seq(from, by, length.out=)`.
 /// @param step Step between consecutive elements (`by` in base R's `seq()`).
 /// @param length_out Number of elements (`length.out` in base R's `seq()`).
 /// @return An ALTREP real vector.

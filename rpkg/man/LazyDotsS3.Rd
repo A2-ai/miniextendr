@@ -23,7 +23,9 @@ LazyDotsS3
 
 \item{x}{An object.}
 
-\item{...}{Additional arguments.}
+\item{...}{\code{lazy_s3_report()} inspects arguments without evaluating them.
+\code{lazy_s3_sum()} adds the numbers, skipping empty arguments. \code{format()}
+forwards the arguments to the next method.}
 }
 \description{
 S3 class whose methods take \code{LazyDots}. Exported: roxygen2 wants every S3

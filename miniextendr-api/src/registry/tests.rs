@@ -3239,6 +3239,29 @@ fn class_member_docs_inherit_the_defining_blocks_topic() {
 }
 
 #[test]
+fn class_params_replace_member_defaults_only_on_the_shared_page() {
+    let mut first = widget_block(10, "\n.__MX_CLASS_DOCS__\nNULL\n", "\n\n");
+    first.class_docs = "\n#' @param x,y Coordinates.\n";
+    let second = widget_block(
+        20,
+        "\n\n",
+        concat!(
+            "\n.__MX_CLASS_MEMBER_DEFAULT__#' @rdname Widget\n",
+            ".__MX_CLASS_MEMBER_DEFAULT__#' @param x An object.\n",
+            ".__MX_CLASS_MEMBER_DEFAULT__#' @param y (undocumented)\n",
+            "#' @param z Authored.\nWidget_call <- function(x, y, z) x\n",
+            "#' @rdname Widget\n#' @param x Authored.\nWidget_other <- function(x) x\n",
+        ),
+    );
+    let output = merged(&[first, second]).remove(0);
+    assert!(output.contains("@param x,y Coordinates."), "{output}");
+    assert!(output.contains("@param z Authored."), "{output}");
+    assert!(output.contains("@param x Authored."), "{output}");
+    assert!(!output.contains("An object."), "{output}");
+    assert!(!output.contains("(undocumented)"), "{output}");
+}
+
+#[test]
 fn class_member_docs_keep_default_page_and_author_order() {
     let member = concat!(
         ".__MX_CLASS_MEMBER_DEFAULT__#' @rdname Widget\n",
@@ -3246,14 +3269,14 @@ fn class_member_docs_keep_default_page_and_author_order() {
         "#' @order 3\nWidget_value <- function(x) x\n",
     );
     assert_eq!(
-        resolve_class_member_docs(member, "Widget", "Widget"),
+        resolve_class_member_docs(member, "Widget", "Widget", &[]),
         concat!(
             "#' @rdname Widget\n#' @param x An object.\n",
             "#' @order 3\nWidget_value <- function(x) x\n",
         )
     );
     assert_eq!(
-        resolve_class_member_docs(member, "Widget", "widget_api"),
+        resolve_class_member_docs(member, "Widget", "widget_api", &[]),
         "#' @rdname widget_api\n#' @order 3\nWidget_value <- function(x) x\n"
     );
 }

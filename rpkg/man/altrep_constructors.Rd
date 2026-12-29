@@ -28,7 +28,8 @@ altrep_from_integers(x)
 altrep_from_list(x)
 }
 \arguments{
-\item{from}{Starting value. Matches base R's \code{seq(from, by, length.out=)}.}
+\item{from}{First value of \code{lazy_int_seq()} or \code{altrep_compact_int()},
+as in \code{seq(from, by = step, length.out = length_out)}.}
 
 \item{to}{End value (inclusive).}
 
@@ -38,7 +39,12 @@ altrep_from_list(x)
 
 \item{length_out}{Number of elements (\code{length.out} in base R's \code{seq()}).}
 
-\item{x}{An R list (VECSXP).}
+\item{x}{Input to the \verb{altrep_from_*()} constructor: a double vector for
+\code{altrep_from_doubles()}, a character vector for \code{altrep_from_strings()},
+a logical vector for \code{altrep_from_logicals()}, a raw vector for
+\code{altrep_from_raw()}, an integer vector for \code{altrep_from_integers()}, or
+an R list (VECSXP) for \code{altrep_from_list()}. The character and logical
+constructors preserve \code{NA} values.}
 }
 \value{
 An ALTREP integer vector.

@@ -60,7 +60,7 @@ R6 base animal class for inheritance testing.
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{times}}{Number of times to speak.}
+      \item{\code{times}}{Number of times the animal speaks.}
     }
     \if{html}{\out{</div>}}
   }

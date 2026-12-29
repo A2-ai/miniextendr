@@ -60,7 +60,8 @@ pub struct ImplDotsS3 {
 impl ImplDotsS3 {
     /// Create an S3 dots fixture.
     /// @param seed Integer base value.
-    /// @param ... Additional constructor arguments counted by Rust.
+    /// @param ... Additional arguments. `new_impldotss3()` stores their count;
+    ///   `impl_dots_s3_add_with_dots()` adds the count from its own call to the total.
     pub fn new(seed: i32, dots: ...) -> Self {
         Self {
             seed,
@@ -75,7 +76,6 @@ impl ImplDotsS3 {
 
     /// Add a value and the number of method dots.
     /// @param value Integer value to add.
-    /// @param ... Additional method arguments counted by Rust.
     pub fn impl_dots_s3_add_with_dots(&self, value: i32, dots: ...) -> i32 {
         self.seed + self.ctor_dots + value + dots.len() as i32
     }

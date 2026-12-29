@@ -570,6 +570,9 @@ fn test_s7_trait_impl_no_shortcut_suppresses_shortcut() {
     let type_ident = format_ident!("Foo");
     let trait_name = format_ident!("Bar");
     let mut method = make_test_method("value", true);
+    method
+        .doc_tags
+        .push("@param x Receiver for this method.".to_string());
     method.no_shortcut = true;
 
     let result = render_trait_r_wrapper(
@@ -581,6 +584,11 @@ fn test_s7_trait_impl_no_shortcut_suppresses_shortcut() {
     )
     .unwrap();
 
+    assert!(
+        result.contains(r"\item{\code{x}}{Receiver for this method.}"),
+        "{result}"
+    );
+    assert!(!result.contains("@param x "), "{result}");
     assert!(
         !result.contains("Foo_value <- function"),
         "no_shortcut must suppress the Foo_value shortcut, got:\n{}",

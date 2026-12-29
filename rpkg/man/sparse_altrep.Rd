@@ -25,7 +25,8 @@ sparse_iter_logical(n)
 sparse_iter_raw(n)
 }
 \arguments{
-\item{from}{Start value. Matches base R's \code{seq(from, by, length.out=)}.}
+\item{from}{Inclusive start of \code{sparse_iter_int()} or first value of
+\code{sparse_iter_real()}, as in \code{seq(from, by = step, length.out = length_out)}.}
 
 \item{to}{End value (exclusive).}
 

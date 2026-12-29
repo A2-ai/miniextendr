@@ -107,6 +107,9 @@ pub struct FormalsS7 {
     value: i32,
 }
 
+/// @param self Amount to add in `FormalsS7_formals_add_self()`. In
+///   `FormalsS7_formals_echo_self()` and `FormalsS7_shortcut_self()`, the
+///   value to return after the object's value.
 #[miniextendr(s7, internal)]
 impl FormalsS7 {
     /// Create an object holding `value`.
@@ -116,14 +119,12 @@ impl FormalsS7 {
     }
 
     /// The object's value, then `self`.
-    /// @param self Returned after the value.
     #[allow(clippy::duplicate_underscore_argument)]
     pub fn formals_echo_self(&self, _self: i32) -> Vec<i32> {
         vec![self.value, _self]
     }
 
     /// Add `self` to the value and return the receiver.
-    /// @param self The amount to add.
     #[allow(clippy::duplicate_underscore_argument)]
     pub fn formals_add_self(&mut self, _self: i32) {
         self.value += _self;
@@ -145,7 +146,6 @@ pub trait ShortcutSelf {
 
 #[miniextendr(s7, internal)]
 impl ShortcutSelf for FormalsS7 {
-    /// @param self Returned after the value.
     #[allow(clippy::duplicate_underscore_argument)]
     fn shortcut_self(&self, _self: i32) -> Vec<i32> {
         vec![self.value, _self]
@@ -273,6 +273,8 @@ pub struct BaseGenericsS3 {
     closed: bool,
 }
 
+/// @param x A `BaseGenericsS3` object for `is_closed_s3()`. For `transform()`,
+///   a numeric vector to scale; for `predict()`, a single number to scale.
 #[miniextendr(s3, internal)]
 impl BaseGenericsS3 {
     /// Create an open object that scales by `scale`.
@@ -307,13 +309,11 @@ impl BaseGenericsS3 {
     }
 
     /// Multiply `x` by the factor.
-    /// @param x The values to scale.
     pub fn transform(&self, x: Vec<f64>) -> Vec<f64> {
         x.into_iter().map(|value| value * self.scale).collect()
     }
 
     /// The factor times `x`, through stats' `predict(object, ...)`.
-    /// @param x The value to scale.
     #[miniextendr(s3(generic = "stats::predict"))]
     pub fn forecast(&self, x: f64) -> f64 {
         x * self.scale

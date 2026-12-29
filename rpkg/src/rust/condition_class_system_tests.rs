@@ -310,56 +310,44 @@ mod vctrs_raiser {
     /// other class systems.
     pub struct VctrsRaiser;
 
+    /// @param msg Text of the error, warning, message or custom condition to signal.
     #[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "raise"))]
     impl VctrsRaiser {
-        /// Vctrs ctors return vector payload (not Self) — vctrs::new_vctr wraps it.
-        /// @param values Numeric values to embed in the vctrs vector.
+        /// Create a vctrs vector from its numeric payload.
+        /// @param values Numeric values stored by `new_vctrsraiser()`. The
+        ///   `vctrsraiser_vctrs_raise_*()` functions accept but ignore them.
         #[allow(clippy::new_ret_no_self)]
         pub fn new(values: Vec<f64>) -> Vec<f64> {
             values
         }
 
-        /// @param values The vctrs payload (unused; receiver stand-in for the S3 object).
-        /// @param msg Error message.
         pub fn vctrs_raise_error(_values: Vec<f64>, msg: String) {
             miniextendr_api::error!("{msg}");
         }
 
-        /// @param values The vctrs payload (unused).
         /// @param class Custom condition class.
-        /// @param msg Error message.
         pub fn vctrs_raise_error_classed(_values: Vec<f64>, class: String, msg: String) {
             raise_error_with_class(&class, &msg);
         }
 
-        /// @param values The vctrs payload (unused).
-        /// @param msg Warning message.
         pub fn vctrs_raise_warning(_values: Vec<f64>, msg: String) {
             miniextendr_api::warning!("{msg}");
         }
 
-        /// @param values The vctrs payload (unused).
         /// @param class Custom condition class.
-        /// @param msg Warning message.
         pub fn vctrs_raise_warning_classed(_values: Vec<f64>, class: String, msg: String) {
             raise_warning_with_class(&class, &msg);
         }
 
-        /// @param values The vctrs payload (unused).
-        /// @param msg Message text.
         pub fn vctrs_raise_message(_values: Vec<f64>, msg: String) {
             miniextendr_api::message!("{msg}");
         }
 
-        /// @param values The vctrs payload (unused).
-        /// @param msg Condition message.
         pub fn vctrs_raise_condition(_values: Vec<f64>, msg: String) {
             miniextendr_api::condition!("{msg}");
         }
 
-        /// @param values The vctrs payload (unused).
         /// @param class Custom condition class.
-        /// @param msg Condition message.
         pub fn vctrs_raise_condition_classed(_values: Vec<f64>, class: String, msg: String) {
             raise_condition_with_class(&class, &msg);
         }

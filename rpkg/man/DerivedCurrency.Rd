@@ -20,9 +20,11 @@ new_derivedcurrency(symbol, amounts)
 derivedcurrency_format_amounts(symbol, amounts)
 }
 \arguments{
-\item{symbol}{Character currency symbol prefix (e.g. \code{"$"}).}
+\item{symbol}{Currency symbol. \code{new_derivedcurrency()} does not store it.
+\code{derivedcurrency_format_amounts()} prefixes each amount with it (e.g. \code{"$"}).}
 
-\item{amounts}{Numeric amounts to format.}
+\item{amounts}{Numeric amounts to store in \code{new_derivedcurrency()} or
+to format with \code{derivedcurrency_format_amounts()}.}
 
 \item{x}{A DerivedCurrency vector to cast.}
 

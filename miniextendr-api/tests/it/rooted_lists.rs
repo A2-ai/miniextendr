@@ -119,7 +119,7 @@ fn repeated_mutable_children_are_rejected_before_materialization() {
 #[test]
 fn nested_rooted_list_and_mutable_list_read_each_position_once() {
     use miniextendr_api::TryFromSexp;
-    use miniextendr_api::from_r::borrow::{assert_or_select, assert_prepared};
+    use miniextendr_api::from_r::borrow::{assert_prepared, select_many};
     use miniextendr_api::from_r::prepared::{convert, convert_rooted, retain};
 
     r_test_utils::with_r_thread(|| unsafe {
@@ -137,17 +137,28 @@ fn nested_rooted_list_and_mutable_list_read_each_position_once() {
         );
         let outer = scope.alloc_vecsxp(1);
         outer.get().set_vector_elt(0, list.get());
-        let args = [(outer.get(), "shared"), (list.get(), "mutable")];
-        let declared = [
+        // An unmarked slot between two prepared ones must still participate
+        // in the joint check, without shifting the second set of children.
+        let scalar = scope.protect(42i32.into_sexp());
+        let args = [
+            (outer.get(), "shared"),
+            (scalar.get(), "scalar"),
+            (list.get(), "mutable"),
+        ];
+        let mut borrows = [
             <Shared as TryFromRoot>::NATIVE_BORROW,
+            <&i32 as TryFromRoot>::NATIVE_BORROW,
             Mutable::NATIVE_BORROW,
         ];
-        assert_eq!(assert_or_select(args, declared), [true, true]);
+        assert_eq!(select_many(args, borrows, true), Some([true, false, true]));
         assert_eq!(reads.get(), 0);
         let shared = retain::<Shared>(outer);
         let mutable = Mutable::__mx_prepare(list);
         assert_eq!(reads.get(), 4);
-        assert_prepared(args, declared, [shared.selected(), mutable.selected()]);
+        let mut inputs = [None; 3];
+        shared.record(&mut borrows[0], &mut inputs[0]);
+        mutable.record(&mut borrows[2], &mut inputs[2]);
+        assert_prepared(args, borrows, inputs);
         miniextendr_api::sys::R_gc();
         let left = convert_rooted(shared, outer).unwrap();
         let right = convert(mutable, list.get()).unwrap();
