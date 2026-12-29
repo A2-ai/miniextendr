@@ -1879,6 +1879,8 @@ wrappers-sync-check: _assert-no-vendor-leak
     # and verify the committed copies match.
     Rscript -e 'devtools::document("rpkg")' >/dev/null
 
+    Rscript scripts/check-roxygen.R
+
     if ! git diff --exit-code -- rpkg/NAMESPACE rpkg/man; then
       echo ""
       echo "Committed NAMESPACE / man drift from #[miniextendr] Rust source."
