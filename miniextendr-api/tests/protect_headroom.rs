@@ -845,6 +845,28 @@ fn expanded_reader_roots_one_column_at_a_time() {
 }
 
 #[test]
+fn expanded_only_reader_shares_headroom_between_fields() {
+    use miniextendr_api::dataframe::FromDataFrame;
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Bands {
+        #[dataframe(expand)]
+        low: Vec<i32>,
+        #[dataframe(expand)]
+        high: Vec<i32>,
+    }
+
+    with_r(|| {
+        let bands = || Bands {
+            low: ints(),
+            high: ints().into_iter().rev().collect(),
+        };
+        let frame = vec![bands()].into_dataframe().unwrap();
+        let rows = under_headroom(|| Vec::<Bands>::from_dataframe(&frame).unwrap());
+        assert_eq!(rows, [bands()]);
+    });
+}
+
+#[test]
 fn dataframe_row_derive() {
     with_r(|| {
         let rows: Vec<Row> = ints()

@@ -929,6 +929,53 @@ fn string_conflicts_coerce_only_different_types() {
 }
 
 #[test]
+fn enum_expansions_keep_independent_widths_across_tags() {
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Reading {
+        First {
+            #[dataframe(expand)]
+            values: Vec<i32>,
+            #[dataframe(expand, rename = "value_labels")]
+            labels: Vec<String>,
+        },
+        Second {
+            #[dataframe(expand)]
+            values: Vec<i32>,
+        },
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let rows = || {
+            [
+                Reading::First {
+                    values: vec![1],
+                    labels: vec!["a".into(), "b".into()],
+                },
+                Reading::Second {
+                    values: vec![2, 3, 4],
+                },
+            ]
+        };
+        let frame = Vec::from(rows()).into_dataframe().unwrap();
+        let shuffled = frame.select(&[
+            "value_labels_2",
+            "values_3",
+            "kind",
+            "values_1",
+            "value_labels_1",
+            "values_2",
+        ]);
+        assert_eq!(Vec::<Reading>::from_dataframe(&shuffled).unwrap(), rows());
+        #[cfg(feature = "rayon")]
+        assert_eq!(
+            Vec::<Reading>::from_dataframe_par(&shuffled).unwrap(),
+            rows()
+        );
+    });
+}
+
+#[test]
 fn shared_expanded_fields_read_by_suffix_across_tags() {
     r_test_utils::with_r_thread(|| {
         let frame = vec![

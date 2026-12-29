@@ -1,53 +1,79 @@
-//! The static part of a derived frame reader. Only positions survive a lookup:
+//! Column discovery for a derived frame reader. Only positions survive a lookup:
 //! neither a translated name nor a child of an ALTREP list is cached.
 
 use super::DataFrame;
-use crate::from_r::BatchedErrors;
+use crate::from_r::{BatchedErrors, TryFromSexp};
 use crate::{OwnedProtect, SEXP, SexpExt};
 
 #[doc(hidden)]
-pub struct ColumnReader<'a, I, const N: usize> {
+pub struct ColumnReader<'a, I, const N: usize, const E: usize> {
     frame: &'a DataFrame,
     names: I,
     requested: &'static [&'static str; N],
     positions: [isize; N],
+    expanded: &'static [&'static str; E],
+    suffixes: [Vec<(usize, usize)>; E],
     map_errors: BatchedErrors,
     pub nrow: usize,
 }
 
 impl DataFrame {
-    /// The derive supplies the distinct fixed column names in sorted order.
+    /// The derive supplies the distinct fixed names and expansion bases, each sorted.
     #[doc(hidden)]
-    pub fn column_reader<const N: usize>(
+    pub fn column_reader<const N: usize, const E: usize>(
         &self,
         requested: &'static [&'static str; N],
-    ) -> ColumnReader<'_, impl Iterator<Item = (isize, &'static str)>, N> {
+        expanded: &'static [&'static str; E],
+    ) -> ColumnReader<'_, impl Iterator<Item = (isize, &'static str)>, N, E> {
         ColumnReader {
             frame: self,
             names: self.as_list().text_names(),
             requested,
             positions: [-1; N],
+            expanded,
+            suffixes: std::array::from_fn(|_| Vec::new()),
             map_errors: BatchedErrors::default(),
             nrow: self.nrow(),
         }
     }
 }
 
-impl<I: Iterator<Item = (isize, &'static str)>, const N: usize> ColumnReader<'_, I, N> {
-    // Stop at the requested name. A conversion failure must not force later
-    // names. Cache earlier matches for out-of-order fields, first match wins.
-    fn position(&mut self, name: &str) -> Option<isize> {
-        if name.is_empty() {
-            return None;
+// A numeric suffix can only follow the final underscore. For one base,
+// strip it directly instead of splitting and searching every input name.
+fn expansion(bases: &[&str], label: &str) -> Option<(usize, usize)> {
+    let (slot, suffix) = match bases {
+        [] => return None,
+        [base] => (0, label.strip_prefix(base)?.strip_prefix('_')?),
+        _ => {
+            let (base, suffix) = label.rsplit_once('_')?;
+            (bases.binary_search(&base).ok()?, suffix)
         }
-        let slot = self.requested.binary_search(&name).ok()?;
-        if self.positions[slot] >= 0 {
-            return Some(self.positions[slot]);
-        }
+    };
+    if !crate::markers::is_column_index(suffix.as_bytes(), 0) {
+        return None;
+    }
+    Some((slot, suffix.parse().ok()?))
+}
+
+impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
+    ColumnReader<'_, I, N, E>
+{
+    // A fixed field can stop early: conversion errors must not force later
+    // names. The first dynamic field needs the rest, including any fixed
+    // columns that will be read after it. Cache positions, not R objects.
+    fn scan(&mut self, stop: Option<(&str, usize)>) {
         for (i, label) in &mut self.names {
-            if label == name {
+            if E != 0
+                && let Some((slot, k)) = expansion(self.expanded, label)
+            {
+                self.suffixes[slot]
+                    .push((k, usize::try_from(i).expect("nonnegative list position")));
+            }
+            if let Some((name, slot)) = stop
+                && label == name
+            {
                 self.positions[slot] = i;
-                return Some(i);
+                break;
             }
             if let Ok(other) = self.requested.binary_search(&label)
                 && self.positions[other] < 0
@@ -55,7 +81,60 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize> ColumnReader<'_,
                 self.positions[other] = i;
             }
         }
-        None
+    }
+
+    fn position(&mut self, name: &str) -> Option<isize> {
+        if name.is_empty() {
+            return None;
+        }
+        let slot = self.requested.binary_search(&name).ok()?;
+        if self.positions[slot] < 0 {
+            self.scan(Some((name, slot)));
+        }
+        (self.positions[slot] >= 0).then_some(self.positions[slot])
+    }
+
+    /// Each distinct expanded field is read once, in numeric order up to the
+    /// first gap. The other fields' suffixes stay available for their readers.
+    pub fn expanded_columns<T>(
+        &mut self,
+        base: &str,
+        conversion_error: &str,
+    ) -> Result<Vec<Vec<Option<T>>>, String>
+    where
+        Vec<Option<T>>:
+            TryFromSexp<Access: crate::from_r::access::RawReadable, Error: std::fmt::Display>,
+    {
+        self.scan(None);
+        let slot = self
+            .expanded
+            .binary_search(&base)
+            .expect("declared expansion");
+        let mut positions = std::mem::take(&mut self.suffixes[slot]);
+        // Sort by position within each suffix so duplicate names retain the
+        // first match. A large sparse suffix never determines an allocation.
+        positions.sort_unstable();
+        positions.dedup_by_key(|(k, _)| *k);
+        let nrow = self.nrow;
+        let mut columns = Vec::with_capacity(positions.len());
+        for (k, i) in positions {
+            if k != columns.len() + 1 {
+                break;
+            }
+            let column = self
+                .frame
+                .column_index::<Vec<Option<T>>>(i)
+                .map_err(|e| format!("column `{base}_{k}` {conversion_error}: {e}"))?
+                .expect("position from this frame's names");
+            if column.len() != nrow {
+                return Err(format!(
+                    "column `{base}_{k}` has length {} but data.frame has {nrow} rows",
+                    column.len()
+                ));
+            }
+            columns.push(column);
+        }
+        Ok(columns)
     }
 
     pub fn read<T>(
