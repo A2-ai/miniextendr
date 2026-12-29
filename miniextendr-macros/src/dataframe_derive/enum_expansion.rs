@@ -622,14 +622,6 @@ pub(super) fn derive_enum_dataframe(
     // endregion
 
     // region: Collect auto-expand fields (per-variant, for split method)
-    struct EnumAutoExpandCol {
-        base_name: String,
-        elem_ty: syn::Type,
-        container_ty: syn::Type,
-        string_coerced: bool,
-        first_variant: syn::Ident,
-    }
-
     let mut auto_expand_cols: Vec<EnumAutoExpandCol> = Vec::new();
     let mut auto_expand_index: HashMap<String, usize> = HashMap::new();
 
@@ -1910,7 +1902,14 @@ pub(super) fn derive_enum_dataframe(
     // FIELDS lists every single-column payload field name across all variants.
     // TAG is the inner enum's #[dataframe(tag = "...")] value (or "" if absent).
     let row_impl = {
-        let reader_override = build_enum_reader(row_name, &variant_infos, &columns, attrs, &names);
+        let reader_override = build_enum_reader(
+            row_name,
+            &variant_infos,
+            &columns,
+            &auto_expand_cols,
+            attrs,
+            &names,
+        );
         // Collect unique field names from all variant payload fields (single columns only).
         // We skip expanded (fixed/vec) and struct fields — only direct column contributions.
         let mut field_names: Vec<String> = Vec::new();
@@ -2820,6 +2819,14 @@ fn enum_reader_field_value(
     }
 }
 
+struct EnumAutoExpandCol {
+    base_name: String,
+    elem_ty: syn::Type,
+    container_ty: syn::Type,
+    string_coerced: bool,
+    first_variant: syn::Ident,
+}
+
 /// Build the `DataFrameRow` reader overrides for a tagged enum.
 ///
 /// Returns `None` if the enum is not reader-capable (tagless, has skipped fields,
@@ -2829,6 +2836,7 @@ fn build_enum_reader(
     row_name: &syn::Ident,
     variant_infos: &[VariantInfo],
     columns: &[ResolvedColumn],
+    expanded: &[EnumAutoExpandCol],
     attrs: &DataFrameAttrs,
     names: &ColumnNames<'_>,
 ) -> Option<TokenStream> {
@@ -2933,20 +2941,6 @@ fn build_enum_reader(
         });
     }
 
-    // For each auto-expand field, discover columns at runtime.
-    // We collect the set of unique auto-expand base names across all variants.
-    let mut auto_expand_base_names: Vec<(String, syn::Type)> = Vec::new();
-    let mut seen_auto: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for vi in variant_infos {
-        for erf in &vi.fields {
-            if let EnumResolvedField::AutoExpandVec(data) = erf
-                && seen_auto.insert(data.base_name.clone())
-            {
-                auto_expand_base_names.push((data.base_name.clone(), data.elem_ty.clone()));
-            }
-        }
-    }
-
     // The type each column holds, as its first variant spells it; every field
     // reads its value through `SameColumn`, the bound the fills check (#2141).
     // An auto-expand field's entry is its element type.
@@ -2954,18 +2948,16 @@ fn build_enum_reader(
         .iter()
         .map(|c| (c.col_name.clone(), c.ty.clone()))
         .collect();
-    for (base_name, elem_ty) in &auto_expand_base_names {
+    for column in expanded {
+        let base = &column.base_name;
+        let elem_ty = &column.elem_ty;
         col_types
-            .entry(base_name.clone())
+            .entry(base.clone())
             .or_insert_with(|| elem_ty.clone());
-    }
-
-    for (base_name, elem_ty) in &auto_expand_base_names {
-        let cols_var = format_ident!("__aev_{}", names.ident(base_name));
-        let prefix = format!("{base_name}_");
+        let cols_var = format_ident!("__aev_{}", names.ident(base));
         extracts.push(quote! {
-            let mut #cols_var = __view.expanded_columns::<#elem_ty>(
-                #prefix, "could not be converted"
+            let mut #cols_var = __mx_reader.expanded_columns::<#elem_ty>(
+                #base, "could not be converted"
             )?;
         });
     }
@@ -3137,6 +3129,7 @@ fn build_enum_reader(
         par_body,
         &extracts,
         std::iter::once(tag_col_name).chain(fixed),
+        expanded.iter().map(|column| column.base_name.as_str()),
     ))
 }
 // endregion

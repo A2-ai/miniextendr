@@ -3893,10 +3893,10 @@ fn derive_struct_dataframe(
                     let rust_name = &data.rust_name;
                     let elem_ty = &data.elem_ty;
                     let cols_var = format_ident!("__aev_{}", crate::naming::unraw(rust_name));
-                    let prefix = format!("{}_", data.col_name_str);
+                    let base = &data.col_name_str;
                     extracts.push(quote! {
-                        let #cols_var = __view.expanded_columns::<#elem_ty>(
-                            #prefix, "could not be converted to the expected type"
+                        let #cols_var = __mx_reader.expanded_columns::<#elem_ty>(
+                            #base, "could not be converted to the expected type"
                         )?;
                     });
                     seq_decls.push(quote! { let mut #cols_var = #cols_var; });
@@ -4041,6 +4041,7 @@ fn derive_struct_dataframe(
             par_body,
             &extracts,
             flat_cols.iter().map(|col| col.col_name_str.as_str()),
+            auto_expand_cols.iter().map(|col| col.col_name_str.as_str()),
         )
     } else {
         Default::default()
@@ -4701,18 +4702,21 @@ fn row_readers<'a>(
     par: Option<TokenStream>,
     extracts: &[TokenStream],
     names: impl Iterator<Item = &'a str>,
+    expanded: impl Iterator<Item = &'a str>,
 ) -> TokenStream {
+    let mut expanded: Vec<_> = expanded.collect();
+    expanded.sort_unstable();
     let mut names: Vec<_> = names.collect();
     names.sort_unstable();
     names.dedup();
-    let setup = if names.is_empty() {
+    let setup = if names.is_empty() && expanded.is_empty() {
         quote! {
             let __nrow = __view.nrow();
             #(#extracts)*
         }
     } else {
         quote! {
-            let mut __mx_reader = __view.column_reader(&[#(#names),*]);
+            let mut __mx_reader = __view.column_reader(&[#(#names),*], &[#(#expanded),*]);
             let __nrow = __mx_reader.nrow;
             #(#extracts)*
             __mx_reader.finish()?;

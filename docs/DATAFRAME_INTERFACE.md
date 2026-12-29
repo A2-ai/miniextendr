@@ -156,6 +156,12 @@ sub-frame (keeping only present rows) before recursing into the inner reader. `B
 round-trips byte-for-byte (sorted key order); `HashMap` preserves the key→value
 associations but not the (non-deterministic) column order.
 
+Fixed fields and `expand` fields in one row schema share a scan of the frame's
+names. The first `expand` field finishes the scan, including names needed by
+later fields. Each expansion uses its own numeric suffix order, starting at `_1`
+and stopping at its first gap. For example, `x_1`, `x_3`, `y_2`, `y_1` yield
+one value for `x` and two for `y`. Duplicate names use their first occurrence.
+
 For paired map columns, each row that supplies the field must have as many keys as
 values, and the keys must be unique within that row. Both readers report mismatched
 counts and duplicate keys together, with the field names and one-based row numbers.
