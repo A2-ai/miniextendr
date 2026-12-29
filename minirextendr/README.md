@@ -124,6 +124,22 @@ miniextendr_check_static()        # Fast static check -- no Rust compile, works 
 or pre-vendor sanity checks. Run `miniextendr_check()` for full validation
 before a CRAN submission.
 
+After regenerating the wrappers and help, `miniextendr_check_help()`
+checks that literal Rust `@examples` blocks reached the wrappers and the
+intended help topics. It does not execute examples. For a prose review,
+inspect differences rather than treating all of them as errors:
+
+```r
+report <- miniextendr_check_help(
+  tags = c("examples", "param", "return", "details"), error_on_loss = FALSE
+)
+subset(report, !wrapper | !rd)
+```
+
+A shared topic can document the same argument once for several methods.
+Check the reported lines against the rendered page, especially for tables,
+code fences and renamed arguments.
+
 ## Vendoring
 
 Day-to-day development does **not** need vendoring — `R CMD INSTALL .`
