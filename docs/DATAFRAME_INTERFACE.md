@@ -157,9 +157,10 @@ round-trips byte-for-byte (sorted key order); `HashMap` preserves the key→valu
 associations but not the (non-deterministic) column order.
 
 For paired map columns, each row that supplies the field must have as many keys as
-values. Both readers check the pairs before assembling rows. A mismatch reports the
-field, the two counts and the one-based row numbers together instead of silently
-dropping unmatched entries. Rows of enum variants without that field are ignored.
+values, and the keys must be unique within that row. Both readers report mismatched
+counts and duplicate keys together, with the field names and one-based row numbers.
+The same key can appear in different rows. Rows of enum variants without that field
+are ignored.
 
 A few shapes still have no reader and return a clear `DataFrameError` from
 `from_dataframe` (rather than failing to compile): borrowed fields (`&[T]` /

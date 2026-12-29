@@ -179,14 +179,14 @@ pub enum Sale {
 }
 
 #[test]
-fn map_width_errors_cover_renamed_fields_and_shared_variants() {
+fn map_pair_errors_cover_renamed_fields_and_shared_variants() {
     use std::collections::BTreeMap;
 
     #[derive(Debug, DataFrameRow)]
     struct Pair {
         #[dataframe(rename = "count map")]
         left: BTreeMap<i32, i32>,
-        right: BTreeMap<i32, i32>,
+        right: std::collections::HashMap<i32, i32>,
     }
 
     #[derive(Debug, DataFrameRow)]
@@ -216,6 +216,44 @@ fn map_width_errors_cover_renamed_fields_and_shared_variants() {
             .to_string();
         assert!(
             shared.contains("map column `right`: key count 1, value count 2 (rows 1, 3)"),
+            "{shared}"
+        );
+        #[cfg(feature = "rayon")]
+        {
+            assert_eq!(
+                Vec::<Pair>::from_dataframe_par(&frame)
+                    .unwrap_err()
+                    .to_string(),
+                pair
+            );
+            assert_eq!(
+                Vec::<Shared>::from_dataframe_par(&frame)
+                    .unwrap_err()
+                    .to_string(),
+                shared
+            );
+        }
+
+        let duplicates = unsafe {
+            miniextendr_api::OwnedProtect::new(
+                miniextendr_api::expression::r_eval_str_global(
+                    r#"data.frame(kind=c('First','Empty','Second'), check.names=FALSE,
+                       `count map_keys`=I(list(1:10,1L,c(3L,3L))),
+                       `count map_values`=I(list(1:10,1L,1L)),
+                       right_keys=I(list(c(1:10,1L),c(2L,2L),c(4L,5L,4L))),
+                       right_values=I(list(1:11,1:2,1:3)))"#,
+                )
+                .unwrap(),
+            )
+        };
+        let frame = miniextendr_api::DataFrame::try_from_sexp(duplicates.get()).unwrap();
+        let pair = Vec::<Pair>::from_dataframe(&frame).unwrap_err().to_string();
+        assert!(pair.contains("map column `count map`: key count 2, value count 1 (row 3); map column `count map`: duplicate keys (row 3); map column `right`: duplicate keys (rows 1, 2, 3)"), "{pair}");
+        let shared = Vec::<Shared>::from_dataframe(&frame)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            shared.contains("map column `right`: duplicate keys (rows 1, 3)"),
             "{shared}"
         );
         #[cfg(feature = "rayon")]

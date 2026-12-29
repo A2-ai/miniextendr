@@ -83,18 +83,34 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize> ColumnReader<'_,
     /// Check every present pair before zipping cells into maps. None means
     /// this variant does not supply a pair; required cells are checked by
     /// the variant reader. Accumulate across fields in declaration order.
-    pub fn check_map_lengths(
+    pub fn check_map<'k, K: 'k + PartialEq>(
         &mut self,
         name: &str,
-        lengths: impl Fn(usize) -> Option<(usize, usize)>,
+        pair: impl Fn(usize) -> Option<(&'k [K], usize)>,
+        unique: impl Fn(&[K]) -> bool,
     ) {
         for row in 0..self.nrow {
-            if let Some((keys, values)) = lengths(row)
-                && keys != values
-            {
+            let Some((keys, values)) = pair(row) else {
+                continue;
+            };
+            if keys.len() != values {
                 self.map_errors.push(row, || {
-                    format!("map column `{name}`: key count {keys}, value count {values}")
+                    format!(
+                        "map column `{name}`: key count {}, value count {values}",
+                        keys.len()
+                    )
                 });
+            }
+            // Avoid a second collection for small cells. For larger cells the
+            // derive supplies the set corresponding to the destination map.
+            let distinct = if keys.len() <= 8 {
+                keys.iter().enumerate().all(|(i, k)| !keys[..i].contains(k))
+            } else {
+                unique(keys)
+            };
+            if !distinct {
+                self.map_errors
+                    .push(row, || format!("map column `{name}`: duplicate keys"));
             }
         }
     }
