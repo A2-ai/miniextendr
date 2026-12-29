@@ -2,6 +2,8 @@
 % Please edit documentation in R/check-help.R
 \name{help_text_internals}
 \alias{help_text_internals}
+\alias{help_read_source}
+\alias{help_missing_origins}
 \alias{help_tags}
 \alias{help_source}
 \alias{help_code}
@@ -9,9 +11,13 @@
 \alias{help_page}
 \title{Read literal documentation tags from Rust and generated R}
 \usage{
+help_read_source(dir, file, sources)
+
+help_missing_origins(dir, sources, origins, tags)
+
 help_tags(lines)
 
-help_source(rust, file, line, kind, name, block)
+help_source(rust, file, line, kind, name = NULL, block = NULL)
 
 help_code(text)
 
@@ -20,11 +26,19 @@ help_prose(row, fields)
 help_page(file, prose)
 }
 \arguments{
+\item{dir}{Path to the package's Rust source directory.}
+
+\item{file, line}{Relative Rust source path and definition line.}
+
+\item{sources}{Cache of Rust files already read.}
+
+\item{origins}{Definition lines with wrapper headers, by source file.}
+
+\item{tags}{Selected documentation tags.}
+
 \item{lines}{Comment lines without the prefix.}
 
 \item{rust}{Rust source lines.}
-
-\item{file, line}{Source path and definition line from the wrapper.}
 
 \item{kind, name}{Rust item kind and identifier as printed in the header.}
 
@@ -39,8 +53,9 @@ help_page(file, prose)
 \item{prose}{Collect argument, return and details fields as well as examples.}
 }
 \value{
-A table of tags and text, a parsed page, normalized text or a
-logical match, depending on the operation.
+Source lines, missing origin records, a table of tags and text,
+a parsed page, normalized text or a logical match, depending on the
+operation.
 }
 \description{
 Read literal documentation tags from Rust and generated R
