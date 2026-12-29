@@ -1841,7 +1841,7 @@ vendor-sync-check:
 lint-sync-check:
     cargo check --manifest-path=miniextendr-lint/Cargo.toml
 
-# Fail on lost authored prose after wrapper generation; save the report even on failure.
+# List authored doc tags missing from the wrappers or help; optionally save every tag.
 roxygen-inventory report="":
     Rscript --vanilla scripts/test-roxygen-inventory.R
     Rscript --vanilla scripts/roxygen-inventory.R {{if report == "" { "" } else { quote(report) }}}

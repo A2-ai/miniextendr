@@ -96,10 +96,9 @@ stopifnot(identical(heading_status("\\title{First heading}"), c("rendered", "sha
           identical(heading_status("\\title{Unrelated heading}"), rep("review Rd", 2)),
           identical(words("\\title{as.\\if{html}{\\out{<class>}}() Test}"), "as class Test"))
 
-# Saving the report must precede the error. The fixture has one missing
-# wrapper comment, one missing Rd description and one absent topic.
+# The fixture has one missing wrapper comment, one missing Rd description and
+# one absent topic. They are listed, and none of them is an error.
 report <- tempfile()
-output <- capture.output(err <- tryCatch(check_inventory(rows, report), error = identity))
-stopifnot(inherits(err, "error"), length(output) == 3L,
-          all(output %in% readLines(report)), length(readLines(report)) == nrow(rows))
-check_inventory(rows[rows$status %in% c("rendered", "noRd", "no origin"), ])
+output <- capture.output(report_inventory(rows, report))
+stopifnot(startsWith(output[1L], "3 "), length(output) == 4L,
+          all(output[-1L] %in% readLines(report)), length(readLines(report)) == nrow(rows))

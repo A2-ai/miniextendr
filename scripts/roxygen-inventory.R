@@ -168,19 +168,17 @@ inventory <- function(package, wrapper) {
   tags
 }
 
-# Only compare prose with an active wrapper origin. A cfg can omit the
-# declaration; check-roxygen.R separately checks known destinations and directives.
-check_inventory <- function(rows, report = NULL) {
+# A report to read, not a gate: reworded markdown or a template can change the
+# text without losing it. check-roxygen.R fails on specific known destinations.
+# Only compare prose with an active wrapper origin; a cfg can omit the declaration.
+report_inventory <- function(rows, report = NULL) {
   if (is.null(rows) || !nrow(rows)) stop("No authored tags found")
   details <- sprintf("%s/src/rust/%s:%d [%s] @%s %s", rows$package, rows$file,
                      rows$line, rows$status, rows$tag, rows$body)
   if (!is.null(report)) writeLines(details, report, useBytes = TRUE)
   missing <- rows$status %in% c("review wrapper", "review Rd", "no topic")
-  if (any(missing)) {
-    writeLines(details[missing])
-    stop(sum(missing), " authored roxygen tag(s) missing from wrappers or help", call. = FALSE)
-  }
-  if (!any(rows$status == "rendered")) stop("No rendered tags found; check wrapper origins")
+  cat(sum(missing), "authored roxygen tag(s) not found in the wrappers or help\n")
+  writeLines(details[missing])
 }
 
 if (sys.nframe() == 0L) {
@@ -190,5 +188,5 @@ if (sys.nframe() == 0L) {
                 inventory("tests/cross-package/producer.pkg", "producer.pkg-wrappers.R"),
                 inventory("tests/cross-package/consumer.pkg", "consumer.pkg-wrappers.R"))
   if (!is.null(rows)) print(addmargins(table(rows$tag, rows$status)))
-  check_inventory(rows, if (length(args)) args[[1L]])
+  report_inventory(rows, if (length(args)) args[[1L]])
 }
