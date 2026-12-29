@@ -940,6 +940,24 @@ fn scalar_struct_gets_parallel_reader() {
     assert!(code.contains("into_par_iter"));
 }
 
+#[test]
+fn parallel_struct_reader_moves_cells_and_reads_maps_from_shared_columns() {
+    let code = expand(syn::parse_quote! { struct Row {
+        label: String, fixed: [String; 2], items: Vec<String>,
+        #[dataframe(width = 2)] pinned: Vec<String>,
+        map: BTreeMap<i32, String>,
+    } });
+    let (_, reader) = code.split_once("fn rows_from_dataframe_par").unwrap();
+    assert!(reader.contains("IndexedParallelIterator :: zip_eq"));
+    for prefix in ["__col_", "__ef_", "__ev_", "__mapcol_"] {
+        assert!(!reader.contains(&format!("Clone :: clone (& {prefix}")));
+    }
+    assert!(
+        reader.contains("cloned (__mapcol_map_keys [__i] . iter ())"),
+        "{reader}"
+    );
+}
+
 /// `[T; N]` fixed-array expansion field (#782/#808): the reader regroups the
 /// `pos_1`/`pos_2` columns back into the array inside the parallel loop, with
 /// zero SEXP access in `into_par_iter` (the invariant #764 protects).
@@ -993,8 +1011,8 @@ fn auto_expand_struct_gets_parallel_reader() {
 }
 
 /// Struct-flatten field (#485/#808): the struct still gets readers, but the
-/// parallel variant deliberately delegates to the sequential one to avoid
-/// imposing `Inner: Clone` for by-index parallel assembly (#764 design note).
+/// parallel variant delegates to the sequential one because the inner
+/// row need not be `Send`.
 #[test]
 fn struct_flatten_par_delegates_to_sequential() {
     let code = expand(syn::parse_quote! {

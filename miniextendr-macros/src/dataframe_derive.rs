@@ -426,6 +426,46 @@ fn nested_prefix(base: &str, bare: bool) -> String {
     }
 }
 
+/// Zip owned, length-checked columns in a balanced tree: no tuple arity limit
+/// and logarithmic iterator nesting even for wide array fields. Reuse each
+/// column identifier as the binding for its cell in the row expression.
+fn parallel_row_map(columns: &[syn::Ident], row: TokenStream) -> TokenStream {
+    fn zip(columns: &[syn::Ident]) -> (TokenStream, TokenStream) {
+        if let [column] = columns {
+            return (
+                quote! { __mx_rayon::IntoParallelIterator::into_par_iter(#column) },
+                quote! { #column },
+            );
+        }
+        let (left, right) = columns.split_at(columns.len() / 2);
+        let (a, x) = zip(left);
+        let (b, y) = zip(right);
+        (
+            quote! { __mx_rayon::IndexedParallelIterator::zip_eq(#a, #b) },
+            quote! { (#x, #y) },
+        )
+    }
+
+    let (iter, pattern) = if columns.is_empty() {
+        // A struct made entirely of runtime-width expansions.
+        (
+            quote! { __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow) },
+            quote! { __i },
+        )
+    } else {
+        let (iter, cells) = zip(columns);
+        (
+            quote! { __mx_rayon::IndexedParallelIterator::enumerate(#iter) },
+            quote! { (__i, #cells) },
+        )
+    };
+    quote! {
+        use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
+        ::miniextendr_api::optionals::parallel::ensure_pool();
+        let __mx_rows = __mx_rayon::ParallelIterator::map(#iter, |#pattern| #row);
+    }
+}
+
 /// Sequential assembly owns each cell. Only Rayon reads a shared column.
 fn expanded_cells(columns: &syn::Ident, take: bool) -> TokenStream {
     if take {
@@ -3695,14 +3735,10 @@ fn derive_struct_dataframe(
     // Tagged-enum and enum-`Map` readers already landed (#807/#816) — see
     // `enum_expansion::build_enum_reader`.
     //
-    // The parallel variant (`#[cfg(feature = "rayon")]`) splits cleanly along the
-    // R-thread boundary: all SEXP access (column extraction, ALTREP
-    // materialisation, sub-frame selection + recursive nested reads) happens up
-    // front on R's main thread; only then does `(0..nrow).into_par_iter()`
-    // assemble each `Self` from the pre-extracted, owned column data by index —
-    // pure Rust, zero R API calls. Flattened and factor fields would need
-    // `Clone` for by-index assembly, so their `_par` reader delegates to the
-    // sequential one (which moves) rather than imposing `Clone`.
+    // Finish every R access and length check before consuming the columns.
+    // Fixed columns move into rows in either mode. Runtime-width expansions
+    // still use a row index. Nested and factor fields can be non-Send, so
+    // those shapes keep the trait's sequential fallback.
     let struct_reader = !is_tuple_struct
         && !is_unit_struct
         && !has_tag
@@ -3713,26 +3749,22 @@ fn derive_struct_dataframe(
     let has_autoexpand_field = resolved
         .iter()
         .any(|rf| matches!(rf, ResolvedField::AutoExpandVec(_)));
-    let has_moved_reader_field = resolved.iter().any(|rf| match rf {
+    let par_delegates = resolved.iter().any(|rf| match rf {
         ResolvedField::Struct(_) => true,
         ResolvedField::Single(data) => data.is_factor,
         _ => false,
     });
 
     let reader_overrides = if struct_reader {
-        // Per-field fragments:
-        //   extracts   — prelude statements (R-thread): pull/convert columns, run
-        //                length checks, materialise nested sub-frames.
-        //   seq_decls  — draining-iterator decls for the sequential row loop.
-        //   seq_builds — `field: expr` in the sequential `Self { … }` literal
-        //                (drains moved columns; indexes only `AutoExpandVec`).
-        //   par_builds — `field: expr` in the parallel `Self { … }` literal
-        //                (by-index `.clone()`; scalars only — never reached when
-        //                a struct-flatten field is present).
         let mut extracts: Vec<TokenStream> = Vec::new();
-        let mut seq_decls: Vec<TokenStream> = Vec::new();
-        let mut seq_builds: Vec<TokenStream> = Vec::new();
-        let mut par_builds: Vec<TokenStream> = Vec::new();
+        // `columns` move into the rows in either mode. A map is built from its
+        // cells: the workers read those from the shared `map_columns`, since
+        // freeing the main thread's buffers there costs more than the copies.
+        let mut columns = Vec::new();
+        let mut map_columns = Vec::new();
+        let mut fields = Vec::new();
+        let mut seq_expanded = Vec::new();
+        let mut par_expanded = Vec::new();
 
         // Pull a named column out of R as an owned `Vec<#elem>` via `TryFromSexp`
         // (NA-aware, ALTREP-materialising), then length-check it against `__nrow`.
@@ -3777,11 +3809,6 @@ fn derive_struct_dataframe(
                         crate::naming::unraw(rust_name),
                         span = proc_macro2::Span::call_site()
                     );
-                    let it_var = format_ident!(
-                        "__it_{}",
-                        crate::naming::unraw(rust_name),
-                        span = proc_macro2::Span::call_site()
-                    );
                     match &data.list_elem_ty {
                         // Un-annotated owned collection: opaque list-column (VECSXP). Read
                         // each row's element back via `Vec<elem>: TryFromSexp`, then
@@ -3806,11 +3833,6 @@ fn derive_struct_dataframe(
                                     ::core::result::Result::Ok(::core::convert::Into::into(__inner))
                                 })?;
                             });
-                            seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
-                            seq_builds.push(quote! { #rust_name: ::core::iter::Iterator::next(&mut #it_var).unwrap() });
-                            par_builds.push(
-                                quote! { #rust_name: ::core::clone::Clone::clone(&#col_var[__i]) },
-                            );
                         }
                         // Scalar Single — and reader-capable map Single (#764):
                         // `pull_col`'s `Vec<#ty>: TryFromSexp` covers both
@@ -3822,35 +3844,26 @@ fn derive_struct_dataframe(
                                 &data.ty,
                                 data.is_factor,
                             ));
-                            seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
-                            seq_builds.push(quote! { #rust_name: ::core::iter::Iterator::next(&mut #it_var).unwrap() });
-                            par_builds.push(
-                                quote! { #rust_name: ::core::clone::Clone::clone(&#col_var[__i]) },
-                            );
                         }
                     }
+                    fields.push(quote! { #rust_name: #col_var });
+                    columns.push(col_var);
                 }
                 // `[T; N]` → columns `base_1..base_N`, each a plain `Vec<elem>`.
                 // Regroup into the fixed array per row.
                 ResolvedField::ExpandedFixed(data) => {
                     let rust_name = &data.rust_name;
                     let elem_ty = &data.elem_ty;
-                    let mut it_nexts: Vec<TokenStream> = Vec::new();
-                    let mut idx_clones: Vec<TokenStream> = Vec::new();
+                    let mut cells = Vec::new();
                     for k in 1..=data.len {
                         let col_var =
                             format_ident!("__ef_{}_{}", crate::naming::unraw(rust_name), k);
-                        let it_var =
-                            format_ident!("__efit_{}_{}", crate::naming::unraw(rust_name), k);
                         let col_name_str = format!("{}_{}", data.base_name, k);
                         extracts.push(pull_col(&col_var, &col_name_str, elem_ty, false));
-                        seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
-                        it_nexts
-                            .push(quote! { ::core::iter::Iterator::next(&mut #it_var).unwrap() });
-                        idx_clones.push(quote! { ::core::clone::Clone::clone(&#col_var[__i]) });
+                        cells.push(col_var);
                     }
-                    seq_builds.push(quote! { #rust_name: [ #(#it_nexts),* ] });
-                    par_builds.push(quote! { #rust_name: [ #(#idx_clones),* ] });
+                    fields.push(quote! { #rust_name: [ #(#cells),* ] });
+                    columns.extend(cells);
                 }
                 // `Vec<T>` + `width = N` → columns `base_1..base_N`, each
                 // `Vec<Option<elem>>`. Flatten the N optionals per row back into a
@@ -3859,34 +3872,23 @@ fn derive_struct_dataframe(
                     let rust_name = &data.rust_name;
                     let elem_ty = &data.elem_ty;
                     let opt_ty: syn::Type = syn::parse_quote!(::core::option::Option<#elem_ty>);
-                    let mut it_nexts: Vec<TokenStream> = Vec::new();
-                    let mut idx_clones: Vec<TokenStream> = Vec::new();
+                    let mut cells = Vec::new();
                     for k in 1..=data.width {
                         let col_var =
                             format_ident!("__ev_{}_{}", crate::naming::unraw(rust_name), k);
-                        let it_var =
-                            format_ident!("__evit_{}_{}", crate::naming::unraw(rust_name), k);
                         let col_name_str = format!("{}_{}", data.base_name, k);
                         extracts.push(pull_col(&col_var, &col_name_str, &opt_ty, false));
-                        seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#col_var); });
-                        it_nexts
-                            .push(quote! { ::core::iter::Iterator::next(&mut #it_var).unwrap() });
-                        idx_clones.push(quote! { ::core::clone::Clone::clone(&#col_var[__i]) });
+                        cells.push(col_var);
                     }
                     // Convert the collected `Vec<elem>` to the field's
                     // own container type (`Vec<T>` identity or `Box<[T]>`).
-                    seq_builds.push(quote! {
+                    fields.push(quote! {
                         #rust_name: {
-                            let __mx_cells = ::core::iter::Iterator::flatten(::core::iter::IntoIterator::into_iter([ #(#it_nexts),* ]));
+                            let __mx_cells = ::core::iter::Iterator::flatten(::core::iter::IntoIterator::into_iter([ #(#cells),* ]));
                             ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(__mx_cells))
                         }
                     });
-                    par_builds.push(quote! {
-                        #rust_name: {
-                            let __mx_cells = ::core::iter::Iterator::flatten(::core::iter::IntoIterator::into_iter([ #(#idx_clones),* ]));
-                            ::core::convert::Into::into(::core::iter::Iterator::collect::<::std::vec::Vec<#elem_ty>>(__mx_cells))
-                        }
-                    });
+                    columns.extend(cells);
                 }
                 // Runtime-width expansion stops at the first missing suffix.
                 ResolvedField::AutoExpandVec(data) => {
@@ -3895,11 +3897,10 @@ fn derive_struct_dataframe(
                     let cols_var = format_ident!("__aev_{}", crate::naming::unraw(rust_name));
                     let base = &data.col_name_str;
                     extracts.push(quote! {
-                        let #cols_var = __mx_reader.expanded_columns::<#elem_ty>(
+                        let mut #cols_var = __mx_reader.expanded_columns::<#elem_ty>(
                             #base, "could not be converted to the expected type"
                         )?;
                     });
-                    seq_decls.push(quote! { let mut #cols_var = #cols_var; });
                     let build = |take| {
                         let cells = expanded_cells(&cols_var, take);
                         quote! {
@@ -3908,8 +3909,8 @@ fn derive_struct_dataframe(
                             )
                         }
                     };
-                    seq_builds.push(build(true));
-                    par_builds.push(build(false));
+                    seq_expanded.push(build(true));
+                    par_expanded.push(build(false));
                 }
                 // Nested `DataFrameRow` (#485): select the inner columns by
                 // prefix or, for `flatten`, by their own names. Strip any
@@ -3922,7 +3923,6 @@ fn derive_struct_dataframe(
                     let optional = option_payload(ty);
                     let inner_ty = optional.unwrap_or(ty);
                     let vec_var = format_ident!("__sf_{}", crate::naming::unraw(rust_name));
-                    let it_var = format_ident!("__sfit_{}", crate::naming::unraw(rust_name));
                     let base = &data.col_name_str;
                     let (mode, read) = if optional.is_some() {
                         (
@@ -3949,12 +3949,8 @@ fn derive_struct_dataframe(
                             ));
                         }
                     });
-                    seq_decls.push(quote! { let mut #it_var = ::core::iter::IntoIterator::into_iter(#vec_var); });
-                    seq_builds.push(
-                        quote! { #rust_name: ::core::iter::Iterator::next(&mut #it_var).unwrap() },
-                    );
-                    par_builds
-                        .push(quote! { #rust_name: ::core::clone::Clone::clone(&#vec_var[__i]) });
+                    fields.push(quote! { #rust_name: #vec_var });
+                    columns.push(vec_var);
                 }
                 // Non-String-keyed map (#919): read two parallel list-columns
                 // `<base>_keys` / `<base>_values` (VECSXP of typed vectors), then
@@ -3974,10 +3970,6 @@ fn derive_struct_dataframe(
                         format_ident!("__mapcol_{}_keys", crate::naming::unraw(rust_name));
                     let vals_var =
                         format_ident!("__mapcol_{}_values", crate::naming::unraw(rust_name));
-                    let keys_it_var =
-                        format_ident!("__mapiter_{}_keys", crate::naming::unraw(rust_name));
-                    let vals_it_var =
-                        format_ident!("__mapiter_{}_values", crate::naming::unraw(rust_name));
 
                     extracts.push(map_reader(&keys_var, &keys_col_name, key_ty, false));
                     extracts.push(map_reader(&vals_var, &vals_col_name, val_ty, false));
@@ -3988,51 +3980,47 @@ fn derive_struct_dataframe(
                         }, #unique);
                     });
 
-                    seq_decls.push(quote! { let mut #keys_it_var = ::core::iter::IntoIterator::into_iter(#keys_var); });
-                    seq_decls.push(quote! { let mut #vals_it_var = ::core::iter::IntoIterator::into_iter(#vals_var); });
-                    seq_builds.push(quote! {
-                        #rust_name: {
-                            let __k = ::core::iter::Iterator::next(&mut #keys_it_var).unwrap();
-                            let __v = ::core::iter::Iterator::next(&mut #vals_it_var).unwrap();
-                            ::core::iter::Iterator::collect::<#map_ty>(::core::iter::zip(__k, __v))
-                        }
+                    seq_expanded.push(quote! {
+                        #rust_name: ::core::iter::Iterator::collect::<#map_ty>(
+                            ::core::iter::zip(#keys_var, #vals_var)
+                        )
                     });
-                    par_builds.push(quote! {
-                        #rust_name: {
-                            let keys = ::core::clone::Clone::clone(&#keys_var[__i]);
-                            let vals = ::core::clone::Clone::clone(&#vals_var[__i]);
-                            ::core::iter::Iterator::collect::<#map_ty>(::core::iter::zip(keys, vals))
-                        }
+                    par_expanded.push(quote! {
+                        #rust_name: ::core::iter::Iterator::collect::<#map_ty>(
+                            ::core::iter::zip(
+                                ::core::iter::Iterator::cloned(#keys_var[__i].iter()),
+                                ::core::iter::Iterator::cloned(#vals_var[__i].iter()),
+                            )
+                        )
                     });
+                    map_columns.extend([keys_var, vals_var]);
                 }
             }
         }
 
-        // Only `AutoExpandVec` builds reference `__i` in the sequential loop; bind
-        // the counter only then to avoid an `unused_variables` warning.
         let seq_counter = if has_autoexpand_field {
             quote! { __i }
         } else {
             quote! { _ }
         };
-
-        // Flattened and factor values need not be `Clone`. Move them through
-        // the sequential reader, as the enum reader does for the same shapes.
-        let par_body = (!has_moved_reader_field).then(|| {
+        let par_body = (!par_delegates).then(|| {
+            let rows = parallel_row_map(
+                &columns,
+                quote! { Self { #(#fields,)* #(#par_expanded,)* } },
+            );
             quote! {
-                use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
-                ::miniextendr_api::optionals::parallel::ensure_pool();
-                let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
-                let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| Self { #(#par_builds),* });
+                #rows
                 ::core::result::Result::Ok(__mx_rayon::ParallelIterator::collect(__mx_rows))
             }
         });
 
+        let seq_columns: Vec<_> = columns.iter().chain(&map_columns).collect();
         let seq_body = quote! {
-            #(#seq_decls)*
+            #(let mut #seq_columns = ::core::iter::IntoIterator::into_iter(#seq_columns);)*
             let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
             for #seq_counter in 0..__nrow {
-                ::std::vec::Vec::push(&mut __rows, Self { #(#seq_builds),* });
+                #(let #seq_columns = ::core::iter::Iterator::next(&mut #seq_columns).unwrap();)*
+                ::std::vec::Vec::push(&mut __rows, Self { #(#fields,)* #(#seq_expanded,)* });
             }
             ::core::result::Result::Ok(__rows)
         };

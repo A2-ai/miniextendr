@@ -928,6 +928,116 @@ fn string_conflicts_coerce_only_different_types() {
     });
 }
 
+#[cfg(feature = "rayon")]
+#[test]
+fn parallel_reads_keep_owned_cells_aligned_across_wide_rows_and_variants() {
+    use std::collections::BTreeMap;
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Wide {
+        id: i32,
+        fixed: [String; 16],
+        #[dataframe(expand)]
+        labels: Vec<String>,
+        #[dataframe(width = 2)]
+        pinned: Vec<String>,
+        items: Vec<String>,
+        by_id: BTreeMap<i32, String>,
+    }
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Event {
+        Point {
+            label: String,
+            pair: [String; 2],
+        },
+        Group {
+            label: String,
+            by_id: BTreeMap<i32, String>,
+        },
+        Empty,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        for n in [0, 1, 2_053] {
+            let wide = || {
+                (0..n)
+                    .map(|id| Wide {
+                        id,
+                        fixed: std::array::from_fn(|j| format!("{id}:{j}")),
+                        labels: (0..id % 3).map(|j| format!("{j}-{id}")).collect(),
+                        pinned: vec![format!("p{id}")],
+                        items: vec![format!("item{id}")],
+                        by_id: BTreeMap::from([(id, format!("v{id}"))]),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let frame = wide().into_dataframe().unwrap();
+            assert_eq!(Vec::<Wide>::from_dataframe_par(&frame).unwrap(), wide());
+            assert_eq!(Vec::<Wide>::from_dataframe(&frame).unwrap(), wide());
+
+            let events = || {
+                (0..n)
+                    .map(|id| match id % 3 {
+                        0 => Event::Point {
+                            label: format!("p{id}"),
+                            pair: [format!("x{id}"), format!("y{id}")],
+                        },
+                        1 => Event::Group {
+                            label: format!("g{id}"),
+                            by_id: BTreeMap::from([(id, format!("v{id}"))]),
+                        },
+                        _ => Event::Empty,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let frame = events().into_dataframe().unwrap();
+            assert_eq!(Vec::<Event>::from_dataframe_par(&frame).unwrap(), events());
+        }
+    });
+}
+
+/// A map and a number of one name are different columns.
+#[test]
+fn enum_numbers_and_maps_of_one_name_read_back_in_both_modes() {
+    use std::collections::BTreeMap;
+
+    #[derive(Clone, Debug, PartialEq, DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Tally {
+        Total {
+            tally: f64,
+            note: String,
+        },
+        Split {
+            tally: BTreeMap<i32, f64>,
+            parts: [i32; 2],
+        },
+        Empty,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let rows: Vec<Tally> = (0..300)
+            .map(|i| match i % 3 {
+                0 => Tally::Total {
+                    tally: f64::from(i),
+                    note: format!("row {i}"),
+                },
+                1 => Tally::Split {
+                    tally: BTreeMap::from([(1, 0.5), (i + 2, f64::from(i))]),
+                    parts: [i, -i],
+                },
+                _ => Tally::Empty,
+            })
+            .collect();
+        let frame = rows.clone().into_dataframe().unwrap();
+        assert_eq!(Vec::<Tally>::from_dataframe(&frame).unwrap(), rows);
+        #[cfg(feature = "rayon")]
+        assert_eq!(Vec::<Tally>::from_dataframe_par(&frame).unwrap(), rows);
+    });
+}
+
 #[test]
 fn enum_expansions_keep_independent_widths_across_tags() {
     #[derive(Debug, PartialEq, DataFrameRow)]
