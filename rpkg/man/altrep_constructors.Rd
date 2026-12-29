@@ -38,7 +38,12 @@ altrep_from_list(x)
 
 \item{length_out}{Number of elements (\code{length.out} in base R's \code{seq()}).}
 
-\item{x}{An R list (VECSXP).}
+\item{x}{Input to the \verb{altrep_from_*()} constructor: a double vector for
+\code{altrep_from_doubles()}, a character vector for \code{altrep_from_strings()},
+a logical vector for \code{altrep_from_logicals()}, a raw vector for
+\code{altrep_from_raw()}, an integer vector for \code{altrep_from_integers()}, or
+an R list (VECSXP) for \code{altrep_from_list()}. The character and logical
+constructors preserve \code{NA} values.}
 }
 \value{
 An ALTREP integer vector.

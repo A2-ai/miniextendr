@@ -41,7 +41,8 @@ vctrsraiser_vctrs_raise_condition_classed(values, class, msg)
 \method{format}{VctrsRaiser}(x, ...)
 }
 \arguments{
-\item{values}{The vctrs payload (unused).}
+\item{values}{Numeric values stored by \code{new_vctrsraiser()}. The
+\verb{vctrsraiser_vctrs_raise_*()} functions accept but ignore them.}
 
 \item{x}{The vctrs payload (unused; receiver stand-in for the S3 object).}
 
@@ -59,7 +60,7 @@ vctrsraiser_vctrs_raise_condition_classed(values, class, msg)
 Never returns — always raises a \code{rust_error}.
 }
 \description{
-Vctrs ctors return vector payload (not Self) — vctrs::new_vctr wraps it.
+Create a vctrs vector from its numeric payload.
 
 vctrs protocol override — emits \code{format.VctrsRaiser(x, ...)} for
 S3 dispatch via \code{UseMethod("format")}. Always panics so the test can

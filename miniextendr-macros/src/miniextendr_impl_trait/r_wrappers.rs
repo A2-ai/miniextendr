@@ -1273,6 +1273,12 @@ fn generate_trait_s7_r_wrapper(
         // Build full parameter list (x first, then others, then ...)
         let full_params = crate::r_class_formatter::instance_formals(&ctx.params, "x", true);
 
+        let shortcut_name = if method.no_shortcut {
+            None
+        } else {
+            crate::miniextendr_impl::s7_class::s7_shortcut_name(&r_class, &method.r_method_name())
+        };
+
         // S7 generic roxygen
         // Note: Don't include method-specific @param tags here since S7 methods
         // are assignments and won't appear in \usage, which would cause warnings
@@ -1293,6 +1299,15 @@ fn generate_trait_s7_r_wrapper(
             .export()
             .build();
         lines.extend(generic_roxygen.into_iter().map(trait_doc_default));
+
+        if shortcut_name.is_none() {
+            crate::r_class_formatter::push_method_param_details(
+                &mut lines,
+                &generic_name,
+                &full_params,
+                &method.doc_tags,
+            );
+        }
 
         // S7 generic definition. An operator `r_name` makes the prefixed
         // generic non-syntactic (`s7_trait_Ops_[[`), so symbol positions are
@@ -1331,11 +1346,6 @@ fn generate_trait_s7_r_wrapper(
         // `s7(no_shortcut)` opts a method out, and an operator `r_name` gets no
         // shortcut (see `s7_class::s7_shortcut_name`). `<ClassName>` is the
         // class's R name, as on the inherent shortcuts (#2285).
-        let shortcut_name = if method.no_shortcut {
-            None
-        } else {
-            crate::miniextendr_impl::s7_class::s7_shortcut_name(&r_class, &method.r_method_name())
-        };
         if let Some(shortcut_name) = shortcut_name {
             let shortcut_formals =
                 crate::r_class_formatter::instance_formals(&ctx.params, ".mx_self", true);

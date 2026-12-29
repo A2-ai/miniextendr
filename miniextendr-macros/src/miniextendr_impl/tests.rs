@@ -51,6 +51,35 @@ fn parse_impl_with_class_name(
 }
 // endregion
 
+#[test]
+fn impl_params_are_kept_only_for_classes_with_shared_arguments() {
+    for system in [
+        ClassSystem::S3,
+        ClassSystem::S7,
+        ClassSystem::Vctrs,
+        ClassSystem::R6,
+        ClassSystem::Env,
+        ClassSystem::S4,
+    ] {
+        let parsed = parse_impl(
+            system,
+            syn::parse_quote! {
+                /// @param n Number of repetitions.
+                impl Foo {
+                    pub fn repeat_it(n: i32) {}
+                }
+            },
+        );
+        let shared = !matches!(system, ClassSystem::Env | ClassSystem::S4);
+        assert_eq!(parsed.param_warnings.is_empty(), shared, "{system:?}");
+        assert_eq!(
+            crate::roxygen::param_documented(&parsed.doc_tags, "n"),
+            shared,
+            "{system:?}"
+        );
+    }
+}
+
 // region: Impl-method dots support
 
 #[test]
@@ -2719,6 +2748,28 @@ fn s7_operator_r_names_skip_the_shortcut() {
                 "missing `{expected}`:\n{wrapper}"
             );
         }
+    }
+}
+
+#[test]
+fn s7_methods_without_shortcuts_keep_authored_params_in_details() {
+    for attr in [
+        quote::quote!(#[miniextendr(r_name = "[[")]),
+        quote::quote!(#[miniextendr(r_name = "%custom%")]),
+        quote::quote!(#[miniextendr(s7(no_shortcut))]),
+    ] {
+        let parsed = parse_s7_operator(quote::quote! {
+            /// @param i A single position.
+            #attr
+        });
+        let wrapper = generate_s7_r_wrapper(&parsed);
+        assert!(wrapper.contains(r"#' @details \code{"), "{wrapper}");
+        assert!(
+            wrapper.contains(r"\item{\code{i}}{A single position.}"),
+            "{wrapper}"
+        );
+        assert_eq!(wrapper.matches("A single position.").count(), 1);
+        assert!(!wrapper.contains("@param i "), "{wrapper}");
     }
 }
 

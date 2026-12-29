@@ -86,6 +86,62 @@ rd_aliases <- function(rd) {
   unlist(Filter(function(x) identical(attr(x, "Rd_tag"), "\\alias"), rd), use.names = FALSE)
 }
 
+shared_argument <- function(page, name) {
+  args <- rd_argument_items(shared_pages_rd_db[[paste0(page, ".Rd")]])
+  expect_equal(sum(names(args) == name), 1L, info = paste(page, name))
+  args[[name]]
+}
+
+test_that("shared ALTREP arguments distinguish each constructor's inputs", {
+  x <- shared_argument("altrep_constructors", "x")
+  inputs <- c(doubles = "double vector", strings = "character vector",
+              logicals = "logical vector", raw = "raw vector",
+              integers = "integer vector", list = "R list (VECSXP)")
+  for (suffix in names(inputs)) {
+    expect_match(x, paste0(inputs[[suffix]], " for altrep_from_", suffix, "()"), fixed = TRUE)
+  }
+  expect_match(x, "preserve NA values", fixed = TRUE)
+  n <- shared_argument("altrep_special", "n")
+  expect_match(n, "points on the unit circle for unit_circle()", fixed = TRUE)
+  expect_match(n, "boxed_ints() and leaked_ints(), the integers run from 1 through n", fixed = TRUE)
+})
+
+test_that("class arguments retain the behavior specific to each method", {
+  self <- shared_argument("FormalsS7", "self")
+  expect_match(self, "Amount to add in FormalsS7_formals_add_self()", fixed = TRUE)
+  expect_match(self, "FormalsS7_formals_echo_self() and FormalsS7_shortcut_self()", fixed = TRUE)
+  expect_match(shared_argument("ConsumingBuilder", "amount"),
+               "try_amount() and checked_bump() require a non-negative amount", fixed = TRUE)
+  dots <- shared_argument("ImplDotsS3", "...")
+  expect_match(dots, "new_impldotss3() stores their count", fixed = TRUE)
+  expect_match(dots, "impl_dots_s3_add_with_dots() adds the count", fixed = TRUE)
+  expect_match(shared_argument("MxTally", "i"),
+               "At zero, peek() warns and returns NA, while [[ reports an error", fixed = TRUE)
+})
+
+test_that("vctrs constructor inputs are distinct from method inputs", {
+  skip_if_not("vctrs" %in% miniextendr_enabled_features())
+  values <- shared_argument("VctrsRaiser", "values")
+  expect_match(values, "Numeric values stored by new_vctrsraiser()", fixed = TRUE)
+  expect_match(values, "accept but ignore them", fixed = TRUE)
+  symbol <- shared_argument("DerivedCurrency", "symbol")
+  expect_match(symbol, "new_derivedcurrency() does not store it", fixed = TRUE)
+  expect_match(symbol, "derivedcurrency_format_amounts() prefixes each amount", fixed = TRUE)
+})
+
+test_that("S7 operators without shortcuts document arguments with their calls", {
+  rd <- shared_pages_rd_db[["MxS7Bag.Rd"]]
+  details <- rd_section_text(rd, "\\details")
+  expect_match(details, "`[[`(x, i", fixed = TRUE)
+  expect_match(details, "A single integer position.", fixed = TRUE)
+  expect_match(details, "`%mx_scale%`(x, k", fixed = TRUE)
+  expect_match(details, "Numeric multiplier.", fixed = TRUE)
+  # The subset shortcut owns the plural argument in Usage and Arguments.
+  expect_identical(rd_argument_items(rd)[["i"]], "Integer positions to keep.")
+  expect_false("k" %in% names(rd_argument_items(rd)))
+  expect_false(grepl("Integer positions to keep.", details, fixed = TRUE))
+})
+
 test_that("S4 method arguments stay with the call even on a separate topic", {
   rd <- shared_pages_rd_db[["ScalarOptionS4.Rd"]]
   details <- rd_section_text(rd, "\\details")

@@ -1014,7 +1014,7 @@ pub struct ParsedImpl {
     /// static method. `expand_impl` sets it for the second rendering of a
     /// block that infers one ([`ParsedImpl::inferred_constructor`]).
     pub constructor_demoted: bool,
-    /// Deprecation warnings for `@param` tags found on the impl block.
+    /// Deprecation warnings for misplaced method tags on the impl block.
     /// Appended to the final TokenStream output.
     pub param_warnings: proc_macro2::TokenStream,
     /// Parameter names declared via `@param` in the impl-block doc comments.
@@ -3355,23 +3355,17 @@ impl ParsedImpl {
             .cloned()
             .collect();
         let raw_doc_tags = crate::roxygen::roxygen_tags_from_attrs(&item_impl.attrs, class_page);
-        // For R6: keep class-level @param tags (roxygen2 8.0.0 inherits them into
-        // all methods); for other class systems use the stricter filter. Each
-        // stripped tag's warning lives in its own anonymous `const _: () = { .. };`
-        // scope (#1118), so no per-block disambiguator is needed here.
-        let (doc_tags, param_warnings) = if attrs.class_system == ClassSystem::R6 {
-            crate::roxygen::strip_method_tags_r6(
-                &raw_doc_tags,
-                &type_ident.to_string(),
-                item_impl.impl_token.span,
-            )
-        } else {
-            crate::roxygen::strip_method_tags(
-                &raw_doc_tags,
-                &type_ident.to_string(),
-                item_impl.impl_token.span,
-            )
+        let strip = match attrs.class_system {
+            ClassSystem::R6 | ClassSystem::S3 | ClassSystem::S7 | ClassSystem::Vctrs => {
+                crate::roxygen::strip_method_tags_keep_params
+            }
+            ClassSystem::Env | ClassSystem::S4 => crate::roxygen::strip_method_tags,
         };
+        let (doc_tags, param_warnings) = strip(
+            &raw_doc_tags,
+            &type_ident.to_string(),
+            item_impl.impl_token.span,
+        );
         // Build the set of parameter names declared at class level so the R6
         // generator can suppress placeholder lines for covered params.
         let class_param_names = crate::roxygen::extract_param_names(&doc_tags);

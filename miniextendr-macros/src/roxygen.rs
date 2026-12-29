@@ -1253,9 +1253,8 @@ pub(crate) fn doc_conflict_warnings(
 
 /// Roxygen tags that only make sense on individual methods, not on impl blocks.
 ///
-/// - `@param` — impl blocks have no parameters (except for R6 class-level param docs,
-///   which roxygen2 8.0.0 inherits into all methods; those are exempted by
-///   [`strip_method_tags_r6`]).
+/// - `@param` belongs on the method except for class systems that share
+///   parameter docs (see [`strip_method_tags_keep_params`]).
 /// - `@return` / `@returns` — impl blocks have no return value.
 /// - `@examples` — examples belong on the method that is being demonstrated.
 /// - `@export` — redundant: export for class-level docs is handled by
@@ -1263,13 +1262,8 @@ pub(crate) fn doc_conflict_warnings(
 ///   `internal` / `noexport` attrs, not on user-supplied roxygen.
 const METHOD_ONLY_TAGS: &[&str] = &["param", "return", "returns", "examples", "export"];
 
-/// Tags stripped from impl-block docs for R6 classes — same as `METHOD_ONLY_TAGS`
-/// minus `"param"`, since roxygen2 8.0.0 inherits class-level `@param` tags into
-/// all R6 methods and strips them from the rendered method entries automatically.
-/// This means `/// @param breed …` on an R6 impl block is valid and intentional,
-/// not a misplaced method-only tag. Keeping them avoids both the compile warning
-/// and the resulting `(no documentation available)` placeholder on subclass ctors.
-const METHOD_ONLY_TAGS_R6: &[&str] = &["return", "returns", "examples", "export"];
+/// Inherent impls with shared parameters retain `@param` on the class.
+const METHOD_ONLY_TAGS_WITH_SHARED_PARAMS: &[&str] = &["return", "returns", "examples", "export"];
 
 /// Extract the tag name from a roxygen line (everything between `@` and the
 /// first whitespace character). Returns `None` for lines that don't start with
@@ -1297,11 +1291,8 @@ pub(crate) fn forwarded_member_tag(tag: &str) -> bool {
 /// Filter out method-specific roxygen tags from impl-block-level docs and emit
 /// compile warnings for each stripped tag.
 ///
-/// Method-specific tags (`@param`, `@return`, `@returns`, `@examples`,
-/// `@export`) on an impl block are meaningless — they belong on individual
-/// methods, or (for `@export`) are emitted by `ClassDocBuilder`. When users
-/// put them on impl blocks, the tags leak into the class-level Rd file where
-/// R CMD check warns about "documented arguments not in \\usage" and similar.
+/// For impls without shared parameters, keeping a method's `@param` here
+/// would document arguments absent from the class usage.
 ///
 /// Each stripped tag's warning is wrapped in its own anonymous
 /// `const _: () = { ... };` block (same pattern as [`doc_conflict_warnings`]),
@@ -1322,7 +1313,7 @@ pub(crate) fn strip_method_tags(
     strip_tags_in(tags, type_name, span, METHOD_ONLY_TAGS)
 }
 
-/// Shared body of [`strip_method_tags`] and [`strip_method_tags_r6`]: drop
+/// Shared body of [`strip_method_tags`] and [`strip_method_tags_keep_params`]: drop
 /// every tag whose name is in `method_only` and emit one warning const scope
 /// per dropped tag. The two public entry points differ only in the tag table.
 fn strip_tags_in(
@@ -1342,7 +1333,7 @@ fn strip_tags_in(
             continue;
         };
         if !method_only.contains(&name) {
-            // Keeps unrecognised tags (and, for R6, @param) without warning.
+            // Keeps unrecognised tags (and, for shared arguments, @param) without warning.
             filtered.push(tag.clone());
             continue;
         }
@@ -1794,24 +1785,16 @@ pub(crate) fn formal_name(formal: &str) -> &str {
         .trim_matches('`')
 }
 
-/// Like [`strip_method_tags`] but for R6 impl blocks.
-///
-/// R6 class-level `@param` tags are **kept** (roxygen2 8.0.0 inherits them into
-/// all methods automatically — rd-R6.Rmd §"Class-level docs"). All other
-/// method-only tags (`@return`, `@returns`, `@examples`, `@export`) are still
-/// stripped with a compile-time warning. No warning is generated for `@param`.
-///
-/// Returns `(filtered_tags, warnings)` — same shape as [`strip_method_tags`].
-/// Each stripped tag's warning is wrapped in its own anonymous
-/// `const _: () = { ... };` block, so no per-impl-block disambiguator is
-/// needed to keep warning-const names unique (#1118) — see
-/// [`strip_method_tags`] for the full rationale.
-pub(crate) fn strip_method_tags_r6(
+/// Like [`strip_method_tags`], but keep the class block's `@param` tags.
+/// R6 inherits them into each method. S3, S7 and vctrs functions on the
+/// class page share one Arguments list in which the class can document
+/// a formal once, even across impl blocks.
+pub(crate) fn strip_method_tags_keep_params(
     tags: &[String],
     type_name: &str,
     span: proc_macro2::Span,
 ) -> (Vec<String>, proc_macro2::TokenStream) {
-    strip_tags_in(tags, type_name, span, METHOD_ONLY_TAGS_R6)
+    strip_tags_in(tags, type_name, span, METHOD_ONLY_TAGS_WITH_SHARED_PARAMS)
 }
 
 /// Strip roxygen tag lines from doc attributes, keeping only regular documentation.

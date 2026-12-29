@@ -2068,7 +2068,11 @@ ordinary method.
 #### S7-Specific Method Attributes
 
 `s7(no_shortcut)` omits the direct `Class_method()` shortcut for an instance
-method. Call the generic for S7 dispatch. `s7(fallback)` registers a method
+method. Call the generic for S7 dispatch. When there is no shortcut (including
+operator names such as `[[`), the method's `@param` descriptions appear with
+its call in Details. With a shortcut they appear in Arguments instead.
+
+`s7(fallback)` registers a method
 for `class_any`, and `s7(getter, deprecated = "Use size instead")` marks a
 property as deprecated.
 

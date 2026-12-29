@@ -32,7 +32,9 @@ FormalsS7_shortcut_self(.mx_self, self, ...)
 
 \item{.mx_self}{A \code{FormalsS7} object.}
 
-\item{self}{Returned after the value.}
+\item{self}{Amount to add in \code{FormalsS7_formals_add_self()}. In
+\code{FormalsS7_formals_echo_self()} and \code{FormalsS7_shortcut_self()}, the
+value to return after the object's value.}
 
 \item{...}{Additional arguments; ignored by the fast-path shortcut.}
 }
