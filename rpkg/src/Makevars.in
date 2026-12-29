@@ -110,8 +110,9 @@ $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 # Build the Rust static library
 # FORCE_CARGO ensures Cargo is always invoked; Cargo handles incremental builds.
 # Vendor extraction (when in tarball-install mode) is handled by configure.
-# Shared-vendor builds pass package-specific C objects only to the root crate,
-# so their extraction paths do not invalidate every dependency via RUSTFLAGS.
+# Pass C objects only to the package crate. Their absolute paths change on
+# each unpack and would invalidate every dependency in a shared target dir
+# if passed through RUSTFLAGS.
 #
 # OBJECTS are passed to cargo as link-args so the Rust crate can reference
 # symbols from C shim files (bindgen-generated static inline wrappers).
@@ -130,12 +131,11 @@ $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 	@set -e; \
 	$(CARGO_PRE); \
 	TARGET_OPT=""; \
-	LINK_ARGS=""; \
-	for obj in $(OBJECTS); do LINK_ARGS="$$LINK_ARGS -C link-arg=$(ABS_RPKG_SRCDIR)/$$obj"; done; \
+	set --; \
+	for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
 	if [ -n "$(CARGO_BUILD_TARGET)" ]; then TARGET_OPT="--target $(CARGO_BUILD_TARGET)"; fi; \
 	cd "$(ABS_RPKG_SRCDIR)/rust"; \
 	if [ -n "$(NATIVE_LINK_ARG)" ]; then \
-	  set --; for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
 	  RUSTFLAGS="$(ENV_RUSTFLAGS)" "$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../../tools/cargo-native.R \
 	    "$(CARGO_BUILD_TARGET)" "$(LOCAL_SOFT)" "$(LIBGCC_MOCK)" \
 	    --CC $(CC) --CPPFLAGS $(ALL_CPPFLAGS) --CFLAGS $(ALL_CFLAGS) --LDFLAGS $(LDFLAGS) $(LOCAL_LIBS) \
@@ -144,19 +144,11 @@ $(CARGO_AR): FORCE_CARGO $(OBJECTS)
 	    --JAVA_CPPFLAGS $(JAVA_CPPFLAGS) --JAVA_LIBS $(JAVA_LIBS) --SHLIB_OPENMP_CFLAGS $(SHLIB_OPENMP_CFLAGS) \
 	    --cargo "$(CARGO)" $(RUST_TOOLCHAIN) --options $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) \
 	    --rustc --target-dir "$(CARGO_TARGET_DIR)" --profile "$(CARGO_PROFILE)" -- "$$@"; \
-	elif [ "$(VENDOR_OUT_USER_SET)" = "true" ]; then \
-	  set --; \
-	  for obj in $(OBJECTS); do set -- "$$@" -C "link-arg=$(ABS_RPKG_SRC_CARGO)/$$obj"; done; \
+	else \
 	  RUSTFLAGS="$(ENV_RUSTFLAGS)" \
 	  $(CARGO) $(RUST_TOOLCHAIN) rustc $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) $$TARGET_OPT \
 	    --lib --profile $(CARGO_PROFILE) --manifest-path "$(CARGO_TOML)" \
 	    --target-dir "$(CARGO_TARGET_DIR)" -- "$$@"; \
-	else \
-	  RUSTFLAGS="$(ENV_RUSTFLAGS) $$LINK_ARGS" \
-	  $(CARGO) $(RUST_TOOLCHAIN) build $(CARGO_OFFLINE_FLAG) $(CARGO_FEATURES_FLAG) $(CARGO_BUILD_STD_FLAG) $$TARGET_OPT \
-	    --lib --profile $(CARGO_PROFILE) \
-	    --manifest-path $(CARGO_TOML) \
-	    --target-dir $(CARGO_TARGET_DIR); \
 	fi; \
 	test -f "$(CARGO_AR)"
 

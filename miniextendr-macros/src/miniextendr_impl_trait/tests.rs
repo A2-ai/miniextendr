@@ -1466,6 +1466,7 @@ fn trait_method_no_na_checks_the_converted_value() {
         &format_ident!("Dosing"),
         &syn::parse_quote!(Dosing),
     )
+    .0
     .to_string();
     for (binding, message) in [("d", "'d' must not be NA"), ("doses", "need doses")] {
         assert!(
@@ -3872,7 +3873,8 @@ fn body_impl_inherits_names_and_skip_without_replacing_implementation_options() 
     assert!(methods[2].skip);
     let output = input.expand().unwrap().to_string();
     assert!(output.contains("custom_len"));
-    assert!(!output.contains("call_method_def_Bag__Collection_hidden"));
+    assert_eq!(output.matches("MX_TRAIT_IMPLS").count(), 1);
+    assert_eq!(output.matches("sys :: R_CallMethodDef {").count(), 2);
     assert!(!output.contains("Collection__hidden"));
 }
 

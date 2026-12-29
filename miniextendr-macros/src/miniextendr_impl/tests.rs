@@ -1540,7 +1540,10 @@ fn method_param_marker_converts_the_inner_type() {
         }),
         "i32"
     );
-    let c_wrapper = generate_method_c_wrapper(&parsed, method).to_string();
+    let c_wrapper = generate_method_c_wrapper(&parsed, method)
+        .unwrap()
+        .0
+        .to_string();
     assert!(
         c_wrapper.contains("let seed = :: miniextendr_api :: Checked (seed) ;"),
         "{c_wrapper}"
@@ -1566,7 +1569,10 @@ fn method_non_na_marker_is_no_na() {
         .find(|m| m.ident == "scale")
         .expect("scale");
     assert!(method.method_attrs.per_param["by"].checks.no_na);
-    let c_wrapper = generate_method_c_wrapper(&parsed, method).to_string();
+    let c_wrapper = generate_method_c_wrapper(&parsed, method)
+        .unwrap()
+        .0
+        .to_string();
     assert!(c_wrapper.contains("__mx_any_na"), "{c_wrapper}");
     assert!(c_wrapper.contains("let by : f64 ="), "{c_wrapper}");
     assert!(
@@ -3776,7 +3782,10 @@ fn self_ref_builder_uses_self_handle_return() {
     assert!(method.returns_self_ref());
     assert!(!method.returns_self());
 
-    let tokens = crate::miniextendr_impl::generate_method_c_wrapper(&parsed, method).to_string();
+    let tokens = crate::miniextendr_impl::generate_method_c_wrapper(&parsed, method)
+        .unwrap()
+        .0
+        .to_string();
     // The C wrapper hands the same SEXP handle back (no clone / rewrap).
     assert!(tokens.contains("self_sexp"));
 
@@ -7965,7 +7974,10 @@ fn method_serde_error_validation() {
 
 fn c_wrapper_tokens(parsed: &ParsedImpl, name: &str) -> String {
     let method = parsed.methods.iter().find(|m| m.ident == name).unwrap();
-    crate::miniextendr_impl::generate_method_c_wrapper(parsed, method).to_string()
+    crate::miniextendr_impl::generate_method_c_wrapper(parsed, method)
+        .unwrap()
+        .0
+        .to_string()
 }
 
 /// Every consuming receiver is an instance method (has `self_sexp`), none is
@@ -11185,21 +11197,25 @@ fn env_field_methods_with_a_fallback() {
 /// the names entry's `character(0)` for a pointer without its Rust value.
 #[test]
 fn field_fallback_c_entries() {
+    let mut calls = Vec::new();
     let entries = field_syntax::fallback_c_entries(&fallback_impl(
         "s3(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
-    ))
+    ), &mut calls)
     .to_string();
     assert!(entries.contains("const __MX_FIELD_FALLBACK"));
     assert!(entries.contains("Engine :: column (__mx_value , __mx_name)"));
-    assert!(entries.contains("__MX_CALL_DEF_RDATA_NAMES_Engine"));
-    assert!(!entries.contains("__MX_CALL_DEF_RDATA_FALLBACK_Engine"));
+    // The S3 reader calls the fallback itself: only the names have an entry.
+    let entry = crate::naming::sidecar_fallback_c_name("Engine");
+    let names = crate::naming::sidecar_fallback_names_c_name("Engine");
+    assert!(!entries.contains(&entry), "{entries}");
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].to_string().contains(&names), "{}", calls[0]);
+    calls.clear();
     // S4 and env still use a separate .Call with a sentinel for None.
     let entries = field_syntax::fallback_c_entries(&fallback_impl(
         "s4(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
-    ))
+    ), &mut calls)
     .to_string();
-    let entry = crate::naming::sidecar_fallback_c_name("Engine");
-    let names = crate::naming::sidecar_fallback_names_c_name("Engine");
     for expected in [
         format!(
             "fn {entry} (x : :: miniextendr_api :: SEXP , name : :: miniextendr_api :: SEXP , none : :: miniextendr_api :: SEXP ,)"
@@ -11210,15 +11226,22 @@ fn field_fallback_c_entries() {
         ":: core :: option :: Option :: None => none".to_string(),
         "SidecarReceiver :: < Engine > :: try_resolve (x)".to_string(),
         "Engine :: column_names (__mx_value)".to_string(),
-        "__MX_CALL_DEF_RDATA_FALLBACK_Engine".to_string(),
-        "__MX_CALL_DEF_RDATA_NAMES_Engine".to_string(),
-        "numArgs : 3".to_string(),
-        "numArgs : 1".to_string(),
     ] {
         assert!(entries.contains(&expected), "{expected}: {entries}");
     }
     assert!(!entries.contains("Self ::"), "{entries}");
-    assert!(field_syntax::fallback_c_entries(&fallback_impl("s3(r_data_accessors)")).is_empty());
+    assert_eq!(calls.len(), 2);
+    for (def, symbol, arity) in [(&calls[0], entry, 3), (&calls[1], names, 1)] {
+        let def = def.to_string();
+        assert!(def.contains(&format!(r#"name : c"{symbol}""#)), "{def}");
+        assert!(def.contains(&format!("numArgs : {arity}")), "{def}");
+    }
+    calls.clear();
+    assert!(
+        field_syntax::fallback_c_entries(&fallback_impl("s3(r_data_accessors)"), &mut calls)
+            .is_empty()
+    );
+    assert!(calls.is_empty());
 }
 
 // endregion
@@ -13241,7 +13264,10 @@ fn explicit_reference_conversion_is_shared_by_all_class_systems() {
         );
         let method = &parsed.methods[0];
         assert!(method.method_attrs.per_param["value"].convert);
-        let code = generate_method_c_wrapper(&parsed, method).to_string();
+        let code = generate_method_c_wrapper(&parsed, method)
+            .unwrap()
+            .0
+            .to_string();
         assert!(code.contains("TryFromRoot"), "{system:?}: {code}");
         assert!(!code.contains("__mx_external_arg"), "{system:?}: {code}");
     }

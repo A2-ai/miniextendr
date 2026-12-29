@@ -43,7 +43,7 @@
 //!   compile). A getter returning `ExternalPtr<T>` can name its local type
 //!   with `#[all_equal(class = "T")]`. A remaining unclassed pointer in a
 //!   field or plain list raises an error naming the field (#2191).
-//! - A `registry::AllEqualEntry` with the method's R source and its page.
+//! - A `registry::AllEqualEntry` with the native reader, R source and page.
 //!   The class system and R class name are on the type's impl block, a
 //!   separate expansion, so the wrapper writer names and registers the
 //!   method (`registry::all_equal_fragments`).
@@ -766,8 +766,7 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
         quote! { #index => #body, }
     });
 
-    let def_ident = format_ident!("__MX_CALL_DEF_ALL_EQUAL_{type_name}");
-    let registration = crate::call_method_def::call_method_def(&def_ident, &c_ident, 2);
+    let call = crate::call_method_def::call_method_def_value(&c_ident, 2);
     let entry_ident = format_ident!("__MX_ALL_EQUAL_{type_name}");
     let c_doc =
         format!("Generated field reader of the `all.equal()` method of Rust type `{type_name}`.");
@@ -818,14 +817,13 @@ pub(crate) fn derive_all_equal(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
-        #registration
-
         /// The `all.equal()` method's R source, via distributed slice.
         #[doc = #source_location_doc]
         #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_ALL_EQUAL), linkme(crate = ::miniextendr_api::linkme))]
         #[allow(non_upper_case_globals)]
         static #entry_ident: ::miniextendr_api::registry::AllEqualEntry =
             ::miniextendr_api::registry::AllEqualEntry {
+                call: #call,
                 rust_type: #type_name,
                 method: #method,
                 docs: #docs,

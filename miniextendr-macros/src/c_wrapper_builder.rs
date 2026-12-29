@@ -235,7 +235,7 @@ fn conversion_result(conversion: &TokenStream, call: &TokenStream) -> TokenStrea
 ///
 /// This struct abstracts over the differences between standalone `#[miniextendr]` functions
 /// and `impl` block methods (R6, S3, S4, S7, Env). It is constructed via
-/// [`CWrapperContextBuilder`] and consumed by [`CWrapperContext::generate`], which emits
+/// [`CWrapperContextBuilder`] and consumed by [`CWrapperContext::registration_parts`], which emits
 /// both the `extern "C-unwind"` wrapper and the corresponding `R_CallMethodDef` constant.
 pub struct CWrapperContext {
     /// Identifier of the original Rust function or method being wrapped.
@@ -285,17 +285,13 @@ pub struct CWrapperContext {
     /// random number generator state management. Set by `#[miniextendr(rng)]`.
     pub rng: bool,
     /// `#[cfg(...)]` attributes from the original item, propagated to the C wrapper
-    /// and `call_method_def` constant so they are conditionally compiled.
+    /// (the enclosing registration handles its own gating).
     pub cfg_attrs: Vec<syn::Attribute>,
-    /// For methods: the type identifier (e.g., `MyStruct`). Used in doc comments
-    /// and default `call_method_def` naming. `None` for standalone functions.
+    /// The method owner, or `None` for standalone functions.
     pub type_context: Option<syn::Ident>,
     /// Whether the original method has a `self` receiver. When `true`, the C wrapper
     /// includes a `self_sexp` parameter before the regular arguments.
     pub has_self: bool,
-    /// Override for the `call_method_def` constant name. If `None`, defaults to
-    /// `call_method_def_{type}_{method}` (methods) or `call_method_def_{fn}` (standalone).
-    pub call_method_def_ident: Option<syn::Ident>,
     /// When `true`, uses checked writers for lossy return types (`i64`, `u64`,
     /// `isize`, `usize` and their `Vec` variants) instead of the `IntoR` conversion.
     /// Set by `#[miniextendr(strict)]`.
@@ -380,7 +376,6 @@ impl CWrapperContext {
             cfg_attrs: Vec::new(),
             type_context: None,
             has_self: false,
-            call_method_def_ident: None,
             strict: false,
             err_parts: ErrPartsMode::from_spec(None),
             match_arg_several_ok_params: Vec::new(),
@@ -424,18 +419,6 @@ impl CWrapperContext {
         } else {
             let (c_params, _, _) = self.build_c_params();
             c_params.len()
-        }
-    }
-
-    /// A method registers its wrapper separately from the class fragment.
-    pub fn generate(&self) -> TokenStream {
-        let wrapper = self.wrapper_tokens();
-        let call_method_def = self.generate_call_method_def();
-        let cfg_attrs = &self.cfg_attrs;
-        quote! {
-            #wrapper
-            #(#cfg_attrs)*
-            #call_method_def
         }
     }
 
@@ -1017,56 +1000,6 @@ impl CWrapperContext {
         return_conversion(&quote!(#result_ident), &call)
     }
 
-    /// Generates the `R_CallMethodDef` constant for R's `.Call` interface registration.
-    ///
-    /// The constant contains the C symbol name, a `DL_FUNC` pointer to the wrapper
-    /// (obtained via `transmute`), and the argument count. R uses this at package load
-    /// time (via `R_registerRoutines`) to register the native routine.
-    fn generate_call_method_def(&self) -> TokenStream {
-        let fn_ident = &self.fn_ident;
-        let c_ident = &self.c_ident;
-        let num_args = self.call_arity();
-        // Use custom call_method_def_ident if set, otherwise use default naming
-        let call_method_def_ident = self.call_method_def_ident.clone().unwrap_or_else(|| {
-            if let Some(ref type_ident) = self.type_context {
-                format_ident!("call_method_def_{}_{}", type_ident, fn_ident)
-            } else {
-                format_ident!("call_method_def_{}", fn_ident)
-            }
-        });
-
-        let registration =
-            crate::call_method_def::call_method_def(&call_method_def_ident, c_ident, num_args);
-
-        let item_label = if let Some(ref type_ident) = self.type_context {
-            format!("`{}::{}`", type_ident, fn_ident)
-        } else {
-            format!("`{}`", fn_ident)
-        };
-        let doc = format!(
-            "R call method definition for {} (C wrapper: [`{}`]).",
-            item_label, c_ident
-        );
-        let doc_example = format!(
-            "Value: `R_CallMethodDef {{ name: \"{}\", numArgs: {}, fun: <DL_FUNC> }}`",
-            c_ident, num_args
-        );
-        let source_loc_doc = crate::source_location_doc(self.fn_ident.span());
-
-        // The private registration has no external consumers. Scope it like
-        // a class block so A_b() and A::b() can both use call_method_def_A_b
-        // despite having distinct linker names (#1677).
-        quote! {
-            const _: () = {
-                #[doc = #doc]
-                #[doc = #doc_example]
-                #[doc = #source_loc_doc]
-                #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
-                #registration
-            };
-        }
-    }
-
     /// Generates a rustdoc comment string for the C wrapper function.
     ///
     /// Includes the original function/method name and a cross-reference to the
@@ -1131,8 +1064,6 @@ pub struct CWrapperContextBuilder {
     type_context: Option<syn::Ident>,
     /// Whether the original method has a `self` receiver.
     has_self: bool,
-    /// Custom `call_method_def` constant name override.
-    call_method_def_ident: Option<syn::Ident>,
     /// Enable strict checked conversions for lossy return types.
     strict: bool,
     /// How `Err` values become condition parts.
@@ -1269,14 +1200,14 @@ impl CWrapperContextBuilder {
         self
     }
 
-    /// Sets `#[cfg(...)]` attributes to propagate to the C wrapper and `call_method_def`.
+    /// Sets `#[cfg(...)]` attributes to propagate to the C wrapper.
     pub fn cfg_attrs(mut self, attrs: Vec<syn::Attribute>) -> Self {
         self.cfg_attrs = attrs;
         self
     }
 
     /// Sets the type context for methods (e.g., `MyStruct`). Used in doc comments
-    /// and default `call_method_def` naming.
+    /// and resolving `Self`.
     pub fn type_context(mut self, type_ident: syn::Ident) -> Self {
         self.type_context = Some(type_ident);
         self
@@ -1372,16 +1303,6 @@ impl CWrapperContextBuilder {
         self
     }
 
-    /// Set a custom call_method_def identifier.
-    ///
-    /// If not set, the default naming is used:
-    /// - With type_context: `call_method_def_{type}_{method}`
-    /// - Without: `call_method_def_{method}`
-    pub fn call_method_def_ident(mut self, ident: syn::Ident) -> Self {
-        self.call_method_def_ident = Some(ident);
-        self
-    }
-
     /// Preserve original parameter names in the C wrapper signature.
     ///
     /// When `true`, `build_c_params` uses the original identifier from `inputs` instead
@@ -1462,7 +1383,6 @@ impl CWrapperContextBuilder {
             cfg_attrs: self.cfg_attrs,
             type_context: self.type_context,
             has_self: self.has_self,
-            call_method_def_ident: self.call_method_def_ident,
             strict: self.strict,
             err_parts: self.err_parts,
             match_arg_several_ok_params: self.match_arg_several_ok_params,

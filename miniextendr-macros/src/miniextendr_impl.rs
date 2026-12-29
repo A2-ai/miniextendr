@@ -3852,20 +3852,14 @@ impl ParsedImpl {
 ///
 /// The wrapper runs on R's main thread.
 ///
-/// Standalone coercions have no class block, so also register the routine
-/// directly. Inherent impls use `method_context` to group their routines.
-///
-/// # Arguments
-///
-/// * `parsed_impl` - The parsed impl block providing type identity, cfg attrs, and options
-/// * `method` - The parsed method to generate a wrapper for
-pub fn generate_method_c_wrapper(parsed_impl: &ParsedImpl, method: &ParsedMethod) -> TokenStream {
-    let wrapper = match method_context(parsed_impl, method) {
-        Ok(context) => context.generate(),
-        Err(error) => return error.into_compile_error(),
-    };
+/// Return the code and the definition for the enclosing class or coercion.
+pub fn generate_method_c_wrapper(
+    parsed_impl: &ParsedImpl,
+    method: &ParsedMethod,
+) -> syn::Result<(TokenStream, TokenStream)> {
+    let (wrapper, call) = method_context(parsed_impl, method)?.registration_parts();
     let choices = generate_method_match_arg_entries(parsed_impl, method);
-    quote! { #wrapper #choices }
+    Ok((quote! { #wrapper #choices }, call))
 }
 
 fn method_context(
@@ -5439,11 +5433,9 @@ pub fn expand_impl(
     let mut c_wrappers = TokenStream::new();
     let mut calls = Vec::new();
     for method in parsed.included_methods() {
-        match method_context(&parsed, method) {
-            Ok(context) => {
-                let (wrapper, def) = context.registration_parts();
+        match generate_method_c_wrapper(&parsed, method) {
+            Ok((wrapper, def)) => {
                 c_wrappers.extend(wrapper);
-                c_wrappers.extend(generate_method_match_arg_entries(&parsed, method));
                 calls.push(def);
             }
             Err(error) => c_wrappers.extend(error.into_compile_error()),
@@ -5451,7 +5443,7 @@ pub fn expand_impl(
     }
     // The `.Call` entries of the field fallback (#2150), which this block's
     // field methods call; only the block that defines the class has one.
-    let fallback_entries = field_syntax::fallback_c_entries(&parsed);
+    let fallback_entries = field_syntax::fallback_c_entries(&parsed, &mut calls);
 
     let original_impl = &parsed.original_impl;
 

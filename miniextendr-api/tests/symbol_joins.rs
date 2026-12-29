@@ -2,6 +2,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 use miniextendr_api::externalptr::RSidecar;
+use miniextendr_api::r_coerce::{RCoerceCharacter, RCoerceError};
 use miniextendr_api::wasm_registry_writer::{CallDefRow, format_wasm_registry};
 use miniextendr_api::{ExternalPtr, MatchArg, SEXP, miniextendr, registry};
 
@@ -87,14 +88,51 @@ impl A_ {
 
 #[miniextendr]
 pub trait Read {
+    const LIMIT: i32;
     fn b(&self) -> i32;
 }
 
 #[miniextendr(env)]
 impl Read for A {
+    const LIMIT: i32 = 42;
+
     fn b(&self) -> i32 {
         self.0 + 4
     }
+}
+
+#[miniextendr]
+impl RCoerceCharacter for A {
+    fn as_character(&self) -> Result<String, RCoerceError> {
+        Ok(self.0.to_string())
+    }
+}
+
+#[test]
+fn trait_routines_belong_to_their_impl_and_register_once() {
+    let mut groups = Vec::new();
+    let calls = registry::call_defs();
+    for entry in registry::MX_TRAIT_IMPLS
+        .iter()
+        .filter(|entry| (entry.type_path)() == std::any::type_name::<A>())
+    {
+        let mut arities = Vec::new();
+        for routine in entry.calls {
+            arities.push(routine.numArgs);
+            // SAFETY: both collections contain static C names, no sentinels.
+            let matches = |row: &&miniextendr_api::sys::R_CallMethodDef| unsafe {
+                std::ffi::CStr::from_ptr(row.name) == std::ffi::CStr::from_ptr(routine.name)
+            };
+            assert_eq!(calls.iter().filter(matches).count(), 1);
+        }
+        arities.sort_unstable();
+        groups.push((entry.trait_name, arities));
+    }
+    groups.sort_unstable();
+    assert_eq!(
+        groups,
+        [("RCoerceCharacter", vec![2]), ("Read", vec![1, 2])]
+    );
 }
 
 // The two fields used to share both C symbols and all three private statics.
@@ -114,6 +152,27 @@ pub struct Node_sub {
     _r: RSidecar,
     #[r_data]
     pub id: i32,
+}
+
+#[test]
+fn sidecar_readers_and_setters_belong_to_their_own_type() {
+    for (owner, suffix) in [("Node", "Node_sub_id"), ("Node_sub", "0_8_Node_sub_2_id")] {
+        let entry = registry::MX_SIDECAR_ACCESSORS
+            .iter()
+            .find(|entry| entry.rust_type == owner)
+            .unwrap();
+        for (calls, op, arity) in [(entry.readers, "get", 2), (entry.setters, "set", 3)] {
+            assert_eq!(calls.len(), 1);
+            let call = &calls[0];
+            // SAFETY: the generated entry holds a static C string literal.
+            let name = unsafe { std::ffi::CStr::from_ptr(call.name) };
+            assert_eq!(
+                name.to_bytes(),
+                format!("C_symbol_joins__mx_rdata_{op}_{suffix}").as_bytes()
+            );
+            assert_eq!(call.numArgs, arity);
+        }
+    }
 }
 
 #[miniextendr(c_symbol = "chosen__symbol")]
@@ -226,6 +285,8 @@ fn r_wrappers_and_wasm_use_the_distinct_native_symbols() {
         "C_symbol_joins_A___b",
         "C_symbol_joins_0_2_A__1_b",
         "C_symbol_joins_A__Read__b",
+        "C_symbol_joins_A__Read__LIMIT",
+        "C_symbol_joins_A__RCoerceCharacter__as_character",
         "C_symbol_joins_0_1_A_7_Read__b",
         "C_symbol_joins__mx_rdata_get_Node_sub_id",
         "C_symbol_joins__mx_rdata_set_Node_sub_id",
