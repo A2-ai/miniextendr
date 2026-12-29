@@ -85,6 +85,7 @@ use crate::naming::{RDataHelper, rdata_helper_name};
 /// The names of the type's field helpers.
 struct Helpers {
     fields: String,
+    positions: String,
     get: String,
     list: String,
     set: String,
@@ -110,6 +111,7 @@ impl Helpers {
         let type_name = parsed_impl.type_ident.to_string();
         Helpers {
             fields: rdata_helper_name(RDataHelper::Fields, &type_name),
+            positions: rdata_helper_name(RDataHelper::Positions, &type_name),
             get: rdata_helper_name(RDataHelper::Get, &type_name),
             list: rdata_helper_name(RDataHelper::List, &type_name),
             set: rdata_helper_name(RDataHelper::Set, &type_name),
@@ -732,13 +734,14 @@ pub(super) fn s3_field_methods(
             // Subset a named vector of positions with R's own rules. Passing
             // those positions on avoids forcing a subscript expression twice.
             lines.push("  if (missing(i)) return(as.list(x))".to_string());
-            lines.push(format!("  .positions <- seq_along({})", h.fields));
-            lines.push(format!("  names(.positions) <- {}", h.fields));
-            lines.push("  .wanted <- .positions[i]".to_string());
-            lines.push(format!("  .val <- {}(x, .wanted)", h.list));
+            lines.push(format!("  .wanted <- {}[i]", h.positions));
+            lines
+                .push("  .selected <- sort.int(unique(unname(.wanted)), na.last = NA)".to_string());
+            lines.push(format!("  .val <- {}(x, .selected)", h.list));
             lines.extend(guard("  "));
-            lines.push(format!("  names(.val) <- {}", h.fields));
-            lines.push("  .val[.wanted]".to_string());
+            lines.push("  .result <- .val[match(.wanted, .selected)]".to_string());
+            lines.push("  names(.result) <- names(.wanted)".to_string());
+            lines.push("  .result".to_string());
         } else {
             lines.push("  if (missing(i)) as.list(x) else as.list(x)[i]".to_string());
         }
@@ -843,9 +846,13 @@ pub(super) fn s3_field_methods(
         lines.push(format!("{} <- function(x, i, ..., value) {{", def("[<-")));
         lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
         lines.push(dots_check("x, i, ..., value", Some(&h.error_class), "  "));
-        lines.push(format!("  .positions <- seq_along({})", h.fields));
-        lines.push(format!("  names(.positions) <- {}", h.fields));
-        lines.push("  if (!missing(i)) .positions <- .positions[i]".to_string());
+        lines.push(format!("  .positions <- {}", h.positions));
+        lines.push("  if (!missing(i)) {".to_string());
+        lines.push("    .positions <- .positions[i]".to_string());
+        // R's subsetting turns unknown names into NA. Retain the requested
+        // names for the field-assignment condition, not for successful reads.
+        lines.push("    if (is.character(i)) names(.positions) <- i".to_string());
+        lines.push("  }".to_string());
         lines.push(format!("  .val <- .Call({assign}, x, .positions, value)"));
         lines.push("  if (inherits(.val, \"rust_condition_value\")) .miniextendr_field_value(.val, environment())".to_string());
         lines.push("  x".to_string());

@@ -1364,13 +1364,10 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
 fn prepare_update(slot: &SidecarSlot) -> TokenStream {
     if !slot.has_r_setter() {
         let why = slot.read_only_reason();
-        return quote::quote!(::core::result::Result::Err(#why));
+        return quote::quote!(::core::result::Result::Err(::miniextendr_api::externalptr::FieldRejection::ReadOnly(#why)));
     }
     let ty = sidecar_inner_type(&slot.ty).unwrap_or(&slot.ty);
-    let why = format!(
-        "cannot convert to {}",
-        crate::type_inspect::type_display(ty)
-    );
+    let expected = crate::type_inspect::type_display(ty);
     let field = &slot.name;
     let change = match slot.kind {
         SlotKind::Sidecar(index) => quote::quote! {
@@ -1387,7 +1384,7 @@ fn prepare_update(slot: &SidecarSlot) -> TokenStream {
     };
     quote::quote! {
         <#ty as ::miniextendr_api::TryFromSexp>::try_from_sexp(value)
-            #change.map_err(|_| #why)
+            #change.map_err(|_| ::miniextendr_api::externalptr::FieldRejection::Conversion(#expected))
     }
 }
 
@@ -1970,9 +1967,12 @@ fn generate_field_syntax_helpers(
         String::new()
     };
     let list = format!(
-        "{} <- function(x, index = NULL) .Call({}, x, index)\n",
+        "{positions} <- seq_along({fields})\nnames({positions}) <- {fields}\n\
+         {} <- function(x, index = NULL) .Call({}, x, index)\n",
         rdata_helper_name(RDataHelper::List, type_name),
-        crate::naming::sidecar_list_c_name(type_name)
+        crate::naming::sidecar_list_c_name(type_name),
+        fields = rdata_helper_name(RDataHelper::Fields, type_name),
+        positions = rdata_helper_name(RDataHelper::Positions, type_name),
     );
     let set = format!(
         "{} <- function(x, name, value) switch(name,\n{})\n",
@@ -2331,7 +2331,7 @@ fn generate_sidecar_accessors(
             const EVERY_READ: bool = #every_read;
             #hint
             unsafe fn prepare_update(k: usize, value: ::miniextendr_api::SEXP) -> ::core::result::Result<
-                ::miniextendr_api::externalptr::FieldUpdate<Self>, &'static str> {
+                ::miniextendr_api::externalptr::FieldUpdate<Self>, ::miniextendr_api::externalptr::FieldRejection> {
                 match k { #(#updates)* _ => ::core::unreachable!() }
             }
         }
