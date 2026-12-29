@@ -2229,9 +2229,10 @@ impl Record { /* ... */ }
 ```
 
 R resolves the index once using the names and positions of the public fields.
-The selected getters run once each in declaration order. Repetitions, result
-order, missing names and `NULL` values follow list subsetting. `x[]` and
-`as.list(x)` still read the entire record.
+The selected getters run once each in declaration order. The intermediate
+list has one slot per distinct known field selected, not one per public
+field. Repetitions, result order, missing names and `NULL` values follow
+list subsetting. `x[]` and `as.list(x)` still read the entire record.
 
 **Batch replacement.** Both modes with writable `r_data_accessors` support
 `x[c("lower", "upper")] <- list(10, 20)` on a live pointer. Supply one list
@@ -2245,6 +2246,22 @@ All replacements are validated before the first write. If several fail,
 `miniextendr_field_assignment` reports them together and no replacement is
 committed. This guarantee covers the field writes, not side effects of
 arbitrary code in an index, a replacement expression or a custom conversion.
+
+A handler for `miniextendr_field_assignment` can inspect four parallel
+character vectors without parsing the message: `err$fields` (requested names),
+`err$reason` (`conversion`, `read_only`, `unknown`, `duplicate` or `shape`),
+`err$expected` (Rust type or requirement) and `err$actual` (R type, or the
+list length for a shape error). Only failures are included, in replacement
+order. The field name is `NA` for an invalid position or a whole-list shape
+error.
+
+```r
+tryCatch(x[c("lower", "upper")] <- list("bad", "bad"),
+  miniextendr_field_assignment = function(err) {
+    data.frame(field = err$fields, reason = err$reason,
+               expected = err$expected, actual = err$actual)
+  })
+```
 
 The object is still a pointer. These call no method, or ask for a real list,
 so they need `as.list(x)`: `for (e in x)`, `is.list(x)` (`FALSE`),

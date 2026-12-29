@@ -19,7 +19,7 @@ test_that("field helpers are emitted only for classes with field syntax", {
     no_field = setdiff(types, getters),
     read_only = c(frozen, "SidecarComputed", "FallbackS3", "ReadOnlyS3", "ComputedResult", "ListRecord", "NullS3"),
     live = c("SidecarBatch", "SidecarHandmade", "SidecarStrict", "FallbackS3", "ListPoint"),
-    list = s3
+    list = s3, positions = s3
   )
   bindings <- ls(namespace, all.names = TRUE)
   for (kind in names(expected)) {

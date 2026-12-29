@@ -159,6 +159,28 @@ test_that("selection skips unused fields and reads repeated computed fields once
   expect_identical(x["level"], list(level = .Machine$integer.max))
 })
 
+test_that("the native projection holds just the distinct, known positions", {
+  x <- record(6L)
+  subset <- getS3method("[", "list_record")
+  probe <- new.env(parent = environment(subset))
+  get_fields <- get(".rdata_list_ListRecord", envir = probe)
+  probe$.rdata_list_ListRecord <- function(x, index) {
+    out <- get_fields(x, index)
+    observed <<- list(index, length(out))
+    out
+  }
+  environment(subset) <- probe
+  observed <- NULL
+  for (i in list(c(4L, 3L, 4L, NA_integer_), c("absent", "label", "label"),
+                 c(NA_integer_, 100L), integer())) {
+    expect_identical(subset(x, i), as.list(x)[i])
+    positions <- seq_along(names(x))
+    names(positions) <- names(x)
+    expected <- unname(which(positions %in% positions[i]))
+    expect_identical(observed, list(expected, length(expected)))
+  }
+})
+
 test_that("batch replacement commits Rust and sidecar fields in one operation", {
   x <- record()
   alias <- x
@@ -177,6 +199,11 @@ test_that("all failed replacements are reported before any field changes", {
   err <- caught(x[c("child", "level", "label", "double", "unknown")] <-
                   list(new.env(), "wrong", list(1L), 0L, 1L))
   expect_s3_class(err, "miniextendr_field_assignment")
+  expect_identical(err$fields, c("level", "label", "double", "unknown"))
+  expect_identical(err$reason, c("conversion", "conversion", "read_only", "unknown"))
+  expect_identical(err$expected, c("i32", "Option<String>", "writable field", "known field"))
+  expect_identical(err$actual, c("character", "list", "integer", "integer"))
+  expect_false(is.null(conditionCall(err)))
   for (name in c("level", "label", "double", "unknown")) {
     expect_match(conditionMessage(err), name, fixed = TRUE)
   }
@@ -186,6 +213,21 @@ test_that("all failed replacements are reported before any field changes", {
   expect_error(x[1:2] <- list(1L), "one replacement")
   expect_error(x[1] <- 1L, "list")
   expect_identical(as.list(x), before)
+})
+
+test_that("non-conversion failures have the same diagnostic columns", {
+  x <- record()
+  err <- caught(x[c(1L, 1L, NA_integer_)] <- list(4L, 7L, NULL))
+  expect_identical(err$fields, c("level", NA_character_))
+  expect_identical(err$reason, c("duplicate", "unknown"))
+  expect_identical(err$expected, c("unique field", "known field"))
+  expect_identical(err$actual, c("integer", "NULL"))
+  expect_identical(x$level, 1L)
+  err <- caught(x[1:2] <- list(4L))
+  expect_identical(err$fields, NA_character_)
+  expect_identical(err$reason, "shape")
+  expect_identical(err$expected, "list of length 2")
+  expect_identical(err$actual, "list of length 1")
 })
 
 test_that("a list or environment carrying the pointer keeps R's own methods", {

@@ -4107,7 +4107,11 @@ const FIELD_READ_HELPERS: &str = r#"# Internal helpers for S3 field reads.
 
 .miniextendr_field_value <- function(.val, env) {
   if (!.miniextendr_marked(.val)) return(.val)
-  if (identical(.val$kind, "field_error")) stop(errorCondition(.val$error, class = .val$class, call = .miniextendr_frame_call(env)))
+  if (identical(.val$kind, "field_error")) {
+    err <- errorCondition(.val$error, class = .val$class, call = .miniextendr_frame_call(env))
+    if (!is.null(.val$data)) err[names(.val$data)] <- .val$data
+    stop(err)
+  }
   .miniextendr_raise_condition(.val, env)
 }
 "#;

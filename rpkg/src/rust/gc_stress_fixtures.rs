@@ -7116,6 +7116,9 @@ pub fn gc_stress_sidecar_projection() {
         r#"local({
           x <- miniextendr::new_list_record(7L)
           x[c("child", "level", "label")] <- list(list(42L), 5L, "fresh")
+          err <- tryCatch(x[c("level", "missing")] <- list("bad", 0L), error = identity)
+          stopifnot(identical(err$fields, c("level", "missing")),
+                    identical(err$actual, c("character", "integer")))
           stopifnot(identical(x[c("child", "double", "label")],
                               list(child = list(42L), double = 10L, label = "fresh")),
                     identical(as.list(x)$child, list(42L)))

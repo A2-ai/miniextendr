@@ -378,6 +378,8 @@ pub(crate) fn sidecar_fallback_names_c_name(type_name: &str) -> String {
 pub(crate) enum RDataHelper {
     /// `.rdata_fields_<Type>`: the field names, a character vector.
     Fields,
+    /// `.rdata_positions_<Type>`: the named subscript map, built once.
+    Positions,
     /// `.rdata_get_<Type>(x, name)`: the field's getter `.Call()`.
     Get,
     /// `.rdata_list_<Type>`: the bulk getter, or NULL for mixed fields.
@@ -407,6 +409,7 @@ pub(crate) enum RDataHelper {
 pub(crate) fn rdata_helper_name(helper: RDataHelper, type_name: &str) -> String {
     let helper = match helper {
         RDataHelper::Fields => "fields",
+        RDataHelper::Positions => "positions",
         RDataHelper::Get => "get",
         RDataHelper::List => "list",
         RDataHelper::Set => "set",

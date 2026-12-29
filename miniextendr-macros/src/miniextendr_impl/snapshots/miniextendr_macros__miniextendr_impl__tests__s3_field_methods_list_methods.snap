@@ -1,6 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 10476
+assertion_line: 10488
 expression: wrapper
 ---
 #' @title Engine S3 Class
@@ -211,9 +211,11 @@ with.Engine <- function(data, expr, ...) {
 `[<-.Engine` <- function(x, i, ..., value) {
   if (typeof(x) != "externalptr") return(NextMethod())
   if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i", "value"), class = .rdata_error_class_Engine, call = environment())
-  .positions <- seq_along(.rdata_fields_Engine)
-  names(.positions) <- .rdata_fields_Engine
-  if (!missing(i)) .positions <- .positions[i]
+  .positions <- .rdata_positions_Engine
+  if (!missing(i)) {
+    .positions <- .positions[i]
+    if (is.character(i)) names(.positions) <- i
+  }
   .val <- .Call(C_miniextendr_macros__mx_rdata_assign_Engine, x, .positions, value)
   if (inherits(.val, "rust_condition_value")) .miniextendr_field_value(.val, environment())
   x
