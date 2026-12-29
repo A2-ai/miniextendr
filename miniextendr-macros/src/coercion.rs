@@ -271,7 +271,7 @@ pub(crate) fn expand(input: CoercionImpl) -> syn::Result<TokenStream> {
     let Some(method) = parsed.as_coercion_methods().next() else {
         return Ok(emitted);
     };
-    let c_wrapper = crate::miniextendr_impl::generate_method_c_wrapper(&parsed, method);
+    let (c_wrapper, call) = crate::miniextendr_impl::generate_method_c_wrapper(&parsed, method)?;
     let formals =
         crate::r_shadowing::formal_names(std::iter::once((&method.sig.inputs, method.formals())));
 
@@ -338,6 +338,7 @@ pub(crate) fn expand(input: CoercionImpl) -> syn::Result<TokenStream> {
             #[linkme(crate = ::miniextendr_api::linkme)]
             static COERCION: ::miniextendr_api::registry::TraitImplEntry =
                 ::miniextendr_api::registry::TraitImplEntry {
+                    calls: &[#call],
                     type_path: || ::core::any::type_name::<#type_ident>(),
                     trait_name: ::core::stringify!(#trait_name),
                     class_system: "s3",

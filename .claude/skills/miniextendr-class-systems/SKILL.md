@@ -338,8 +338,9 @@ When `impl Trait for Type` is annotated with `#[miniextendr]`, it goes through
 `miniextendr-macros/src/miniextendr_impl_trait.rs`. The trait's C-callable shims
 are already declared by `#[miniextendr]` on the trait definition itself (in
 `miniextendr_trait.rs`). The impl block generates vtable registration in
-`MX_TRAIT_DISPATCH` and emits R-side trait wrappers at
-`RWrapperPriority::TraitImpl`. The wrapper shape is class-system-specific.
+`MX_TRAIT_DISPATCH`. The R-visible native routines and the R fragment at
+`RWrapperPriority::TraitImpl` share one `MX_TRAIT_IMPLS` entry. Hiding a method
+from R does not remove its slot from the declared vtable.
 
 The `RCoerce*` traits (`miniextendr_api::r_coerce`) are the exception:
 `#[miniextendr] impl RCoerceCharacter for Person` is the trait form of
@@ -347,8 +348,9 @@ The `RCoerce*` traits (`miniextendr_api::r_coerce`) are the exception:
 namespace. Both forms go through `generate_as_coercion_methods` in
 `miniextendr-macros/src/miniextendr_impl.rs`; the trait form starts in
 `miniextendr-macros/src/coercion.rs`, which also holds the table of targets. The
-impl can't see its class, so it registers three renderings (documented, `@noRd`,
-`noexport`) in `MX_TRAIT_IMPLS`, and `merge_class_blocks` in
+impl can't see its class, so it registers one native routine alongside three
+renderings (documented, `@noRd`, `noexport`) in `MX_TRAIT_IMPLS`.
+`merge_class_blocks` in
 `miniextendr-api/src/registry.rs` picks one, fills in the class name and refuses
 two methods for one generic.
 

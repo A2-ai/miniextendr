@@ -3877,6 +3877,7 @@ fn vctrs_widget_block(constructor: bool) -> ClassBlockEntry {
 
 /// A trait namespace registered for `Widget`.
 const WIDGET_NAMESPACE: TraitImplEntry = TraitImplEntry {
+    calls: &[],
     type_path: widget_path,
     trait_name: "Probe",
     class_system: "s3",
