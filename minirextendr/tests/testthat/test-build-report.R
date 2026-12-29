@@ -17,5 +17,17 @@ test_that("missing diagnostics are not inferred", {
   expect_output(x <- miniextendr_build_report("Compiling demo v0.1.0\n"), "unknown fresh")
   expect_true(is.na(x$reason))
   expect_output(miniextendr_build_report("Checking sample v1.2.3"), "reason not reported")
-  expect_error(miniextendr_build_report("Finished"), "No Cargo")
+  expect_error(miniextendr_build_report(c("Finished", "")), "No Cargo")
+})
+
+test_that("a mistyped path is named", {
+  expect_error(miniextendr_build_report("no-such-install.log"), "no-such-install.log")
+})
+
+test_that("bytes that are not valid text do not disturb the report", {
+  file <- withr::local_tempfile()
+  writeBin(c(charToRaw("Compiling a v1.0.0\nnote: "), as.raw(c(0xe9, 0xff)),
+             charToRaw("\nFresh b v2.0.0\n")), file)
+  expect_no_warning(expect_output(x <- miniextendr_build_report(file), "1 fresh, 1 compiled"))
+  expect_identical(x$crate, c("a", "b"))
 })

@@ -16,9 +16,13 @@
 #'                            "Compiling demo v1.0.0"), root = "demo")
 #' @export
 miniextendr_build_report <- function(log, root = NULL) {
-  if (length(log) == 1L && !grepl("\n", log, fixed = TRUE) && file.exists(log)) {
-    log <- readLines(log, warn = FALSE)
+  path <- if (length(log) == 1L && !grepl("\n", log, fixed = TRUE)) log
+  if (!is.null(path) && file.exists(path)) {
+    log <- readLines(path, warn = FALSE)
+    path <- NULL
   }
+  # A compiler message can quote bytes that are not text in this locale.
+  log <- iconv(log, "", "UTF-8", sub = "byte")
   lines <- trimws(gsub("\033\\[[0-9;]*m", "", unlist(strsplit(log, "\n", fixed = TRUE))))
   target <- sub("^configure: CARGO_TARGET_DIR *= *", "",
                 grep("^configure: CARGO_TARGET_DIR *=", lines, value = TRUE))
@@ -28,6 +32,9 @@ miniextendr_build_report <- function(log, root = NULL) {
   matches <- regmatches(lines, regexec(pattern, lines, perl = TRUE))
   events <- do.call(rbind, matches[lengths(matches) > 0L])
   if (is.null(events)) {
+    if (!is.null(path)) {
+      cli::cli_abort("{.arg log} is neither an existing file nor a Cargo status line: {.val {path}}.")
+    }
     cli::cli_abort("No Cargo crate status lines found. Capture both output streams with {.code CARGO_TERM_VERBOSE=true}.")
   }
   key <- paste(events[, 3L], events[, 4L])
