@@ -219,6 +219,16 @@ impl DataFrame {
     }
 }
 
+impl<T> crate::RVector<T> {
+    /// Row count for a typed data-frame column. Unlike `len`, this counts
+    /// the first axis of arrays and respects class methods for `NROW`.
+    #[doc(hidden)]
+    pub fn column_rows(&self) -> Result<usize, super::DataFrameError> {
+        let column = unsafe { OwnedProtect::new(self.as_sexp()) };
+        super::column_rows(&column)
+    }
+}
+
 impl<const N: usize> ColumnProjection<'_, N> {
     pub fn read<T: crate::RVectorElement>(
         &mut self,
@@ -236,12 +246,13 @@ impl<const N: usize> ColumnProjection<'_, N> {
         match self.frame.column_index::<crate::RVector<T>>(index) {
             Ok(value) => {
                 let col = value.expect("column position from this frame");
-                if col.len() != self.rows {
-                    self.errors.push(format!(
-                        "column `{name}`: expected {} rows, got {}",
-                        self.rows,
-                        col.len()
-                    ));
+                match col.column_rows() {
+                    Ok(rows) if rows != self.rows => self.errors.push(format!(
+                        "column `{name}`: expected {} rows, got {rows}",
+                        self.rows
+                    )),
+                    Err(e) => self.errors.push(format!("column `{name}`: {e}")),
+                    Ok(_) => {}
                 }
                 Some(col)
             }

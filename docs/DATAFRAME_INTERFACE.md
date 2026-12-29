@@ -79,7 +79,10 @@ Handwritten projections get `FromDataFrame` too: implement
 `TryFrom<&DataFrame, Error = DataFrameError>` for the projection, not both
 traits. A parallel read uses the same conversion for projections.
 
-`nrow()` counts rows and `ncol()` counts present columns. If every field is
+`nrow()` counts rows and `ncol()` counts present columns. Validation, `nrow()`
+and writing all use R's `NROW` for each column. A 2 by 3 matrix is a two-row
+column; the `RVector` still has six cells in R's column-major order, and writing
+the projection preserves the dimensions. If every field is
 optional, the macro adds a private row count so a projection with no columns
 can still represent a nonempty frame. Put `#[derive(Default)]` below the
 attribute to construct an empty projection in Rust and then set its fields.
