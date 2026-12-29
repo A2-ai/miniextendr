@@ -1477,25 +1477,17 @@ pub(crate) fn two_pass_alias_guard(
             }
         };
     }
-    let selects = preparations.iter().map(|(index, _)| {
-        let declared = &metadata[*index];
-        quote! { ::miniextendr_api::from_r::NativeBorrow::may_prepare(#declared) }
-    });
-    let prepares = preparations
-        .iter()
-        .map(|(index, Preparation { binding, prepare })| {
-            let declared = &metadata[*index];
-            quote! {
-                if ::miniextendr_api::from_r::NativeBorrow::may_prepare(#declared) && #select[#index] {
-                    #binding = #prepare;
-                    #borrows[#index] = ::miniextendr_api::from_r::prepared::Prepared::borrow(
-                        &#binding,
-                        #borrows[#index],
-                    );
-                    #inputs[#index] = ::miniextendr_api::from_r::prepared::Prepared::selected(&#binding);
-                }
+    // Only candidates may trigger preparation. Keep the per-slot metadata
+    // gate so owned arguments fold away even when a sibling needs selection.
+    let candidates = preparations.iter().map(|(index, _)| index);
+    let prepares = preparations.iter().map(|(index, Preparation { binding, prepare })| {
+        quote! {
+            if ::miniextendr_api::from_r::NativeBorrow::may_prepare(#borrows[#index]) && #select[#index] {
+                #binding = #prepare;
+                #binding.record(&mut #borrows[#index], &mut #inputs[#index]);
             }
-        });
+        }
+    });
     quote! {
         let #roots;
         #(#declarations)*
@@ -1503,31 +1495,20 @@ pub(crate) fn two_pass_alias_guard(
             let mut #borrows = [#(#metadata),*];
             if ::miniextendr_api::from_r::borrow::needs_guard(&#borrows) {
                 let #native_args = [#(#args),*];
-                if #(#selects)||* {
-                    // SAFETY: the arguments are rooted on R's main thread for
-                    // the call, and every allocating traversal (and each
-                    // preparation) runs inside R unwind protection.
-                    let #select = unsafe {
-                        ::miniextendr_api::from_r::borrow::assert_or_select(#native_args, #borrows)
-                    };
-                    if <[bool]>::contains(&#select, &true) {
-                        #roots = unsafe { ::miniextendr_api::gc_protect::ProtectScope::new() };
-                        let mut #inputs = [::core::option::Option::None; #count];
-                        #(#prepares)*
-                        // SAFETY: as above. The selected children stay rooted
-                        // in the wrapper throughout conversion and the call.
-                        unsafe {
-                            ::miniextendr_api::from_r::borrow::assert_prepared(
-                                #native_args,
-                                #borrows,
-                                #inputs,
-                            );
-                        }
-                    }
-                } else {
-                    // SAFETY: as above.
+                // SAFETY: all arguments stay rooted inside the wrapper's
+                // unwind boundary. No conversion borrows before the joint check.
+                if let ::core::option::Option::Some(#select) = unsafe {
+                    ::miniextendr_api::from_r::borrow::select_many(
+                        #native_args, #borrows,
+                        #(::miniextendr_api::from_r::NativeBorrow::may_prepare(#borrows[#candidates]))||*
+                    )
+                } {
+                    #roots = unsafe { ::miniextendr_api::gc_protect::ProtectScope::new() };
+                    let mut #inputs = [::core::option::Option::None; #count];
+                    #(#prepares)*
+                    // SAFETY: the selected children remain rooted through the call.
                     unsafe {
-                        ::miniextendr_api::from_r::borrow::assert_no_aliases(#native_args, #borrows);
+                        ::miniextendr_api::from_r::borrow::assert_prepared(#native_args, #borrows, #inputs);
                     }
                 }
             }

@@ -451,6 +451,30 @@ pub unsafe fn select_one(arg: (SEXP, &str), declared: Option<NativeBorrow>) -> b
     }
 }
 
+/// First pass with multiple native inputs. All slots participate in alias
+/// checks, but only arguments with a preparation can request the second pass.
+/// `None` means the first pass has already checked every conflict.
+///
+/// # Safety
+///
+/// As for [`assert_no_aliases`]. `may_prepare` must include all preparable
+/// arguments. For `Some`, prepare the marked candidates, then check all slots
+/// with [`assert_prepared`] before constructing any native references.
+#[doc(hidden)]
+#[inline]
+pub unsafe fn select_many<const N: usize>(
+    args: [(SEXP, &str); N],
+    borrows: [Option<NativeBorrow>; N],
+    may_prepare: bool,
+) -> Option<[bool; N]> {
+    if !may_prepare {
+        unsafe { assert_no_aliases(args, borrows) };
+        return None;
+    }
+    let selected = unsafe { assert_or_select(args, borrows) };
+    selected.contains(&true).then_some(selected)
+}
+
 /// The second pass of a wrapper's alias check. When a container was prepared,
 /// visit the inputs retained by its elements instead of both possible arms.
 ///
