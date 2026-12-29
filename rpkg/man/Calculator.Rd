@@ -28,7 +28,7 @@ R6 calculator class testing default parameter values on methods.
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{initial}}{Starting value (defaults to 0.0).}
+      \item{\code{initial}}{Numeric starting value (defaults to 0.0).}
       \item{\code{.ptr}}{Internal pointer (used by static methods, not for direct use).}
     }
     \if{html}{\out{</div>}}

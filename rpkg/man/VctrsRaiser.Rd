@@ -52,7 +52,7 @@ vctrsraiser_vctrs_raise_condition_classed(values, class, msg)
 
 \item{to}{A VctrsRaiser prototype.}
 
-\item{msg}{Condition message.}
+\item{msg}{Text of the error, warning, message or custom condition to signal.}
 
 \item{class}{Custom condition class.}
 }

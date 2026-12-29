@@ -820,7 +820,8 @@ impl miniextendr_api::altrep_data::AltrepSerialize for LazyIntSeqData {
 /// Elements are computed on demand; materialization is deferred until
 /// R needs the full data pointer.
 /// @rdname altrep_constructors
-/// @param from Start value.
+/// @param from First value of `lazy_int_seq()` or `altrep_compact_int()`,
+///   as in `seq(from, by = step, length.out = length_out)`.
 /// @param to End value (inclusive).
 /// @param by Step size.
 /// @return An ALTREP integer vector.
@@ -875,7 +876,6 @@ pub extern "C-unwind" fn C_lazy_int_seq_is_materialized(x: SEXP) -> SEXP {
 
 /// Create a compact integer ALTREP from a lazy arithmetic sequence with printing on materialization.
 /// @rdname altrep_constructors
-/// @param from Starting value. Matches base R's `seq(from, by, length.out=)`.
 /// @param step Step between elements (`by` in base R's `seq()`).
 /// @param length_out Number of elements (`length.out` in base R's `seq()`).
 /// @return An ALTREP integer vector.
@@ -1216,7 +1216,8 @@ impl AltStringData for LazyStringData {
 /// Create a lazy string ALTREP that computes elements on demand.
 /// @rdname lazy_string_altrep
 /// @param prefix String prefix for generated elements.
-/// @param n Number of elements.
+/// @param n Number of strings for `lazy_string()` or total number of bytes
+///   for `repeating_raw()`, not the number of pattern repetitions.
 /// @return An ALTREP string vector.
 /// @export
 #[miniextendr]
@@ -1257,7 +1258,6 @@ impl AltRawData for RepeatingRawData {
 /// Create a repeating raw byte pattern ALTREP vector.
 /// @rdname lazy_string_altrep
 /// @param pattern A raw vector containing the byte pattern to repeat.
-/// @param n Total length of the resulting vector.
 /// @return An ALTREP raw vector.
 /// @export
 #[miniextendr]
@@ -2055,7 +2055,8 @@ impl miniextendr_api::altrep_data::AltIntegerData for SparseIntIterData {
 /// and will return NA.
 ///
 /// @rdname sparse_altrep
-/// @param from Start value (inclusive).
+/// @param from Inclusive start of `sparse_iter_int()` or first value of
+///   `sparse_iter_real()`, as in `seq(from, by = step, length.out = length_out)`.
 /// @param to End value (exclusive).
 /// @return An ALTREP integer vector.
 /// @export
@@ -2164,7 +2165,6 @@ impl miniextendr_api::altrep_data::AltRealData for SparseRealIterData {
 
 /// Create a sparse real iterator ALTREP with arithmetic progression.
 /// @rdname sparse_altrep
-/// @param from Start value. Matches base R's `seq(from, by, length.out=)`.
 /// @param step Step between consecutive elements (`by` in base R's `seq()`).
 /// @param length_out Number of elements (`length.out` in base R's `seq()`).
 /// @return An ALTREP real vector.

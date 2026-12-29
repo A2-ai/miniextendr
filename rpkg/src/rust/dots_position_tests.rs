@@ -139,6 +139,8 @@ pub struct DotsPosS3 {
 
 /// S3 class whose method takes a formal after its dots. Exported: roxygen2
 /// wants every S3 method exported or registered.
+/// @param ... Values counted by `dots_pos_s3_collect()`. Supply `flag` by name
+///   so that it does not count as another value.
 #[miniextendr(s3)]
 impl DotsPosS3 {
     /// Create the fixture.
@@ -149,7 +151,6 @@ impl DotsPosS3 {
 
     /// Report `n`, the number of dots and `flag`.
     /// @param n A number.
-    /// @param ... Values counted by Rust.
     /// @param flag A flag.
     #[miniextendr(defaults(flag = "FALSE"))]
     pub fn dots_pos_s3_collect(&self, n: i32, rest: &Dots, flag: bool) -> String {

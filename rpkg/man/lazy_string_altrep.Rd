@@ -12,7 +12,8 @@ repeating_raw(pattern, n)
 \arguments{
 \item{prefix}{String prefix for generated elements.}
 
-\item{n}{Total length of the resulting vector.}
+\item{n}{Number of strings for \code{lazy_string()} or total number of bytes
+for \code{repeating_raw()}, not the number of pattern repetitions.}
 
 \item{pattern}{A raw vector containing the byte pattern to repeat.}
 }

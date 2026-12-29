@@ -28,7 +28,8 @@ altrep_from_integers(x)
 altrep_from_list(x)
 }
 \arguments{
-\item{from}{Starting value. Matches base R's \code{seq(from, by, length.out=)}.}
+\item{from}{First value of \code{lazy_int_seq()} or \code{altrep_compact_int()},
+as in \code{seq(from, by = step, length.out = length_out)}.}
 
 \item{to}{End value (inclusive).}
 

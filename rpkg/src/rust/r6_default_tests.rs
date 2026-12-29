@@ -12,7 +12,6 @@ pub struct Calculator {
 #[miniextendr(r6)]
 impl Calculator {
     /// Creates a new calculator.
-    /// @param initial Starting value (defaults to 0.0).
     #[miniextendr(defaults(initial = "0.0"))]
     pub fn new(initial: f64) -> Self {
         Calculator { value: initial }
