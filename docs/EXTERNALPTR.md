@@ -838,7 +838,9 @@ takes a whole-number position, and an unknown name is an error unless
 `lookup = "list"` reads `NULL`), `$<-` / `[[<-` methods that write them in place
 and `.DollarNames()` for completion, plus `names()` / `as.list()` on an S3
 class, and with `lookup = "list", list_methods` also `length()`, `[`, `c()`,
-`unlist()` and `with()` (`r_data_accessors = "get"` for the readers only, `r_data_accessors =
+`unlist()` and `with()`, plus `[<-` for writable classes. Use
+`list_methods(selective)` to skip unselected getters on `[`
+(`r_data_accessors = "get"` for the readers only, `r_data_accessors =
 "read_only"` for readers and a `$<-` / `[[<-` that refuses every field,
 #2268). On an S3 bare
 pointer `[[`, `as.list()` and `[[<-` refuse an unused argument, as

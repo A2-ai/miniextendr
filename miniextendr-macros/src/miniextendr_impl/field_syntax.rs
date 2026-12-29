@@ -324,7 +324,9 @@ pub(super) fn page_lines(parsed_impl: &ParsedImpl, params: &[(&str, &str)]) -> V
 /// The `@param value` text of the writers: the new value, or under
 /// `r_data_accessors = "read_only"` the refused one (#2268).
 fn value_param(parsed_impl: &ParsedImpl) -> &'static str {
-    if parsed_impl.r_data_accessors.setters() {
+    if parsed_impl.list_methods && parsed_impl.r_data_accessors.setters() {
+        "The new field value. For `[<-`, a list with one value per selected field, in order. All replacements are checked before any field changes."
+    } else if parsed_impl.r_data_accessors.setters() {
         "The new value of the field."
     } else {
         "A value for a field; the fields are read-only, so the assignment is refused."
@@ -633,10 +635,8 @@ pub(super) fn s3_field_methods(
     // `length(x)` and `x[[i]]` there. An environment gets
     // `as.list.environment()` by name: its class attribute would send
     // `NextMethod()` to `as.list.default()`, which can't coerce one.
-    // `as.list()` reads direct slots together, or mixed fields through
-    // individual getters. Both paths use the public fields in declared order
-    // and keep a NULL field (`out[k] <- list(.val)`; `out[[k]] <- NULL`
-    // would drop it). It takes no argument there and refuses any in `...`
+    // The native projection preserves NULLs and public field order. A pointer
+    // accepts no arguments in `...`, unlike an environment.
     // (#2174); an environment's `as.list()` takes `all.names` / `sorted`.
     s3_method_doc(&mut lines, parsed_impl, "names", on_page, register, &[x]);
     lines.push(format!("{} <- function(x) {{", def("names")));
@@ -662,22 +662,10 @@ pub(super) fn s3_field_methods(
     lines.push("  if (is.environment(x)) return(as.list.environment(x, ...))".to_string());
     lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
     lines.push(dots_check(AS_LIST_FORMALS, Some(&h.error_class), "  "));
-    // The derive knows whether the projection consists only of direct slots.
-    lines.push(".__MX_IF_BULK__".to_string());
     lines.push(format!("  .val <- {}(x)", h.list));
     lines.extend(guard("  "));
     lines.push(format!("  names(.val) <- {}", h.fields));
     lines.push("  .val".to_string());
-    lines.push(".__MX_ELSE__".to_string());
-    lines.push(format!("  .out <- vector(\"list\", length({}))", h.fields));
-    lines.push(format!("  names(.out) <- {}", h.fields));
-    lines.push(format!("  for (.k in seq_along({})) {{", h.fields));
-    lines.push(format!("    .val <- {}(x, {}[[.k]])", h.get, h.fields));
-    lines.extend(guard("    "));
-    lines.push("    .out[.k] <- list(.val)".to_string());
-    lines.push("  }".to_string());
-    lines.push("  .out".to_string());
-    lines.push(".__MX_END__".to_string());
     lines.push("}".to_string());
     lines.push(String::new());
 
@@ -740,7 +728,20 @@ pub(super) fn s3_field_methods(
         lines.extend(h.every_read_check("x", None));
         lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
         lines.push(dots_check(LIST_SUBSET_FORMALS, Some(&h.error_class), "  "));
-        lines.push("  if (missing(i)) as.list(x) else as.list(x)[i]".to_string());
+        if parsed_impl.selective {
+            // Subset a named vector of positions with R's own rules. Passing
+            // those positions on avoids forcing a subscript expression twice.
+            lines.push("  if (missing(i)) return(as.list(x))".to_string());
+            lines.push(format!("  .positions <- seq_along({})", h.fields));
+            lines.push(format!("  names(.positions) <- {}", h.fields));
+            lines.push("  .wanted <- .positions[i]".to_string());
+            lines.push(format!("  .val <- {}(x, .wanted)", h.list));
+            lines.extend(guard("  "));
+            lines.push(format!("  names(.val) <- {}", h.fields));
+            lines.push("  .val[.wanted]".to_string());
+        } else {
+            lines.push("  if (missing(i)) as.list(x) else as.list(x)[i]".to_string());
+        }
         lines.push("}".to_string());
         lines.push(String::new());
 
@@ -825,6 +826,31 @@ pub(super) fn s3_field_methods(
 
     if !parsed_impl.r_data_accessors.writers() {
         return lines;
+    }
+
+    if parsed_impl.list_methods && parsed_impl.r_data_accessors.setters() {
+        let assign = crate::naming::sidecar_assign_c_name(&crate::naming::ident_name(
+            &parsed_impl.type_ident,
+        ));
+        s3_method_doc(
+            &mut lines,
+            parsed_impl,
+            "[<-",
+            on_page,
+            register,
+            &[x, i, dots, value],
+        );
+        lines.push(format!("{} <- function(x, i, ..., value) {{", def("[<-")));
+        lines.push("  if (typeof(x) != \"externalptr\") return(NextMethod())".to_string());
+        lines.push(dots_check("x, i, ..., value", Some(&h.error_class), "  "));
+        lines.push(format!("  .positions <- seq_along({})", h.fields));
+        lines.push(format!("  names(.positions) <- {}", h.fields));
+        lines.push("  if (!missing(i)) .positions <- .positions[i]".to_string());
+        lines.push(format!("  .val <- .Call({assign}, x, .positions, value)"));
+        lines.push("  if (inherits(.val, \"rust_condition_value\")) .miniextendr_field_value(.val, environment())".to_string());
+        lines.push("  x".to_string());
+        lines.push("}".to_string());
+        lines.push(String::new());
     }
 
     // The writers: a field is written, or under `r_data_accessors =
@@ -1220,7 +1246,9 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
         {
             continue;
         }
-        let list_method = parsed_impl.list_methods && LIST_METHODS.contains(&generic.as_str());
+        let list_method = parsed_impl.list_methods
+            && (LIST_METHODS.contains(&generic.as_str())
+                || (generic == "[<-" && parsed_impl.r_data_accessors.setters()));
         if !list_method && !generated.contains(&generic.as_str()) {
             continue;
         }

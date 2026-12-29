@@ -1,6 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 10276
+assertion_line: 10289
 expression: wrapper
 ---
 # Engine::new (<unspecified>:1:1)
@@ -107,21 +107,10 @@ as.list.Engine <- function(x, ...) {
   if (is.environment(x)) return(as.list.environment(x, ...))
   if (typeof(x) != "externalptr") return(NextMethod())
   if (...length()) .miniextendr_check_dots(...names(), ...length(), "x", class = .rdata_error_class_Engine, call = environment())
-.__MX_IF_BULK__
   .val <- .rdata_list_Engine(x)
   if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   names(.val) <- .rdata_fields_Engine
   .val
-.__MX_ELSE__
-  .out <- vector("list", length(.rdata_fields_Engine))
-  names(.out) <- .rdata_fields_Engine
-  for (.k in seq_along(.rdata_fields_Engine)) {
-    .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])
-    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
-    .out[.k] <- list(.val)
-  }
-  .out
-.__MX_END__
 }
 
 #' @rdname Engine

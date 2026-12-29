@@ -1,7 +1,7 @@
 # Count actual native entries without replacing any package binding. The S3
 # method and its field helpers run in a private environment that forwards
 # every .Call to the registered routine.
-count_field_calls <- function(op, x, field = "items") {
+count_field_calls <- function(op, x, field = "items", value = NULL) {
   method <- getS3method(op, class(x))
   ns <- environment(method)
   probe <- new.env(parent = ns)
@@ -18,13 +18,25 @@ count_field_calls <- function(op, x, field = "items") {
     }
   }
   environment(method) <- probe
-  if (op == "as.list") method(x) else method(x, field)
+  if (op == "as.list") {
+    method(x)
+  } else if (op == "[<-") {
+    method(x, field, value = value)
+  } else {
+    method(x, field)
+  }
   calls
 }
 
 test_that("bulk, named, positional and fallback reads each take one native entry", {
   x <- new_sidecarbatch(1:3)
   expect_identical(count_field_calls("as.list", x), 1L)
+  mixed <- new_list_record(5L)
+  expect_identical(count_field_calls("as.list", mixed), 1L)
+  expect_identical(count_field_calls("[", mixed, c("double", "level")), 1L)
+  expect_identical(count_field_calls("[<-", mixed, c("child", "level"), list(x, 6L)), 1L)
+  expect_identical(mixed$child, x)
+  expect_identical(mixed$level, 6L)
   expect_identical(count_field_calls("$", x), 1L)
   expect_identical(count_field_calls("[[", x), 1L)
   expect_identical(count_field_calls("[[", x, 1L), 1L)
@@ -98,4 +110,18 @@ test_that("a native computed-field read survives allocation-triggered collection
   skip_gc_stress_if_disabled()
   with_gc_torture(miniextendr:::gc_stress_sidecar_read())
   succeed()
+})
+
+test_that("a stored condition only interrupts projections that select its field", {
+  x <- new_list_record(2L)
+  value <- structure(list(error = "stored", kind = "error"), class = "rust_condition_value")
+  x$child <- value
+  expect_identical(as.list(x)$child, value)
+  attr(value, "__rust_condition__") <- TRUE
+  x$child <- value
+  expect_identical(x["level"], list(level = 2L))
+  err <- tryCatch(as.list(x), error = identity)
+  expect_s3_class(err, "rust_error")
+  expect_identical(conditionMessage(err), "stored")
+  expect_equal(conditionCall(err), quote(as.list(x)))
 })

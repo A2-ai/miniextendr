@@ -555,6 +555,8 @@ pub struct ClassBlockEntry {
     pub settings: &'static str,
     /// Whether a replacement method calls the field setter switch.
     pub field_setters: bool,
+    /// Register the batch setter only for writable list methods.
+    pub batch_setter: bool,
     /// Whether an unknown name is an error on a read or write.
     pub unknown_field: bool,
     /// The parent class this block's attribute names (`r6(inherit = "...")`,
@@ -717,12 +719,14 @@ pub struct FieldHelpers {
     pub read_only: &'static str,
     /// The setter switch has at least one refusal arm.
     pub has_refusal: bool,
-    /// Bulk reader for a direct projection, empty for mixed fields.
+    /// Bulk reader for the public fields.
     pub list: &'static str,
     /// Native single-field reader, registered only for S3 fields.
     pub read_def: Option<R_CallMethodDef>,
     /// Native entry for the same projection, registered only for S3 fields.
     pub list_def: Option<R_CallMethodDef>,
+    /// `[<-` validates and commits all selected fields together.
+    pub assign_def: Option<R_CallMethodDef>,
     /// Liveness check, empty unless every read requires one.
     pub live: &'static str,
 }
@@ -776,11 +780,14 @@ impl SidecarAccessorsEntry {
         if self.s3_fields(classes) {
             defs.extend(self.helpers.read_def);
             defs.extend(self.helpers.list_def);
+            if classes
+                .iter()
+                .any(|b| b.batch_setter && b.class.rust_type == self.rust_type)
+                && !read_only_fields(classes, self.rust_type)
+            {
+                defs.extend(self.helpers.assign_def);
+            }
         }
-    }
-
-    fn bulk_reader(&self, classes: &[ClassBlockEntry]) -> bool {
-        self.helpers.list_def.is_some() && self.s3_fields(classes)
     }
 
     fn s3_fields(&self, classes: &[ClassBlockEntry]) -> bool {
@@ -792,16 +799,14 @@ impl SidecarAccessorsEntry {
 }
 
 /// Resolve the non-nesting field method template sections before emitting R.
-/// The derive supplies both decisions; an impl alone cannot see its slots.
+/// The derive supplies the liveness policy.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_field_sections(text: &str, live: bool, bulk: bool) -> String {
+fn resolve_field_sections(text: &str, live: bool) -> String {
     let mut output = String::with_capacity(text.len());
     let mut emit = true;
     for line in text.split_inclusive('\n') {
         match line.trim() {
             ".__MX_IF_LIVE__" => emit = live,
-            ".__MX_IF_BULK__" => emit = bulk,
-            ".__MX_ELSE__" => emit = !emit,
             ".__MX_END__" => emit = true,
             _ if emit => output.push_str(line),
             _ => {}
@@ -1139,7 +1144,7 @@ fn sidecar_accessor_fragments(
             if methods.any(|b| b.unknown_field) {
                 text.push_str(h.no_field);
             }
-            if entry.bulk_reader(blocks) {
+            if entry.s3_fields(blocks) {
                 text.push_str(h.list);
             }
             text.push_str(h.live);
@@ -2028,11 +2033,8 @@ fn merge_class_blocks(
             let entry = MX_SIDECAR_ACCESSORS
                 .iter()
                 .find(|e| (e.type_path)() == *path);
-            content = resolve_field_sections(
-                &content,
-                entry.is_some_and(|e| !e.helpers.live.is_empty()),
-                entry.is_some_and(|e| e.bulk_reader(blocks)),
-            );
+            content =
+                resolve_field_sections(&content, entry.is_some_and(|e| !e.helpers.live.is_empty()));
         }
         topics.insert(*path, (definer, topic));
         fragments.push(WrapperFragment {

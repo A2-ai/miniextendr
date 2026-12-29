@@ -1828,7 +1828,7 @@ fn s3_bulk_reader_projects_only_public_sidecars_in_order() {
     assert!(out.contains(". get_all (& [0usize , 2usize])"), "{out}");
     assert!(
         out.contains(&format!(
-            ".rdata_list_Projected <- function(x) .Call({entry}, x)"
+            ".rdata_list_Projected <- function(x, index = NULL) .Call({entry}, x, index)"
         )),
         "{out}"
     );
@@ -1837,7 +1837,8 @@ fn s3_bulk_reader_projects_only_public_sidecars_in_order() {
         r#"#[r_data(get = "Self::peek")] pub extra: Computed"#,
     ] {
         let out = expand(&source.replace("#[r_data(read_only)] pub extra: Sidecar<SEXP>", other));
-        assert!(!out.contains(&entry), "{out}");
-        assert!(!out.contains(".rdata_list_Projected"), "{out}");
+        assert!(out.contains(&entry), "{out}");
+        assert!(out.contains("project_s3_fields"), "{out}");
+        assert!(!out.contains(". get_all"), "{out}");
     }
 }

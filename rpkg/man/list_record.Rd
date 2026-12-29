@@ -13,6 +13,7 @@
 \alias{c.list_record}
 \alias{unlist.list_record}
 \alias{with.list_record}
+\alias{[<-.list_record}
 \alias{$<-.list_record}
 \alias{[[<-.list_record}
 \title{list_record S3 Class}
@@ -38,6 +39,8 @@ new_list_record(level, child = NULL)
 \method{unlist}{list_record}(x, recursive = TRUE, use.names = TRUE)
 
 \method{with}{list_record}(data, expr, ...)
+
+\method{[}{list_record}(x, i, ...) <- value
 
 \method{$}{list_record}(x, name) <- value
 
@@ -70,7 +73,7 @@ list_record
 
 \item{expr}{An expression, evaluated with the fields as variables and then in the caller's environment.}
 
-\item{value}{The new value of the field.}
+\item{value}{The new field value. For \verb{[<-}, a list with one value per selected field, in order. All replacements are checked before any field changes.}
 }
 \description{
 The readers, the writers and the list methods of \code{list_record}.

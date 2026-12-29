@@ -146,11 +146,45 @@ test_that("the object still prints, compares and passes to Rust", {
   expect_identical(x["level"], list(level = 6L))
 })
 
-test_that("`x[i] <- value` is refused by R and changes nothing", {
+test_that("selection skips unused fields and reads repeated computed fields once", {
+  x <- record(6L)
+  expect_identical(x[c("level", "missing")], structure(list(6L, NULL), names = c("level", NA_character_)))
+  expect_identical(miniextendr:::list_record_reads(x), 0L)
+  forced <- 0L
+  expect_identical(x[{forced <- forced + 1L; c(2L, 1L, 2L)}],
+                   list(double = 12L, level = 6L, double = 12L))
+  expect_identical(forced, 1L)
+  expect_identical(miniextendr:::list_record_reads(x), 1L)
+  x$level <- .Machine$integer.max
+  expect_identical(x["level"], list(level = .Machine$integer.max))
+})
+
+test_that("batch replacement commits Rust and sidecar fields in one operation", {
+  x <- record()
+  alias <- x
+  y <- new.env()
+  x[c(4L, 1L, 3L)] <- list(y, 8L, "new")
+  expect_identical(as.list(alias), list(level = 8L, double = 16L, label = "new", child = y))
+  x[c("label", "child")] <- list(NULL, NULL)
+  expect_identical(as.list(alias), list(level = 8L, double = 16L, label = NULL, child = NULL))
+  x[integer()] <- list()
+  expect_identical(x$level, 8L)
+})
+
+test_that("all failed replacements are reported before any field changes", {
   x <- record()
   before <- as.list(x)
-  expect_error(x["level"] <- list(2L), "not subsettable")
-  expect_error(x[1] <- 2L, "not subsettable")
+  err <- caught(x[c("child", "level", "label", "double", "unknown")] <-
+                  list(new.env(), "wrong", list(1L), 0L, 1L))
+  expect_s3_class(err, "miniextendr_field_assignment")
+  for (name in c("level", "label", "double", "unknown")) {
+    expect_match(conditionMessage(err), name, fixed = TRUE)
+  }
+  expect_error(x[c(1L, 3L)] <- list(7L, list(1L)), "label")
+  expect_error(x[c(1, 1)] <- list(2L, 3L), "twice")
+  expect_error(x[NA_integer_] <- list(2L), "missing")
+  expect_error(x[1:2] <- list(1L), "one replacement")
+  expect_error(x[1] <- 1L, "list")
   expect_identical(as.list(x), before)
 })
 
@@ -163,6 +197,9 @@ test_that("a list or environment carrying the pointer keeps R's own methods", {
   expect_identical(unlist(x), unlist(l))
   k <- 2
   expect_identical(with(x, own + k), 3)
+  x["own"] <- list(4)
+  expect_identical(x["own"], list(own = 4))
+  expect_identical(as.list(l$.ptr)$level, 1L)
 
   e <- list2env(l, envir = new.env())
   class(e) <- "list_record"
@@ -189,7 +226,8 @@ test_that("a class without the option behaves as before", {
   expect_identical(c(x, 1), list(x, 1))
   expect_identical(unlist(x), x)
   expect_error(with(x, level), "envir")
-  for (generic in c("length", "[", "c", "unlist", "with")) {
+  expect_null(utils::getS3method("[<-", "list_point", optional = TRUE))
+  for (generic in c("length", "[", "[<-", "c", "unlist", "with")) {
     expect_null(utils::getS3method(generic, "SidecarS3Get", optional = TRUE))
     expect_type(utils::getS3method(generic, "list_record", optional = TRUE), "closure")
   }
@@ -212,4 +250,10 @@ test_that("setting an attribute changes the caller's pointer", {
   }
   reclass(x)
   expect_identical(class(x), "other")
+})
+
+test_that("a staged write and mixed read survive collection on allocation", {
+  skip_gc_stress_if_disabled()
+  with_gc_torture(miniextendr:::gc_stress_sidecar_projection())
+  succeed()
 })

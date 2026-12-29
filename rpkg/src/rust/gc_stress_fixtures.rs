@@ -7109,6 +7109,21 @@ pub fn gc_stress_sidecar_read() {
     assert_eq!(result.integer_elt(0), 42);
 }
 
+/// Trace a freshly allocated sidecar through a mixed update, projection and full read.
+#[miniextendr(noexport)]
+pub fn gc_stress_sidecar_projection() {
+    miniextendr_api::expression::r_eval_str_global(
+        r#"local({
+          x <- miniextendr::new_list_record(7L)
+          x[c("child", "level", "label")] <- list(list(42L), 5L, "fresh")
+          stopifnot(identical(x[c("child", "double", "label")],
+                              list(child = list(42L), double = 10L, label = "fresh")),
+                    identical(as.list(x)$child, list(42L)))
+        })"#,
+    )
+    .expect("a mixed field projection and update");
+}
+
 /// Bulk field reads keep the new list alive after its owner goes away.
 #[miniextendr(noexport)]
 pub fn gc_stress_sidecar_list() {

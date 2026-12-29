@@ -19,6 +19,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
         list_methods: false,
+        selective: false,
         field_fallback: None,
         strict: false,
         // Methods coerce only when they say so, whatever the `coerce-default`
@@ -10264,7 +10265,7 @@ fn s3_field_methods() {
         wrapper
             .matches(".miniextendr_raise_condition(.val, environment())")
             .count(),
-        9
+        8
     );
     assert_eq!(
         wrapper
@@ -10369,17 +10370,11 @@ fn assert_s3_readers(wrapper: &str, class: &str) {
         "{wrapper}"
     );
     assert!(
-        wrapper.contains("  }\n.__MX_END__\n  if (is.environment(x)) return(as.list.environment(x, ...))\n  if (typeof(x) != \"externalptr\") return(NextMethod())\n  if (...length()) .miniextendr_check_dots(...names(), ...length(), \"x\", class = .rdata_error_class_Engine, call = environment())\n.__MX_IF_BULK__\n  .val <- .rdata_list_Engine(x)\n"),
+        wrapper.contains("  }\n.__MX_END__\n  if (is.environment(x)) return(as.list.environment(x, ...))\n  if (typeof(x) != \"externalptr\") return(NextMethod())\n  if (...length()) .miniextendr_check_dots(...names(), ...length(), \"x\", class = .rdata_error_class_Engine, call = environment())\n  .val <- .rdata_list_Engine(x)\n"),
         "{wrapper}"
     );
-    assert!(
-        wrapper.contains("  names(.val) <- .rdata_fields_Engine\n  .val\n.__MX_ELSE__\n  .out <- vector(\"list\", length(.rdata_fields_Engine))\n  names(.out) <- .rdata_fields_Engine\n  for (.k in seq_along(.rdata_fields_Engine)) {\n    .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])\n"),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains("    .out[.k] <- list(.val)\n  }\n  .out\n.__MX_END__\n}\n"),
-        "{wrapper}"
-    );
+    assert!(wrapper.contains("  names(.val) <- .rdata_fields_Engine\n  .val\n}"));
+    assert!(!wrapper.contains("for (.k in seq_along(.rdata_fields_Engine)"));
     assert!(
         wrapper.contains(&format!(
             "#' @exportS3Method utils::.DollarNames\n.DollarNames.{class} <- function(x, pattern = \"\") {{\n.__MX_IF_LIVE__\n  if (!.rdata_live_Engine(x, FALSE)) return(grep(pattern, .rdata_fields_Engine, value = TRUE))\n.__MX_END__\n  grep(pattern, c(.rdata_fields_Engine, if (typeof(x) != \"externalptr\") names(x)), value = TRUE)\n}}\n"
@@ -10500,6 +10495,12 @@ fn parse_list_methods_option() {
     let attrs: ImplAttrs =
         syn::parse_str("s3(list_methods, lookup = \"list\", r_data_accessors = \"get\")").unwrap();
     assert!(attrs.list_methods);
+    assert!(!attrs.selective);
+    let attrs: ImplAttrs =
+        syn::parse_str(r#"s3(list_methods(selective), lookup = "list", r_data_accessors)"#)
+            .unwrap();
+    assert!(attrs.selective);
+    assert!(parse_attrs_err("s3(list_methods(typo))").contains("list_methods(selective)"));
     let attrs: ImplAttrs = syn::parse_str("s3(r_data_accessors, lookup = \"list\")").unwrap();
     assert!(!attrs.list_methods);
     for (attrs, expected) in [
@@ -10540,7 +10541,7 @@ fn parse_list_methods_option() {
 /// option, and is the package's own without the flag.
 #[test]
 fn list_methods_collisions() {
-    for generic in ["length", "[", "c", "unlist", "with"] {
+    for generic in ["length", "[", "[<-", "c", "unlist", "with"] {
         let parse = |attrs: &str| {
             let item_impl: syn::ItemImpl = syn::parse_quote! {
                 impl Engine {

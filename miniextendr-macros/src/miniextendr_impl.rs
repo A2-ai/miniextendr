@@ -996,6 +996,8 @@ pub struct ParsedImpl {
     /// `s3(r_data_accessors, lookup = "list", list_methods)`: also generate
     /// `length`, `[`, `c`, `unlist` and `with` on `as.list(x)` (#2896).
     pub list_methods: bool,
+    /// `list_methods(selective)` omits unselected getters on `[`.
+    pub selective: bool,
     /// `fallback = "Self::f"` (and `fallback_names`) on an S3, S4 or env
     /// class with `r_data_accessors`: what the readers call for a name no
     /// field has (see [`FieldFallback`], #2150).
@@ -1079,6 +1081,8 @@ pub struct ImplAttrs {
     /// Whether the S3 class also gets `length`, `[`, `c`, `unlist` and
     /// `with` (`list_methods`, #2896).
     pub list_methods: bool,
+    /// `list_methods(selective)` omits unselected getters on `[`.
+    pub selective: bool,
     /// What the S3, S4 and env readers call for a name no field has
     /// (`fallback = "Self::f"`, #2150).
     pub field_fallback: Option<FieldFallback>,
@@ -1159,6 +1163,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut r_data_accessors = RDataAccessors::Off;
         let mut field_lookup: Option<(FieldLookup, proc_macro2::Span)> = None;
         let mut list_methods: Option<proc_macro2::Span> = None;
+        let mut selective = false;
         let mut fallback: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut fallback_names: Option<(syn::LitStr, proc_macro2::Span)> = None;
         let mut strict: Option<bool> = None;
@@ -1549,6 +1554,18 @@ impl syn::parse::Parse for ImplAttrs {
                                 ));
                             }
                             list_methods = Some(key.span());
+                            if content.peek(syn::token::Paren) {
+                                let options;
+                                syn::parenthesized!(options in content);
+                                let mode: syn::Ident = options.parse()?;
+                                if mode != "selective" || !options.is_empty() {
+                                    return Err(syn::Error::new(
+                                        mode.span(),
+                                        "expected `list_methods(selective)`",
+                                    ));
+                                }
+                                selective = true;
+                            }
                         } else if key == "r_data_accessors" {
                             r_data_accessors =
                                 parse_r_data_accessors_value(&content, &key, parsed_system)?;
@@ -1667,6 +1684,7 @@ impl syn::parse::Parse for ImplAttrs {
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
             list_methods: list_methods.is_some(),
+            selective,
             field_fallback: fallback.map(|(get, _)| FieldFallback {
                 get,
                 names: fallback_names.map(|(names, _)| names),
@@ -3383,6 +3401,7 @@ impl ParsedImpl {
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
             list_methods: attrs.list_methods,
+            selective: attrs.selective,
             field_fallback: attrs.field_fallback,
             preconditions: attrs.preconditions,
             internal: attrs.internal,
@@ -3555,7 +3574,14 @@ impl ParsedImpl {
             options.push("lookup = \"list\"".to_string());
         }
         if self.list_methods {
-            options.push("list_methods".to_string());
+            options.push(
+                if self.selective {
+                    "list_methods(selective)"
+                } else {
+                    "list_methods"
+                }
+                .to_string(),
+            );
         }
 
         let system = self.class_system.to_ident().to_string();
@@ -5523,6 +5549,7 @@ pub fn expand_impl(
         );
     // The read-only form takes the standalone setters away too (#2268).
     let field_setters = field_syntax && parsed.r_data_accessors.setters();
+    let batch_setter = parsed.list_methods && field_setters;
     let unknown_field = field_syntax
         && (parsed.r_data_accessors.writers() || parsed.class_system == ClassSystem::S4);
     let read_only_fields = field_syntax && parsed.r_data_accessors == RDataAccessors::ReadOnly;
@@ -5565,6 +5592,7 @@ pub fn expand_impl(
                 source_column: #source_col_lit,
                 settings: #settings,
                 field_setters: #field_setters,
+                batch_setter: #batch_setter,
                 unknown_field: #unknown_field,
                 parent_name: #parent_name,
                 parent_type: __MX_PARENT,

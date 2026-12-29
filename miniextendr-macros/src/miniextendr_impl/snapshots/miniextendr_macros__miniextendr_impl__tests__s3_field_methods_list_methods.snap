@@ -1,6 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 10477
+assertion_line: 10476
 expression: wrapper
 ---
 #' @title Engine S3 Class
@@ -98,21 +98,10 @@ as.list.Engine <- function(x, ...) {
   if (is.environment(x)) return(as.list.environment(x, ...))
   if (typeof(x) != "externalptr") return(NextMethod())
   if (...length()) .miniextendr_check_dots(...names(), ...length(), "x", class = .rdata_error_class_Engine, call = environment())
-.__MX_IF_BULK__
   .val <- .rdata_list_Engine(x)
   if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   names(.val) <- .rdata_fields_Engine
   .val
-.__MX_ELSE__
-  .out <- vector("list", length(.rdata_fields_Engine))
-  names(.out) <- .rdata_fields_Engine
-  for (.k in seq_along(.rdata_fields_Engine)) {
-    .val <- .rdata_get_Engine(x, .rdata_fields_Engine[[.k]])
-    if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
-    .out[.k] <- list(.val)
-  }
-  .out
-.__MX_END__
 }
 
 #' @rdname Engine
@@ -214,8 +203,26 @@ with.Engine <- function(data, expr, ...) {
 
 #' @rdname Engine
 #' @param x An object.
+#' @param i A field name, exactly; `[[` on the pointer itself also takes a position in the field order, as for a list. On a list or an environment carrying the pointer, any other index goes to the object's own `[[` / `[[<-`, which matches names exactly. `[` takes any index a list does and returns a plain list.
+#' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
+#' @param value The new field value. For `[<-`, a list with one value per selected field, in order. All replacements are checked before any field changes.
+#' @method [<- Engine
+#' @export
+`[<-.Engine` <- function(x, i, ..., value) {
+  if (typeof(x) != "externalptr") return(NextMethod())
+  if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i", "value"), class = .rdata_error_class_Engine, call = environment())
+  .positions <- seq_along(.rdata_fields_Engine)
+  names(.positions) <- .rdata_fields_Engine
+  if (!missing(i)) .positions <- .positions[i]
+  .val <- .Call(C_miniextendr_macros__mx_rdata_assign_Engine, x, .positions, value)
+  if (inherits(.val, "rust_condition_value")) .miniextendr_field_value(.val, environment())
+  x
+}
+
+#' @rdname Engine
+#' @param x An object.
 #' @param name A field name, exactly; on the pointer itself any other name reads `NULL`.
-#' @param value The new value of the field.
+#' @param value The new field value. For `[<-`, a list with one value per selected field, in order. All replacements are checked before any field changes.
 #' @method $<- Engine
 #' @export
 `$<-.Engine` <- function(x, name, value) {
@@ -232,7 +239,7 @@ with.Engine <- function(data, expr, ...) {
 #' @param x An object.
 #' @param i A field name, exactly; `[[` on the pointer itself also takes a position in the field order, as for a list. On a list or an environment carrying the pointer, any other index goes to the object's own `[[` / `[[<-`, which matches names exactly. `[` takes any index a list does and returns a plain list.
 #' @param ... For `c()`, the objects to combine; `with()` ignores it. Otherwise passed on by a list or an environment carrying the pointer; on the pointer itself any argument here is refused.
-#' @param value The new value of the field.
+#' @param value The new field value. For `[<-`, a list with one value per selected field, in order. All replacements are checked before any field changes.
 #' @method [[<- Engine
 #' @export
 `[[<-.Engine` <- function(x, i, ..., value) {
