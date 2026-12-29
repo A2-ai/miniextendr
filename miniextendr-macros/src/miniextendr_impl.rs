@@ -4508,7 +4508,7 @@ pub struct ClassWrapper {
     /// the class object, the constructor and the class-level helpers.
     pub head: Vec<String>,
     /// The block's own doc comment as roxygen lines (with the constructor's,
-    /// for S3 and vctrs, whose class block is the constructor's block).
+    /// for S3 and vctrs, and the inline constructor parameters for S7).
     pub class_docs: Vec<String>,
     /// Roxygen lines the block's members add to the class's roxygen block.
     pub class_doc_lines: Vec<String>,

@@ -605,8 +605,8 @@ pub struct ClassBlockEntry {
     /// helpers.
     pub head: &'static str,
     /// The block's doc comment as roxygen lines (with the constructor's for
-    /// S3 and vctrs, whose class block is the constructor's). The class's
-    /// roxygen block has every block's, the defining block's first; a tag
+    /// S3 and vctrs, and the inline constructor's parameter tags for S7).
+    /// The class page combines them, defining block first; a tag
     /// repeated exactly is written once, and two blocks giving the class
     /// different `@title`s, or a page other than the defining block's
     /// (`@name`, `@rdname`), are refused.

@@ -8649,7 +8649,17 @@ fn s7_inlined_constructor_keeps_body_but_not_page_tags() {
             }
         },
     );
-    let wrapper = generate_s7_r_wrapper(&parsed);
+    let class = generate_s7_class(&parsed);
+    // The writer uses class_docs, not the rendered head, to protect
+    // authored parameters from defaults on other methods of the class.
+    assert!(
+        class
+            .class_docs
+            .iter()
+            .any(|line| line == "#' @param level Starting level.")
+    );
+    let wrapper = class.render();
+    assert!(wrapper.starts_with("# Gauge::new ("), "{wrapper}");
     for tag in [
         "@description A gauge.",
         "Start a gauge.",

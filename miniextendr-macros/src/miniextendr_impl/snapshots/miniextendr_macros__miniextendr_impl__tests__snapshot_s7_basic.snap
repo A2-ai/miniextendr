@@ -1,8 +1,9 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7146
+assertion_line: 7207
 expression: generate_s7_r_wrapper(&parsed)
 ---
+# Counter::new (<unspecified>:1:1)
 #' @title Counter S7 Class
 #' @name Counter
 #' @rdname Counter

@@ -1,8 +1,9 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7200
+assertion_line: 7261
 expression: generate_s7_r_wrapper(&parsed)
 ---
+# Mixed::new (<unspecified>:1:1)
 #' @title Mixed S7 Class
 #' @name Mixed
 #' @rdname Mixed
