@@ -432,6 +432,25 @@ pub unsafe fn assert_no_aliases<const N: usize>(
     unsafe { assert_prepared(args, borrows, [None; N]) }
 }
 
+/// First pass for a wrapper with one native input. There is no competing
+/// argument, but children of one container can alias one another or come
+/// from an uncached ALTREP list. Only a marked input needs a root scope.
+///
+/// # Safety
+///
+/// As for [`assert_no_aliases`]. If this returns true, prepare the argument
+/// and check its selected inputs before constructing any native references.
+#[doc(hidden)]
+#[inline]
+pub unsafe fn select_one(arg: (SEXP, &str), declared: Option<NativeBorrow>) -> bool {
+    if NativeBorrow::may_prepare(declared) {
+        unsafe { assert_or_select([arg], [declared])[0] }
+    } else {
+        unsafe { assert_no_aliases([arg], [declared]) };
+        false
+    }
+}
+
 /// The second pass of a wrapper's alias check. When a container was prepared,
 /// visit the inputs retained by its elements instead of both possible arms.
 ///

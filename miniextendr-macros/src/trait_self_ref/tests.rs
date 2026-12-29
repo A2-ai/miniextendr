@@ -23,6 +23,8 @@ fn native_preflight_preserves_argument_positions_around_self_references() {
     // prepare it (#1504): its slot is read inside the check's `unsafe`.
     assert!(output.contains(&quote! { (unsafe { *argv.add(1usize) }, "arg1") }.to_string()));
     assert!(output.contains("__mx_prepared_1"));
+    assert!(output.contains("select_one"));
+    assert!(output.contains("assert_one"));
     assert!(!output.contains("arg0"));
     assert!(!output.contains("arg2"));
     assert!(native_borrow_checks([(0, "other".into(), &types[0], false)], &argv, None).is_empty());

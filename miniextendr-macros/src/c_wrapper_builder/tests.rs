@@ -146,6 +146,17 @@ fn alias_guard_emission() {
         .0
         .to_string();
     assert!(guard.contains("BorrowAlias as :: miniextendr_api :: TryFromSexp"));
+    assert!(guard.contains("select_one"));
+    assert!(guard.contains("assert_one"));
+    assert!(!guard.contains("assert_or_select"));
+
+    let rooted = ctx_for(syn::parse_quote!(
+        fn rooted(x: Vec<&[i32]>) {}
+    ));
+    let guard = rooted.build_alias_guard(&sexp_idents[..1]).0.to_string();
+    assert!(guard.contains("select_one"));
+    assert!(guard.contains("prepared :: retain"));
+    assert!(guard.contains("assert_one"));
 }
 
 #[test]
@@ -265,6 +276,7 @@ fn alias_guard_prepares_plainly_converted_parameters() {
     ] {
         assert!(guard.contains(part), "{part} missing from guard = {guard}");
     }
+    assert!(!guard.contains("select_one"));
     assert!(!guard.contains("rooted (arg_1)"), "guard = {guard}");
 }
 
