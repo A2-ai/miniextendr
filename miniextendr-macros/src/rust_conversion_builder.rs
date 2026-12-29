@@ -1454,6 +1454,29 @@ pub(crate) fn two_pass_alias_guard(
             let mut #binding = ::miniextendr_api::from_r::prepared::Prepared::Unprepared;
         }
     });
+    // One slot, not just one preparable argument: a second, non-preparable
+    // slot may still conflict. Keep the metadata gate in the wrapper so an
+    // owned input needs neither a scope nor its cleanup, even on unwind.
+    if let ([declared], [arg], [(0, prep)]) = (metadata, args, preparations) {
+        let Preparation { binding, prepare } = prep;
+        return quote! {
+            let #roots;
+            #(#declarations)*
+            {
+                let #borrows = [#declared];
+                if ::miniextendr_api::from_r::borrow::needs_guard(&#borrows) {
+                    let #native_args = #arg;
+                    // SAFETY: the wrapper or shim roots the input inside its
+                    // unwind boundary. The scope outlives the conversion and call.
+                    if unsafe { ::miniextendr_api::from_r::borrow::select_one(#native_args, #borrows[0]) } {
+                        #roots = unsafe { ::miniextendr_api::gc_protect::ProtectScope::new() };
+                        #binding = #prepare;
+                        unsafe { #binding.assert_one(#native_args, #borrows[0]) };
+                    }
+                }
+            }
+        };
+    }
     let selects = preparations.iter().map(|(index, _)| {
         let declared = &metadata[*index];
         quote! { ::miniextendr_api::from_r::NativeBorrow::may_prepare(#declared) }

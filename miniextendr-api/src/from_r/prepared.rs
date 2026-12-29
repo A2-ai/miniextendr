@@ -138,6 +138,21 @@ impl<'call, T, E> Prepared<'call, T, E> {
         }
     }
 
+    /// Second pass for the sole input marked by [`super::borrow::select_one`].
+    /// Keep the checked inputs and the conversion that will use them together.
+    ///
+    /// # Safety
+    ///
+    /// As for [`super::borrow::assert_prepared`]. This must be the preparation
+    /// of `arg` and the only native input. Keep the scope alive through the call.
+    #[doc(hidden)]
+    #[inline]
+    pub unsafe fn assert_one(&self, arg: (SEXP, &str), declared: Option<NativeBorrow>) {
+        unsafe {
+            super::borrow::assert_prepared([arg], [self.borrow(declared)], [self.selected()])
+        };
+    }
+
     /// The preparation of a type that wraps `T`: `value` and `error` build
     /// its value and error, and its `__mx_materialize` must follow the same
     /// arms through `T`'s.
