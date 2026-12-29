@@ -1591,13 +1591,13 @@ fn strip_method_tags_activates_use_const_referencing_warn_ident() {
 }
 
 #[test]
-fn strip_method_tags_r6_activates_use_const_for_stripped_tags() {
+fn strip_method_tags_keep_params_activates_use_const_for_stripped_tags() {
     // Same activation for the R6 variant, exercised on a tag R6 still strips
     // (`@return` — unlike `@param`, which R6 intentionally keeps).
     let tags: Vec<String> = vec!["@return something".to_string()];
     let span = proc_macro2::Span::call_site();
 
-    let (kept, warnings) = strip_method_tags_r6(&tags, "MyR6Type", span);
+    let (kept, warnings) = strip_method_tags_keep_params(&tags, "MyR6Type", span);
     assert!(kept.is_empty(), "@return must still be stripped for R6");
 
     let s = warnings.to_string();

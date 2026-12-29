@@ -2076,12 +2076,20 @@ fn merge_class_blocks(
             // Without a class the coercion is refused above.
             _ => entry.wrapper.content.to_owned(),
         };
-        let (class, topic) = class.map_or(
-            (entry.default_topic, entry.default_topic),
-            |(definer, topic)| (definer.class.r_class_name, topic.as_str()),
+        let (class, topic, params) = class.map_or(
+            (entry.default_topic, entry.default_topic, &[][..]),
+            |(definer, topic)| {
+                (
+                    definer.class.r_class_name,
+                    topic.name.as_str(),
+                    topic.params.as_slice(),
+                )
+            },
         );
         fragments.push(WrapperFragment {
-            content: std::borrow::Cow::Owned(resolve_class_member_docs(&content, class, topic)),
+            content: std::borrow::Cow::Owned(resolve_class_member_docs(
+                &content, class, topic, params,
+            )),
             ..WrapperFragment::from(entry.wrapper)
         });
     }
@@ -2321,13 +2329,21 @@ fn resolve_class_constructor<'a>(
     Ok(blocks.to_vec())
 }
 
+/// The class block owns the shared topic and can document arguments for
+/// all its members, including separately expanded trait implementations.
+#[cfg(not(target_arch = "wasm32"))]
+struct ClassTopic {
+    name: String,
+    params: Vec<String>,
+}
+
 /// Resolve each member's generated page after the defining impl is known.
 /// A default page follows that impl's `@rdname`; explicit member pages do not.
 /// On an inherited author topic, its block supplies the title and parameter
 /// docs, so generated prose/parameters are removed and the member sorts last.
 /// A default `@order` stays only there.
 #[cfg(not(target_arch = "wasm32"))]
-fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String {
+fn resolve_class_member_docs(content: &str, class: &str, topic: &str, params: &[String]) -> String {
     fn unmark(line: &str) -> &str {
         line.strip_prefix(CLASS_MEMBER_DEFAULT_PREFIX)
             .unwrap_or(line)
@@ -2372,6 +2388,14 @@ fn resolve_class_member_docs(content: &str, class: &str, topic: &str) -> String 
                         result.push(default.to_owned());
                     }
                 }
+                // A class-level `@param` already covers this formal. Do not
+                // let a later receiver or filler replace it on the same page.
+                Some(default)
+                    if page == Some(topic)
+                        && default
+                            .strip_prefix("#' @param ")
+                            .and_then(|rest| rest.split_whitespace().next())
+                            .is_some_and(|name| params.iter().any(|p| p == name)) => {}
                 // A renamed class still needs the method formals. Its own
                 // class block already supplies its introduction.
                 Some(default) if !joined && (!renamed || default.starts_with("#' @param ")) => {
@@ -2395,7 +2419,7 @@ fn merged_class_content(
     definer: &ClassBlockEntry,
     blocks: &[&ClassBlockEntry],
     keep_env: bool,
-) -> (String, String) {
+) -> (String, ClassTopic) {
     let block_docs = block_docs(definer, blocks);
     // A default of `owner` gives way to the same tag on another block; its
     // own docs were seen when it was generated.
@@ -2494,9 +2518,19 @@ fn merged_class_content(
         .find(|tag| tag.name() == "rdname")
         .map(|tag| tag.value())
         .unwrap_or_else(|| definer.class.r_class_name.to_owned());
+    let params = class_docs
+        .iter()
+        .filter(|tag| tag.name() == "param")
+        .filter_map(|tag| tag.lines[0].split_whitespace().nth(2))
+        .flat_map(|names| names.split(','))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
     (
-        resolve_class_member_docs(&content, definer.class.r_class_name, &topic),
-        topic,
+        resolve_class_member_docs(&content, definer.class.r_class_name, &topic, &params),
+        ClassTopic {
+            name: topic,
+            params,
+        },
     )
 }
 

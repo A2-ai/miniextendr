@@ -1135,6 +1135,18 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         };
         let call = ctx.instance_call(&self_expr);
 
+        // Fallback methods dispatch on `S7::class_any`, so a per-class shortcut
+        // is meaningless. Skip them. `s7(no_shortcut)` opts a method out
+        // explicitly (e.g. to avoid a name collision with a sidecar accessor).
+        // An operator R name (`r_name = "[["`) has no syntactic shortcut name,
+        // so it gets none (see `s7_shortcut_name`).
+        let method_name = ctx.method.r_method_name();
+        let shortcut_name = if method_attrs.s7.fallback || method_attrs.s7.no_shortcut {
+            None
+        } else {
+            s7_shortcut_name(&class_name, &method_name)
+        };
+
         // Documentation - skip if class has @noRd.
         // Use class-qualified @name to avoid duplicate \alias{generic} warnings
         // when multiple S7 classes share the same generic (e.g., get_value on both
@@ -1148,6 +1160,14 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                     .with_suppress_params()
                     .with_r_name(qualified_name);
             let mut doc_lines = method_doc.build();
+            if shortcut_name.is_none() {
+                crate::r_class_formatter::push_method_param_details(
+                    &mut doc_lines,
+                    &generic_name,
+                    &method_formals,
+                    &ctx.method.doc_tags,
+                );
+            }
             doc_lines.push(format!("#' @aliases {}${}", class_name, generic_name));
             // Operator registrations share the class page and have no usage of their own.
             if matches!(target, S7GenericTarget::BaseOperator(_)) {
@@ -1207,19 +1227,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // generic's method but calls `.Call` directly — bypassing
         // `S7::S7_dispatch()` (class-walk + method-table lookup). On hot loops
         // this is several times faster than the generic. The receiver is named
-        // `self` here (the generic names it `x`) and is wired through `self@.ptr`.
-        //
-        // Fallback methods dispatch on `S7::class_any`, so a per-class shortcut
-        // is meaningless — skip them. `s7(no_shortcut)` opts a method out
-        // explicitly (e.g. to avoid a name collision with a sidecar accessor).
-        // An operator R name (`r_name = "[["`) has no syntactic shortcut name,
-        // so it gets none (see `s7_shortcut_name`).
-        let method_name = ctx.method.r_method_name();
-        let shortcut_name = if method_attrs.s7.fallback || method_attrs.s7.no_shortcut {
-            None
-        } else {
-            s7_shortcut_name(&class_name, &method_name)
-        };
+        // `.mx_self` here and is wired through `.mx_self@.ptr`.
         if let Some(shortcut_name) = shortcut_name {
             let shortcut_call = ctx.instance_call(".mx_self@.ptr");
             let shortcut_formals =

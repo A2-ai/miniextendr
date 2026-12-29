@@ -1074,16 +1074,29 @@ separate `lower` and `upper` entries). `rpkg/src/rust/shared_param_docs.rs`
 is the working fixture.
 
 The same holds for the fixed lines a class generator adds for the formals it
-injects: `@param x` / `@param ...` on an S3 method and its generic, `self` /
+injects: `@param x` / `@param ...` on an S3 method and its generic, `.mx_self` /
 `...` on an S7 trait method's shortcut, and `.ptr` on an S7 class block.
 They are left out when the method (or, for `.ptr`, the impl block) joins
 another topic with `@rdname` or `@describeIn`: that topic's block documents
 `x` and `...`. A method split onto a brand-new page with `@rdname` therefore
 documents them in its own doc comment (``/// @param x A `Counter`.``), as
 `GreetingBuilder::build` does in `rpkg/src/rust/pipe_builder_tests.rs`. On
-the class page (no page tag, or `@rdname <Class>`) the lines stay. An
-`@inheritParams` alone keeps the method on the class page, so it keeps them
-too.
+the class page (no page tag, or `@rdname <Class>`), generated member
+parameters stay unless the class block already documents them. An
+`@inheritParams` alone keeps the method on that page.
+
+When a name has two meanings, write one `@param` on the inherent S3, S7 or
+vctrs `impl` and name the calls it describes. For example, this covers both a constructor argument and
+the receiver of the S3 methods:
+
+```rust
+/// @param x X coordinate for `new_s3point()`; an `S3Point` object for the methods.
+#[miniextendr(s3)]
+impl S3Point { /* ... */ }
+```
+
+Leave that tag off the individual methods. An explicit method `@param` still
+participates in roxygen2's usual last-description-wins rule.
 
 A file-stem page is shared by the functions of a Rust file that opt into it
 with `@rdname <file stem>` (one of them may add `@name <file stem>` to give

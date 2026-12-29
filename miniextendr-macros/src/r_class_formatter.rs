@@ -836,8 +836,36 @@ fn push_param_filler(
     }
 }
 
+/// S4 registrations and S7 methods without shortcuts have no usage of their
+/// own. Keep their explicit argument docs with the call in Details instead
+/// of overwriting same-named arguments of the class constructor.
+pub(crate) fn push_method_param_details(
+    lines: &mut Vec<String>,
+    method: &str,
+    formals: &str,
+    tags: &[String],
+) {
+    let items: Vec<_> = tags.iter().filter_map(|tag| param_item(tag)).collect();
+    if items.is_empty() {
+        return;
+    }
+    let names = crate::roxygen::split_r_formals(formals)
+        .into_iter()
+        .map(crate::roxygen::formal_name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let call = format!("{}({names})", crate::naming::r_def_name(method))
+        .replace('\\', "\\\\")
+        .replace('%', "\\%");
+    lines.push(format!("#' @details \\code{{{call}}}:"));
+    lines.push("#'".to_string());
+    lines.push("#' \\describe{".to_string());
+    crate::roxygen::push_roxygen_tags(lines, &items);
+    lines.push("#' }".to_string());
+}
+
 /// An authored parameter as an Rd list item for a method without `\usage`.
-pub(crate) fn param_item(tag: &str) -> Option<String> {
+fn param_item(tag: &str) -> Option<String> {
     let rest = tag.trim_start().strip_prefix("@param ")?.trim_start();
     let (name, desc) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
     Some(describe_item(name, desc))
