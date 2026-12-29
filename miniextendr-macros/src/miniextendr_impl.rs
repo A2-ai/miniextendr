@@ -5443,7 +5443,7 @@ pub fn expand_impl(
     }
     // The `.Call` entries of the field fallback (#2150), which this block's
     // field methods call; only the block that defines the class has one.
-    let fallback_entries = field_syntax::fallback_c_entries(&parsed);
+    let fallback_entries = field_syntax::fallback_c_entries(&parsed, &mut calls);
 
     let original_impl = &parsed.original_impl;
 

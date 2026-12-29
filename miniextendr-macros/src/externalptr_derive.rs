@@ -61,7 +61,7 @@
 //! The derive emits the three renderings in a `SidecarAccessorsEntry`; the
 //! wrapper writer picks one by the class's `ClassNameEntry::field_syntax` and
 //! `read_only_fields`, since the impl block is a separate expansion. For the
-//! same reason each setter registers with its type in `MX_SIDECAR_SETTERS`,
+//! same reason the entry keeps setters separate from readers,
 //! and `registry::call_defs` leaves a read-only type's setters out of the
 //! routines R registers (#2292).
 //! Otherwise they are exported on the type's page.
@@ -2016,10 +2016,7 @@ fn r_hint_parts(hint: &str) -> String {
 /// For each public `#[r_data]` field, generates:
 /// - A getter FFI function (`C_<crate>__mx_rdata_get_Type_field`)
 /// - A setter FFI function (`C_<crate>__mx_rdata_set_Type_field`)
-/// - `R_CallMethodDef` entries for routine registration: the getters' in
-///   `MX_CALL_DEFS`, the setters' with their type in `MX_SIDECAR_SETTERS`,
-///   which leaves them unregistered under `r_data_accessors = "read_only"`
-///   (#2292)
+/// - `R_CallMethodDef` values grouped by type in `SidecarAccessorsEntry`
 /// - R wrapper function code (roxygen-documented)
 /// - Class-integration code for R6 / S7 (active bindings / properties)
 /// - The helpers of the S3 / S4 / env field methods
@@ -2029,8 +2026,6 @@ fn r_hint_parts(hint: &str) -> String {
 ///   (`C_<crate>__mx_rdata_live_Type`, #1901) the field methods call
 ///
 /// The generated statics are:
-/// - `__MX_CALL_DEF_RDATA_*`: the `R_CallMethodDef` entries
-///   (`__MX_CALL_DEF_RDATA_SET_*` a `registry::SidecarSetterEntry` each)
 /// - `R_WRAPPERS_RDATA_{Type}`: the R6 / S7 integration, when present
 /// - `R_SIDECAR_ACCESSORS_{Type}`: the standalone accessors, exported,
 ///   internal, and internal without the setters, which the wrapper writer
@@ -2068,6 +2063,8 @@ fn generate_sidecar_accessors(
 
     // Generate getter/setter functions and R wrappers for each pub slot
     let mut c_functions = vec![];
+    let mut readers = Vec::new();
+    let mut setters = Vec::new();
     // The standalone accessors, in the renderings the wrapper writer picks
     // between (#1900): exported, internal, and internal without the setters
     // for a class whose field syntax is read-only (#2268).
@@ -2095,7 +2092,7 @@ fn generate_sidecar_accessors(
 
     for slot in &pub_slots {
         let field_name = &slot.name;
-        // The C symbols and the `R_CallMethodDef` statics are named by the
+        // The C symbols are named by the
         // Rust identifier (`Ident::new` would refuse an R name such as
         // `n.rows`); every R-facing string takes the R name (#1891).
         let field_name_str = crate::naming::ident_name(field_name);
@@ -2155,14 +2152,10 @@ fn generate_sidecar_accessors(
             }
         });
 
-        // Generate R_CallMethodDef entries via distributed slice
-        let suffix = crate::naming::sidecar_field_suffix(&name_symbol, &field_name_str);
-        let getter_def_ident = quote::format_ident!("__MX_CALL_DEF_RDATA_GET_{suffix}");
-        let getter_registration =
-            crate::call_method_def::call_method_def(&getter_def_ident, &getter_fn_name, 2);
-        c_functions.push(quote::quote! {
-            #getter_registration
-        });
+        readers.push(crate::call_method_def::call_method_def_value(
+            &getter_fn_name,
+            2,
+        ));
 
         // A computed or read-only field has no R setter: no C function, no
         // `CallDef`, no `Type_set_<name>()` (#1883, #2268). The Rust
@@ -2197,21 +2190,10 @@ fn generate_sidecar_accessors(
                 }
             });
 
-            // Registered with its type, not in `MX_CALL_DEFS`: the routines
-            // R gets leave it out when an impl block of the type makes the
-            // fields read-only (`r_data_accessors = "read_only"`), which this
-            // expansion can't see (#2292).
-            let setter_def_ident = quote::format_ident!("__MX_CALL_DEF_RDATA_SET_{suffix}");
-            let setter_def = crate::call_method_def::call_method_def_value(&setter_fn_name, 3);
-            c_functions.push(quote::quote! {
-                #[cfg_attr(not(target_arch = "wasm32"), ::miniextendr_api::linkme::distributed_slice(::miniextendr_api::registry::MX_SIDECAR_SETTERS), linkme(crate = ::miniextendr_api::linkme))]
-                #[allow(non_upper_case_globals, non_snake_case)]
-                static #setter_def_ident: ::miniextendr_api::registry::SidecarSetterEntry =
-                    ::miniextendr_api::registry::SidecarSetterEntry {
-                        rust_type: #name_str,
-                        def: #setter_def,
-                    };
-            });
+            setters.push(crate::call_method_def::call_method_def_value(
+                &setter_fn_name,
+                3,
+            ));
         }
 
         // Generate R wrapper code based on class system. The read-only
@@ -2286,12 +2268,10 @@ fn generate_sidecar_accessors(
             "Generated liveness check of the field methods of Rust type `{name_str}` \
              (`restored(refuse = \"every_read\")`)."
         );
-        let live_def_ident = Ident::new(
-            &format!("__MX_CALL_DEF_RDATA_LIVE_{name_symbol}"),
-            Span::call_site(),
-        );
-        let live_registration =
-            crate::call_method_def::call_method_def(&live_def_ident, &live_fn_name, 2);
+        readers.push(crate::call_method_def::call_method_def_value(
+            &live_fn_name,
+            2,
+        ));
         c_functions.push(quote::quote! {
             #[doc = #live_doc]
             #[unsafe(no_mangle)]
@@ -2319,8 +2299,6 @@ fn generate_sidecar_accessors(
                     )
                 }
             }
-
-            #live_registration
         });
     }
 
@@ -2425,6 +2403,8 @@ fn generate_sidecar_accessors(
         #[allow(non_upper_case_globals)]
         static #const_name_accessors: ::miniextendr_api::registry::SidecarAccessorsEntry =
             ::miniextendr_api::registry::SidecarAccessorsEntry {
+                readers: &[#(#readers),*],
+                setters: &[#(#setters),*],
                 type_path: || ::core::any::type_name::<#name>(),
                 integration_system: #integration_system,
                 rust_type: #name_str,

@@ -4513,7 +4513,7 @@ fn test_derive_altrep_sidecars_use_handle_storage_without_r_field_wrappers() {
         assert!(output.contains("str = \"VisibleVector\""), "{output}");
         assert!(!output.contains("IntoExternalPtr"), "{output}");
         assert!(!output.contains("__MxWrapper"), "{output}");
-        assert!(!output.contains("__MX_CALL_DEF_RDATA"), "{output}");
+        assert!(!output.contains("MX_SIDECAR_ACCESSORS"), "{output}");
     }
 }
 

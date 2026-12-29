@@ -131,19 +131,20 @@ static slices, declared in `miniextendr-api/src/registry.rs`:
   function: its direct `.Call` routine, its frame entry if it has one, and its
   R wrapper.
 - `MX_CLASS_BLOCKS` — one `ClassBlockEntry` per inherent impl block: its
-  methods' `.Call` routines, class identity and field policy (`class`), and its
+  native methods and field fallbacks, class identity and field policy (`class`), and its
   share of the R class. The writer builds one name index from these blocks.
   Never use the deduplicated index to decide field access: a second block
   can make the fields read-only.
 - `MX_TRAIT_IMPLS`: each impl carries the native routines exposed to R (methods
   and constant getters, or a single coercion). `MX_TRAIT_DISPATCH` still holds
   the independent vtables used across packages.
-- `MX_CALL_DEFS`: standalone routines such as sidecar getters and `all.equal`.
-  `registry::call_defs` joins all routines for `R_init_*` and the wasm snapshot.
-- `MX_SIDECAR_SETTERS` — the sidecar setters' `R_CallMethodDef` entries, each
-  with its Rust type. Registered with the others (`registry::call_defs`)
-  unless an impl block of the type has `r_data_accessors = "read_only"`
-  (`ClassNameEntry::read_only_fields`, #2292).
+- `MX_SIDECAR_ACCESSORS`: each derive groups getters and the optional liveness
+  check in `readers`. Never register `setters` directly: `registry::call_defs`
+  omits them if any impl block makes the class read-only (#2292). Only an S3
+  class with field syntax can use the optional bulk reader.
+- `MX_ALL_EQUAL`: one native field reader and the comparison method per derive.
+  Use `registry::call_defs()` for the complete table used by both `R_init_*`
+  and the wasm snapshot.
 - `MX_R_WRAPPERS` — the other R wrapper code fragments, with priority ordering.
   `registry::collect_r_wrappers` joins them with free functions and merged classes;
   `miniextendr_write_wrappers()` writes the result to

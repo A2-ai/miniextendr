@@ -259,7 +259,10 @@ fn derive_emits_the_entry_and_its_registration() {
     assert!(tokens.contains(
         "2i32 => unsafe { :: miniextendr_api :: externalptr :: SidecarReceiver :: < Fit > :: resolve (x) } . get (0usize , true , | data | & data . keys) ,"
     ));
-    assert!(tokens.contains("__MX_CALL_DEF_ALL_EQUAL_Fit"));
+    assert!(tokens.contains(&format!(
+        r#"call : :: miniextendr_api :: sys :: R_CallMethodDef {{ name : c"{c_name}""#
+    )));
+    assert!(tokens.contains("numArgs : 2"));
     assert!(tokens.contains("MX_ALL_EQUAL"));
     assert!(tokens.contains("rust_type : \"Fit\""));
 }

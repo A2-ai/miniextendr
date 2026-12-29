@@ -15,21 +15,8 @@ use std::os::raw::c_void;
 //
 // `linkme::distributed_slice` does not compile for `wasm32-*` targets — the
 // proc macro hits a `compile_error!` arm in `linkme-impl/src/declaration.rs`.
-// On wasm32 we keep the same public surface for the three runtime-critical
-// slices (MX_CALL_DEFS / MX_ALTREP_REGISTRATIONS / MX_TRAIT_DISPATCH) but
-// back them with a `OnceLock` populated from the user crate's
-// `wasm_registry.rs` snapshot at `R_init_*` time (see
-// `install_wasm_runtime_slices` below). The host-only slices (MX_R_WRAPPERS,
-// MX_MATCH_ARG_*, MX_CLASS_BLOCKS, MX_S7_SIDECAR_PROPS, ...) are
-// only consumed by the wrapper-gen pass — that pass is itself
-// native-only, so the slices, their consumers, and the `wasm_registry_writer`
-// module are all `cfg(not(target_arch = "wasm32"))`-gated.
-
-/// Standalone `.Call` registrations such as sidecar getters and `all.equal`.
-/// Use [`call_defs`] for the complete table, including free functions, inherent methods and trait impls.
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice]
-pub static MX_CALL_DEFS: [R_CallMethodDef];
+// wasm32 reads the collected call definitions, ALTREP registrations and trait
+// dispatch table from the host snapshot instead (see `install_wasm_runtime_slices`).
 
 /// One free function contributes an R wrapper and one or two native routines.
 #[cfg(not(target_arch = "wasm32"))]
@@ -129,16 +116,6 @@ pub static MX_S7_SIDECAR_PROPS: [SidecarPropEntry];
 #[distributed_slice]
 pub static MX_SIDECAR_ACCESSORS: [SidecarAccessorsEntry];
 
-/// The `.Call` registrations of the sidecar setters `#[derive(ExternalPtr)]`
-/// generates, one per public `#[r_data]` field R can write, each with its
-/// type. **Host-only.** [`call_defs`] registers a type's setters unless a
-/// [`ClassNameEntry`] of the type makes its fields read-only
-/// (`r_data_accessors = "read_only"`, #2292); the wasm snapshot is written
-/// from the same list.
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice]
-pub static MX_SIDECAR_SETTERS: [SidecarSetterEntry];
-
 /// The `all.equal()` methods `#[derive(AllEqual)]` generates (#2149).
 /// **Host-only.** [`collect_r_wrappers`] names and registers each for the
 /// type's R class, which the type's impl block gives in its
@@ -174,30 +151,33 @@ pub static MX_CONVERSION_ERROR_CLASS: [ConversionErrorClassEntry];
 
 /// The `.Call` routines the package registers with R.
 ///
-/// On the host this combines standalone routines, free functions (direct and
-/// optional frame entries), inherent and trait methods, and sidecar routines R can
-/// reach. Both native registration and the wasm snapshot use this list.
+/// The host collects the routines owned by free functions, impl blocks,
+/// sidecar accessors and `all.equal()` methods. Both native registration and the wasm snapshot use this list.
 /// On wasm32 it reads the snapshot installed by `install_wasm_runtime_slices`.
 /// Look up routines by name, not position: link order is unspecified.
 pub fn call_defs() -> Vec<R_CallMethodDef> {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut defs = registered_call_defs(&MX_CALL_DEFS, &MX_SIDECAR_SETTERS, &MX_CLASS_BLOCKS);
         let groups = MX_FREE_FUNCTIONS
             .iter()
             .map(|f| f.calls)
             .chain(MX_CLASS_BLOCKS.iter().map(|block| block.calls))
             .chain(MX_TRAIT_IMPLS.iter().map(|entry| entry.calls));
-        defs.reserve(groups.clone().map(<[_]>::len).sum());
+        // Allow space for every setter and at most one bulk reader per type.
+        let sidecars: usize = MX_SIDECAR_ACCESSORS
+            .iter()
+            .map(|entry| entry.readers.len() + entry.setters.len() + 1)
+            .sum();
+        let mut defs = Vec::with_capacity(
+            groups.clone().map(<[_]>::len).sum::<usize>() + sidecars + MX_ALL_EQUAL.len(),
+        );
         for calls in groups {
             defs.extend_from_slice(calls);
         }
-        defs.extend(
-            MX_SIDECAR_ACCESSORS
-                .iter()
-                .filter(|entry| entry.bulk_reader(&MX_CLASS_BLOCKS))
-                .filter_map(|entry| entry.helpers.list_def),
-        );
+        for entry in MX_SIDECAR_ACCESSORS.iter() {
+            entry.append_calls(&mut defs, &MX_CLASS_BLOCKS);
+        }
+        defs.extend(MX_ALL_EQUAL.iter().map(|entry| entry.call));
         defs
     }
     #[cfg(target_arch = "wasm32")]
@@ -206,31 +186,10 @@ pub fn call_defs() -> Vec<R_CallMethodDef> {
     }
 }
 
-/// `call_defs` and the setters of `setters` whose type keeps its fields
-/// writable from R: a type with an impl block that makes them read-only
-/// (`r_data_accessors = "read_only"`, [`read_only_fields`]) keeps its setter
-/// functions in the binary, unregistered (#2292). `package_init` turns off
-/// dynamic symbol lookup, so R can't reach a routine left out here.
-#[cfg(not(target_arch = "wasm32"))]
-fn registered_call_defs(
-    call_defs: &[R_CallMethodDef],
-    setters: &[SidecarSetterEntry],
-    classes: &[ClassBlockEntry],
-) -> Vec<R_CallMethodDef> {
-    let mut defs = call_defs.to_vec();
-    defs.extend(
-        setters
-            .iter()
-            .filter(|setter| !read_only_fields(classes, setter.rust_type))
-            .map(|setter| setter.def),
-    );
-    defs
-}
-
 /// Whether an impl block of `rust_type` makes its fields read-only from R
 /// (`r_data_accessors = "read_only"`, #2268). Its standalone setters are
 /// then not written ([`sidecar_accessor_fragments`]) and its setter
-/// routines not registered ([`registered_call_defs`], #2292).
+/// routines not registered ([`call_defs`], #2292).
 #[cfg(not(target_arch = "wasm32"))]
 fn read_only_fields(classes: &[ClassBlockEntry], rust_type: &str) -> bool {
     classes
@@ -495,7 +454,7 @@ pub struct ClassNameEntry {
     /// "read_only"` (#2268): every field is read-only from R, so the
     /// standalone setters are not written either
     /// ([`SidecarAccessorsEntry::internal_read_only`]), and the setter
-    /// routines are not registered ([`static@MX_SIDECAR_SETTERS`], #2292).
+    /// routines are not registered ([`call_defs`], #2292).
     pub read_only_fields: bool,
 }
 
@@ -779,6 +738,10 @@ pub struct FieldHelpers {
 /// renderings also carry the field helpers that those methods call. Written
 /// with the sidecar fragments.
 pub struct SidecarAccessorsEntry {
+    /// Field getters and the optional liveness check, always registered.
+    pub readers: &'static [R_CallMethodDef],
+    /// Writable fields only. An impl can still make the whole class read-only.
+    pub setters: &'static [R_CallMethodDef],
     /// Full Rust type path, matched against the class impl across modules.
     pub type_path: fn() -> &'static str,
     /// Class system of an emitted R6 or S7 integration.
@@ -799,11 +762,20 @@ pub struct SidecarAccessorsEntry {
     pub source_line: u32,
 }
 
-// SAFETY: &'static str fields and a u32 — immutable and valid for program lifetime.
-unsafe impl Sync for SidecarAccessorsEntry {}
-
 #[cfg(not(target_arch = "wasm32"))]
 impl SidecarAccessorsEntry {
+    fn append_calls(&self, defs: &mut Vec<R_CallMethodDef>, classes: &[ClassBlockEntry]) {
+        defs.extend_from_slice(self.readers);
+        // Dynamic lookup is disabled. A setter left out here is unreachable
+        // from R even when the derive emitted a C function for it (#2292).
+        if !self.setters.is_empty() && !read_only_fields(classes, self.rust_type) {
+            defs.extend_from_slice(self.setters);
+        }
+        if self.bulk_reader(classes) {
+            defs.extend(self.helpers.list_def);
+        }
+    }
+
     fn bulk_reader(&self, classes: &[ClassBlockEntry]) -> bool {
         self.helpers.list_def.is_some()
             && classes.iter().any(|block| {
@@ -832,23 +804,12 @@ fn resolve_field_sections(text: &str, live: bool, bulk: bool) -> String {
     output
 }
 
-/// The `.Call` registration of one sidecar setter,
-/// `C_<crate>__mx_rdata_set_<Type>_<field>`
-/// ([`MX_SIDECAR_SETTERS`](static@MX_SIDECAR_SETTERS)). The
-/// derive can't see the impl's `r_data_accessors = "read_only"`, a separate
-/// expansion, so it registers the setter with its type, and [`call_defs`]
-/// leaves it out for a type whose fields are read-only (#2292).
-pub struct SidecarSetterEntry {
-    /// Rust type identifier, matched against [`ClassNameEntry::rust_type`].
-    pub rust_type: &'static str,
-    /// The setter's registration.
-    pub def: R_CallMethodDef,
-}
-
 /// The `all.equal()` method `#[derive(AllEqual)]` generates for a type
 /// (#2149), without the parts that depend on the type's R class: its name,
 /// its title and its registration, which [`collect_r_wrappers`] adds.
 pub struct AllEqualEntry {
+    /// Native field reader used by this comparison method.
+    pub call: R_CallMethodDef,
     /// Rust type identifier, matched against [`ClassNameEntry::rust_type`].
     pub rust_type: &'static str,
     /// The method, `function(target, current, ...) { ... }`.
@@ -863,9 +824,6 @@ pub struct AllEqualEntry {
     /// Column of the derived type, for the `# Generated from` header.
     pub source_column: u32,
 }
-
-// SAFETY: &'static str fields and integers — immutable and valid for program lifetime.
-unsafe impl Sync for AllEqualEntry {}
 
 /// One `pkg::name` item of a `reexport!` invocation (#1910): `name`, an
 /// export of the R package `package`, which this package exports too.

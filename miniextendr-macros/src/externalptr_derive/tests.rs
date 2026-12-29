@@ -292,14 +292,10 @@ fn r_data_name_renames_the_r_field_only() {
     assert!(out.contains("Engine_get_n.rows <- function(x)"), "{out}");
     assert!(!out.contains("Engine_get_r_keys"), "{out}");
     assert!(out.contains(&getter), "{out}");
-    assert!(
-        out.contains("__MX_CALL_DEF_RDATA_GET_Engine_r_keys"),
-        "{out}"
-    );
-    assert!(
-        out.contains("__MX_CALL_DEF_RDATA_GET_Engine_n_rows"),
-        "{out}"
-    );
+    for field in ["r_keys", "n_rows"] {
+        let symbol = crate::naming::sidecar_getter_c_name("Engine", field);
+        assert!(out.contains(&format!(r#"name : c"{symbol}""#)), "{out}");
+    }
     // The Rust accessors keep the Rust name; the visitor hook, which
     // names the save's slots, passes the R name (#2215).
     assert!(out.contains("pub fn r_keys (ptr :"), "{out}");
@@ -443,14 +439,8 @@ fn computed_fields_get_a_getter_and_a_read_only_setter_arm() {
     let out = super::derive_external_ptr(input).unwrap().to_string();
     assert!(out.contains("Engine_get_group_by <- function(x)"), "{out}");
     assert!(!out.contains("Engine_set_group_by"), "{out}");
-    assert!(
-        out.contains("__MX_CALL_DEF_RDATA_GET_Engine_group_by"),
-        "{out}"
-    );
-    assert!(
-        !out.contains("__MX_CALL_DEF_RDATA_SET_Engine_group_by"),
-        "{out}"
-    );
+    let symbol = crate::naming::sidecar_getter_c_name("Engine", "group_by");
+    assert!(out.contains(&format!(r#"name : c"{symbol}""#)), "{out}");
     assert!(
         !out.contains(&crate::naming::sidecar_setter_c_name("Engine", "group_by")),
         "{out}"
@@ -1239,10 +1229,6 @@ fn read_only_fields_get_a_getter_and_a_refusing_setter_arm() {
             !out.contains(&crate::naming::sidecar_setter_c_name("Engine", field)),
             "{field}: {out}"
         );
-        assert!(
-            !out.contains(&format!("__MX_CALL_DEF_RDATA_SET_Engine_{field}")),
-            "{field}: {out}"
-        );
     }
     assert!(!out.contains("Engine_set_level"), "{out}");
     assert!(!out.contains("Engine_set_keys"), "{out}");
@@ -1318,9 +1304,8 @@ fn read_only_fields_get_a_getter_and_a_refusing_setter_arm() {
 /// which the wrapper writer picks for `r_data_accessors = "read_only"`
 /// (#2268): there a writable field's standalone setter is not written
 /// either, nor the field methods' `.rdata_set_<Type>`. Its setter C function
-/// stays for the other renderings, registered with its type in
-/// `MX_SIDECAR_SETTERS`, so the routine list can leave it out for that form
-/// (#2292); the getters stay in `MX_CALL_DEFS`.
+/// stays for the other renderings, registered separately from readers in
+/// the same entry so the routine list can leave it out (#2292).
 #[test]
 fn standalone_accessors_come_without_setters_for_the_read_only_form() {
     let input: syn::DeriveInput = syn::parse_str(
@@ -1356,23 +1341,23 @@ fn standalone_accessors_come_without_setters_for_the_read_only_form() {
     assert_eq!(out.matches(".rdata_set_Engine <- function(").count(), 1);
     assert_eq!(out.matches(".rdata_get_Engine <- function(").count(), 2);
 
-    // The setter registers with its type, outside `MX_CALL_DEFS`; the
-    // getters register as every other routine does.
-    let setter_static = "static __MX_CALL_DEF_RDATA_SET_Engine_base : :: miniextendr_api :: registry :: SidecarSetterEntry = :: miniextendr_api :: registry :: SidecarSetterEntry { rust_type : \"Engine\" , def : :: miniextendr_api :: sys :: R_CallMethodDef {";
-    assert!(out.contains(setter_static), "{out}");
-    let before_setter = &out[..out.find(setter_static).unwrap()];
-    let attrs = &before_setter[before_setter.rfind("# [cfg_attr").unwrap()..];
-    assert!(attrs.contains("registry :: MX_SIDECAR_SETTERS"), "{attrs}");
-    assert!(!attrs.contains("MX_CALL_DEFS"), "{attrs}");
+    let (_, calls) = out.split_once("readers :").unwrap();
+    let (readers, rest) = calls.split_once("setters :").unwrap();
+    let (setters, _) = rest.split_once("type_path :").unwrap();
     for field in ["base", "level"] {
+        let getter = crate::naming::sidecar_getter_c_name("Engine", field);
         assert!(
-            out.contains(&format!(
-                "static __MX_CALL_DEF_RDATA_GET_Engine_{field} : :: miniextendr_api :: sys :: R_CallMethodDef"
-            )),
-            "{field}: {out}"
+            readers.contains(&format!(r#"name : c"{getter}""#)),
+            "{readers}"
         );
     }
-    assert_eq!(out.matches("MX_SIDECAR_SETTERS").count(), 1, "{out}");
+    let setter = crate::naming::sidecar_setter_c_name("Engine", "base");
+    assert!(
+        setters.contains(&format!(r#"name : c"{setter}""#)),
+        "{setters}"
+    );
+    assert_eq!(readers.matches("numArgs : 2").count(), 2);
+    assert_eq!(setters.matches("numArgs : 3").count(), 1);
 }
 
 /// An R6 binding of a field without an R setter refuses a value with the
