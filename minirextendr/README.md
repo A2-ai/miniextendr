@@ -126,8 +126,15 @@ before a CRAN submission.
 
 After regenerating the wrappers and help, `miniextendr_check_help()`
 checks that literal Rust `@examples` blocks reached the wrappers and the
-intended help topics. It does not execute examples. For a prose review,
-inspect differences rather than treating all of them as errors:
+intended help topics. It does not execute examples. It also follows ordinary
+`mod name;` declarations from `src/rust/lib.rs` to find documented functions
+and impls missing from the wrappers. A missing origin gives `wrapper = FALSE`
+and `rd = NA`: the checker cannot infer the R name from a missing wrapper.
+This extra scan skips conditional items rather than guessing which features
+were compiled.
+
+For a prose review, inspect differences rather than treating all of them as
+errors:
 
 ```r
 report <- miniextendr_check_help(

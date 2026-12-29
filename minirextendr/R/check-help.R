@@ -6,13 +6,18 @@
 #' This check does not build, load or execute the target package.
 #'
 #' @details
-#' The inventory starts at the source locations of *emitted* free functions
-#' and impl blocks in `R/*-wrappers.R`. It cannot find a completely missing
-#' binding or validate the active Cargo features. Use current wrappers, with
-#' source locations relative to `src/rust`. Use conventional rustfmt layout
-#' with line comments before the attributes and definition. For classes,
-#' methods share their impl's topic unless redirected by `@@rdname` or
-#' `@@describeIn`. Explicit `@@noRd` blocks and `noexport` functions
+#' Use current wrappers with source locations relative to `src/rust` and
+#' conventional rustfmt layout with line comments before the attributes
+#' and definition. The checker reads the source locations of emitted
+#' functions and impls from `R/*-wrappers.R`. To catch missing bindings,
+#' it also checks top-level `#[miniextendr]` functions and impls starting
+#' at `src/rust/lib.rs` and following ordinary `mod name;` declarations.
+#' This extra scan does not evaluate Cargo features. It skips items marked
+#' `#[cfg]`, `#[cfg_attr]` or `noexport`, inline modules and `#[path]`
+#' modules. Emitted bindings are still checked through their headers.
+#'
+#' Class methods share their impl's topic unless redirected by `@@rdname`
+#' or `@@describeIn`. Explicit `@@noRd` blocks and `noexport` functions
 #' marked `@@noRd` by the generator do not contribute expectations.
 #'
 #' Examples are compared as consecutive nonblank lines, ignoring outer
@@ -29,6 +34,8 @@
 #'   inspect the report even if some text was not found.
 #' @return Invisibly, a data frame with one row per selected tag: Rust `file`
 #'   and `line`, `topic`, `tag`, and logical matches `wrapper` and `rd`.
+#'   Without a wrapper origin, `wrapper` is `FALSE` and `topic` and `rd` are
+#'   `NA`: no R binding was available to identify the intended help page.
 #'   Missing inputs or no selected tags are errors, never a successful check.
 #' @examplesIf file.exists("src/rust/lib.rs") && length(Sys.glob("R/*-wrappers.R")) > 0L
 #' miniextendr_check_help()
@@ -43,7 +50,9 @@ miniextendr_check_help <- function(path = ".", tags = "examples", error_on_loss 
   }
   pages <- lapply(files, help_page, prose = any(tags != "examples"))
   aliases <- lapply(pages, `[[`, "aliases")
+  dir <- file.path(root, "src", "rust")
   sources <- new.env(parent = emptyenv())
+  origins <- list()
   results <- list()
   for (wrapper in wrappers) {
     r <- readLines(wrapper, encoding = "UTF-8")
@@ -54,16 +63,11 @@ miniextendr_check_help <- function(path = ".", tags = "examples", error_on_loss 
       header <- "^# Generated from Rust (fn|impl) (.+) \\((.+):([0-9]+):[0-9]+\\)$"
       m <- regmatches(block[1L], regexec(header, block[1L]))[[1L]]
       if (!length(m)) next
-      file <- m[4L]
-      if (is.null(sources[[file]])) {
-        dir <- file.path(root, "src", "rust")
-        src <- normalizePath(file.path(dir, file), mustWork = TRUE)
-        if (!fs::path_has_parent(src, dir) || !endsWith(src, ".rs")) {
-          cli::cli_abort("Invalid Rust source location: {.path {file}}.")
-        }
-        sources[[file]] <- readLines(src, encoding = "UTF-8")
-      }
-      docs <- help_source(sources[[file]], file, as.integer(m[5L]), m[2L], m[3L], block)
+      file <- as.character(fs::path_norm(m[4L]))
+      line <- as.integer(m[5L])
+      origins[[file]] <- c(origins[[file]], line)
+      rust <- help_read_source(dir, file, sources)
+      docs <- help_source(rust, file, line, m[2L], m[3L], block)
       comments <- sub("^\\s*#' ?", "", grep("^\\s*#'", block, value = TRUE))
       actual <- help_tags(comments)
       if (m[2L] == "fn" && "noRd" %in% actual$tag && isTRUE(attr(docs, "noexport"))) next
@@ -92,12 +96,16 @@ miniextendr_check_help <- function(path = ".", tags = "examples", error_on_loss 
       }
     }
   }
+  results <- c(results, help_missing_origins(dir, sources, origins, tags))
   if (!length(results)) cli::cli_abort("No selected Rust help tags found. Check the tags and rebuild the wrappers.")
   result <- do.call(rbind, results)
   bad <- result[!result$wrapper | !result$rd, ]
   if (error_on_loss && nrow(bad)) {
     stage <- ifelse(bad$wrapper, "Rd", ifelse(bad$rd, "wrapper", "wrapper and Rd"))
     msg <- sprintf("%s:%d @%s (%s): %s", bad$file, bad$line, bad$tag, bad$topic, stage)
+    missing <- is.na(bad$rd)
+    msg[missing] <- sprintf("%s:%d @%s: missing wrapper origin; rebuild the wrappers.",
+                            bad$file[missing], bad$line[missing], bad$tag[missing])
     stop(paste(c("Rust help missing or changed in:", msg), collapse = "\n"), call. = FALSE)
   }
   invisible(result)
@@ -107,18 +115,77 @@ miniextendr_check_help <- function(path = ".", tags = "examples", error_on_loss 
 #'
 #' @param lines Comment lines without the prefix.
 #' @param rust Rust source lines.
-#' @param file,line Source path and definition line from the wrapper.
+#' @param dir Path to the package's Rust source directory.
+#' @param sources Cache of Rust files already read.
+#' @param origins Definition lines with wrapper headers, by source file.
+#' @param tags Selected documentation tags.
+#' @param file,line Relative Rust source path and definition line.
 #' @param kind,name Rust item kind and identifier as printed in the header.
 #' @param block Generated R for the item, including its header.
 #' @param text Character vector to compare.
 #' @param row One source tag.
 #' @param fields Generated tag names and text.
 #' @param prose Collect argument, return and details fields as well as examples.
-#' @return A table of tags and text, a parsed page, normalized text or a
-#'   logical match, depending on the operation.
+#' @return Source lines, missing origin records, a table of tags and text,
+#'   a parsed page, normalized text or a logical match, depending on the
+#'   operation.
 #' @keywords internal
 #' @name help_text_internals
 NULL
+
+#' @rdname help_text_internals
+help_read_source <- function(dir, file, sources) {
+  if (is.null(sources[[file]])) {
+    src <- normalizePath(file.path(dir, file), mustWork = TRUE)
+    if (!fs::path_has_parent(src, dir) || !endsWith(src, ".rs")) {
+      cli::cli_abort("Invalid Rust source location: {.path {file}}.")
+    }
+    sources[[file]] <- readLines(src, encoding = "UTF-8")
+  }
+  sources[[file]]
+}
+
+#' @rdname help_text_internals
+help_missing_origins <- function(dir, sources, origins, tags) {
+  # Follow mod declarations instead of walking uncompiled files, tests and
+  # vendored crates. Never use a matching alias as evidence of a wrapper.
+  missing <- list()
+  visit <- function(file, parent) {
+    rust <- help_read_source(dir, file, sources)
+    # A crate-level cfg_attr can just set lints, not gate the module.
+    if (any(grepl("^#!\\[cfg\\b", rust))) return(NULL)
+    # Top-level declarations and closing braces bound the outer attributes.
+    boundaries <- c(0L, grep("^[[:alnum:]_}]", rust))
+    decl <- "^(pub(\\([^)]+\\))? +)?(mod |(unsafe +)?fn |impl[ <])"
+    for (line in setdiff(grep(decl, rust), origins[[file]])) {
+      previous <- boundaries[findInterval(line - 1L, boundaries)]
+      attrs <- rust[seq.int(previous, line - 1L)[-1L]]
+      if (any(grepl("^#\\[(cfg|cfg_attr|path)\\b", attrs))) next
+      item <- sub("^pub(\\([^)]+\\))? +", "", rust[line])
+      if (startsWith(item, "mod ")) {
+        if (!grepl("^mod [[:alnum:]_]+;", item)) next
+        child <- paste0(parent, sub("^mod ([[:alnum:]_]+);.*", "\\1", item))
+        paths <- paste0(child, c(".rs", "/mod.rs"))
+        found <- paths[file.exists(file.path(dir, paths))]
+        if (length(found) == 1L) visit(found, paste0(child, "/"))
+        next
+      }
+      if (!any(grepl("^#\\[([[:alnum:]_]+::)*miniextendr\\b", attrs))) next
+      attrs <- attrs[!grepl("^\\s*//", attrs)]
+      if (any(grepl("\\bnoexport\\b", attrs))) next
+      kind <- if (startsWith(item, "impl")) "impl" else "fn"
+      docs <- help_source(rust, file, line, kind)
+      selected <- which(docs$tag %in% tags)
+      if (!length(selected)) next
+      missing[[length(missing) + 1L]] <<- data.frame(
+        file, line = docs$line[selected], topic = NA_character_, tag = docs$tag[selected],
+        wrapper = FALSE, rd = NA
+      )
+    }
+  }
+  if (file.exists(file.path(dir, "lib.rs"))) visit("lib.rs", "")
+  missing
+}
 
 #' @rdname help_text_internals
 help_tags <- function(lines) {
@@ -134,9 +201,10 @@ help_tags <- function(lines) {
 }
 
 #' @rdname help_text_internals
-help_source <- function(rust, file, line, kind, name, block) {
-  type <- sub("^.*`([^`]+)`$", "\\1", name)
-  if (line < 1L || line > length(rust) || !grepl(type, rust[line], fixed = TRUE)) {
+help_source <- function(rust, file, line, kind, name = NULL, block = NULL) {
+  type <- if (is.null(name)) NA_character_ else sub("^.*`([^`]+)`$", "\\1", name)
+  if (line < 1L || line > length(rust) ||
+      (!is.null(name) && !grepl(type, rust[line], fixed = TRUE))) {
     cli::cli_abort("Stale source location {file}:{line} for {name}. Rebuild the wrappers.")
   }
   # Only consider boundaries at the item's indentation. Continuation lines
@@ -149,14 +217,14 @@ help_source <- function(rust, file, line, kind, name, block) {
   if (kind == "impl") {
     closes <- which(startsWith(rust, paste0(indent, "}")))
     if (!grepl("}[[:space:]]*$", rust[line])) last <- closes[closes > line][1L]
-    if (is.na(last)) cli::cli_abort("Cannot locate the end of {name} in {.path {file}}.")
+    if (is.na(last)) cli::cli_abort("Cannot locate the end of impl at {file}:{line}.")
   }
   source <- first:last
   comments <- source[grepl("^\\s*///([^/]|$)", rust[source])]
   if (!length(comments)) return(NULL)
   groups <- split(comments, cumsum(c(TRUE, diff(comments) != 1L)))
   topic <- type
-  if (kind == "fn") {
+  if (kind == "fn" && !is.null(block)) {
     binding <- grep("^[^#]+ <- function\\(", block, value = TRUE)[1L]
     topic <- sub("^`?([^` ]+)`? <- function.*", "\\1", binding)
   }
