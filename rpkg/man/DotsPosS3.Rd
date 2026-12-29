@@ -19,7 +19,8 @@ DotsPosS3
 
 \item{n}{A number.}
 
-\item{...}{Additional arguments.}
+\item{...}{Values counted by \code{dots_pos_s3_collect()}. Supply \code{flag} by name
+so that it does not count as another value.}
 
 \item{flag}{A flag.}
 }

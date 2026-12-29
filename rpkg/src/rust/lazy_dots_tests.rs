@@ -654,6 +654,9 @@ pub struct LazyDotsS3 {
 
 /// S3 class whose methods take `LazyDots`. Exported: roxygen2 wants every S3
 /// method exported or registered.
+/// @param ... `lazy_s3_report()` inspects arguments without evaluating them.
+///   `lazy_s3_sum()` adds the numbers, skipping empty arguments. `format()`
+///   forwards the arguments to the next method.
 #[miniextendr(s3)]
 impl LazyDotsS3 {
     /// Create the fixture.
@@ -663,20 +666,17 @@ impl LazyDotsS3 {
     }
 
     /// Describe the dots, forcing nothing.
-    /// @param ... Anything; nothing is evaluated.
     pub fn lazy_s3_report(&self, rest: LazyDots) -> Vec<String> {
         describe(&rest)
     }
 
     /// `base` plus the elements that are not empty.
-    /// @param ... Numbers; empty ones are skipped.
     pub fn lazy_s3_sum(&self, rest: LazyDots) -> f64 {
         self.base + sum_given(&rest)
     }
 
     /// The next `format()` method's text (the default's, for the pointer),
     /// with the dots passed on by `NextMethod()` (#2158).
-    /// @param ... Passed on to the next method.
     #[miniextendr(s3(generic = "format"))]
     pub fn format(&self, rest: LazyDots) -> Vec<String> {
         TryFromSexp::try_from_sexp(rest.next_method()).expect("format() gives a character vector")

@@ -101,6 +101,13 @@ test_that("shared ALTREP arguments distinguish each constructor's inputs", {
     expect_match(x, paste0(inputs[[suffix]], " for altrep_from_", suffix, "()"), fixed = TRUE)
   }
   expect_match(x, "preserve NA values", fixed = TRUE)
+  expect_match(shared_argument("altrep_constructors", "from"),
+               "lazy_int_seq() or altrep_compact_int()", fixed = TRUE)
+  expect_match(shared_argument("sparse_altrep", "from"),
+               "Inclusive start of sparse_iter_int() or first value of sparse_iter_real()", fixed = TRUE)
+  expect_match(shared_argument("sparse_altrep", "to"), "exclusive")
+  expect_match(shared_argument("lazy_string_altrep", "n"),
+               "strings for lazy_string() or total number of bytes for repeating_raw()", fixed = TRUE)
   n <- shared_argument("altrep_special", "n")
   expect_match(n, "points on the unit circle for unit_circle()", fixed = TRUE)
   expect_match(n, "boxed_ints() and leaked_ints(), the integers run from 1 through n", fixed = TRUE)
@@ -119,11 +126,38 @@ test_that("class arguments retain the behavior specific to each method", {
                "At zero, peek() warns and returns NA, while [[ reports an error", fixed = TRUE)
 })
 
+test_that("S3 entries distinguish dots handling and the three roles of x", {
+  expect_match(shared_argument("DotsPosS3", "..."),
+               "counted by dots_pos_s3_collect(). Supply flag by name", fixed = TRUE)
+  dots <- shared_argument("LazyDotsS3", "...")
+  expect_match(dots, "lazy_s3_report() inspects arguments without evaluating", fixed = TRUE)
+  expect_match(dots, "lazy_s3_sum() adds the numbers, skipping empty arguments", fixed = TRUE)
+  expect_match(dots, "format() forwards the arguments to the next method", fixed = TRUE)
+  x <- shared_argument("BaseGenericsS3", "x")
+  expect_match(x, "object for is_closed_s3()", fixed = TRUE)
+  expect_match(x, "transform(), a numeric vector", fixed = TRUE)
+  expect_match(x, "predict(), a single number", fixed = TRUE)
+})
+
+test_that("R6 methods inherit the class argument descriptions", {
+  expect_match(rd_section_text(shared_pages_rd_db[["Calculator.Rd"]], "\\section"),
+               "Numeric starting value (defaults to 0.0)", fixed = TRUE)
+  for (page in c("R6Animal.Rd", "R6Dog.Rd")) {
+    expect_match(rd_section_text(shared_pages_rd_db[[page]], "\\section"),
+                 "Number of times the animal speaks", fixed = TRUE)
+  }
+})
+
 test_that("vctrs constructor inputs are distinct from method inputs", {
   skip_if_not("vctrs" %in% miniextendr_enabled_features())
   values <- shared_argument("VctrsRaiser", "values")
   expect_match(values, "Numeric values stored by new_vctrsraiser()", fixed = TRUE)
   expect_match(values, "accept but ignore them", fixed = TRUE)
+  expect_match(shared_argument("VctrsRaiser", "msg"),
+               "error, warning, message or custom condition", fixed = TRUE)
+  amounts <- shared_argument("DerivedCurrency", "amounts")
+  expect_match(amounts, "store in new_derivedcurrency()", fixed = TRUE)
+  expect_match(amounts, "format with derivedcurrency_format_amounts()", fixed = TRUE)
   symbol <- shared_argument("DerivedCurrency", "symbol")
   expect_match(symbol, "new_derivedcurrency() does not store it", fixed = TRUE)
   expect_match(symbol, "derivedcurrency_format_amounts() prefixes each amount", fixed = TRUE)

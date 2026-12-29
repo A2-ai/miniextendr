@@ -273,6 +273,8 @@ pub struct BaseGenericsS3 {
     closed: bool,
 }
 
+/// @param x A `BaseGenericsS3` object for `is_closed_s3()`. For `transform()`,
+///   a numeric vector to scale; for `predict()`, a single number to scale.
 #[miniextendr(s3, internal)]
 impl BaseGenericsS3 {
     /// Create an open object that scales by `scale`.
@@ -307,13 +309,11 @@ impl BaseGenericsS3 {
     }
 
     /// Multiply `x` by the factor.
-    /// @param x The values to scale.
     pub fn transform(&self, x: Vec<f64>) -> Vec<f64> {
         x.into_iter().map(|value| value * self.scale).collect()
     }
 
     /// The factor times `x`, through stats' `predict(object, ...)`.
-    /// @param x The value to scale.
     #[miniextendr(s3(generic = "stats::predict"))]
     pub fn forecast(&self, x: f64) -> f64 {
         x * self.scale

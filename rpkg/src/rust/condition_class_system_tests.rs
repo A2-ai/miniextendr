@@ -310,6 +310,7 @@ mod vctrs_raiser {
     /// other class systems.
     pub struct VctrsRaiser;
 
+    /// @param msg Text of the error, warning, message or custom condition to signal.
     #[miniextendr(vctrs(kind = "vctr", base = "double", abbr = "raise"))]
     impl VctrsRaiser {
         /// Create a vctrs vector from its numeric payload.
@@ -320,40 +321,33 @@ mod vctrs_raiser {
             values
         }
 
-        /// @param msg Error message.
         pub fn vctrs_raise_error(_values: Vec<f64>, msg: String) {
             miniextendr_api::error!("{msg}");
         }
 
         /// @param class Custom condition class.
-        /// @param msg Error message.
         pub fn vctrs_raise_error_classed(_values: Vec<f64>, class: String, msg: String) {
             raise_error_with_class(&class, &msg);
         }
 
-        /// @param msg Warning message.
         pub fn vctrs_raise_warning(_values: Vec<f64>, msg: String) {
             miniextendr_api::warning!("{msg}");
         }
 
         /// @param class Custom condition class.
-        /// @param msg Warning message.
         pub fn vctrs_raise_warning_classed(_values: Vec<f64>, class: String, msg: String) {
             raise_warning_with_class(&class, &msg);
         }
 
-        /// @param msg Message text.
         pub fn vctrs_raise_message(_values: Vec<f64>, msg: String) {
             miniextendr_api::message!("{msg}");
         }
 
-        /// @param msg Condition message.
         pub fn vctrs_raise_condition(_values: Vec<f64>, msg: String) {
             miniextendr_api::condition!("{msg}");
         }
 
         /// @param class Custom condition class.
-        /// @param msg Condition message.
         pub fn vctrs_raise_condition_classed(_values: Vec<f64>, class: String, msg: String) {
             raise_condition_with_class(&class, &msg);
         }

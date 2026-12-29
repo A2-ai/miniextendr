@@ -280,7 +280,8 @@ impl DerivedCurrency {
     ///
     /// @param symbol Currency symbol. `new_derivedcurrency()` does not store it.
     ///   `derivedcurrency_format_amounts()` prefixes each amount with it (e.g. `"$"`).
-    /// @param amounts Numeric vector of currency amounts.
+    /// @param amounts Numeric amounts to store in `new_derivedcurrency()` or
+    ///   to format with `derivedcurrency_format_amounts()`.
     /// @return A `DerivedCurrency` vctrs vector.
     // Canonical vctrs constructor pattern: must be named `new` (constructor
     // inference keys on the ident) and must return the vector payload, not
@@ -292,7 +293,6 @@ impl DerivedCurrency {
 
     /// Format currency amounts with a given symbol prefix.
     ///
-    /// @param amounts Numeric amounts to format.
     /// @return Character vector of formatted values like `"$1.00"`.
     pub fn format_amounts(symbol: String, amounts: Vec<f64>) -> Vec<String> {
         amounts

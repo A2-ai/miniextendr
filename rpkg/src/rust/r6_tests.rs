@@ -248,7 +248,6 @@ impl R6Animal {
         self.name.clone()
     }
     /// Speak the given number of times.
-    /// @param times Number of times to speak.
     pub fn speak(&self, times: i32) -> String {
         (0..times)
             .map(|_| format!("{} says {}", self.name, self.sound))

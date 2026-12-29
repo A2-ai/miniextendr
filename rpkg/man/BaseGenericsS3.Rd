@@ -38,7 +38,8 @@ BaseGenericsS3
 
 \item{con}{An object.}
 
-\item{x}{The value to scale.}
+\item{x}{A \code{BaseGenericsS3} object for \code{is_closed_s3()}. For \code{transform()},
+a numeric vector to scale; for \code{predict()}, a single number to scale.}
 
 \item{a}{An object.}
 
