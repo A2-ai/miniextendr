@@ -167,7 +167,7 @@ pub struct S3Point {
 #[miniextendr(s3)]
 impl S3Point {
     /// Create a new point
-    /// @param x X coordinate.
+    /// @param x X coordinate for `new_s3point()`; an `S3Point` object for the methods.
     /// @param y Y coordinate.
     pub fn new(x: f64, y: f64) -> Self {
         Self { x, y }

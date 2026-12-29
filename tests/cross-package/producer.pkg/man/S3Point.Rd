@@ -44,7 +44,7 @@ new_s3point(x, y)
 S3Point
 }
 \arguments{
-\item{x}{An object.}
+\item{x}{X coordinate for \code{new_s3point()}; an \code{S3Point} object for the methods.}
 
 \item{y}{Y coordinate.}
 
