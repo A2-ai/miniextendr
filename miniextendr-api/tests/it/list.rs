@@ -1259,3 +1259,44 @@ fn typed_columns_construct_from_rust_and_validate_output_lengths() {
         );
     });
 }
+
+#[::miniextendr_api::miniextendr(dataframe(columns))]
+struct DatedValues {
+    pub when: ::miniextendr_api::RVector<f64>,
+}
+
+#[test]
+fn typed_columns_count_the_rows_of_classed_vectors() {
+    r_test_utils::with_r_thread(|| {
+        // R's own classes, an array of one, and a class with its own length().
+        for (column, rows) in [
+            ("as.Date('2026-12-29') + 0:2", 3),
+            ("as.POSIXct('2026-12-29', tz = 'UTC') + 0:2", 3),
+            ("as.difftime(c(1, 2, 3), units = 'mins')", 3),
+            ("structure(as.numeric(1:6), dim = 3:2, class = 'Date')", 3),
+            (
+                "structure(as.numeric(1:6), class = c('mx_pairs', 'Date'))",
+                3,
+            ),
+        ] {
+            let read = |n: usize| {
+                let frame = miniextendr_api::r_str!(&format!(
+                    "local({{ registerS3method('length', 'mx_pairs', \
+                       function(x) length(unclass(x)) %/% 2L, envir = baseenv()); \
+                       structure(list(when = {column}), class = 'data.frame', \
+                                 row.names = seq_len({n})) }})"
+                ))
+                .unwrap();
+                let frame = unsafe { OwnedProtect::new(frame) };
+                let frame = miniextendr_api::DataFrame::from_sexp(frame.get()).unwrap();
+                DatedValues::try_from(&frame).map(|data| data.nrow())
+            };
+            assert_eq!(read(rows).unwrap(), rows, "{column}");
+            let error = read(rows + 1).unwrap_err().to_string();
+            assert!(
+                error.contains("expected 4 rows, got 3"),
+                "{column}: {error}"
+            );
+        }
+    });
+}

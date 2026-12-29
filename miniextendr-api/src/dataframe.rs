@@ -1913,8 +1913,10 @@ pub(crate) fn extract_nrow(sexp: SEXP) -> Result<usize, DataFrameError> {
 
 /// R's NROW counts the first axis, not all cells. Ordinary vectors and
 /// arrays need only metadata; classed columns can override dim or length.
+/// R's own vector classes have no such methods, so a factor or a date does
+/// not pay for a call.
 fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
-    if !column.is_object() {
+    if !column.is_object() || has_only_base_vector_classes(column.get()) {
         let dim = column.get_dim();
         return if dim.is_nil() {
             Ok(column.len())
@@ -1927,6 +1929,17 @@ fn column_rows(column: &crate::OwnedProtect) -> Result<usize, DataFrameError> {
         .quoted_arg(column.get())
         .eval_base_as::<usize>()
         .map_err(|e| DataFrameError::Conversion(e.to_string()))
+}
+
+fn has_only_base_vector_classes(column: SEXP) -> bool {
+    const PLAIN: [&str; 6] = ["factor", "ordered", "Date", "POSIXct", "POSIXt", "difftime"];
+    let class = column.get_class();
+    class.is_character()
+        && (0..class.xlength()).all(|i| {
+            class
+                .string_elt_str(i)
+                .is_some_and(|name| PLAIN.contains(&name))
+        })
 }
 // endregion
 
