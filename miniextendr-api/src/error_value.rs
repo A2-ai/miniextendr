@@ -121,6 +121,8 @@ pub(crate) fn has_condition_marker(value: SEXP) -> bool {
 /// The constants are kept in lockstep with the generated R helper; if a new
 /// kind is added, both the emission site and the R helper need to learn it.
 pub mod kind {
+    /// An S3 field lookup refusal, raised as an R `errorCondition` without Rust error classes.
+    pub const FIELD_ERROR: &str = "field_error";
     /// Default kind for Rust panics that surface to R via the generic panic
     /// path (no `RCondition` payload). Layered as `rust_error`.
     pub const PANIC: &str = "panic";

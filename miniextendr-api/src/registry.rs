@@ -163,10 +163,10 @@ pub fn call_defs() -> Vec<R_CallMethodDef> {
             .map(|f| f.calls)
             .chain(MX_CLASS_BLOCKS.iter().map(|block| block.calls))
             .chain(MX_TRAIT_IMPLS.iter().map(|entry| entry.calls));
-        // Allow space for every setter and at most one bulk reader per type.
+        // Allow space for every setter and at most two S3 readers per type.
         let sidecars: usize = MX_SIDECAR_ACCESSORS
             .iter()
-            .map(|entry| entry.readers.len() + entry.setters.len() + 1)
+            .map(|entry| entry.readers.len() + entry.setters.len() + 2)
             .sum();
         let mut defs = Vec::with_capacity(
             groups.clone().map(<[_]>::len).sum::<usize>() + sidecars + MX_ALL_EQUAL.len(),
@@ -719,6 +719,8 @@ pub struct FieldHelpers {
     pub has_refusal: bool,
     /// Bulk reader for a direct projection, empty for mixed fields.
     pub list: &'static str,
+    /// Native single-field reader, registered only for S3 fields.
+    pub read_def: Option<R_CallMethodDef>,
     /// Native entry for the same projection, registered only for S3 fields.
     pub list_def: Option<R_CallMethodDef>,
     /// Liveness check, empty unless every read requires one.
@@ -771,17 +773,21 @@ impl SidecarAccessorsEntry {
         if !self.setters.is_empty() && !read_only_fields(classes, self.rust_type) {
             defs.extend_from_slice(self.setters);
         }
-        if self.bulk_reader(classes) {
+        if self.s3_fields(classes) {
+            defs.extend(self.helpers.read_def);
             defs.extend(self.helpers.list_def);
         }
     }
 
     fn bulk_reader(&self, classes: &[ClassBlockEntry]) -> bool {
-        self.helpers.list_def.is_some()
-            && classes.iter().any(|block| {
-                let c = &block.class;
-                c.rust_type == self.rust_type && c.field_syntax && c.class_system == "s3"
-            })
+        self.helpers.list_def.is_some() && self.s3_fields(classes)
+    }
+
+    fn s3_fields(&self, classes: &[ClassBlockEntry]) -> bool {
+        classes.iter().any(|block| {
+            let c = &block.class;
+            c.rust_type == self.rust_type && c.field_syntax && c.class_system == "s3"
+        })
     }
 }
 
@@ -4079,29 +4085,28 @@ const FRAME_CALL_HELPER: &str = concat!(
     "\n"
 );
 
-/// R source of the `.miniextendr_field_at` helper, which resolves the
-/// field a position picks in the generated `[[.Class` of an S3 class with
-/// `s3(r_data_accessors)`, on the bare classed pointer (#1891). The method
-/// checks for `NA` first (a list's `[[NA]]` is `NULL`, a character vector's
-/// is `NA`). A position is truncated and a logical is taken, as by a list's
-/// `[[`; every position that picks no field (past the last one, `0`, a
-/// negative one) raises `subscriptOutOfBoundsError` with the type's
-/// field-error classes in front (`class`, the derive's
-/// `.rdata_error_class_<Type>`, #1899), on the generic's call. Also
-/// `.miniextendr_field_index_error`, the same method's refusal of an index
-/// that is neither one name nor one position (#1920), and under
-/// `lookup = "strict"` of a non-whole number, a logical or `NA` (#1921).
+/// S3 field lookup itself runs in Rust. Classed indices still dispatch R's
+/// own methods, and field refusals keep the exact R errorCondition shape.
 #[cfg(not(target_arch = "wasm32"))]
-const FIELD_AT_HELPER: &str = r#"# Internal helper for selecting a field by position.
-.miniextendr_field_at <- function(fields, i, env, class = NULL) {
-  k <- trunc(i)
-  if (k < 1 || k > length(fields)) stop(errorCondition("subscript out of bounds", class = c(class, "subscriptOutOfBoundsError"), call = .miniextendr_frame_call(env)))
-  fields[[k]]
+const FIELD_READ_HELPERS: &str = r#"# Internal helpers for S3 field reads.
+.miniextendr_field_object <- function(i, fields, cls, list, env, class) {
+  if (is.character(i) && length(i) == 1L && (list || !is.na(i))) return(i)
+  if (length(i) == 1L && (is.numeric(i) || (list && is.logical(i)))) {
+    if (is.na(i)) {
+      if (list) return(NA_character_)
+    } else if (list || i == trunc(i)) {
+      k <- trunc(i)
+      if (k < 1 || k > length(fields)) stop(errorCondition("subscript out of bounds", class = c(class, "subscriptOutOfBoundsError"), call = .miniextendr_frame_call(env)))
+      return(fields[[k]])
+    }
+  }
+  stop(errorCondition(sprintf("`[[` on a `%s` object takes one field name or one %sposition", cls, if (list) "" else "whole-number "), class = c(class, "notSubsettableError"), call = .miniextendr_frame_call(env)))
 }
 
-# Internal helper for reporting an invalid field index.
-.miniextendr_field_index_error <- function(cls, env, class = NULL, strict = FALSE) {
-  stop(errorCondition(sprintf("`[[` on a `%s` object takes one field name or one %sposition", cls, if (strict) "whole-number " else ""), class = c(class, "notSubsettableError"), call = .miniextendr_frame_call(env)))
+.miniextendr_field_value <- function(.val, env) {
+  if (!.miniextendr_marked(.val)) return(.val)
+  if (identical(.val$kind, "field_error")) stop(errorCondition(.val$error, class = .val$class, call = .miniextendr_frame_call(env)))
+  .miniextendr_raise_condition(.val, env)
 }
 "#;
 
@@ -4546,14 +4551,15 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
     let scalar = uses(".miniextendr_match_arg(");
     let several = uses(".miniextendr_match_arg_several(");
     let plain = uses(".miniextendr_value(");
+    let fields = uses(".miniextendr_field_value(");
     for (needed, helper) in [
-        (plain || uses(".miniextendr_marked("), MARKED_HELPER),
+        (
+            plain || fields || uses(".miniextendr_marked("),
+            MARKED_HELPER,
+        ),
         (plain, VALUE_HELPER),
         (caller, CALLER_CALL_HELPER),
-        (
-            uses(".miniextendr_field_at") || uses(".miniextendr_field_index_error"),
-            FIELD_AT_HELPER,
-        ),
+        (fields, FIELD_READ_HELPERS),
         (uses(".miniextendr_env_method"), ENV_METHOD_HELPER),
         (uses(".miniextendr_check_dots("), DOTS_CHECK_HELPER),
         (

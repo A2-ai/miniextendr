@@ -15,7 +15,7 @@ test_that("field helpers are emitted only for classes with field syntax", {
   expected <- list(
     fields = types, get = types, error_class = types,
     set = setdiff(types, c(getters, frozen)),
-    no_field = setdiff(types, c("SidecarS3Get", "FallbackList", "ListPoint")),
+    no_field = setdiff(types, getters),
     read_only = c(frozen, "SidecarComputed", "FallbackS3", "ReadOnlyS3", "ComputedResult", "ListRecord", "NullS3"),
     live = c("SidecarBatch", "SidecarHandmade", "SidecarStrict", "FallbackS3", "ListPoint"),
     list = "SidecarBatch"
@@ -27,6 +27,14 @@ test_that("field helpers are emitted only for classes with field syntax", {
   }
   expect_false(any(startsWith(bindings, ".rdata_every_read_")))
   native <- names(getDLLRegisteredRoutines("miniextendr")$.Call)
+  # One reader per S3 type, including a split impl with a fallback. No
+  # separate fallback routine for S3, or pointer reader for S4 and env.
+  single <- grep("__mx_rdata_read_", native, value = TRUE)
+  s3 <- setdiff(types, c("SidecarEnv", "SidecarS4", "FallbackS4", "FallbackEnv", "FrozenS4", "FrozenEnv"))
+  expect_setequal(sub(".*__mx_rdata_read_", "", single), s3)
+  expect_length(single, length(s3))
+  fallbacks <- grep("__mx_rdata_fallback_", native, value = TRUE)
+  expect_setequal(sub(".*__mx_rdata_fallback_", "", fallbacks), c("FallbackS4", "FallbackEnv"))
   readers <- grep("__mx_rdata_list_", native, value = TRUE)
   expect_setequal(sub(".*__mx_rdata_list_", "", readers), expected$list)
 })

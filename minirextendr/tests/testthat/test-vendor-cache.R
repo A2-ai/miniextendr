@@ -176,6 +176,15 @@ test_that("relocated source and shared-vendor installs rebuild only the package"
     output <- paste(readLines(log, warn = FALSE), collapse = "\n")
     expect_identical(status, 0L, info = output)
     if (status != 0L) stop(output, call. = FALSE)
+    # Scheduled CI reuses these actual installs; do not time another build.
+    metrics <- Sys.getenv("MX_INSTALL_METRICS")
+    if (nzchar(metrics) && "INSTALL" %in% args) {
+      compiled <- grep("^[[:space:]]*Compiling ", strsplit(output, "\n", fixed = TRUE)[[1L]])
+      row <- data.frame(install = label, seconds = elapsed, crates = length(compiled),
+                        commit = Sys.getenv("GITHUB_SHA", "local"), R = as.character(getRversion()))
+      utils::write.table(row, metrics, sep = ",", row.names = FALSE,
+                         col.names = !file.exists(metrics), append = file.exists(metrics))
+    }
     list(output = output, elapsed = elapsed)
   }
   run("autoconf", character(), "autoconf", pkg)
@@ -197,7 +206,14 @@ test_that("relocated source and shared-vendor installs rebuild only the package"
   relocated <- file.path(root, "relocated")
   fs::dir_copy(pkg, relocated)
   install(pkg, "source-install")
-  expect_only_package(install(relocated, "relocated-source-install")$output)
+  moved <- withr::with_envvar(c(CARGO_TERM_VERBOSE = "true"),
+    install(relocated, "relocated-source-install"))
+  expect_only_package(moved$output)
+  expect_output(report <- miniextendr_build_report(moved$output, "cacheprobe"),
+                "Root crate: cacheprobe Compiling")
+  expect_identical(attr(report, "target_dir"), target)
+  expect_identical(report$crate[report$status == "Compiling"], "cacheprobe")
+  expect_true("cachevalue" %in% report$crate[report$status == "Fresh"])
   # The explicit vendor step, then the build: bootstrap.R never vendors.
   suppressMessages(miniextendr_vendor(pkg))
   tarball <- devtools::build(pkg, path = root, binary = FALSE, vignettes = FALSE, manual = FALSE)

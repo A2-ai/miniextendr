@@ -23,7 +23,7 @@ fn optional_preamble_helpers_follow_fragment_dependencies() {
     let caller = render("f <- function() .miniextendr_caller_call()");
     assert!(caller.contains(".miniextendr_caller_call <- function"));
     assert!(caller.contains(".miniextendr_arg_error <- function"));
-    assert!(!caller.contains(".miniextendr_field_at <- function"));
+    assert!(!caller.contains(".miniextendr_field_object <- function"));
     assert!(!caller.contains(".miniextendr_env_method <- function"));
     assert!(!caller.contains(".miniextendr_match_arg"));
 
@@ -31,11 +31,11 @@ fn optional_preamble_helpers_follow_fragment_dependencies() {
     assert!(check.contains(".miniextendr_arg_error <- function"));
     assert!(!check.contains(".miniextendr_match_arg"));
 
-    let field = render("f <- function(x) .miniextendr_field_at(fields, x, environment())");
-    assert!(field.contains(".miniextendr_field_at <- function"));
+    let field = render("f <- function(x) .miniextendr_field_value(x, environment())");
+    assert!(field.contains(".miniextendr_field_object <- function"));
+    assert!(field.contains(".miniextendr_field_value <- function"));
+    assert!(field.contains(".miniextendr_marked <- function"));
     assert!(!field.contains(".miniextendr_arg_error <- function"));
-    let index = render("f <- function(x) .miniextendr_field_index_error('cls', environment())");
-    assert!(index.contains(".miniextendr_field_index_error <- function"));
 
     let choices = render("f <- function(x) .miniextendr_match_arg_several(x, choices, 'x')");
     assert!(choices.contains(".miniextendr_arg_error <- function"));
@@ -2340,7 +2340,7 @@ fn preamble_cites_no_issue_numbers() {
         ("VALUE_HELPER", VALUE_HELPER),
         ("CALLER_CALL_HELPER", CALLER_CALL_HELPER),
         ("FRAME_CALL_HELPER", FRAME_CALL_HELPER),
-        ("FIELD_AT_HELPER", FIELD_AT_HELPER),
+        ("FIELD_READ_HELPERS", FIELD_READ_HELPERS),
         ("ENV_METHOD_HELPER", ENV_METHOD_HELPER),
         ("ARG_ERROR_HELPER", ARG_ERROR_HELPER),
         ("DOTS_CHECK_HELPER", DOTS_CHECK_HELPER),
@@ -2419,41 +2419,21 @@ fn frame_call_helper_is_shared_by_the_raise_helper_and_the_checks() {
     );
 }
 
-/// The preamble's field-position helper (#1891) and the bad-index error
-/// (#1920) are the two definitions in their block. A position is
-/// truncated as `[[` truncates it on a list; one that picks no field
-/// (past the last, `0`, negative) raises R's own
-/// `subscriptOutOfBoundsError` with the type's `field_error` classes in
-/// front (#1899), reporting the generic's call resolved from the method's
-/// frame. An index that is no name or position raises the `field_error`
-/// classes, then `notSubsettableError`, on that call.
+/// R dispatches classed indices and restores the original condition call.
 #[test]
-fn field_at_helper_picks_a_field_as_a_list_does() {
-    let defs: Vec<&str> = FIELD_AT_HELPER
+fn field_helpers_keep_classed_indices_and_conditions() {
+    let defs: Vec<_> = FIELD_READ_HELPERS
         .lines()
         .filter_map(parse_top_level_fn_def_name)
         .collect();
     assert_eq!(
         defs,
-        [".miniextendr_field_at", ".miniextendr_field_index_error"]
+        [".miniextendr_field_object", ".miniextendr_field_value"]
     );
-    assert!(FIELD_AT_HELPER.contains(
-        ".miniextendr_field_index_error <- function(cls, env, class = NULL, strict = FALSE) {"
-    ));
-    assert!(FIELD_AT_HELPER.contains(
-        "class = c(class, \"notSubsettableError\"), call = .miniextendr_frame_call(env)))"
-    ));
-    assert!(
-        FIELD_AT_HELPER
-            .contains(".miniextendr_field_at <- function(fields, i, env, class = NULL) {")
-    );
-    assert!(FIELD_AT_HELPER.contains(
-        "if (k < 1 || k > length(fields)) stop(errorCondition(\"subscript out of bounds\", \
-             class = c(class, \"subscriptOutOfBoundsError\"), call = .miniextendr_frame_call(env)))"
-    ));
-    assert!(FIELD_AT_HELPER.contains("  fields[[k]]\n"));
-    assert!(FIELD_AT_HELPER.starts_with("# Internal helper"));
-    assert!(FIELD_AT_HELPER.ends_with("}\n"));
+    assert!(FIELD_READ_HELPERS.contains("is.numeric(i)"));
+    assert!(FIELD_READ_HELPERS.contains("k <- trunc(i)"));
+    assert!(FIELD_READ_HELPERS.contains("return(fields[[k]])"));
+    assert!(FIELD_READ_HELPERS.contains("class = .val$class, call = .miniextendr_frame_call(env)"));
 }
 
 /// The preamble's class binding (#1591): the crate classes as an R

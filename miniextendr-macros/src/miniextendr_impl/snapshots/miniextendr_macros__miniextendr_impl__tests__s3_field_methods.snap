@@ -1,6 +1,6 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 10214
+assertion_line: 10276
 expression: wrapper
 ---
 # Engine::new (<unspecified>:1:1)
@@ -26,15 +26,17 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 #' @method $ Engine
 #' @export
 `$.Engine` <- function(x, name) {
+  if (typeof(x) == "externalptr") {
+    .val <- .Call(C_miniextendr_macros__mx_rdata_read_Engine, x, environment(), quote(name), "Engine", FALSE)
+    return(if (inherits(.val, "rust_condition_value")) .miniextendr_field_value(.val, environment()) else .val)
+  }
 .__MX_IF_LIVE__
-  if (typeof(x) %in% c("externalptr", "list", "environment") &&
-      !(typeof(x) == "externalptr" && is.character(substitute(name)) && !is.object(name) && length(name) == 1L && !is.na(match(name, .rdata_fields_Engine)))) {
+  if (typeof(x) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(x, TRUE)
     if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
 .__MX_END__
   if (is.na(match(name, .rdata_fields_Engine))) {
-    if (typeof(x) == "externalptr") .rdata_no_field_Engine(name, environment(), "Engine")
     if (is.list(x)) return(.subset2(x, name))
     return(NextMethod())
   }
@@ -50,21 +52,24 @@ if (!is.character(get0(".rdata_fields_Engine", envir = topenv(environment()), in
 #' @method [[ Engine
 #' @export
 `[[.Engine` <- function(x, i, ..., exact = TRUE) {
+  if (typeof(x) == "externalptr") {
+    if (...length()) {
 .__MX_IF_LIVE__
-  if (typeof(x) %in% c("externalptr", "list", "environment") &&
-      !(typeof(x) == "externalptr" && !...length() && is.character(substitute(i)) && !is.object(i) && length(i) == 1L && !is.na(match(i, .rdata_fields_Engine)))) {
+      .val <- .rdata_live_Engine(x, TRUE)
+      if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
+.__MX_END__
+      .miniextendr_check_dots(...names(), ...length(), c("x", "i", "exact"), class = .rdata_error_class_Engine, call = environment())
+    }
+    .val <- .Call(C_miniextendr_macros__mx_rdata_read_Engine, x, environment(), quote(if (is.object(i)) .miniextendr_field_object(i, .rdata_fields_Engine, "Engine", FALSE, environment(), .rdata_error_class_Engine) else i), "Engine", FALSE)
+    return(if (inherits(.val, "rust_condition_value")) .miniextendr_field_value(.val, environment()) else .val)
+  }
+.__MX_IF_LIVE__
+  if (typeof(x) %in% c("externalptr", "list", "environment")) {
     .val <- .rdata_live_Engine(x, TRUE)
     if (inherits(.val, "rust_condition_value") && .miniextendr_marked(.val)) return(.miniextendr_raise_condition(.val, environment()))
   }
 .__MX_END__
-  if (typeof(x) == "externalptr") {
-    if (...length()) .miniextendr_check_dots(...names(), ...length(), c("x", "i", "exact"), class = .rdata_error_class_Engine, call = environment())
-    if (is.character(i) && length(i) == 1L && !is.na(i)) {
-      if (is.na(match(i, .rdata_fields_Engine))) .rdata_no_field_Engine(i, environment(), "Engine")
-    } else if (is.numeric(i) && length(i) == 1L && !is.na(i) && i == trunc(i)) {
-      i <- .miniextendr_field_at(.rdata_fields_Engine, i, environment(), .rdata_error_class_Engine)
-    } else .miniextendr_field_index_error("Engine", environment(), .rdata_error_class_Engine, strict = TRUE)
-  } else if (!is.character(i) || length(i) != 1L || is.na(match(i, .rdata_fields_Engine))) {
+  if (!is.character(i) || length(i) != 1L || is.na(match(i, .rdata_fields_Engine))) {
     return(NextMethod(exact = TRUE))
   }
   .val <- .rdata_get_Engine(x, i)
