@@ -590,6 +590,15 @@ case "$host_os:$CARGO_ENV_RUST_TARGET:$MINIEXTENDR_DEAD_STRIP" in
     RUST_LINK_ARG="@$RUST_LINK_DEP"
     ;;
 esac
+dnl Only a Darwin dead-strip link can discard the private generator roots.
+dnl Keep the Makevars switch (also part of the link-config stamp) distinct
+dnl from the user's request: other targets always keep the normal writers.
+AC_ARG_VAR([MINIEXTENDR_SPLIT_WRITERS], [Set to 1 to link a separate wrapper generator on native macOS])
+MX_DARWIN_WRITER_LINK=0
+if test -n "$RUST_LINK_DEP" && test "x$MINIEXTENDR_SPLIT_WRITERS" = x1; then
+  MX_DARWIN_WRITER_LINK=1
+fi
+AC_SUBST([MX_DARWIN_WRITER_LINK])
 AC_SUBST([RUST_LINK_DEP])
 AC_SUBST([RUST_LINK_ARG])
 

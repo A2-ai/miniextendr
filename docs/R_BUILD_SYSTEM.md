@@ -93,7 +93,9 @@ the binding names as an attribute of the same character vector.
 Each writer replaces its file only when the content changes. Make records a
 successful pass in `rust-target/.miniextendr-wrappers`. Its prerequisites are
 the shared library, the wrappers file, the feature record and a list of R source
-filenames and checksums (`rust-target/.miniextendr-r-inputs`).
+filenames and checksums (`rust-target/.miniextendr-r-inputs`). The stamp
+stores the last successful checksums. Comparing them directly also catches
+two edits within one second on versions of Make with whole-second timestamps.
 
 - Adding, changing or deleting a hand-written R source reruns the writer on
   the existing library.
@@ -290,12 +292,13 @@ $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
       cp "$(ABS_RPKG_SRCDIR)/Makevars" "$(CARGO_LINK_CONFIG)"; \
     fi
 
-# Link first, then generate wrappers from that same shared library. The
-# writers keep unchanged files, so a stamp records the pass.
+# Link first. A cheap comparison of the last successful R inputs and Make's
+# other changed prerequisites decides whether to run the generator.
 all: $(SHLIB) $(WRAPPERS_STAMP)
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
-    Rscript ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)"
-    touch "$(WRAPPERS_STAMP)"
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS) FORCE_CARGO
+    # ... skip unchanged inputs; optionally link the temporary generator ...
+    Rscript ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)" "$$writer"
+    cp "$(WRAPPERS_INPUTS)" "$@"
 $(WRAPPERS_R):
 ```
 
@@ -308,7 +311,7 @@ Key design decisions:
    own incremental build system decide what to rebuild.
 
 3. **`all: $(SHLIB) $(WRAPPERS_STAMP)` ordering**: links the package library
-   first, then loads that same library to generate the R wrapper and wasm
+   first, then normally loads that same library to generate the R wrapper and wasm
    registry.
    The final `all` recipe handles development touches and the post-link
    cleanup of vendored and built-package installs.
@@ -331,9 +334,23 @@ The linker gets an exact list of names to hide plus `-dead_strip`. It still
 extracts the archive member containing the registrations. A prefix wildcard
 would also hide C functions such as `_ReaderForPackage`.
 
-If the tools cannot identify Rust symbols, the response file passes no flags.
+By default, if the tools cannot identify Rust symbols, the response file passes no flags.
 To compare with an ordinary link, set `MINIEXTENDR_DEAD_STRIP=0` when running
 `R CMD INSTALL`. This setting has no effect on Windows, Linux or webR.
+
+To leave the two install-time writers out of a native macOS package, run
+`MINIEXTENDR_SPLIT_WRITERS=1 R CMD INSTALL mypkg`. The default is off.
+The build links the same Rust archive a second time when the wrappers need
+regenerating. Only the temporary library registers the two writers. It reads
+the current build's distributed registrations and checks shipped wrappers as
+usual. The installed library still registers the package's own routines from
+those tables, not from the wasm snapshot.
+
+Leave the option off if you call `miniextendr_write_wrappers` or
+`miniextendr_write_wasm_registry` on an installed library. In split mode the
+linker hides the three fixed generator symbols even when the optional LLVM
+scan is unavailable. `MINIEXTENDR_DEAD_STRIP=0` disables the split too.
+Other platforms always use their existing link path.
 
 ### Our Makevars.win (Windows)
 

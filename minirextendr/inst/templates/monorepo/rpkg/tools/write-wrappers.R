@@ -2,7 +2,7 @@
 # Generate R/<pkg>-wrappers.R and src/rust/wasm_registry.rs from the shared
 # library R just linked. src/Makevars runs this from src/, after the link, as
 #
-#   Rscript ../tools/write-wrappers.R $(SHLIB) $(IS_TARBALL_INSTALL) $(CARGO_FEATURES_FLAG)
+#   Rscript ../tools/write-wrappers.R $(SHLIB) $(IS_TARBALL_INSTALL) $(CARGO_FEATURES_FLAG) [generator]
 #
 # $(SHLIB) is the file name R's make gives the package's shared object
 # (<pkg>.so, <pkg>.dll), so it also names the package. Loading it runs
@@ -26,15 +26,18 @@
 # S3 method only warns, and the package would install with broken dispatch.
 
 args <- commandArgs(trailingOnly = TRUE)
-if (!length(args) %in% 2:3) {
+if (!length(args) %in% 2:4) {
   stop("Usage: Rscript ../tools/write-wrappers.R <shlib> <is-tarball-install> ",
-       "[<cargo-features-flag>]", call. = FALSE)
+       "[<cargo-features-flag> [<generator>]]", call. = FALSE)
 }
 shlib <- normalizePath(args[[1L]], winslash = "/", mustWork = TRUE)
 release_tarball <- identical(args[[2L]], "true")
-features <- if (length(args) == 3L) sub("^--features=", "", args[[3L]]) else ""
+features <- if (length(args) >= 3L) sub("^--features=", "", args[[3L]]) else ""
 package <- tools::file_path_sans_ext(basename(shlib))
 root <- dirname(dirname(shlib))
+# A temporary writer DLL changes only what we load, never the package name
+# or the locations used for wrapper generation and tarball comparisons.
+if (length(args) == 4L) shlib <- normalizePath(args[[4L]], mustWork = TRUE)
 wrappers <- file.path(root, "R", paste0(package, "-wrappers.R"))
 record <- file.path(root, "tools", "cargo-features")
 

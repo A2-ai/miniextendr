@@ -25,6 +25,7 @@ BLAS_LAPACK_PKG_LIBS  = @BLAS_LAPACK_PKG_LIBS@
 
 NATIVE_LINK_ARG = @NATIVE_LINK_ARG@
 NATIVE_LINK_DEP = @NATIVE_LINK_DEP@
+MX_DARWIN_WRITER_LINK = @MX_DARWIN_WRITER_LINK@
 CARGO_AR = $(CARGO_LIBDIR)/lib$(CARGO_STATICLIB_NAME).a
 CARGO_LINK_CONFIG = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-link-config
 # codegen-units = 1 in Cargo.toml forces the user crate into a single .o (NATIVE path).
@@ -48,6 +49,7 @@ WRAPPERS_STAMP = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-wrappers
 WRAPPERS_INPUTS = $(ABS_TOP_SRCDIR)/rust-target/.miniextendr-r-inputs
 ## ----------------------------------------------------------------------
 export CARGO_HOME
+export MX_DARWIN_WRITER_LINK
 
 # FORCE_CARGO: phony target to ensure Cargo is invoked every time make runs,
 # letting Cargo's own incremental compilation decide what to rebuild.
@@ -55,7 +57,7 @@ export CARGO_HOME
 
 # all must be defined FIRST to be the default target.
 # $(SHLIB) (the installed shared object) is linked from the staticlib first;
-# $(WRAPPERS_STAMP) then loads that same $(SHLIB) to emit the R wrappers.
+# $(WRAPPERS_STAMP) normally loads that same $(SHLIB) to emit the R wrappers.
 all: $(SHLIB) $(WRAPPERS_STAMP)
 	@# Keep pkgbuild checking for Rust changes on source installs. It watches
 	@# Makevars, and the link rule compares its contents to detect real changes.
@@ -96,7 +98,7 @@ $(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP) @RUST_L
 # Only a native Darwin link depends on this response. Cargo and the config
 # stamp both keep their mtimes on an unchanged install.
 ../rust-target/rust-link.rsp: $(CARGO_AR) $(CARGO_LINK_CONFIG) ../tools/link-rust.R
-	"$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@"
+	"$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@" "$(MX_DARWIN_WRITER_LINK)"
 
 # Written by the Cargo recipe, including on a warm cache hit.
 ../rust-target/native-libs.rsp: $(CARGO_AR)
@@ -168,7 +170,10 @@ $(WRAPPERS_INPUTS): FORCE_CARGO
 	fi
 
 # R wrapper + wasm32 snapshot generation after a relink or a hand-written R edit.
-# tools/write-wrappers.R loads $(SHLIB) and calls its registered writers, which
+# In split mode reuse the archive, objects and R's link command, adding only
+# the generator's R_init alias. Neither the temporary DLL nor its private
+# initializer is installed. No generator survives a failed validation either.
+# tools/write-wrappers.R calls the registered writers, which
 # write R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs from the
 # linkme #[distributed_slice] tables that stub.c force-loads into $(SHLIB)
 # (codegen-units = 1). Each writer replaces its file only when the content
@@ -189,15 +194,28 @@ $(WRAPPERS_INPUTS): FORCE_CARGO
 # cannot dyn.load, so the build uses the files a host install generated. The
 # test is a shell `if`, not a make conditional, so this Makevars stays portable
 # POSIX make (no "SystemRequirements: GNU make").
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
-	@if [ "$(IS_WASM_INSTALL)" = "true" ]; then \
+# Make 3.81 compares whole seconds. Run the cheap comparison even when an R
+# edit and the previous generation share a timestamp. $? also preserves the
+# ordinary prerequisites (relink, missing wrappers or features). Only commit
+# the new checksums to the stamp once both writers have succeeded.
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS) FORCE_CARGO
+	@case "$?" in ''|FORCE_CARGO) \
+	  if [ -f "$(WRAPPERS_R)" ] && [ -f "$(FEATURES_RECORD)" ] && cmp -s "$(WRAPPERS_INPUTS)" "$@"; then exit 0; fi ;; \
+	esac; \
+	if [ "$(IS_WASM_INSTALL)" = "true" ]; then \
 	  echo "wasm32 install: using the pre-generated R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs"; \
 	else \
-	  echo "Generating R wrappers from $(SHLIB)"; \
-	  MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)"; \
-	fi
-	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
-	@touch "$(WRAPPERS_STAMP)"
+	  set -e; writer="$(SHLIB)"; \
+	  if [ "$(MX_DARWIN_WRITER_LINK)" = "1" ]; then \
+	    writer="../rust-target/_mx_writers.so"; \
+	    trap '$(RM) "$$writer"' 0; \
+	    echo "Linking temporary wrapper generator"; \
+	    $(SHLIB_LINK) -o "$$writer" $(OBJECTS) $(ALL_LIBS) -Wl,-alias,_miniextendr_init_writers,_R_init__mx_writers; \
+	  fi; \
+	  echo "Generating R wrappers from $$writer"; \
+	  MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)" "$$writer"; \
+	fi; \
+	cp "$(WRAPPERS_INPUTS)" "$@"
 
 $(WRAPPERS_R):
 $(FEATURES_RECORD):

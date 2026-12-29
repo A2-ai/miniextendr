@@ -32,6 +32,13 @@ rust_definitions <- function(archive) {
 args <- commandArgs(trailingOnly = TRUE)
 private <- rust_definitions(args[[1L]])
 response <- args[[2L]]
+# These three stable C names are private in both split links. Only the
+# generator gives the initializer an exported alias. Even when the optional
+# LLVM scan fails, ld can still hide these exact names and dead-strip them.
+if (identical(args[3L], "1")) {
+  private <- c(private, "_miniextendr_init_writers", "_miniextendr_write_wrappers",
+               "_miniextendr_write_wasm_registry")
+}
 flags <- character()
 if (length(private)) {
   listing <- paste0(response, ".symbols")
