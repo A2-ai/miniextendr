@@ -138,6 +138,19 @@ impl<'call, T, E> Prepared<'call, T, E> {
         }
     }
 
+    /// Update one slot for the joint second pass. Keep the arm metadata
+    /// and the retained children from the same preparation together.
+    #[doc(hidden)]
+    #[inline]
+    pub fn record<'a>(
+        &'a self,
+        borrow: &mut Option<NativeBorrow>,
+        inputs: &mut Option<&'a [Input<'call>]>,
+    ) {
+        *borrow = self.borrow(*borrow);
+        *inputs = self.selected();
+    }
+
     /// Second pass for the sole input marked by [`super::borrow::select_one`].
     /// Keep the checked inputs and the conversion that will use them together.
     ///

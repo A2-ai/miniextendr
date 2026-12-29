@@ -265,18 +265,19 @@ fn alias_guard_prepares_plainly_converted_parameters() {
     assert_eq!(prepared, ["a"]);
     let guard = guard.to_string();
     for part in [
-        "assert_or_select",
+        "select_many",
         "NativeBorrow :: may_prepare",
         "__mx_prepared_a = unsafe {",
         "__mx_prepare (__mx_preparation_roots . rooted (arg_0)) }",
         "assert_prepared",
         "Prepared :: Unprepared",
-        "Prepared :: borrow",
-        "assert_no_aliases",
+        "__mx_prepared_a . record",
     ] {
         assert!(guard.contains(part), "{part} missing from guard = {guard}");
     }
     assert!(!guard.contains("select_one"));
+    assert!(!guard.contains("assert_or_select"));
+    assert!(!guard.contains("may_prepare (__miniextendr_native_borrows [1usize])"));
     assert!(!guard.contains("rooted (arg_1)"), "guard = {guard}");
 }
 
