@@ -137,3 +137,76 @@ test_that("the Rd stage preserves example execution guards and percent operators
              file.path(root, "man/not-the-alias.Rd"))
   expect_error(miniextendr_check_help(root), "lib.rs:1 @examples.*: Rd")
 })
+
+test_that("a missing binding cannot shrink a passing inventory", {
+  root <- help_fixture(
+    c("/// @examples kept()", "#[miniextendr]", "pub fn kept() {}",
+      "/// @param x A number.", "/// @examples lost(1)", "/// @examples lost(2)",
+      "#[miniextendr(", "    invisible,", ")]", "pub fn lost(x: i32) {}"),
+    c("# Generated from Rust fn `kept` (lib.rs:3:8)", "#' @examples kept()",
+      "kept <- function() 1"),
+    c("\\name{kept}", "\\examples{", "kept()", "}")
+  )
+  expect_error(miniextendr_check_help(root), "lib.rs:5 @examples.*missing wrapper origin")
+  report <- miniextendr_check_help(root, c("examples", "param"), FALSE)
+  expect_identical(report$line, c(1L, 4L, 5L, 6L))
+  expect_identical(report$wrapper, c(TRUE, FALSE, FALSE, FALSE))
+  expect_identical(report$rd, c(TRUE, NA, NA, NA))
+  expect_true(all(is.na(report$topic[!report$wrapper])))
+})
+
+test_that("an entire nested module can lose its only wrapper", {
+  root <- help_fixture(
+    c("#![cfg_attr(not(test), warn(unused))]", "pub(crate) mod outer;",
+      "#[cfg(test)]", "mod tests;"),
+    "# No generated bindings", "\\name{stale}"
+  )
+  dir <- file.path(root, "src/rust")
+  dir.create(file.path(dir, "outer"))
+  writeLines("pub mod nested;", file.path(dir, "outer/mod.rs"))
+  rust <- c("#[miniextendr(r6)]", "impl Boxed {", "    /// @examples Boxed$new()",
+            "    pub fn new() -> Self { todo!() }", "}")
+  writeLines(rust, file.path(dir, "outer/nested.rs"))
+  writeLines(rust, file.path(dir, "unused.rs"))
+  writeLines(rust, file.path(dir, "tests.rs"))
+  report <- miniextendr_check_help(root, error_on_loss = FALSE)
+  expect_identical(report$file, "outer/nested.rs")
+  expect_identical(report$line, 3L)
+  expect_false(report$wrapper)
+  expect_true(is.na(report$rd))
+})
+
+test_that("unavailable features and intentionally undocumented helpers are not missing", {
+  root <- help_fixture(
+    c("/// @examples kept()", "#[miniextendr]", "pub fn kept() {}",
+      "/// @examples helper()", "pub fn helper() {}",
+      "/// @examples private()", "#[miniextendr(noexport)]", "pub fn private() {}",
+      "/// @examples hidden()", "/// @noRd", "#[miniextendr]", "pub fn hidden() {}",
+      "#[cfg(feature = \"extra\")]", "/// @examples extra()", "#[miniextendr]", "pub fn extra() {}"),
+    c("# Generated from Rust fn `kept` (lib.rs:3:8)", "#' @examples kept()",
+      "kept <- function() 1"),
+    c("\\name{kept}", "\\examples{", "kept()", "}")
+  )
+  expect_identical(miniextendr_check_help(root)$topic, "kept")
+})
+
+test_that("a matching name and line in another module cannot hide an absent origin", {
+  root <- help_fixture(
+    c("mod left;", "mod right;", "#[path = \"elsewhere.rs\"]", "mod alternate;"),
+    c("# Generated from Rust fn `call` (left/api.rs:3:8)", "#' @examples call()",
+      "call <- function() 1"),
+    c("\\name{call}", "\\examples{", "call()", "}")
+  )
+  dir <- file.path(root, "src/rust")
+  rust <- c("/// @examples call()", "#[miniextendr_api::miniextendr]", "pub fn call() {}")
+  for (side in c("left", "right")) {
+    writeLines("mod api;", file.path(dir, paste0(side, ".rs")))
+    dir.create(file.path(dir, side))
+    writeLines(rust, file.path(dir, side, "api.rs"))
+  }
+  writeLines(rust, file.path(dir, "alternate.rs"))
+  report <- miniextendr_check_help(root, error_on_loss = FALSE)
+  expect_identical(report$file, c("left/api.rs", "right/api.rs"))
+  expect_identical(report$wrapper, c(TRUE, FALSE))
+  expect_identical(report$rd, c(TRUE, NA))
+})

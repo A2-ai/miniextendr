@@ -18,6 +18,8 @@ inspect the report even if some text was not found.}
 \value{
 Invisibly, a data frame with one row per selected tag: Rust \code{file}
 and \code{line}, \code{topic}, \code{tag}, and logical matches \code{wrapper} and \code{rd}.
+Without a wrapper origin, \code{wrapper} is \code{FALSE} and \code{topic} and \code{rd} are
+\code{NA}: no R binding was available to identify the intended help page.
 Missing inputs or no selected tags are errors, never a successful check.
 }
 \description{
@@ -27,13 +29,18 @@ help pages. \verb{R CMD check} can only run examples that survived both steps.
 This check does not build, load or execute the target package.
 }
 \details{
-The inventory starts at the source locations of \emph{emitted} free functions
-and impl blocks in \verb{R/*-wrappers.R}. It cannot find a completely missing
-binding or validate the active Cargo features. Use current wrappers, with
-source locations relative to \code{src/rust}. Use conventional rustfmt layout
-with line comments before the attributes and definition. For classes,
-methods share their impl's topic unless redirected by \verb{@rdname} or
-\verb{@describeIn}. Explicit \verb{@noRd} blocks and \code{noexport} functions
+Use current wrappers with source locations relative to \code{src/rust} and
+conventional rustfmt layout with line comments before the attributes
+and definition. The checker reads the source locations of emitted
+functions and impls from \verb{R/*-wrappers.R}. To catch missing bindings,
+it also checks top-level \verb{#[miniextendr]} functions and impls starting
+at \code{src/rust/lib.rs} and following ordinary \verb{mod name;} declarations.
+This extra scan does not evaluate Cargo features. It skips items marked
+\verb{#[cfg]}, \verb{#[cfg_attr]} or \code{noexport}, inline modules and \verb{#[path]}
+modules. Emitted bindings are still checked through their headers.
+
+Class methods share their impl's topic unless redirected by \verb{@rdname}
+or \verb{@describeIn}. Explicit \verb{@noRd} blocks and \code{noexport} functions
 marked \verb{@noRd} by the generator do not contribute expectations.
 
 Examples are compared as consecutive nonblank lines, ignoring outer
