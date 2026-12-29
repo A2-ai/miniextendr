@@ -1671,6 +1671,18 @@ jobs:
         # and lets cargo resolve deps normally (network or monorepo path overrides).
         run: R CMD INSTALL rpkg
 
+      - name: Measure field reads, allocations and GC
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: Rscript --vanilla tests/perf/field-reads.R > "$RUNNER_TEMP/field-reads.csv"
+
+      - name: Save field measurements
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: field-reads
+          path: ${{ runner.temp }}/field-reads.csv
+          if-no-files-found: error
+
       - name: Exercise the installed trait ABI from C
         run: Rscript --vanilla rpkg/dev/test-mx-abi.R
 
@@ -2187,7 +2199,16 @@ jobs:
         working-directory: minirextendr
         env:
           MINIEXTENDR_LOCAL_PATH: ${{ github.workspace }}
+          MX_INSTALL_METRICS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('{0}/installs.csv', runner.temp) || '' }}
         run: Rscript -e "testthat::set_max_fails(Inf); testthat::test_local()"
+
+      - name: Save cold, relocated and vendored install measurements
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: install-times
+          path: ${{ runner.temp }}/installs.csv
+          if-no-files-found: error
 
       - name: R CMD check
         uses: r-lib/actions/check-r-package@v2

@@ -3031,15 +3031,16 @@ fn build_enum_reader(
                 let variants = contributors(
                     &|field| matches!(field, EnumResolvedField::Map(d) if d.base_name == *base),
                 );
+                let unique = super::unique_map_keys(&data.map_ty);
                 extracts.push(quote! {
-                    __mx_reader.check_map_lengths(#base, |__i| {
+                    __mx_reader.check_map(#base, |__i| {
                         if ![#(#variants),*].contains(&#tag_var[__i].as_str()) {
                             return ::core::option::Option::None;
                         }
                         ::core::option::Option::Some((
-                            #keys_var[__i].as_ref()?.len(), #vals_var[__i].as_ref()?.len(),
+                            #keys_var[__i].as_deref()?, #vals_var[__i].as_ref()?.len(),
                         ))
-                    });
+                    }, #unique);
                 });
             }
         }

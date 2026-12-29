@@ -176,6 +176,15 @@ test_that("relocated source and shared-vendor installs rebuild only the package"
     output <- paste(readLines(log, warn = FALSE), collapse = "\n")
     expect_identical(status, 0L, info = output)
     if (status != 0L) stop(output, call. = FALSE)
+    # Scheduled CI reuses these actual installs; do not time another build.
+    metrics <- Sys.getenv("MX_INSTALL_METRICS")
+    if (nzchar(metrics) && "INSTALL" %in% args) {
+      compiled <- grep("^[[:space:]]*Compiling ", strsplit(output, "\n", fixed = TRUE)[[1L]])
+      row <- data.frame(install = label, seconds = elapsed, crates = length(compiled),
+                        commit = Sys.getenv("GITHUB_SHA", "local"), R = as.character(getRversion()))
+      utils::write.table(row, metrics, sep = ",", row.names = FALSE,
+                         col.names = !file.exists(metrics), append = file.exists(metrics))
+    }
     list(output = output, elapsed = elapsed)
   }
   run("autoconf", character(), "autoconf", pkg)

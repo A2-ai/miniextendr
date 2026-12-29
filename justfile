@@ -705,6 +705,10 @@ bench-check *cargo_flags:
 bench-compile *flags:
     bash tests/perf/macro_compile_bench.sh {{flags}}
 
+# Time installed S3 field access and report allocations and collections.
+bench-fields:
+    Rscript tests/perf/field-reads.R
+
 # Time scaffolded bridge builds and verify every R wrapper (see --help)
 [positional-arguments]
 bench-exports *flags:
@@ -1878,6 +1882,8 @@ wrappers-sync-check: _assert-no-vendor-leak
     # NAMESPACE / man derive from the freshly-regenerated wrappers.R — regenerate
     # and verify the committed copies match.
     Rscript -e 'devtools::document("rpkg")' >/dev/null
+
+    Rscript scripts/check-roxygen.R
 
     if ! git diff --exit-code -- rpkg/NAMESPACE rpkg/man; then
       echo ""
