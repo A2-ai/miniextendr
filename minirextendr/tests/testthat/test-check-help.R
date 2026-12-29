@@ -1,0 +1,139 @@
+# No Rust compiler, R package load or example execution is needed. The
+# wrapper deliberately contains a top-level stop and the example a function.
+help_fixture <- function(rust, wrapper, rd, env = parent.frame()) {
+  root <- withr::local_tempdir(.local_envir = env)
+  fs::dir_create(file.path(root, c("src/rust", "R", "man")))
+  writeLines(rust, file.path(root, "src/rust/lib.rs"))
+  writeLines(c("stop('not evaluated')", wrapper), file.path(root, "R/test-wrappers.R"))
+  writeLines(rd, file.path(root, "man/not-the-alias.Rd"))
+  root
+}
+
+test_that("the generated binding owns the example, not a local assignment in it", {
+  root <- help_fixture(
+    c("/// @examples", "/// f <- function(x) x", "/// show.box(f(1))",
+      "#[miniextendr(", "    s3(generic = \"show\"),", ")]", "pub fn show_box() {}"),
+    c("# Generated from Rust fn `show_box` (lib.rs:7:8)", "#' @examples",
+      "#' f <- function(x) x", "#' show.box(f(1))", "show.box <- function(x) x"),
+    c("\\name{shared}", "\\alias{show.box}", "\\examples{", "f <- function(x) x", "show.box(f(1))", "}")
+  )
+  report <- miniextendr_check_help(root)
+  expect_identical(report$topic, "show.box")
+  expect_identical(report$line, 1L)
+  expect_true(report$wrapper && report$rd)
+})
+
+test_that("a duplicate call needs its own occurrence in both outputs", {
+  root <- help_fixture(
+    c("/// @examples f()", "/// @examples f()", "#[miniextendr]", "pub fn f() {}"),
+    c("# Generated from Rust fn `f` (lib.rs:4:8)", "#' @examples f()", "f <- function() 1"),
+    c("\\name{f}", "\\alias{f}", "\\examples{", "f()", "# f()", "f() + 1", "}")
+  )
+  report <- miniextendr_check_help(root, error_on_loss = FALSE)
+  expect_identical(report$wrapper, c(TRUE, FALSE))
+  expect_identical(report$rd, c(TRUE, FALSE))
+  expect_error(miniextendr_check_help(root), "lib.rs:2 @examples.*wrapper and Rd")
+})
+
+test_that("shared pages do not excuse the wrong wrapper or a missing argument", {
+  root <- help_fixture(
+    c("/// @rdname both", "/// @param x First coordinate.", "/// @returns `x` unchanged.",
+      "/// @details An extra", "///   line.", "/// @examples a(1)", "#[miniextendr]",
+      "pub fn a() {}", "/// @describeIn both Second.", "/// @examples b()",
+      "#[miniextendr]", "pub fn b() {}"),
+    c("# Generated from Rust fn `a` (lib.rs:8:8)", "#' @param x (no documentation available)",
+      "#' @return `x` unchanged.", "#' @details An extra line.", "#' @examples b()",
+      "a <- function(x) x", "# Generated from Rust fn `b` (lib.rs:12:8)",
+      "#' @examples a(1)", "b <- function() 2"),
+    c("\\name{both}", "\\alias{a}", "\\alias{b}",
+      "\\arguments{\\item{y}{First coordinate.}}", "\\value{\\code{x} unchanged.}",
+      "\\examples{", "a(1)", "b()", "}")
+  )
+  tags <- c("examples", "param", "return", "details")
+  report <- miniextendr_check_help(root, tags, FALSE)
+  expect_identical(report$wrapper, c(FALSE, TRUE, TRUE, FALSE, FALSE))
+  expect_identical(report$rd, c(FALSE, TRUE, FALSE, TRUE, TRUE))
+  expect_true(all(report$topic == "both"))
+  expect_error(miniextendr_check_help(root, tags), "lib.rs:4 @details.*Rd")
+})
+
+test_that("an inline constructor and a non-public trait method share class help", {
+  root <- help_fixture(
+    c("#[miniextendr(s7)]", "impl Boxed {", "    /// @return New object.",
+      "    /// @examples Boxed(1)", "    pub fn new() -> Self { todo!() }", "}",
+      "#[miniextendr]", "impl Add for Boxed {", "    /// @param by Amount.",
+      "    /// @examples add(2)", "    fn add() {}", "}"),
+    c("# Generated from Rust impl `Boxed` (lib.rs:2:6)", "#' @rdname Boxed",
+      "Boxed <- S7::new_class('Boxed')", "# Generated from Rust impl `Add` for `Boxed` (lib.rs:8:14)",
+      "#' @details \\describe{\\item{\\code{by}}{Amount.}}", "#' @examples add(2)"),
+    c("\\name{Boxed}", "\\alias{Boxed}", "\\details{\\describe{\\item{\\code{by}}{Amount.}}}",
+      "\\examples{", "add(2)", "}")
+  )
+  report <- miniextendr_check_help(root, c("param", "return", "examples"), FALSE)
+  expect_identical(report$line, c(3L, 4L, 9L, 10L))
+  expect_identical(report$wrapper, c(FALSE, FALSE, TRUE, TRUE))
+  expect_identical(report$rd, report$wrapper)
+})
+
+test_that("a stale wrapper and an empty inventory do not pass", {
+  root <- help_fixture(c("/// @noRd", "/// @examples f()", "pub fn f() {}"),
+                       "# Generated from Rust fn `f` (lib.rs:3:8)", "\\name{f}")
+  expect_error(miniextendr_check_help(root), "No selected")
+  writeLines("pub fn g() {}", file.path(root, "src/rust/lib.rs"))
+  expect_error(miniextendr_check_help(root), "Stale source location")
+  expect_error(miniextendr_check_help(withr::local_tempdir()), "Build the wrappers")
+})
+
+test_that("the showcase preserves class, grouped and multiline arguments", {
+  skip_if_no_local_repo()
+  root <- file.path(find_miniextendr_repo(), "examples", "pigworld")
+  report <- miniextendr_check_help(root, c("param", "return", "examples"))
+  expect_true(all(c("World", "distance") %in% report$topic))
+  expect_true(all(c("param", "return", "examples") %in% report$tag))
+})
+
+test_that("a private helper may opt out, but a public wrapper cannot silently hide an example", {
+  root <- help_fixture(
+    c("/// @examples hidden()", "#[miniextendr(noexport)]", "pub fn hidden() {}",
+      "/// @examples visible()", "#[miniextendr]", "pub fn visible() {}"),
+    c("# Generated from Rust fn `hidden` (lib.rs:3:8)", "#' @examples hidden()",
+      "#' @noRd", "hidden <- function() 1",
+      "# Generated from Rust fn `visible` (lib.rs:6:8)", "#' @examples visible()",
+      "#' @noRd", "visible <- function() 2"),
+    "\\name{unrelated}"
+  )
+  report <- miniextendr_check_help(root, error_on_loss = FALSE)
+  expect_identical(report$topic, "visible")
+  expect_true(report$wrapper && !report$rd)
+})
+
+test_that("a Markdown link may become a label, but code and list contents still matter", {
+  root <- help_fixture(
+    c("/// @param x,y Call [first()][pkg::first] on `x[1]`.",
+      "/// @details Choose *one*:", "/// - Red", "/// - Green", "/// @return [first()] with `x[1]`.",
+      "#[miniextendr]", "pub fn pick() {}"),
+    c("# Generated from Rust fn `pick` (lib.rs:7:8)",
+      "#' @param x,y Call [first()][pkg::first] on `x[1]`.",
+      "#' @details Choose *one*:", "#' - Red", "#' - Green", "#' @returns [first()] with `x[1]`.",
+      "pick <- function(x, y) x[1]"),
+    c("\\name{pick}", "\\arguments{\\item{x, y}{Call \\code{\\link[first]{first()}} on \\code{x[1]}.}}",
+      "\\details{Choose \\emph{one}: \\itemize{\\item Red \\item Green}}",
+      "\\value{\\code{first()} with \\code{x1}.}")
+  )
+  report <- miniextendr_check_help(root, c("param", "details", "return"), FALSE)
+  expect_true(all(report$wrapper))
+  expect_identical(report$rd, c(TRUE, TRUE, FALSE))
+})
+
+test_that("the Rd stage preserves example execution guards and percent operators", {
+  root <- help_fixture(
+    c("/// @examples", "/// \\dontrun{f()}", "/// \\donttest{5 %/% 2}", "pub fn f() {}"),
+    c("# Generated from Rust fn `f` (lib.rs:4:8)", "#' @examples",
+      "#' \\dontrun{f()}", "#' \\donttest{5 %/% 2}", "f <- function() 1"),
+    c("\\name{f}", "\\examples{", "\\dontrun{f()}", "\\donttest{5 \\%/\\% 2}", "}")
+  )
+  expect_true(miniextendr_check_help(root)$rd)
+  writeLines(c("\\name{f}", "\\examples{", "f()", "\\donttest{5 \\%/\\% 2}", "}"),
+             file.path(root, "man/not-the-alias.Rd"))
+  expect_error(miniextendr_check_help(root), "lib.rs:1 @examples.*: Rd")
+})

@@ -1,0 +1,256 @@
+#' Check that Rust documentation reached R help
+#'
+#' After rebuilding the wrappers and running `devtools::document()`, compare
+#' literal `///` tags with the generated roxygen comments and the corresponding
+#' help pages. `R CMD check` can only run examples that survived both steps.
+#' This check does not build, load or execute the target package.
+#'
+#' @details
+#' The inventory starts at the source locations of *emitted* free functions
+#' and impl blocks in `R/*-wrappers.R`. It cannot find a completely missing
+#' binding or validate the active Cargo features. Use current wrappers, with
+#' source locations relative to `src/rust`. Use conventional rustfmt layout
+#' with line comments before the attributes and definition. For classes,
+#' methods share their impl's topic unless redirected by `@@rdname` or
+#' `@@describeIn`. Explicit `@@noRd` blocks and `noexport` functions
+#' marked `@@noRd` by the generator do not contribute expectations.
+#'
+#' Examples are compared as consecutive nonblank lines, ignoring outer
+#' indentation. Prose checks are for literal text, not general Markdown,
+#' templates, inherited tags or evaluated expressions. They ignore wrapping
+#' and common inline markup such as links and emphasis. Tables, code fences,
+#' renamed trait parameters and repeated arguments on shared pages may differ
+#' from their literal source. Check the rendered page before changing it.
+#'
+#' @param path R package directory.
+#' @param tags Names without the at sign. Choose from `"examples"`, `"param"`,
+#'   `"return"` (also checks `@@returns`) and `"details"`.
+#' @param error_on_loss Stop after collecting all losses. Set to `FALSE` to
+#'   inspect the report even if some text was not found.
+#' @return Invisibly, a data frame with one row per selected tag: Rust `file`
+#'   and `line`, `topic`, `tag`, and logical matches `wrapper` and `rd`.
+#'   Missing inputs or no selected tags are errors, never a successful check.
+#' @examplesIf file.exists("src/rust/lib.rs") && length(Sys.glob("R/*-wrappers.R")) > 0L
+#' miniextendr_check_help()
+#' @export
+miniextendr_check_help <- function(path = ".", tags = "examples", error_on_loss = TRUE) {
+  tags <- match.arg(tags, c("examples", "param", "return", "details"), several.ok = TRUE)
+  root <- normalizePath(path, mustWork = TRUE)
+  wrappers <- list.files(file.path(root, "R"), "-wrappers[.]R$", full.names = TRUE)
+  files <- list.files(file.path(root, "man"), "[.]Rd$", full.names = TRUE)
+  if (!length(wrappers) || !length(files)) {
+    cli::cli_abort("Build the wrappers and generate the help pages before checking {.path {root}}.")
+  }
+  pages <- lapply(files, help_page, prose = any(tags != "examples"))
+  aliases <- lapply(pages, `[[`, "aliases")
+  sources <- new.env(parent = emptyenv())
+  results <- list()
+  for (wrapper in wrappers) {
+    r <- readLines(wrapper, encoding = "UTF-8")
+    start <- grep("^# Generated from Rust ", r)
+    end <- c(start[-1L], length(r) + 1L) - 1L
+    for (i in seq_along(start)) {
+      block <- r[start[i]:end[i]]
+      header <- "^# Generated from Rust (fn|impl) (.+) \\((.+):([0-9]+):[0-9]+\\)$"
+      m <- regmatches(block[1L], regexec(header, block[1L]))[[1L]]
+      if (!length(m)) next
+      file <- m[4L]
+      if (is.null(sources[[file]])) {
+        dir <- file.path(root, "src", "rust")
+        src <- normalizePath(file.path(dir, file), mustWork = TRUE)
+        if (!fs::path_has_parent(src, dir) || !endsWith(src, ".rs")) {
+          cli::cli_abort("Invalid Rust source location: {.path {file}}.")
+        }
+        sources[[file]] <- readLines(src, encoding = "UTF-8")
+      }
+      docs <- help_source(sources[[file]], file, as.integer(m[5L]), m[2L], m[3L], block)
+      comments <- sub("^\\s*#' ?", "", grep("^\\s*#'", block, value = TRUE))
+      actual <- help_tags(comments)
+      if (m[2L] == "fn" && "noRd" %in% actual$tag && isTRUE(attr(docs, "noexport"))) next
+      examples <- help_code(actual$text[actual$tag == "examples"])
+      for (j in which(docs$tag %in% tags)) {
+        row <- docs[j, ]
+        topic <- row$topic
+        page <- which(vapply(aliases, function(x) topic %in% x, TRUE))
+        rd <- FALSE
+        if (row$tag == "examples") {
+          code <- help_code(row$text)
+          found <- nzchar(trimws(code)) && grepl(code, examples, fixed = TRUE)
+          if (found) examples <- sub(code, "\n\n", examples, fixed = TRUE)
+          if (length(page) == 1L) {
+            text <- pages[[page]]$examples
+            rd <- nzchar(trimws(code)) && grepl(code, text, fixed = TRUE)
+            if (rd) pages[[page]]$examples <- sub(code, "\n\n", text, fixed = TRUE)
+          }
+        } else {
+          found <- help_prose(row, actual)
+          if (length(page) == 1L) rd <- help_prose(row, pages[[page]]$fields)
+        }
+        results[[length(results) + 1L]] <- data.frame(
+          file, line = row$line, topic, tag = row$tag, wrapper = found, rd = rd
+        )
+      }
+    }
+  }
+  if (!length(results)) cli::cli_abort("No selected Rust help tags found. Check the tags and rebuild the wrappers.")
+  result <- do.call(rbind, results)
+  bad <- result[!result$wrapper | !result$rd, ]
+  if (error_on_loss && nrow(bad)) {
+    stage <- ifelse(bad$wrapper, "Rd", ifelse(bad$rd, "wrapper", "wrapper and Rd"))
+    msg <- sprintf("%s:%d @%s (%s): %s", bad$file, bad$line, bad$tag, bad$topic, stage)
+    stop(paste(c("Rust help missing or changed in:", msg), collapse = "\n"), call. = FALSE)
+  }
+  invisible(result)
+}
+
+#' Read literal documentation tags from Rust and generated R
+#'
+#' @param lines Comment lines without the prefix.
+#' @param rust Rust source lines.
+#' @param file,line Source path and definition line from the wrapper.
+#' @param kind,name Rust item kind and identifier as printed in the header.
+#' @param block Generated R for the item, including its header.
+#' @param text Character vector to compare.
+#' @param row One source tag.
+#' @param fields Generated tag names and text.
+#' @param prose Collect argument, return and details fields as well as examples.
+#' @return A table of tags and text, a parsed page, normalized text or a
+#'   logical match, depending on the operation.
+#' @keywords internal
+#' @name help_text_internals
+NULL
+
+#' @rdname help_text_internals
+help_tags <- function(lines) {
+  lines <- trimws(lines)
+  at <- grep("^@[[:alpha:]]", lines)
+  end <- c(at[-1L], length(lines) + 1L) - 1L
+  text <- vapply(seq_along(at), function(i) {
+    sub("^@[[:alnum:]]+[[:space:]]*", "", paste(lines[at[i]:end[i]], collapse = "\n"))
+  }, "")
+  tag <- sub("^@([[:alnum:]]+).*", "\\1", lines[at])
+  tag[tag == "returns"] <- "return"
+  data.frame(line = at, tag, text)
+}
+
+#' @rdname help_text_internals
+help_source <- function(rust, file, line, kind, name, block) {
+  type <- sub("^.*`([^`]+)`$", "\\1", name)
+  if (line < 1L || line > length(rust) || !grepl(type, rust[line], fixed = TRUE)) {
+    cli::cli_abort("Stale source location {file}:{line} for {name}. Rebuild the wrappers.")
+  }
+  # Only consider boundaries at the item's indentation. Continuation lines
+  # inside a multi-line attribute between the comment and item are indented.
+  indent <- sub("^(\\s*).*", "\\1", rust[line])
+  before <- seq_len(line - 1L)
+  boundary <- grep(paste0("^", indent, "([[:alnum:]_}]|$)"), rust[before])
+  first <- max(c(0L, boundary)) + 1L
+  last <- line
+  if (kind == "impl") {
+    closes <- which(startsWith(rust, paste0(indent, "}")))
+    if (!grepl("}[[:space:]]*$", rust[line])) last <- closes[closes > line][1L]
+    if (is.na(last)) cli::cli_abort("Cannot locate the end of {name} in {.path {file}}.")
+  }
+  source <- first:last
+  comments <- source[grepl("^\\s*///([^/]|$)", rust[source])]
+  if (!length(comments)) return(NULL)
+  groups <- split(comments, cumsum(c(TRUE, diff(comments) != 1L)))
+  topic <- type
+  if (kind == "fn") {
+    binding <- grep("^[^#]+ <- function\\(", block, value = TRUE)[1L]
+    topic <- sub("^`?([^` ]+)`? <- function.*", "\\1", binding)
+  }
+  out <- list()
+  for (idx in groups) {
+    fields <- help_tags(sub("^\\s*/// ?", "", rust[idx]))
+    if (!nrow(fields) || "noRd" %in% fields$tag) next
+    route <- fields$text[fields$tag %in% c("rdname", "describeIn")]
+    target <- if (length(route)) sub("[[:space:]].*", "", route[1L]) else topic
+    if (idx[1L] < line) topic <- target
+    fields$line <- idx[fields$line]
+    fields$topic <- target
+    out[[length(out) + 1L]] <- fields
+  }
+  docs <- do.call(rbind, out)
+  if (kind == "fn" && length(out) > 0L) {
+    attrs <- rust[seq.int(max(comments) + 1L, line)]
+    attr(docs, "noexport") <- any(grepl("\\bnoexport\\b", attrs))
+  }
+  docs
+}
+
+#' @rdname help_text_internals
+help_code <- function(text) {
+  lines <- trimws(unlist(strsplit(text, "\n", fixed = TRUE)))
+  paste(c("", lines[nzchar(lines)], ""), collapse = "\n")
+}
+
+#' @rdname help_text_internals
+help_prose <- function(row, fields) {
+  normalize <- function(x) trimws(gsub("[[:space:]]+", " ", gsub("`", "", x, fixed = TRUE)))
+  expected <- row$text
+  if (!"line" %in% names(fields)) {
+    # Compare visible prose, not a link's destination. Never render Markdown:
+    # roxygen2 can evaluate inline R. Leave indexing inside code spans alone.
+    pattern <- paste0("`[^`]*`(*SKIP)(*F)|\\[([^][\\n]+)\\]",
+                      "(?:\\[[^][\\n]*\\]|\\([^)\\n]*\\))?")
+    expected <- gsub(pattern, "\\1", expected, perl = TRUE)
+    expected <- gsub("(?m)^[-*] +", "", expected, perl = TRUE)
+    expected <- gsub("`[^`]*`(*SKIP)(*F)|\\*{1,2}([^*\\n]+)\\*{1,2}", "\\1", expected, perl = TRUE)
+  }
+  expected <- normalize(expected)
+  actual <- normalize(fields$text[fields$tag == row$tag])
+  if (row$tag != "param") return(nzchar(expected) && any(grepl(expected, actual, fixed = TRUE)))
+  if (!nzchar(expected) || !grepl(" ", expected, fixed = TRUE)) return(FALSE)
+  args <- strsplit(sub(" .*", "", expected), ",", fixed = TRUE)[[1L]]
+  description <- sub("^[^ ]+ ", "", expected)
+  # A method with no Rd usage can put arguments in a describe list.
+  extra <- normalize(fields$text[fields$tag %in% c("details", "description")])
+  keys <- strsplit(sub(" .*", "", actual), ",", fixed = TRUE)
+  all(vapply(args, function(arg) {
+    named <- vapply(keys, function(x) arg %in% x, TRUE)
+    any(grepl(description, actual[named], fixed = TRUE)) ||
+      any(grepl(paste0("\\item{\\code{", arg, "}}{", description), extra, fixed = TRUE))
+  }, TRUE))
+}
+
+#' @rdname help_text_internals
+help_page <- function(file, prose) {
+  page <- tools::parse_Rd(file, encoding = "UTF-8")
+  text <- function(x) paste(unlist(x), collapse = "")
+  field <- function(tag) {
+    nodes <- Filter(function(x) identical(attr(x, "Rd_tag"), tag), page)
+    vapply(nodes, text, "")
+  }
+  # Flattening Rd drops execution guards. A lost guard makes previously
+  # skipped code run, even though its literal R expressions are unchanged.
+  example_text <- function(node) {
+    if (!is.list(node)) return(as.character(node))
+    body <- paste(vapply(node, example_text, ""), collapse = "")
+    tag <- attr(node, "Rd_tag")
+    if (tag %in% c("\\dontrun", "\\donttest", "\\dontshow", "\\testonly")) {
+      paste0(tag, "{", body, "}")
+    } else {
+      body
+    }
+  }
+  examples <- Filter(function(x) identical(attr(x, "Rd_tag"), "\\examples"), page)
+  # R6 method parameters and return values live inside nested subsections.
+  fields <- list()
+  walk <- function(node) {
+    if (!is.list(node)) return(NULL)
+    tag <- attr(node, "Rd_tag")
+    if (identical(tag, "\\item") && length(node) == 2L) {
+      fields[[length(fields) + 1L]] <<- data.frame(tag = "param", text = paste(gsub(",\\s*", ",", text(node[[1L]])), text(node[[2L]])))
+    } else if (identical(tag, "\\value") || identical(tag, "\\details")) {
+      key <- if (tag == "\\value") "return" else "details"
+      fields[[length(fields) + 1L]] <<- data.frame(tag = key, text = text(node))
+    } else if (identical(tag, "\\subsection") && text(node[[1L]]) == "Returns") {
+      fields[[length(fields) + 1L]] <<- data.frame(tag = "return", text = text(node[[2L]]))
+    }
+    for (child in node) walk(child)
+  }
+  if (prose) walk(page)
+  list(aliases = c(field("\\alias"), field("\\name")), examples = help_code(vapply(examples, example_text, "")),
+       fields = do.call(rbind, fields))
+}
