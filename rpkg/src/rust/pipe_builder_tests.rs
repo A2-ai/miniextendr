@@ -723,6 +723,8 @@ pub struct ConsumingBuilder {
 }
 
 /// Consuming builder exposed as pipe-friendly S3 free functions.
+/// @param amount Amount to add. `try_amount()` and `checked_bump()` require
+///   a non-negative amount.
 #[allow(clippy::new_without_default)]
 #[miniextendr(s3)]
 impl ConsumingBuilder {
@@ -732,7 +734,6 @@ impl ConsumingBuilder {
     }
 
     /// `self -> Self`: add `amount`, written back into the same R object.
-    /// @param amount Amount to add.
     pub fn with_amount(mut self, amount: i32) -> Self {
         self.total += amount;
         self
@@ -740,7 +741,6 @@ impl ConsumingBuilder {
 
     /// `self -> Result<Self, E>`: negative amounts are rejected and the
     /// object is left unchanged.
-    /// @param amount Amount to add (must be non-negative).
     pub fn try_amount(mut self, amount: i32) -> Result<Self, String> {
         if amount < 0 {
             return Err(format!("amount must be non-negative, got {amount}"));
@@ -750,7 +750,6 @@ impl ConsumingBuilder {
     }
 
     /// `self -> Option<Self>`: `None` when the total would exceed 100.
-    /// @param amount Amount to add.
     pub fn maybe_amount(mut self, amount: i32) -> Option<Self> {
         let next = self.total.checked_add(amount)?;
         if next > 100 {
@@ -761,7 +760,6 @@ impl ConsumingBuilder {
     }
 
     /// `&mut self -> Result<&mut Self, E>` (#1433): fallible in-place step.
-    /// @param amount Amount to add (must be non-negative).
     pub fn checked_bump(&mut self, amount: i32) -> Result<&mut Self, String> {
         if amount < 0 {
             return Err(format!("amount must be non-negative, got {amount}"));
@@ -771,7 +769,6 @@ impl ConsumingBuilder {
     }
 
     /// `&mut self -> Option<&mut Self>` (#1433).
-    /// @param amount Amount to add.
     pub fn maybe_bump(&mut self, amount: i32) -> Option<&mut Self> {
         let next = self.total.checked_add(amount)?;
         if next > 100 {

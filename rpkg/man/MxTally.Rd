@@ -20,7 +20,8 @@ MxTally
 
 \item{x}{An object.}
 
-\item{i}{1-based position.}
+\item{i}{A 1-based position. At zero, \code{peek()} warns and returns \code{NA},
+while \code{[[} reports an error.}
 
 \item{...}{Additional arguments.}
 }

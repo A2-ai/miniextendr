@@ -33,7 +33,8 @@ ConsumingBuilder
 \arguments{
 \item{x}{An object.}
 
-\item{amount}{Amount to add.}
+\item{amount}{Amount to add. \code{try_amount()} and \code{checked_bump()} require
+a non-negative amount.}
 
 \item{...}{Additional arguments.}
 }

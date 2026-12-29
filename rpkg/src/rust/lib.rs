@@ -900,7 +900,12 @@ pub fn altrep_compact_int(from: i32, step: i32, length_out: i32) -> LazyIntSeqDa
 
 /// Create an ALTREP real vector from a double vector.
 /// @rdname altrep_constructors
-/// @param x A double vector.
+/// @param x Input to the `altrep_from_*()` constructor: a double vector for
+///   `altrep_from_doubles()`, a character vector for `altrep_from_strings()`,
+///   a logical vector for `altrep_from_logicals()`, a raw vector for
+///   `altrep_from_raw()`, an integer vector for `altrep_from_integers()`, or
+///   an R list (VECSXP) for `altrep_from_list()`. The character and logical
+///   constructors preserve `NA` values.
 /// @return An ALTREP real vector.
 /// @export
 #[miniextendr]
@@ -910,7 +915,6 @@ pub fn altrep_from_doubles(x: Vec<f64>) -> InferredVecRealData {
 
 /// Create an ALTREP string vector from a character vector (NA-preserving).
 /// @rdname altrep_constructors
-/// @param x A character vector (may contain NA values).
 /// @return An ALTREP string vector.
 /// @export
 #[miniextendr]
@@ -920,7 +924,6 @@ pub fn altrep_from_strings(x: Vec<Option<String>>) -> StringVecData {
 
 /// Create an ALTREP logical vector from a logical vector (NA-preserving).
 /// @rdname altrep_constructors
-/// @param x A logical vector (may contain NA values).
 /// @return An ALTREP logical vector.
 /// @export
 #[miniextendr]
@@ -930,7 +933,6 @@ pub fn altrep_from_logicals(x: Vec<Logical>) -> LogicalVecData {
 
 /// Create an ALTREP raw vector from raw bytes.
 /// @rdname altrep_constructors
-/// @param x A raw vector.
 /// @return An ALTREP raw vector.
 /// @export
 #[miniextendr]
@@ -940,7 +942,6 @@ pub fn altrep_from_raw(x: &[u8]) -> SimpleVecRawData {
 
 /// Create an ALTREP integer vector from an integer vector.
 /// @rdname altrep_constructors
-/// @param x An integer vector.
 /// @return An ALTREP integer vector.
 /// @export
 #[miniextendr]
@@ -950,7 +951,6 @@ pub fn altrep_from_integers(x: Vec<i32>) -> SimpleVecIntData {
 
 /// Create an ALTREP list from an R list, preserving the original SEXP.
 /// @rdname altrep_constructors
-/// @param x An R list (VECSXP).
 /// @return An ALTREP list.
 /// @export
 #[miniextendr]
@@ -1309,9 +1309,10 @@ impl AltComplexData for UnitCircleData {
     }
 }
 
-/// Create a complex ALTREP of n points on the unit circle (e^(i*2*pi*k/n)).
+/// Create a complex ALTREP of `n` points on the unit circle (`exp(i*2*pi*k/n)`).
 /// @rdname altrep_special
-/// @param n Number of points on the unit circle.
+/// @param n Number of points on the unit circle for `unit_circle()`. For
+///   `boxed_ints()` and `leaked_ints()`, the integers run from 1 through `n`.
 /// @return An ALTREP complex vector.
 /// @export
 #[miniextendr]
@@ -1583,7 +1584,6 @@ impl miniextendr_api::altrep_data::AltrepSerialize for BoxedIntsData {
 
 /// Create an ALTREP integer vector backed by a boxed slice (`Box<[i32]>`).
 /// @rdname altrep_special
-/// @param n Number of elements (generates 1..=n).
 /// @return An ALTREP integer vector.
 /// @export
 #[miniextendr]
@@ -1646,7 +1646,6 @@ pub fn static_ints() -> SEXP {
 
 /// Create an ALTREP integer vector from a leaked Box (demonstrates Box::leak for 'static lifetime).
 /// @rdname altrep_special
-/// @param n Number of elements (generates 1..=n).
 /// @return An ALTREP integer vector.
 /// @export
 #[miniextendr]

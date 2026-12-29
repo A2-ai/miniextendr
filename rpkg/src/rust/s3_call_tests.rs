@@ -323,6 +323,8 @@ pub struct MxTally {
     values: Vec<f64>,
 }
 
+/// @param i A 1-based position. At zero, `peek()` warns and returns `NA`,
+///   while `[[` reports an error.
 #[miniextendr(s3)]
 impl MxTally {
     /// @param values The values.
@@ -333,8 +335,6 @@ impl MxTally {
     /// The value at 1-based position `i`, through `peek()`: an error for a
     /// position the tally does not have, reported as `peek(t, i)` under
     /// dispatch, and a warning for position zero.
-    ///
-    /// @param i 1-based position; zero warns and returns `NA`.
     pub fn peek(&self, i: i32) -> Result<Option<f64>, String> {
         if i == 0 {
             defer_warning!("peeking at position zero");
@@ -349,8 +349,6 @@ impl MxTally {
     }
 
     /// The value at 1-based position `i`, through `[[`: `t[[i]]`.
-    ///
-    /// @param i 1-based position.
     #[miniextendr(s3(generic = "[["))]
     pub fn at(&self, i: i32) -> Result<f64, String> {
         usize::try_from(i)

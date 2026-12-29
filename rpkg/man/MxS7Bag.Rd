@@ -113,4 +113,16 @@ will \emph{not} be honoured. Use the generic when subclassing is possible.
 }
 \details{
 \code{MxS7Bag()}: Create a bag.
+
+\code{`[[`(x, i, ...)}:
+
+\describe{
+\item{\code{i}}{A single integer position.}
+}
+
+\code{`\%mx_scale\%`(x, k, ...)}:
+
+\describe{
+\item{\code{k}}{Numeric multiplier.}
+}
 }

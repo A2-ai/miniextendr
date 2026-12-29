@@ -18,7 +18,8 @@ ImplDotsS3
 \arguments{
 \item{seed}{Integer base value.}
 
-\item{...}{Additional arguments.}
+\item{...}{Additional arguments. \code{new_impldotss3()} stores their count;
+\code{impl_dots_s3_add_with_dots()} adds the count from its own call to the total.}
 
 \item{x}{An object.}
 

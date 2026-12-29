@@ -19,7 +19,8 @@ leaked_ints(n)
 static_strings()
 }
 \arguments{
-\item{n}{Number of elements (generates 1..=n).}
+\item{n}{Number of points on the unit circle for \code{unit_circle()}. For
+\code{boxed_ints()} and \code{leaked_ints()}, the integers run from 1 through \code{n}.}
 }
 \value{
 An ALTREP complex vector.
@@ -33,7 +34,7 @@ An ALTREP integer vector.
 An ALTREP string vector with 4 static entries.
 }
 \description{
-Create a complex ALTREP of n points on the unit circle (e^(i\emph{2}pi*k/n)).
+Create a complex ALTREP of \code{n} points on the unit circle (\code{exp(i*2*pi*k/n)}).
 
 Create an ALTREP integer vector backed by a boxed slice (\verb{Box<[i32]>}).
 
