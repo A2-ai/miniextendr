@@ -1086,6 +1086,86 @@ fn enum_expansions_keep_independent_widths_across_tags() {
 }
 
 #[test]
+fn expanded_strings_move_into_rows_and_skip_missing_cells() {
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Labels {
+        #[dataframe(expand)]
+        names: Vec<String>,
+    }
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Entry {
+        First {
+            #[dataframe(expand)]
+            names: Vec<String>,
+        },
+        Second {
+            #[dataframe(expand)]
+            names: Vec<String>,
+        },
+        Empty,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let read = |input: &str| {
+            let root = unsafe {
+                miniextendr_api::OwnedProtect::new(
+                    miniextendr_api::expression::r_eval_str_global(input).unwrap(),
+                )
+            };
+            let frame = miniextendr_api::DataFrame::try_from_sexp(root.get()).unwrap();
+            let labels = Vec::<Labels>::from_dataframe(&frame).unwrap();
+            let entries = Vec::<Entry>::from_dataframe(&frame).unwrap();
+            #[cfg(feature = "rayon")]
+            {
+                assert_eq!(Vec::<Labels>::from_dataframe_par(&frame).unwrap(), labels);
+                assert_eq!(Vec::<Entry>::from_dataframe_par(&frame).unwrap(), entries);
+            }
+            (labels, entries)
+        };
+        let (labels, entries) = read(
+            r#"data.frame(kind=c('First','Empty','Second','First'),
+            names_3=c('c',NA,NA,NA), names_1=c('a','unused',NA,NA),
+            names_2=c(NA,NA,'b',NA), names_5=1:4)"#,
+        );
+        assert_eq!(
+            labels,
+            [
+                Labels {
+                    names: vec!["a".into(), "c".into()]
+                },
+                Labels {
+                    names: vec!["unused".into()]
+                },
+                Labels {
+                    names: vec!["b".into()]
+                },
+                Labels { names: vec![] },
+            ]
+        );
+        assert_eq!(
+            entries,
+            [
+                Entry::First {
+                    names: vec!["a".into(), "c".into()]
+                },
+                Entry::Empty,
+                Entry::Second {
+                    names: vec!["b".into()]
+                },
+                Entry::First { names: vec![] },
+            ]
+        );
+        let (labels, entries) = read("data.frame(kind=c('Second','Empty'), names_2=1:2)");
+        assert_eq!(labels, [Labels { names: vec![] }, Labels { names: vec![] }]);
+        assert_eq!(entries, [Entry::Second { names: vec![] }, Entry::Empty]);
+        let (labels, entries) = read("data.frame(kind=character(), names_1=character())");
+        assert!(labels.is_empty() && entries.is_empty());
+    });
+}
+
+#[test]
 fn shared_expanded_fields_read_by_suffix_across_tags() {
     r_test_utils::with_r_thread(|| {
         let frame = vec![

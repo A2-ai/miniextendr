@@ -945,11 +945,13 @@ fn parallel_struct_reader_moves_cells_and_reads_maps_from_shared_columns() {
     let code = expand(syn::parse_quote! { struct Row {
         label: String, fixed: [String; 2], items: Vec<String>,
         #[dataframe(width = 2)] pinned: Vec<String>,
+        #[dataframe(expand)] labels: Vec<String>,
         map: BTreeMap<i32, String>,
     } });
     let (_, reader) = code.split_once("fn rows_from_dataframe_par").unwrap();
     assert!(reader.contains("IndexedParallelIterator :: zip_eq"));
-    for prefix in ["__col_", "__ef_", "__ev_", "__mapcol_"] {
+    assert!(reader.contains("expanded_rows"));
+    for prefix in ["__col_", "__ef_", "__ev_", "__mapcol_", "__aev_"] {
         assert!(!reader.contains(&format!("Clone :: clone (& {prefix}")));
     }
     assert!(

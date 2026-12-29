@@ -75,6 +75,21 @@ test_that("auto-expand Vec<f64> reader round-trips (ragged)", {
   expect_equal(out$values_3, df$values_3)
 })
 
+test_that("expanded readers compact internal missing cells and keep all-empty rows", {
+  out <- reader_auto_roundtrip(data.frame(
+    name = c("a", "b", "c"), values_1 = c(1, NA, NA),
+    values_2 = c(NA, 2, NA), values_3 = c(3, NA, NA)
+  ))
+  expect_identical(out$name, c("a", "b", "c"))
+  expect_identical(out$values_1, c(1, 2, NA))
+  expect_identical(out$values_2, c(3, NA, NA))
+  expect_null(out$values_3)
+
+  empty <- reader_auto_box_roundtrip(data.frame(tag = c("x", "y"), xs_2 = 1:2))
+  expect_identical(names(empty), "tag")
+  expect_identical(empty$tag, c("x", "y"))
+})
+
 test_that("expanded fields use the first match in numeric order and stop at gaps", {
   # The first missing suffix is 3. Neither invalid aliases nor later columns
   # should be decoded, even when they have an incompatible type.
