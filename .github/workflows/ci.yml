@@ -1402,6 +1402,9 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Compare ordinary and split writer links on empty and two-function packages
+        run: just bench-exports --footprint
+
       # No sccache or rust-cache: this job never runs on a push to main, the
       # only event that writes caches (see the top-level `env:`), and nothing
       # the Linux jobs write there is built for macOS.

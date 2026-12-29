@@ -145,6 +145,38 @@ def elf_script(src, names):
     return private
 
 
+def check_writer_rebuild(pkg, env):
+    """The temporary link follows the wrapper stamp, not the package DLL."""
+    src = pkg / 'src'
+    dll = src / 'mxbench.so'
+    stamp = pkg / 'rust-target/.miniextendr-wrappers'
+    generator = pkg / 'rust-target/_mx_writers.so'
+    build_args = ('R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
+    times = (dll.stat().st_mtime_ns, stamp.stat().st_mtime_ns)
+    run(pkg, env, src, *build_args)
+    if times != (dll.stat().st_mtime_ns, stamp.stat().st_mtime_ns) or generator.exists():
+        raise ValueError('Unchanged install relinked, regenerated, or retained the generator')
+    (pkg / 'R/extra.R').write_text('private_value <- 123\n')
+    run(pkg, env, src, *build_args)
+    if (dll.stat().st_mtime_ns != times[0] or stamp.stat().st_mtime_ns <= times[1]
+            or generator.exists()):
+        raise ValueError('An R edit must rerun just the generator and clean up its DLL')
+
+    # A failing writer must not advance the stamp or leave the generator behind.
+    previous = stamp.stat().st_mtime_ns
+    extra = pkg / 'R/extra.R'
+    extra.write_text('broken <- )\n')
+    failed = subprocess.run(build_args, cwd=src, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
+    if (failed.returncode == 0 or 'extra.R' not in failed.stdout or generator.exists()
+            or stamp.stat().st_mtime_ns != previous):
+        raise ValueError(f'Unexpected failure handling for a broken R file: {failed.stdout}')
+    extra.write_text('private_value <- 456\n')
+    run(pkg, env, src, *build_args)
+    if stamp.stat().st_mtime_ns <= previous or generator.exists():
+        raise ValueError('Correcting the R edit did not regenerate and clean up')
+
+
 def footprint(work, runtime, elf):
     """Measure the fixed cost without a byte threshold tied to a Rust toolchain."""
     pkg = scaffold(work, runtime, 'standalone')
@@ -159,17 +191,23 @@ def footprint(work, runtime, elf):
     nm = ['nm', '-gUj'] if darwin else ['nm', '-D', '--defined-only', '-j']
     template = src / 'Makevars.in'
     original = template.read_text()
+    modes = ['standard']
+    if elf:
+        modes.append('elf-local')
+    if darwin:
+        modes.append('split-writers')
     for n in (0, 2):
         generate(pkg, n, 0)
         if n:
             path = src / 'rust/exports.rs'
             path.write_text('use miniextendr_api::miniextendr;\n' + path.read_text())
-        for mode in (('standard', 'elf-local') if elf else ('standard',)):
-            flags = '' if mode == 'standard' else '\nPKG_LIBS += -Wl,--version-script=local.map,--gc-sections\n'
+        for mode in modes:
+            env['MINIEXTENDR_SPLIT_WRITERS'] = '1' if mode == 'split-writers' else '0'
+            flags = '' if mode != 'elf-local' else '\nPKG_LIBS += -Wl,--version-script=local.map,--gc-sections\n'
             template.write_text(original + flags)
             run(pkg, env, pkg, 'bash', './configure')
             run(pkg, env, src, 'R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
-            run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0')
+            run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0', mode)
             dll = src / 'mxbench.so'
             names = set(subprocess.check_output([*nm, dll], text=True).splitlines())
             prefix = '_' if darwin else ''
@@ -178,13 +216,19 @@ def footprint(work, runtime, elf):
                 raise ValueError(f'Native exports lost: {missing}')
             rust = sum(s.startswith(prefix + '_R') and s != prefix + '_ReaderForPackage' for s in names)
             print(n, mode, dll.stat().st_size, len(names), rust, sep='\t', flush=True)
-            if elf:
+            if elf or darwin:
                 wrappers = [(pkg / f).read_bytes() for f in ('R/mxbench-wrappers.R', 'src/rust/wasm_registry.rs')]
                 if mode == 'standard':
-                    public = names - elf_script(src, names)
+                    if elf:
+                        public = names - elf_script(src, names)
+                    else:
+                        public = names - {'_miniextendr_write_wrappers', '_miniextendr_write_wasm_registry'}
                     expected = wrappers
                 elif names != public or wrappers != expected:
-                    raise ValueError(f'ELF registration or export mismatch: {names ^ public}')
+                    raise ValueError(f'{mode} registration or export mismatch: {names ^ public}')
+
+            if mode == 'split-writers' and n:
+                check_writer_rebuild(pkg, env)
 
 
 def main():
