@@ -7097,6 +7097,18 @@ fn check_pending_list(list: SEXP, tag: i32, path: &str) {
     }
 }
 
+/// Force a fresh index in the method frame and allocate the computed result
+/// while the native reader holds the index.
+#[miniextendr(noexport)]
+pub fn gc_stress_sidecar_read() {
+    let value = miniextendr_api::expression::r_eval_str_global(
+        r#"miniextendr::new_sidecarcomputed(21L)[[paste0("dou", "bled")]]"#,
+    )
+    .expect("a computed field read");
+    let result = unsafe { OwnedProtect::new(value) };
+    assert_eq!(result.integer_elt(0), 42);
+}
+
 /// Bulk field reads keep the new list alive after its owner goes away.
 #[miniextendr(noexport)]
 pub fn gc_stress_sidecar_list() {

@@ -1,7 +1,7 @@
 # Count actual native entries without replacing any package binding. The S3
 # method and its field helpers run in a private environment that forwards
 # every .Call to the registered routine.
-count_field_calls <- function(op, x) {
+count_field_calls <- function(op, x, field = "items") {
   method <- getS3method(op, class(x))
   ns <- environment(method)
   probe <- new.env(parent = ns)
@@ -10,7 +10,7 @@ count_field_calls <- function(op, x) {
     calls <<- calls + 1L
     base::.Call(...)
   }
-  for (name in grep("^\\.rdata_.*_SidecarBatch$", ls(ns, all.names = TRUE), value = TRUE)) {
+  for (name in grep("^\\.rdata_", ls(ns, all.names = TRUE), value = TRUE)) {
     helper <- get(name, ns)
     if (is.function(helper)) {
       environment(helper) <- probe
@@ -18,15 +18,20 @@ count_field_calls <- function(op, x) {
     }
   }
   environment(method) <- probe
-  if (op == "as.list") method(x) else method(x, "items")
+  if (op == "as.list") method(x) else method(x, field)
   calls
 }
 
-test_that("a bulk read and a known literal field each take one native entry", {
+test_that("bulk, named, positional and fallback reads each take one native entry", {
   x <- new_sidecarbatch(1:3)
   expect_identical(count_field_calls("as.list", x), 1L)
   expect_identical(count_field_calls("$", x), 1L)
   expect_identical(count_field_calls("[[", x), 1L)
+  expect_identical(count_field_calls("[[", x, 1L), 1L)
+  expect_identical(count_field_calls("[[", x, paste0("it", "ems")), 1L)
+  rec <- new_fallback_rec(7L)
+  expect_identical(count_field_calls("$", rec, "alpha"), 1L)
+  expect_identical(count_field_calls("[[", rec, "alpha"), 1L)
   expect_identical(x$items, 1:3)
   expect_identical(x[["items"]], 1:3)
 })
@@ -86,5 +91,11 @@ test_that("list and environment receivers keep their own as.list behavior", {
 test_that("a bulk list survives allocation-triggered collection", {
   skip_gc_stress_if_disabled()
   with_gc_torture(miniextendr:::gc_stress_sidecar_list())
+  succeed()
+})
+
+test_that("a native computed-field read survives allocation-triggered collection", {
+  skip_gc_stress_if_disabled()
+  with_gc_torture(miniextendr:::gc_stress_sidecar_read())
   succeed()
 })

@@ -311,6 +311,13 @@ impl DotsPolicy {
     /// The formals other than `...` and the generated `.call`, `.mx_self` and
     /// `.ptr` are what the helper suggests from, after the allowed names.
     pub(crate) fn r_check(&self, formals: &str, call: Option<&str>) -> Option<String> {
+        self.r_check_nonempty(formals, call)
+            .map(|check| format!("if (...length()) {check}"))
+    }
+
+    /// The caller has already checked `...length()` (e.g. to check the
+    /// liveness of a receiver before reporting unused arguments).
+    pub(crate) fn r_check_nonempty(&self, formals: &str, call: Option<&str>) -> Option<String> {
         if self.role == DotsRole::Data {
             return None;
         }
@@ -346,10 +353,7 @@ impl DotsPolicy {
         if let Some(call) = call {
             args.push(format!("call = {call}"));
         }
-        Some(format!(
-            "if (...length()) .miniextendr_check_dots({})",
-            args.join(", ")
-        ))
+        Some(format!(".miniextendr_check_dots({})", args.join(", ")))
     }
 }
 

@@ -346,7 +346,13 @@ pub(crate) fn sidecar_live_c_name(type_name: &str) -> String {
     format!("C_{prefix}__mx_rdata_live_{type_name}")
 }
 
-/// `C_<crate>__mx_rdata_fallback_<Type>` — the field fallback of an S3, S4
+/// The one S3 reader of a type's public fields, for both `$` and `[[`.
+pub(crate) fn sidecar_read_c_name(type_name: &str) -> String {
+    let prefix = crate_prefix();
+    format!("C_{prefix}__mx_rdata_read_{type_name}")
+}
+
+/// `C_<crate>__mx_rdata_fallback_<Type>` — the field fallback of an S4
 /// or env class with `r_data_accessors` (`fallback = "Self::f"`, #2150),
 /// which the impl block that has it emits.
 pub(crate) fn sidecar_fallback_c_name(type_name: &str) -> String {

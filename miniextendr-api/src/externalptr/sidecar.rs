@@ -986,5 +986,170 @@ pub unsafe fn sidecar_r_live<T: TypedExternal>(x: SEXP, raise: bool) -> bool {
 
 // endregion
 
+// region: S3 field lookup
+
+/// One public field in declaration order. Both the S3 reader and the
+/// standalone accessor call the same getter under their own unwind boundary.
+#[doc(hidden)]
+pub struct SidecarReader {
+    pub name: &'static str,
+    pub get: unsafe fn(SEXP, bool) -> SEXP,
+}
+
+/// A fallback can succeed with R's `NULL`, distinct from an unknown name.
+#[doc(hidden)]
+pub type SidecarFallback<T> = fn(&T, &str) -> Option<SEXP>;
+
+/// The derive supplies one table for the concrete type. The impl block that
+/// defines the fallback shadows the default with its own inherent constant.
+#[doc(hidden)]
+pub trait SidecarFields: TypedExternal {
+    const READERS: &'static [SidecarReader];
+    const EVERY_READ: bool;
+    const NO_FIELD_HINT: Option<&'static str> = None;
+    const __MX_FIELD_FALLBACK: Option<SidecarFallback<Self>> = None;
+}
+
+/// Lookup errors historically come from `errorCondition()` in R. Preserve
+/// its exact classes, fields and call, distinct from a getter's Rust errors.
+fn field_error<T: TypedExternal>(message: &str, class: &str) -> SEXP {
+    let classes: Vec<_> = T::FIELD_ERROR_CLASS
+        .iter()
+        .copied()
+        .chain([class])
+        .map(str::to_owned)
+        .collect();
+    // SAFETY: called inside the reader's guarded entry on R's main thread.
+    unsafe {
+        crate::error_value::make_rust_condition_value_with_data(
+            message,
+            crate::error_value::kind::FIELD_ERROR,
+            &classes,
+            None,
+            None,
+            crate::condition::ConditionCall::Inherit,
+            None,
+        )
+    }
+}
+
+/// Resolve an S3 pointer read. A list or environment never reaches this
+/// entry: its own elements have R indexing semantics. The index is still a
+/// promise in the method frame, so a saved pointer can refuse it first.
+///
+/// # Safety
+/// Called in a guarded `.Call` with `x`, `frame` and `index` rooted by R.
+#[doc(hidden)]
+pub unsafe fn read_s3_field<T: SidecarFields>(
+    x: SEXP,
+    frame: SEXP,
+    index: SEXP,
+    class: SEXP,
+    list: SEXP,
+    fallback: Option<SidecarFallback<T>>,
+) -> SEXP {
+    if T::EVERY_READ {
+        unsafe { sidecar_r_live::<T>(x, true) };
+    }
+    assert!(frame.is_environment(), "expected the field method's frame");
+    // Do not borrow the owner across evaluation: the index can call R and
+    // replace or mutate the value. The selected getter checks it again.
+    let key = unsafe {
+        crate::gc_protect::OwnedProtect::new(crate::unwind_protect::eval_unwinding(index, frame))
+    };
+    let key = key.get();
+    let fields = T::READERS;
+    let list = list.as_logical() == Some(true);
+    let class = || {
+        assert!(
+            class.is_character() && class.len() == 1,
+            "expected an R class name"
+        );
+        class
+            .string_elt_str(0)
+            .expect("the field reader supplies its R class")
+    };
+    let invalid = || {
+        let class = class();
+        let whole = if list { "" } else { "whole-number " };
+        field_error::<T>(
+            &format!("`[[` on a `{class}` object takes one field name or one {whole}position"),
+            "notSubsettableError",
+        )
+    };
+    let missing = || if list { SEXP::nil() } else { invalid() };
+    let reader = match key.type_of() {
+        SEXPTYPE::STRSXP if key.len() == 1 => {
+            let Some(name) = key.string_elt_str(0) else {
+                return missing();
+            };
+            let Some(reader) = fields.iter().find(|field| field.name == name) else {
+                if let Some(get) = fallback {
+                    let owner = unsafe { SidecarReceiver::<T>::resolve(x) };
+                    if let Some(value) = get(&owner.borrow(), name) {
+                        return value;
+                    }
+                }
+                if list {
+                    return SEXP::nil();
+                }
+                let class = class();
+                let names = fields
+                    .iter()
+                    .map(|field| field.name)
+                    .collect::<Vec<_>>()
+                    .join("`, `");
+                let mut message =
+                    format!("`{name}` is not a field of `{class}`; its fields are `{names}`");
+                if let Some(hint) = T::NO_FIELD_HINT {
+                    message.push_str(". ");
+                    message.push_str(&hint.replace("%s", name));
+                }
+                return field_error::<T>(&message, "miniextendr_no_field");
+            };
+            reader
+        }
+        SEXPTYPE::INTSXP | SEXPTYPE::REALSXP | SEXPTYPE::LGLSXP if key.len() == 1 => {
+            let pos = if key.is_real() {
+                key.real_elt(0)
+            } else {
+                let value = if key.is_logical() {
+                    if !list {
+                        return invalid();
+                    }
+                    key.logical_elt(0)
+                } else {
+                    key.integer_elt(0)
+                };
+                if value == i32::MIN {
+                    return missing();
+                }
+                f64::from(value)
+            };
+            if pos.is_nan() {
+                return missing();
+            }
+            let k = pos.trunc();
+            if !list && k != pos {
+                return invalid();
+            }
+            // R positions start at one. Reject zero, infinities and out-of-range
+            // positions before indexing the table, including on wasm32.
+            let Some(field) = crate::TryCoerce::<usize>::try_coerce(k)
+                .ok()
+                .and_then(|pos| pos.checked_sub(1))
+                .and_then(|index| fields.get(index))
+            else {
+                return field_error::<T>("subscript out of bounds", "subscriptOutOfBoundsError");
+            };
+            field
+        }
+        _ => return invalid(),
+    };
+    unsafe { (reader.get)(x, true) }
+}
+
+// endregion
+
 #[cfg(test)]
 mod tests;

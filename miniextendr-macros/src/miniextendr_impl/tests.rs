@@ -10252,15 +10252,19 @@ fn s3_field_methods() {
         "x, i, ..., value"
     );
     assert_eq!(s3_method_formals(&wrapper, "as.list.Engine"), "x, ...");
-    // Conditions report the generic's call: the method frame is the fallback,
-    // in `$`, `[[`, both `as.list` paths, the two setters, the instance method `size`,
-    // and the liveness check the four readers start with (#1901, #1919).
+    // The pointer readers raise through their method frame, including
+    // when the unused-dots path must check liveness first (#1901, #2174).
+    assert_eq!(
+        wrapper
+            .matches(".miniextendr_field_value(.val, environment())")
+            .count(),
+        2
+    );
     assert_eq!(
         wrapper
             .matches(".miniextendr_raise_condition(.val, environment())")
             .count(),
-        8,
-        "{wrapper}"
+        9
     );
     assert_eq!(
         wrapper
@@ -10289,47 +10293,52 @@ fn s3_field_methods() {
 const S3_EVERY_READ_CHECK: &str =
     ".__MX_IF_LIVE__\n  if (typeof(x) %in% c(\"externalptr\", \"list\", \"environment\")";
 
-/// The first line of the S3 `[[`'s bare-pointer branch (#2174): `dots =
-/// empty`'s check over the formals `x, i, ..., exact = TRUE`, on the
-/// generic's call and with the type's `field_error` classes in front, so
-/// `exact` is taken and everything else in `...` is refused.
-const S3_SUBSET_DOTS_CHECK: &str = "    if (...length()) .miniextendr_check_dots(...names(), ...length(), c(\"x\", \"i\", \"exact\"), class = .rdata_error_class_Engine, call = environment())\n";
+/// Both bare-pointer reads share one entry, selected before R's field
+/// switch. Lists and environments must still reach their own elements.
+fn assert_s3_native_reads(wrapper: &str, class: &str, list: bool) {
+    let entry = crate::naming::sidecar_read_c_name("Engine");
+    let policy = if list { "TRUE" } else { "FALSE" };
+    for (generic, formals) in [("$", "x, name"), ("[[", "x, i, ..., exact = TRUE")] {
+        let def = crate::naming::r_def_name(&format!("{generic}.{class}"));
+        let start =
+            format!("{def} <- function({formals}) {{\n  if (typeof(x) == \"externalptr\") {{\n");
+        let method = wrapper
+            .split_once(&start)
+            .unwrap_or_else(|| panic!("{start}: {wrapper}"))
+            .1;
+        let (pointer, other) = method.split_once("\n  }\n").unwrap();
+        assert_eq!(pointer.matches(".Call(").count(), 1, "{pointer}");
+        let (before, call) = pointer
+            .split_once(&format!(".Call({entry}, x, environment(), quote("))
+            .unwrap();
+        assert!(
+            call.contains(&format!("), \"{class}\", {policy})")),
+            "{call}"
+        );
+        assert!(call.contains(".miniextendr_field_value(.val, environment())"));
+        assert!(!pointer.contains("match("));
+        assert!(!pointer.contains(".rdata_get_"));
+        assert!(other.starts_with(S3_EVERY_READ_CHECK));
+        if generic == "$" {
+            assert!(call.starts_with("name)"));
+            assert!(other.contains("if (is.list(x)) return(.subset2(x, name))"));
+            assert!(other.contains(".rdata_get_Engine(x, name)"));
+        } else {
+            assert!(before.contains("if (...length()) {"));
+            assert!(
+                before.find(".rdata_live_Engine(x, TRUE)").unwrap()
+                    < before.find(".miniextendr_check_dots(").unwrap()
+            );
+            assert!(before.contains("c(\"x\", \"i\", \"exact\"), class = .rdata_error_class_Engine, call = environment()"));
+            assert!(call.starts_with("if (is.object(i)) .miniextendr_field_object("));
+            assert!(other.contains("return(NextMethod(exact = TRUE))"));
+            assert!(other.contains(".rdata_get_Engine(x, i)"));
+        }
+    }
+}
 
-/// The S3 readers of `s3(r_data_accessors)` with the default lookup
-/// (#1921, #1922): on the bare pointer an exact name, else
-/// `miniextendr_no_field` naming the R class, and for `[[` a whole-number
-/// position (`.miniextendr_field_at`), else the strict bad-index error; a
-/// list receiver's own elements by the exact name (`.subset2()` for `$`,
-/// `exact = TRUE` for `[[`); `names()`, `as.list()` and a `.DollarNames()`
-/// registered with `@exportS3Method utils::.DollarNames`, each reader
-/// starting with the `every_read` check. Nothing matches a prefix. `[[` and
-/// `as.list()` refuse any argument in `...` on the bare pointer, and only
-/// there (#2174).
 fn assert_s3_readers(wrapper: &str, class: &str) {
-    let dollar = crate::naming::r_def_name(&format!("$.{class}"));
-    let subset = crate::naming::r_def_name(&format!("[[.{class}"));
-    assert!(
-        wrapper.contains(&format!(
-            "{dollar} <- function(x, name) {{\n{S3_EVERY_READ_CHECK}"
-        )),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains(&format!("  if (is.na(match(name, .rdata_fields_Engine))) {{\n    if (typeof(x) == \"externalptr\") .rdata_no_field_Engine(name, environment(), \"{class}\")\n    if (is.list(x)) return(.subset2(x, name))\n    return(NextMethod())\n  }}\n  .val <- .rdata_get_Engine(x, name)\n")),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains(&format!(
-            "{subset} <- function(x, i, ..., exact = TRUE) {{\n{S3_EVERY_READ_CHECK}"
-        )),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains(&format!(
-            "  if (typeof(x) == \"externalptr\") {{\n{S3_SUBSET_DOTS_CHECK}    if (is.character(i) && length(i) == 1L && !is.na(i)) {{\n      if (is.na(match(i, .rdata_fields_Engine))) .rdata_no_field_Engine(i, environment(), \"{class}\")\n    }} else if (is.numeric(i) && length(i) == 1L && !is.na(i) && i == trunc(i)) {{\n      i <- .miniextendr_field_at(.rdata_fields_Engine, i, environment(), .rdata_error_class_Engine)\n    }} else .miniextendr_field_index_error(\"{class}\", environment(), .rdata_error_class_Engine, strict = TRUE)\n  }} else if (!is.character(i) || length(i) != 1L || is.na(match(i, .rdata_fields_Engine))) {{\n    return(NextMethod(exact = TRUE))\n  }}\n"
-        )),
-        "{wrapper}"
-    );
+    assert_s3_native_reads(wrapper, class, false);
     // No prefix match, no partial-match warning and no NULL for an unknown
     // name on a read.
     let reads_end = wrapper.find("`$<-.").unwrap_or(wrapper.len());
@@ -10397,20 +10406,7 @@ fn s3_field_methods_list_lookup() {
     attrs.preconditions = Some(true);
     assert_eq!(attrs.field_lookup, FieldLookup::List);
     let wrapper = generate_s3_r_wrapper(&ParsedImpl::parse(attrs, item_impl).unwrap());
-    assert!(
-        wrapper.contains(&format!(
-            "`$.engine_rec` <- function(x, name) {{\n{S3_EVERY_READ_CHECK}"
-        )),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains("  if (is.na(match(name, .rdata_fields_Engine))) {\n    if (typeof(x) == \"externalptr\") return(NULL)\n    if (is.list(x)) return(.subset2(x, name))\n    return(NextMethod())\n  }\n  .val <- .rdata_get_Engine(x, name)\n"),
-        "{wrapper}"
-    );
-    assert!(
-        wrapper.contains(&format!("  if (typeof(x) == \"externalptr\") {{\n{S3_SUBSET_DOTS_CHECK}    if (is.character(i) && length(i) == 1L) {{\n      if (is.na(match(i, .rdata_fields_Engine))) return(NULL)\n    }} else if (length(i) == 1L && (is.numeric(i) || is.logical(i))) {{\n      if (is.na(i)) return(NULL)\n      i <- .miniextendr_field_at(.rdata_fields_Engine, i, environment(), .rdata_error_class_Engine)\n    }} else .miniextendr_field_index_error(\"engine_rec\", environment(), .rdata_error_class_Engine)\n  }} else if (!is.character(i) || length(i) != 1L || is.na(match(i, .rdata_fields_Engine))) {{\n    return(NextMethod(exact = TRUE))\n  }}\n")),
-        "{wrapper}"
-    );
+    assert_s3_native_reads(&wrapper, "engine_rec", true);
     for absent in [
         "pmatch(",
         "warnPartialMatchDollar",
@@ -11079,17 +11075,8 @@ fn s3_field_methods_with_a_fallback() {
     let wrapper = generate_s3_r_wrapper(&fallback_impl(
         "s3(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ));
-    let dollar = format!(
-        "  if (is.na(match(name, .rdata_fields_Engine))) {{\n    if (typeof(x) == \"externalptr\") {{\n{}      .rdata_no_field_Engine(name, environment(), \"Engine\")\n    }}\n    if (is.list(x)) return(.subset2(x, name))\n    return(NextMethod())\n  }}\n",
-        fallback_read("x", "name", "      ")
-    );
-    assert!(wrapper.contains(&dollar), "{wrapper}");
-    // The unused-argument check comes first, before the fallback (#2174).
-    let subset = format!(
-        "  if (typeof(x) == \"externalptr\") {{\n{S3_SUBSET_DOTS_CHECK}    if (is.character(i) && length(i) == 1L && !is.na(i)) {{\n      if (is.na(match(i, .rdata_fields_Engine))) {{\n{}        .rdata_no_field_Engine(i, environment(), \"Engine\")\n      }}\n    }} else if (is.numeric(i) && length(i) == 1L && !is.na(i) && i == trunc(i)) {{\n      i <- .miniextendr_field_at(",
-        fallback_read("x", "i", "        ")
-    );
-    assert!(wrapper.contains(&subset), "{wrapper}");
+    assert_s3_native_reads(&wrapper, "Engine", false);
+    assert!(!wrapper.contains("__mx_rdata_fallback_Engine"));
     let names_entry = crate::naming::sidecar_fallback_names_c_name("Engine");
     assert!(
         wrapper.contains(&format!(
@@ -11139,16 +11126,8 @@ fn s3_field_methods_with_a_fallback_under_list_lookup() {
     let wrapper = generate_s3_r_wrapper(&fallback_impl(
         "s3(r_data_accessors = \"get\", lookup = \"list\", fallback = \"Self::column\")",
     ));
-    let dollar = format!(
-        "    if (typeof(x) == \"externalptr\") {{\n{}      return(NULL)\n    }}\n",
-        fallback_read("x", "name", "      ")
-    );
-    assert!(wrapper.contains(&dollar), "{wrapper}");
-    let subset = format!(
-        "  if (typeof(x) == \"externalptr\") {{\n{S3_SUBSET_DOTS_CHECK}    if (is.character(i) && length(i) == 1L) {{\n      if (is.na(match(i, .rdata_fields_Engine))) {{\n        if (!is.na(i)) {{\n{}        }}\n        return(NULL)\n      }}\n    }} else if (length(i) == 1L && (is.numeric(i) || is.logical(i))) {{\n",
-        fallback_read("x", "i", "          ")
-    );
-    assert!(wrapper.contains(&subset), "{wrapper}");
+    assert_s3_native_reads(&wrapper, "Engine", true);
+    assert!(!wrapper.contains("__mx_rdata_fallback_Engine"));
     assert!(!wrapper.contains(".rdata_no_field_Engine"), "{wrapper}");
     assert!(
         wrapper.contains("#' @param name A field name, exactly; on the pointer itself another name is read through the class's fallback, `NULL` when it has no value for it."),
@@ -11223,8 +11202,20 @@ fn field_fallback_c_entries() {
         "s3(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
     ), &mut calls)
     .to_string();
+    assert!(entries.contains("const __MX_FIELD_FALLBACK"));
+    assert!(entries.contains("Engine :: column (__mx_value , __mx_name)"));
+    // The S3 reader calls the fallback itself: only the names have an entry.
     let entry = crate::naming::sidecar_fallback_c_name("Engine");
     let names = crate::naming::sidecar_fallback_names_c_name("Engine");
+    assert!(!entries.contains(&entry), "{entries}");
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0].to_string().contains(&names), "{}", calls[0]);
+    calls.clear();
+    // S4 and env still use a separate .Call with a sentinel for None.
+    let entries = field_syntax::fallback_c_entries(&fallback_impl(
+        "s4(r_data_accessors, fallback = \"Self::column\", fallback_names = \"Self::column_names\")",
+    ), &mut calls)
+    .to_string();
     for expected in [
         format!(
             "fn {entry} (x : :: miniextendr_api :: SEXP , name : :: miniextendr_api :: SEXP , none : :: miniextendr_api :: SEXP ,)"

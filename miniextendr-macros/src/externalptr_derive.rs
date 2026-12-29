@@ -1276,7 +1276,7 @@ fn generate_getter_body(struct_name: &syn::Ident, slot: &SidecarSlot) -> TokenSt
                 unsafe {
                     ::miniextendr_api::externalptr::SidecarReceiver::<#struct_name>::resolve(x).get(
                         #index,
-                        ::miniextendr_api::externalptr::sidecar_require_live(require_live),
+                        require_live,
                         |data| &data.#field_name,
                     )
                 }
@@ -2011,6 +2011,14 @@ fn r_hint_parts(hint: &str) -> String {
         .join(", name, ")
 }
 
+fn field_reader_ident(name: &Ident, slot: &SidecarSlot) -> Ident {
+    let suffix = crate::naming::sidecar_field_suffix(
+        &crate::naming::ident_name(name),
+        &crate::naming::ident_name(&slot.name),
+    );
+    quote::format_ident!("__mx_field_get_{suffix}")
+}
+
 /// Generate sidecar accessor constants and `extern "C-unwind"` functions.
 ///
 /// For each public `#[r_data]` field, generates:
@@ -2125,7 +2133,18 @@ fn generate_sidecar_accessors(
         let require_live = require_live_param(slot);
 
         // Generate getter/setter bodies based on slot kind
-        let getter_body = guarded_getter(generate_getter_body(name, slot));
+        // The standalone .Call and the S3 reader share the unguarded Rust
+        // getter. Each entry supplies exactly one unwind/condition boundary.
+        let read_fn = field_reader_ident(name, slot);
+        let read_body = generate_getter_body(name, slot);
+        let live = if uses_require_live(slot) {
+            quote::quote!(::miniextendr_api::externalptr::sidecar_require_live(
+                require_live
+            ))
+        } else {
+            quote::quote!(false)
+        };
+        let getter_body = guarded_getter(quote::quote!(unsafe { #read_fn(x, #live) }));
 
         // Generate C getter function.
         //
@@ -2139,6 +2158,11 @@ fn generate_sidecar_accessors(
         // `IntoR` / `TryFromSexp`) are signalled at this call, through the
         // same `mark()` / `finish()` pair the generated wrappers have.
         c_functions.push(quote::quote! {
+            #[allow(non_snake_case)]
+            unsafe fn #read_fn(x: ::miniextendr_api::SEXP, #require_live: bool) -> ::miniextendr_api::SEXP {
+                #read_body
+            }
+
             #[doc = #getter_doc_lit]
             #[doc = #source_location_doc]
             #[doc = ::core::concat!("Generated from source file `", ::core::file!(), "`.")]
@@ -2236,6 +2260,48 @@ fn generate_sidecar_accessors(
             ));
         }
     }
+
+    // One symbol per derive, even if the class has several impl blocks.
+    // As with the bulk reader, the registry selects it for S3 fields only.
+    let fields = pub_slots.iter().map(|slot| {
+        let get = field_reader_ident(name, slot);
+        let r_name = &slot.r_name;
+        quote::quote!(::miniextendr_api::externalptr::SidecarReader { name: #r_name, get: #get })
+    });
+    let every_read = restored.every_read;
+    let hint = field_error.no_field_hint.as_ref().map(|hint| quote::quote! {
+        const NO_FIELD_HINT: ::core::option::Option<&'static str> = ::core::option::Option::Some(#hint);
+    });
+    let read = Ident::new(
+        &crate::naming::sidecar_read_c_name(&name_symbol),
+        Span::call_site(),
+    );
+    let read_def = crate::call_method_def::call_method_def_value(&read, 5);
+    let read_body = guarded_getter(quote::quote! {
+        #[allow(unused_imports)]
+        use ::miniextendr_api::externalptr::SidecarFields as _;
+        unsafe {
+            ::miniextendr_api::externalptr::read_s3_field::<#name>(
+                x, frame, index, class, list, #name::__MX_FIELD_FALLBACK,
+            )
+        }
+    });
+    c_functions.push(quote::quote! {
+        impl ::miniextendr_api::externalptr::SidecarFields for #name {
+            const READERS: &'static [::miniextendr_api::externalptr::SidecarReader] = &[#(#fields),*];
+            const EVERY_READ: bool = #every_read;
+            #hint
+        }
+
+        #[unsafe(no_mangle)]
+        #[allow(non_snake_case)]
+        unsafe extern "C-unwind" fn #read(
+            x: ::miniextendr_api::SEXP, frame: ::miniextendr_api::SEXP,
+            index: ::miniextendr_api::SEXP, class: ::miniextendr_api::SEXP, list: ::miniextendr_api::SEXP,
+        ) -> ::miniextendr_api::SEXP {
+            #read_body
+        }
+    });
 
     let list_def = if let Some(indices) = list_slots(&pub_slots) {
         let c_name = crate::naming::sidecar_list_c_name(&name_str);
@@ -2413,7 +2479,7 @@ fn generate_sidecar_accessors(
                 internal_read_only: #internal_read_only,
                 helpers: ::miniextendr_api::registry::FieldHelpers {
                     set: #set, no_field: #no_field, read_only: #read_only,
-                    has_refusal: #has_refusal, list: #list, live: #live, list_def: #list_def,
+                    has_refusal: #has_refusal, list: #list, live: #live, list_def: #list_def, read_def: ::core::option::Option::Some(#read_def),
                 },
                 source_file: ::core::file!(),
                 source_line: #source_line_lit,

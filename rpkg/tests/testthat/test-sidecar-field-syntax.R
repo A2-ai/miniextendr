@@ -1199,6 +1199,22 @@ test_that("strict_rec: exact names and whole-number positions read their field",
   expect_identical(as.list(s), list(id = 3L, steps = 1:3))
 })
 
+test_that("native reads force an index once, after checking the receiver", {
+  s <- new_strict_rec(3L)
+  calls <- 0L
+  index <- function() {
+    calls <<- calls + 1L
+    "steps"
+  }
+  expect_identical(s[[index()]], 1:3)
+  expect_identical(calls, 1L)
+  expect_error(reload(s)[[index()]], class = "miniextendr_restored_no_value")
+  expect_identical(calls, 1L)
+  expect_error(s[[stop("index failed")]], "index failed")
+  expect_error(s[[factor("id")]], class = "notSubsettableError")
+  expect_identical(s[[structure(1, class = "index")]], 3L)
+})
+
 test_that("strict_rec: an unknown name refuses on read as on assignment, with no partial match", {
   s <- new_strict_rec(3L)
   classes <- c("strict_error_field", "strict_error", "miniextendr_no_field")
