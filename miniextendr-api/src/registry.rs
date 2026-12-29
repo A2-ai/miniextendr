@@ -4912,25 +4912,17 @@ fn normalize_source_locs(s: &str) -> std::borrow::Cow<'_, str> {
             break;
         };
 
-        // After `(`, scan for `.rs:` without crossing `)` or `(` or a newline.
+        // Bound each search to this candidate. Looking ahead to the next
+        // attribution for every R call repeatedly scans the same text.
         let inner_start = open + 1;
-        let Some(dot_rs) = find_substr(bytes, inner_start, b".rs:") else {
-            // No `.rs:` at all in the rest of the string — copy remainder and stop.
-            out.push_str(&s[pos..]);
-            return std::borrow::Cow::Owned(out);
-        };
-
-        // Make sure `.rs:` precedes any closing `)`, `(`, or newline (no nesting).
-        let intervening = &bytes[inner_start..dot_rs];
-        if intervening
-            .iter()
-            .any(|&b| b == b')' || b == b'(' || b == b'\n')
-        {
-            // Guard crossed; copy up to and including `(` and continue after it.
+        let rest = &s[inner_start..];
+        let end = rest.find(['(', ')', '\n']).unwrap_or(rest.len());
+        let Some(offset) = rest[..end].find(".rs:") else {
             out.push_str(&s[pos..=open]);
-            pos = open + 1;
+            pos = inner_start;
             continue;
-        }
+        };
+        let dot_rs = inner_start + offset;
 
         // After `.rs:`, consume digits for LINE.
         let after_colon1 = dot_rs + 4; // skip `.rs:`
@@ -4973,18 +4965,6 @@ fn normalize_source_locs(s: &str) -> std::borrow::Cow<'_, str> {
 
     out.push_str(&s[pos..]);
     std::borrow::Cow::Owned(out)
-}
-
-/// Find the first occurrence of `needle` in `haystack[from..]`.
-/// Returns the absolute index in `haystack`, or `None`.
-#[cfg(not(target_arch = "wasm32"))]
-#[inline]
-fn find_substr(haystack: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    let window = haystack.get(from..)?;
-    window
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|rel| from + rel)
 }
 
 /// Find the first byte equal to `needle` in `haystack[from..]`.
