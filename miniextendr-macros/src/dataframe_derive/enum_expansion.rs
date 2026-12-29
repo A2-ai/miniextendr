@@ -2693,8 +2693,11 @@ fn enum_field_reader_capable(erf: &EnumResolvedField) -> bool {
     }
 }
 
-/// The sequential loop takes cells by index. The parallel zip already
-/// binds each fixed column name to the current row's owned cell.
+/// The value of field `erf` in row `__i` of variant `variant_name_str`, read
+/// from the reader's extracted columns. With `take`, each cell is moved out of
+/// its column: the sequential reader owns the columns and visits each row once.
+/// Without it, the cell is cloned: the parallel reader shares the columns
+/// across threads, and reads only scalar columns, which are all `Clone`.
 fn enum_reader_field_value(
     erf: &EnumResolvedField,
     variant_name_str: &str,
@@ -2706,7 +2709,7 @@ fn enum_reader_field_value(
         if take {
             quote! { ::core::option::Option::take(&mut #col_var[__i]) }
         } else {
-            quote! { #col_var }
+            quote! { ::core::clone::Clone::clone(&#col_var[__i]) }
         }
     };
     let required = |col_var: &syn::Ident, what: &str, col_name_str: &str| {
@@ -2858,7 +2861,9 @@ fn build_enum_reader(
         return None;
     }
 
-    // Nested rows and factors may contain non-Send user types.
+    // Struct-flatten and factor columns hold user types, which need not be
+    // `Clone`: the parallel reader, which clones cells, delegates to the
+    // sequential one, which moves them, for these shapes.
     let par_delegates = variant_infos.iter().any(|vi| {
         vi.fields.iter().any(|f| {
             matches!(f, EnumResolvedField::Struct(_))
@@ -2875,7 +2880,6 @@ fn build_enum_reader(
 
     // Tag column: pull as Vec<String>.
     let tag_var = format_ident!("__tag");
-    let mut owned = vec![tag_var.clone()];
     extracts.push(quote! {
         let #tag_var = __mx_reader.read(#tag_col_name, "tag column", |__tag_sexp| {
             <::std::vec::Vec<::std::string::String> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__tag_sexp)
@@ -2921,7 +2925,6 @@ fn build_enum_reader(
             continue;
         }
 
-        owned.push(col_var.clone());
         let decode = if col.kind == ColumnKind::Factor {
             quote! {
                 <#ty as ::miniextendr_api::factor::UnitEnumFactor>::read_optional_factor_column(__col_sexp)
@@ -3014,7 +3017,6 @@ fn build_enum_reader(
                     format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "keys"));
                 let vals_var =
                     format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "values"));
-                owned.extend([keys_var.clone(), vals_var.clone()]);
                 extracts.push(super::map_reader(&keys_var, &keys_name, &data.key_ty, true));
                 extracts.push(super::map_reader(&vals_var, &vals_name, &data.val_ty, true));
                 let base = &data.base_name;
@@ -3098,19 +3100,21 @@ fn build_enum_reader(
     // `par_delegates`). For pure-scalar/expansion shapes, extract all columns on
     // the R thread then parallelize per-row dispatch over pre-extracted owned Vecs.
     let par_body = (!par_delegates).then(|| {
-        let rows = super::parallel_row_map(
-            &owned,
-            quote! {
-                match #tag_var.as_str() {
-                    #(#par_match_arms)*
-                    __unknown => ::core::result::Result::Err(::std::format!(
-                        "unknown variant tag {:?} at row {}", __unknown, __i
-                    )),
-                }
-            },
-        );
         quote! {
-            #rows
+            use ::miniextendr_api::rayon_bridge::rayon::iter as __mx_rayon;
+            ::miniextendr_api::optionals::parallel::ensure_pool();
+            let __mx_indices = __mx_rayon::IntoParallelIterator::into_par_iter(0..__nrow);
+            let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| -> ::core::result::Result<Self, ::std::string::String> {
+                match #tag_var[__i].as_str() {
+                    #(#par_match_arms)*
+                    __unknown => {
+                        ::core::result::Result::Err(::std::format!(
+                            "unknown variant tag {:?} at row {}",
+                            __unknown, __i
+                        ))
+                    }
+                }
+            });
             __mx_rayon::ParallelIterator::collect(__mx_rows)
         }
     });

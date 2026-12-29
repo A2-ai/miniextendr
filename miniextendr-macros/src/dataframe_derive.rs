@@ -3757,7 +3757,11 @@ fn derive_struct_dataframe(
 
     let reader_overrides = if struct_reader {
         let mut extracts: Vec<TokenStream> = Vec::new();
+        // `columns` move into the rows in either mode. A map is built from its
+        // cells: the workers read those from the shared `map_columns`, since
+        // freeing the main thread's buffers there costs more than the copies.
         let mut columns = Vec::new();
+        let mut map_columns = Vec::new();
         let mut fields = Vec::new();
         let mut seq_expanded = Vec::new();
         let mut par_expanded = Vec::new();
@@ -3976,12 +3980,20 @@ fn derive_struct_dataframe(
                         }, #unique);
                     });
 
-                    fields.push(quote! {
+                    seq_expanded.push(quote! {
                         #rust_name: ::core::iter::Iterator::collect::<#map_ty>(
                             ::core::iter::zip(#keys_var, #vals_var)
                         )
                     });
-                    columns.extend([keys_var, vals_var]);
+                    par_expanded.push(quote! {
+                        #rust_name: ::core::iter::Iterator::collect::<#map_ty>(
+                            ::core::iter::zip(
+                                ::core::iter::Iterator::cloned(#keys_var[__i].iter()),
+                                ::core::iter::Iterator::cloned(#vals_var[__i].iter()),
+                            )
+                        )
+                    });
+                    map_columns.extend([keys_var, vals_var]);
                 }
             }
         }
@@ -4002,11 +4014,12 @@ fn derive_struct_dataframe(
             }
         });
 
+        let seq_columns: Vec<_> = columns.iter().chain(&map_columns).collect();
         let seq_body = quote! {
-            #(let mut #columns = ::core::iter::IntoIterator::into_iter(#columns);)*
+            #(let mut #seq_columns = ::core::iter::IntoIterator::into_iter(#seq_columns);)*
             let mut __rows: ::std::vec::Vec<Self> = ::std::vec::Vec::with_capacity(__nrow);
             for #seq_counter in 0..__nrow {
-                #(let #columns = ::core::iter::Iterator::next(&mut #columns).unwrap();)*
+                #(let #seq_columns = ::core::iter::Iterator::next(&mut #seq_columns).unwrap();)*
                 ::std::vec::Vec::push(&mut __rows, Self { #(#fields,)* #(#seq_expanded,)* });
             }
             ::core::result::Result::Ok(__rows)

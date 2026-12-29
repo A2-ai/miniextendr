@@ -104,9 +104,10 @@ let rows = Vec::<Point>::from_dataframe_par(&df)?; // #765 off-main-thread row a
 ```
 
 The parallel reader converts and validates columns on R's main thread.
-Workers then move cells from fixed columns into rows in input order. This
-includes strings, list cells, fixed arrays, `width` fields and paired map
-columns. Runtime-width `expand` fields still read shared columns by index.
+Workers then assemble the rows in input order. For a struct they move strings,
+list cells, fixed arrays and `width` fields into the row. Maps, runtime-width
+`expand` fields and the fields of a tagged enum are copied from shared columns
+by row index.
 Rows containing nested structs or factors use the sequential reader so those
 fields need not be `Send`.
 

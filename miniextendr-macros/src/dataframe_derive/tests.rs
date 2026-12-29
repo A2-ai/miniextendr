@@ -941,25 +941,21 @@ fn scalar_struct_gets_parallel_reader() {
 }
 
 #[test]
-fn parallel_readers_zip_owned_columns_instead_of_cloning_indexed_cells() {
-    for input in [
-        syn::parse_quote! { struct Row {
-            label: String, fixed: [String; 2], items: Vec<String>,
-            #[dataframe(width = 2)] pinned: Vec<String>,
-            map: BTreeMap<i32, String>,
-        } },
-        syn::parse_quote! { #[dataframe(tag = "kind")] enum Row {
-            A { label: String, fixed: [String; 2] },
-            B { label: String, map: BTreeMap<i32, String> },
-        } },
-    ] {
-        let code = expand(input);
-        let (_, reader) = code.split_once("fn rows_from_dataframe_par").unwrap();
-        assert!(reader.contains("IndexedParallelIterator :: zip_eq"));
-        for prefix in ["__col_", "__ef_", "__ev_", "__mapcol_"] {
-            assert!(!reader.contains(&format!("Clone :: clone (& {prefix}")));
-        }
+fn parallel_struct_reader_moves_cells_and_reads_maps_from_shared_columns() {
+    let code = expand(syn::parse_quote! { struct Row {
+        label: String, fixed: [String; 2], items: Vec<String>,
+        #[dataframe(width = 2)] pinned: Vec<String>,
+        map: BTreeMap<i32, String>,
+    } });
+    let (_, reader) = code.split_once("fn rows_from_dataframe_par").unwrap();
+    assert!(reader.contains("IndexedParallelIterator :: zip_eq"));
+    for prefix in ["__col_", "__ef_", "__ev_", "__mapcol_"] {
+        assert!(!reader.contains(&format!("Clone :: clone (& {prefix}")));
     }
+    assert!(
+        reader.contains("cloned (__mapcol_map_keys [__i] . iter ())"),
+        "{reader}"
+    );
 }
 
 /// `[T; N]` fixed-array expansion field (#782/#808): the reader regroups the
