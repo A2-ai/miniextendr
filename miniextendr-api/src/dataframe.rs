@@ -1536,6 +1536,9 @@ impl<T> SameColumn<T> for T {
 /// Assemble a checked column list for a frame or for flattening into its parent.
 #[doc(hidden)]
 pub trait ColumnSource {
+    /// Check the Rust column shape without touching R or limiting its row count.
+    fn checked_nrow(&self) -> Result<usize, DataFrameError>;
+
     fn into_column_list(self) -> Result<List, DataFrameError>;
 }
 
@@ -1552,9 +1555,16 @@ pub fn companion_rows(expected: usize, lengths: &[(&str, usize)]) -> Result<usiz
     if !columns.is_empty() {
         return Err(DataFrameError::UnequalLengths { expected, columns });
     }
-    i32::try_from(expected)
-        .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
     Ok(expected)
+}
+
+/// R's compact row names encode the count in an integer. Pure Rust iteration
+/// does not use this representation, so only check the limit on the way to R.
+#[doc(hidden)]
+pub fn frame_row_count(rows: usize) -> Result<usize, DataFrameError> {
+    i32::try_from(rows)
+        .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
+    Ok(rows)
 }
 
 /// Append a nested row's columns directly to the parent. A bare flatten uses
@@ -1954,8 +1964,7 @@ impl List {
         if !columns.is_empty() {
             return Err(DataFrameError::UnequalLengths { expected, columns });
         }
-        i32::try_from(expected)
-            .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
+        frame_row_count(expected)?;
         self.set_data_frame_class();
         if expected == 0 {
             self.as_sexp()
