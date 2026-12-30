@@ -546,7 +546,7 @@ jobs:
         # Generate the wrappers in source mode before sealing inst/vendor.tar.xz.
         run: just wrappers-sync-check
 
-      - name: Report authored roxygen tags missing from the regenerated help
+      - name: Report help written in Rust that is missing from the wrappers
         # A report to read, never a reason for a red run.
         continue-on-error: true
         run: just roxygen-inventory "$RUNNER_TEMP/roxygen-inventory.txt"

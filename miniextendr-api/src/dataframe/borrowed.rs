@@ -73,6 +73,10 @@ impl<T: DataFrameRowBorrow> super::FillColumns<&[T], List> for &std::marker::Pha
 // A flattened borrowed child feeds the same column list into the parent
 // as an owned companion, without constructing owned rows.
 impl<T: DataFrameRowBorrow> ColumnSource for Vec<&T> {
+    fn checked_nrow(&self) -> Result<usize, DataFrameError> {
+        Ok(self.len())
+    }
+
     fn into_column_list(self) -> Result<List, DataFrameError> {
         Ok(T::rows_ref_into_column_list(&self))
     }
