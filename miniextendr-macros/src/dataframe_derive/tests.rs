@@ -958,6 +958,19 @@ fn parallel_struct_reader_moves_cells_and_reads_maps_from_shared_columns() {
     );
 }
 
+#[test]
+fn parallel_struct_reader_gathers_expanded_strings_but_copies_numbers() {
+    let code = expand(syn::parse_quote! { struct Row {
+        #[dataframe(expand)] names: Vec<String>,
+        #[dataframe(expand)] counts: Vec<f64>,
+    } });
+    let (sequential, parallel) = code.split_once("fn rows_from_dataframe_par").unwrap();
+    assert!(!sequential.contains("gather_rows"));
+    assert_eq!(parallel.matches("gather_rows").count(), 1);
+    assert!(parallel.contains("names : __aev_names"), "{parallel}");
+    assert!(parallel.contains("iter (& __aev_counts)"), "{parallel}");
+}
+
 /// `[T; N]` fixed-array expansion field (#782/#808): the reader regroups the
 /// `pos_1`/`pos_2` columns back into the array inside the parallel loop, with
 /// zero SEXP access in `into_par_iter` (the invariant #764 protects).

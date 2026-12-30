@@ -3765,6 +3765,8 @@ fn derive_struct_dataframe(
         let mut fields = Vec::new();
         let mut seq_expanded = Vec::new();
         let mut par_expanded = Vec::new();
+        let mut par_gather = Vec::new();
+        let mut par_columns = Vec::new();
 
         // Pull a named column out of R as an owned `Vec<#elem>` via `TryFromSexp`
         // (NA-aware, ALTREP-materialising), then length-check it against `__nrow`.
@@ -3910,7 +3912,18 @@ fn derive_struct_dataframe(
                         }
                     };
                     seq_expanded.push(build(true));
-                    par_expanded.push(build(false));
+                    // Gathering strings saves the workers a clone per cell. A
+                    // number is cheaper to copy from the shared column.
+                    if is_string_ty(elem_ty) {
+                        let container = &data.container_ty;
+                        par_gather.push(quote! {
+                            let #cols_var = ::miniextendr_api::dataframe::gather_rows::<#elem_ty, #container>(#cols_var, __nrow);
+                        });
+                        par_expanded.push(quote! { #rust_name: #cols_var });
+                        par_columns.push(cols_var);
+                    } else {
+                        par_expanded.push(build(false));
+                    }
                 }
                 // Nested `DataFrameRow` (#485): select the inner columns by
                 // prefix or, for `flatten`, by their own names. Strip any
@@ -4004,11 +4017,11 @@ fn derive_struct_dataframe(
             quote! { _ }
         };
         let par_body = (!par_delegates).then(|| {
-            let rows = parallel_row_map(
-                &columns,
-                quote! { Self { #(#fields,)* #(#par_expanded,)* } },
-            );
+            let moved: Vec<_> = columns.iter().chain(&par_columns).cloned().collect();
+            let rows =
+                parallel_row_map(&moved, quote! { Self { #(#fields,)* #(#par_expanded,)* } });
             quote! {
+                #(#par_gather)*
                 #rows
                 ::core::result::Result::Ok(__mx_rayon::ParallelIterator::collect(__mx_rows))
             }

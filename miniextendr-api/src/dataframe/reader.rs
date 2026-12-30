@@ -55,6 +55,28 @@ fn expansion(bases: &[&str], label: &str) -> Option<(usize, usize)> {
     Some((slot, suffix.parse().ok()?))
 }
 
+/// The present cells of an expanded field, gathered into the container each
+/// row keeps. The parallel struct reader does this for strings on R's thread:
+/// the workers then neither clone them nor free the columns' buffers.
+#[doc(hidden)]
+pub fn gather_rows<T, C: From<Vec<T>>>(columns: Vec<Vec<Option<T>>>, nrow: usize) -> Vec<C> {
+    let width = columns.len();
+    let mut rows = Vec::new();
+    rows.resize_with(nrow, Vec::new);
+    for column in columns {
+        for (row, value) in rows.iter_mut().zip(column) {
+            if let Some(value) = value {
+                // One wide row must not set every row's capacity.
+                if width < 4 && row.is_empty() {
+                    row.reserve_exact(width);
+                }
+                row.push(value);
+            }
+        }
+    }
+    rows.into_iter().map(C::from).collect()
+}
+
 impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
     ColumnReader<'_, I, N, E>
 {
