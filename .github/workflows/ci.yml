@@ -1420,6 +1420,14 @@ jobs:
           check-dir: '"check"'
           # No NOT_CRAN — configure.ac detects tarball install from inst/vendor.tar.xz
 
+      - name: Check that the macOS release DLL omits both writers by default
+        shell: Rscript --vanilla {0}
+        run: |
+          loadNamespace("miniextendr", lib.loc = "rpkg/check/miniextendr.Rcheck")
+          calls <- getDLLRegisteredRoutines("miniextendr")$.Call
+          writers <- c("miniextendr_write_wrappers", "miniextendr_write_wasm_registry")
+          stopifnot(length(calls) > 0L, !any(writers %in% names(calls)))
+
       - name: Print failed tests
         if: always()
         run: |

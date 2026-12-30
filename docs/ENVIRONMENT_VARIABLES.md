@@ -21,7 +21,7 @@ single signal:
 |----------|---------|---------|
 | `CARGO_FEATURES` | Comma-separated cargo features to enable; set, even to `""`, it replaces the default | A release tarball: the features recorded in `tools/cargo-features`. Otherwise what `tools/detect-features.R` returns (rpkg falls back to every integration feature when it returns nothing) |
 | `MINIEXTENDR_DEAD_STRIP` | Set to `0` to disable Rust symbol localization and dead stripping on macOS | automatic |
-| `MINIEXTENDR_SPLIT_WRITERS` | Set to `1` on native macOS to generate wrappers from a temporary DLL and omit the writers from the installed library | off |
+| `MINIEXTENDR_SPLIT_WRITERS` | Native macOS: `1` generates wrappers from a temporary DLL, `0` keeps both writers in the installed library. `MINIEXTENDR_DEAD_STRIP=0` disables the split. | on for vendored release tarballs only |
 | `CARGO_PROFILE` | Build profile: `dev` or `release` | `release` |
 | `CARGO_TARGET_DIR` | Artifact directory (must be outside `src/`) | `${abs_top_srcdir}/rust-target` |
 | `CARGO_BUILD_TARGET` | Rust target triple for cross-compilation | Empty (native); auto-detected from autoconf host |

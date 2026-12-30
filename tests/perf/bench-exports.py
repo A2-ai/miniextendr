@@ -202,7 +202,10 @@ def footprint(work, runtime, elf):
             path = src / 'rust/exports.rs'
             path.write_text('use miniextendr_api::miniextendr;\n' + path.read_text())
         for mode in modes:
-            env['MINIEXTENDR_SPLIT_WRITERS'] = '1' if mode == 'split-writers' else '0'
+            if mode == 'split-writers':
+                env['MINIEXTENDR_SPLIT_WRITERS'] = '1'
+            else:
+                env.pop('MINIEXTENDR_SPLIT_WRITERS', None)
             flags = '' if mode != 'elf-local' else '\nPKG_LIBS += -Wl,--version-script=local.map,--gc-sections\n'
             template.write_text(original + flags)
             run(pkg, env, pkg, 'bash', './configure')

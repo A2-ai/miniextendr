@@ -1332,7 +1332,8 @@ Some influential environment variables:
   MINIEXTENDR_DEAD_STRIP
               Set to 0 to disable Darwin Rust symbol localization
   MINIEXTENDR_SPLIT_WRITERS
-              Set to 1 to link a separate wrapper generator on native macOS
+              Separate macOS wrapper generator: 1 to enable, 0 to disable
+              (default: vendored release tarballs only)
   CARGO_NET_GIT_FETCH_WITH_CLI
               Fetch cargo git deps via the system git CLI; "true" works around
               in-tree rustls/CA issues (default true)
@@ -2780,8 +2781,10 @@ case "$host_os:$CARGO_ENV_RUST_TARGET:$MINIEXTENDR_DEAD_STRIP" in
 esac
 
 MX_DARWIN_WRITER_LINK=0
-if test -n "$RUST_LINK_DEP" && test "x$MINIEXTENDR_SPLIT_WRITERS" = x1; then
-  MX_DARWIN_WRITER_LINK=1
+if test -n "$RUST_LINK_DEP"; then
+  case "$MINIEXTENDR_SPLIT_WRITERS:$IS_TARBALL_INSTALL" in
+    1:*|:true) MX_DARWIN_WRITER_LINK=1 ;;
+  esac
 fi
 
 

@@ -68,19 +68,20 @@ not change the behavior of the separate `cleanup` script invoked by R's
 
 ## Wrapper generation
 
-Every native install generates the R wrappers from the shared library it just
-linked. `src/Makevars` runs
+Every native install generates the R wrappers from the current Rust build.
+`src/Makevars` runs
 
 ```sh
-Rscript ../tools/write-wrappers.R $(SHLIB) $(IS_TARBALL_INSTALL) $(CARGO_FEATURES_FLAG)
+Rscript ../tools/write-wrappers.R $(SHLIB) $(IS_TARBALL_INSTALL) $(CARGO_FEATURES_FLAG) [generator]
 ```
 
 from `src/` after the link. `$(SHLIB)` is the file name R's make gives the
 package's shared object (`<pkg>.so`, `<pkg>.dll`), so it also names the
-package. The script loads that library and calls its two registered writers,
-which walk the `#[distributed_slice]` tables and write `R/<pkg>-wrappers.R` and
-`src/rust/wasm_registry.rs`. The load runs with `MINIEXTENDR_WRAPPER_GEN=1`, so
-`R_init_<pkg>` only registers routines.
+package. The script loads the package library or the separate generator on
+[macOS](#native-macos-links). It calls two registered writers that walk the
+`#[distributed_slice]` tables and write `R/<pkg>-wrappers.R` and
+`src/rust/wasm_registry.rs`. `MINIEXTENDR_WRAPPER_GEN=1` keeps package
+initialization to routine registration during this step.
 
 The wrapper writer takes one character vector, `c(<wrappers file>, <R/ dir>)`.
 With the `R/` directory it also checks the names `reexport!` re-exports against
@@ -334,20 +335,23 @@ The linker gets an exact list of names to hide plus `-dead_strip`. It still
 extracts the archive member containing the registrations. A prefix wildcard
 would also hide C functions such as `_ReaderForPackage`.
 
-By default, if the tools cannot identify Rust symbols, the response file passes no flags.
+If the tools cannot identify Rust symbols, the ordinary link passes no extra flags.
 To compare with an ordinary link, set `MINIEXTENDR_DEAD_STRIP=0` when running
 `R CMD INSTALL`. This setting has no effect on Windows, Linux or webR.
 
-To leave the two install-time writers out of a native macOS package, run
-`MINIEXTENDR_SPLIT_WRITERS=1 R CMD INSTALL mypkg`. The default is off.
+On native macOS, release tarballs containing `inst/vendor.tar.xz` use a
+separate wrapper generator by default. Source installs and unvendored tarballs
+keep both writers in the package DLL, even with `CARGO_PROFILE=release`.
+Set `MINIEXTENDR_SPLIT_WRITERS=1` to try the split in a development build.
 The build links the same Rust archive a second time when the wrappers need
 regenerating. Only the temporary library registers the two writers. It reads
 the current build's distributed registrations and checks shipped wrappers as
 usual. The installed library still registers the package's own routines from
 those tables, not from the wasm snapshot.
 
-Leave the option off if you call `miniextendr_write_wrappers` or
-`miniextendr_write_wasm_registry` on an installed library. In split mode the
+Set `MINIEXTENDR_SPLIT_WRITERS=0` at install time if you need to call
+`miniextendr_write_wrappers` or `miniextendr_write_wasm_registry` on the
+installed library. In split mode the
 linker hides the three fixed generator symbols even when the optional LLVM
 scan is unavailable. `MINIEXTENDR_DEAD_STRIP=0` disables the split too.
 Other platforms always use their existing link path.
