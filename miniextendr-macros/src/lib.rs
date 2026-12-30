@@ -785,12 +785,15 @@ pub(crate) fn build_dots_validation_stmt(
 ///
 /// - `#[miniextendr(s7(getter))]` - Read-only computed property
 /// - `#[miniextendr(s7(getter, prop = "name"))]` - Named property getter
-/// - `#[miniextendr(s7(setter, prop = "name"))]` - Named property setter
+/// - `#[miniextendr(s7(setter, prop = "name"))]` - Named property setter. With `&mut self` it
+///   changes the value all copies of the object share. With `&self` and `-> Self` or
+///   `-> Result<Self, E>` only the assigned object gets the new value.
 /// - `#[miniextendr(s7(getter, default = "0.0"))]` - Property with default value
 /// - `#[miniextendr(s7(getter, required))]` - Required property (error if not provided)
 /// - `#[miniextendr(s7(getter, frozen))]` - Property that can only be set once
 /// - `#[miniextendr(s7(getter, deprecated = "Use X instead"))]` - Deprecated property
-/// - `#[miniextendr(s7(validate))]` - Validator function for property
+/// - `#[miniextendr(s7(validate, prop = "name"))]` - Checks a new value before the setter runs
+///   and the value of a newly constructed object, returning `Result<(), E>`
 ///
 /// ## S7 Generic Dispatch Control
 ///

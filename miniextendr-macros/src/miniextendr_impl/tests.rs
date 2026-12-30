@@ -5526,6 +5526,9 @@ fn s7_property_validator() {
             #[miniextendr(s7(getter))]
             pub fn score(&self) -> f64 { self.score }
 
+            #[miniextendr(s7(setter, prop = "score"))]
+            pub fn set_score(&mut self, value: f64) { self.score = value; }
+
             #[miniextendr(s7(validate, prop = "score"))]
             pub fn validate_score(value: f64) -> Result<(), String> {
                 if value < 0.0 || value > 100.0 {
@@ -5539,26 +5542,117 @@ fn s7_property_validator() {
     let parsed = parse_impl(ClassSystem::S7, impl_code);
     let wrapper = generate_s7_r_wrapper(&parsed);
 
-    // Should include validator function in property
+    // S7 ignores a validator on a property with a getter: the setter runs it,
+    // and raises its `Err`, before the value reaches Rust.
+    assert!(!wrapper.contains("validator ="), "{wrapper}");
+    let raise = "if (inherits(.val, \"rust_condition_value\") && .miniextendr_marked(.val)) \
+                 return(.miniextendr_raise_condition(.val, NULL))";
     assert!(
-        wrapper.contains("validator = function(value)"),
-        "Expected validator in property, got:\n{}",
-        wrapper
-    );
-    assert!(
-        wrapper.contains("C_miniextendr_macros_Score__validate_score"),
-        "Expected validator C function call, got:\n{}",
-        wrapper
-    );
-    // The validator's `Err` is raised, never handed to S7 as its result (#1675).
-    assert!(
-        wrapper.contains(
-            "validator = function(value) { .val <- \
-             .Call(C_miniextendr_macros_Score__validate_score, .call = NULL, value); \
-             if (inherits(.val, \"rust_condition_value\")) .miniextendr_value(.val, NULL) else .val }"
-        ),
+        wrapper.contains(&format!(
+            "setter = function(self, value) {{ .val <- \
+             .Call(C_miniextendr_macros_Score__validate_score, .call = NULL, value); {raise}; \
+             .val <- .Call(C_miniextendr_macros_Score__set_score, .call = NULL, self@.ptr, value); \
+             {raise}; self }}"
+        )),
         "{wrapper}"
     );
+}
+
+/// S7 stores a property without a getter itself, and validates it.
+#[test]
+fn s7_validator_without_a_getter_stays_with_s7() {
+    let parsed = parse_impl(
+        ClassSystem::S7,
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s7(validate, prop = "score"))]
+                pub fn validate_score(value: f64) -> Result<(), String> { Ok(()) }
+            }
+        },
+    );
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    assert!(
+        wrapper.contains("validator = function(value) { .val <- "),
+        "{wrapper}"
+    );
+}
+
+/// `-> Self` replaces the pointer of the assigned object; a setter that
+/// changes the Rust value in place keeps it.
+#[test]
+fn s7_setter_return_type_decides_where_the_value_goes() {
+    let class = |attr: &str, sig: &str| {
+        ParsedImpl::parse(
+            syn::parse_str(attr).unwrap(),
+            syn::parse_str(&format!(
+                "impl Score {{ #[miniextendr({attr}(setter, prop = \"score\"))] \
+                 pub fn set({sig} {{ unimplemented!() }} }}"
+            ))
+            .unwrap(),
+        )
+    };
+    for (sig, replaces) in [
+        ("&self, value: f64) -> Self", true),
+        ("&self, value: f64) -> Result<Self, String>", true),
+        ("&self, value: f64) -> ExternalPtr<Self>", true),
+        ("&self, value: f64) -> Score", true),
+        ("self, value: f64) -> Self", false),
+        ("&mut self, value: f64) -> &mut Self", false),
+        ("&mut self, value: f64) -> Result<(), String>", false),
+        ("&mut self, value: f64)", false),
+    ] {
+        let wrapper = generate_s7_r_wrapper(&class("s7", sig).unwrap());
+        assert_eq!(
+            wrapper.contains("; self@.ptr <- .val; self }"),
+            replaces,
+            "{sig}: {wrapper}"
+        );
+    }
+    for (attr, sig) in [
+        ("s7", "&mut self, value: f64) -> f64"),
+        ("s7", "&self, value: f64) -> Option<Self>"),
+        ("s7", "&self, value: f64) -> Other"),
+        ("r6", "&self, value: f64) -> Self"),
+        ("r6", "&mut self, value: f64) -> f64"),
+    ] {
+        let err = class(attr, sig).err().expect(sig).to_string();
+        assert!(err.contains("would be dropped"), "{sig}: {err}");
+    }
+}
+
+#[test]
+fn s7_validator_that_cannot_run_is_refused() {
+    let parse = |setter: &str, ret: &str| {
+        ParsedImpl::parse(
+            syn::parse_quote!(s7),
+            syn::parse_str(&format!(
+                "impl Score {{ \
+                 #[miniextendr(s7(getter))] pub fn score(&self) -> f64 {{ 0.0 }} {setter} \
+                 #[miniextendr(s7(validate, prop = \"score\"))] \
+                 pub fn check(value: f64) -> {ret} {{ unimplemented!() }} }}"
+            ))
+            .unwrap(),
+        )
+    };
+    let setter = "#[miniextendr(s7(setter, prop = \"score\"))] \
+                  pub fn set(&mut self, value: f64) {}";
+    assert!(parse(setter, "Result<(), String>").is_ok());
+    let err = parse("", "Result<(), String>").err().unwrap().to_string();
+    assert!(err.contains("`score` has a getter but no setter"), "{err}");
+    let new = "pub fn new(score: f64) -> Self { unimplemented!() }";
+    let wrapper = generate_s7_r_wrapper(&parse(new, "Result<(), String>").unwrap());
+    let order: Vec<_> = [
+        "Score__new,",
+        ".mx_ptr <- .val",
+        "Score__score, .call = NULL, .mx_ptr)",
+        "Score__check, .call = NULL, .val)",
+        "S7::new_object(S7::S7_object(), .ptr = .mx_ptr)",
+    ]
+    .map(|line| wrapper.find(line).expect(line))
+    .into();
+    assert!(order.is_sorted(), "{wrapper}");
+    let err = parse(setter, "Vec<String>").err().unwrap().to_string();
+    assert!(err.contains("returns `Result<(), E>`"), "{err}");
 }
 
 #[test]

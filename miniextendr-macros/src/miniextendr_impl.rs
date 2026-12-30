@@ -3111,6 +3111,41 @@ impl ParsedMethod {
         }
     }
 
+    /// `()`, `Result<(), E>` or `Option<()>`: nothing but a possible error.
+    fn returns_only_errors(&self) -> bool {
+        let unit = |ty: &syn::Type| matches!(ty, syn::Type::Tuple(t) if t.elems.is_empty());
+        !self.method_attrs.unwrap_in_r
+            && (self.returns_unit()
+                || self.wrapped_output_arg("Result").is_some_and(unit)
+                || self.wrapped_output_arg("Option").is_some_and(unit))
+    }
+
+    /// What a property setter's return value means, `None` when the generated
+    /// setter would have to drop it.
+    pub(crate) fn setter_effect(&self, type_ident: &syn::Ident) -> Option<SetterEffect> {
+        if self.returns_only_errors() {
+            return Some(SetterEffect::InPlace);
+        }
+        if self.method_attrs.unwrap_in_r {
+            return None;
+        }
+        match crate::ReturnStrategy::for_method(self) {
+            // The receiver itself, or a consumed value written back into it.
+            crate::ReturnStrategy::ChainableMutation => Some(SetterEffect::InPlace),
+            // `None` has no object to put in place of the old one.
+            _ if self.returns_option() => None,
+            crate::ReturnStrategy::ReturnSelf => Some(SetterEffect::Replace),
+            crate::ReturnStrategy::ReturnOtherClass
+                if self
+                    .return_class()
+                    .is_some_and(|(_, class)| class == "Self" || class == *type_ident) =>
+            {
+                Some(SetterEffect::Replace)
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the R wrapper returns this method's value with `invisible()`
     /// (#1213): an `Invisible<T>` return-type marker or the `invisible` method
     /// option. Methods are visible by default, including the receiver-returning
@@ -3121,6 +3156,15 @@ impl ParsedMethod {
             .or(self.method_attrs.force_invisible)
             .unwrap_or(false)
     }
+}
+
+/// How a property setter changes the object, by its Rust return type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SetterEffect {
+    /// The Rust value behind the pointer: every R copy of the object sees it.
+    InPlace,
+    /// `-> Self`: a new value, stored in the assigned object only.
+    Replace,
 }
 
 fn is_builtin_return_type_name(name: &str) -> bool {
@@ -3405,6 +3449,7 @@ impl ParsedImpl {
             class_param_names,
         };
         parsed.check_constructor_markers()?;
+        parsed.check_property_methods()?;
         // Roxygen folds initialize and public $set blocks into the class page.
         if parsed.class_system == ClassSystem::R6
             && class_page == crate::roxygen::RdPage::Rendered
@@ -3636,6 +3681,69 @@ impl ParsedImpl {
             definitions.push("the field fallback".to_string());
         }
         definitions
+    }
+
+    /// Refuse property methods whose result the generated R code would drop.
+    fn check_property_methods(&self) -> syn::Result<()> {
+        let s7 = self.class_system == ClassSystem::S7;
+        if !s7 && self.class_system != ClassSystem::R6 {
+            return Ok(());
+        }
+        let property = |m: &ParsedMethod| {
+            let prop = m.method_attrs.s7.prop.clone();
+            prop.unwrap_or_else(|| crate::naming::ident_name(&m.ident))
+        };
+        for method in self.included_methods() {
+            // The option parser sets this flag for `r6(setter)` too.
+            if method.method_attrs.s7.setter {
+                let effect = method.setter_effect(&self.type_ident);
+                if effect.is_none() || (!s7 && effect == Some(SetterEffect::Replace)) {
+                    let (or_self, fix) = if s7 {
+                        (", or `Self` / `Result<Self, E>` for a new object", "")
+                    } else {
+                        ("", " An R6 object is changed in place: take `&mut self`.")
+                    };
+                    return Err(syn::Error::new_spanned(
+                        &method.sig,
+                        format!(
+                            "the value this property setter returns would be dropped. Return \
+                             nothing or `Result<(), E>`{or_self}.{fix}"
+                        ),
+                    ));
+                }
+            }
+            if !s7 || !method.method_attrs.s7.validate {
+                continue;
+            }
+            // S7 validates stored properties only. The value of a property
+            // with a getter lives in Rust, so its setter and the constructor
+            // run the validator.
+            let name = property(method);
+            let has = |role: fn(&S7MethodAttrs) -> bool| {
+                self.included_methods()
+                    .any(|m| role(&m.method_attrs.s7) && property(m) == name)
+            };
+            if !has(|s7| s7.getter) {
+                continue;
+            }
+            if !has(|s7| s7.setter) && self.constructor().is_none() {
+                return Err(syn::Error::new_spanned(
+                    &method.sig,
+                    format!(
+                        "this validator would never run: the property `{name}` has a getter but \
+                         no setter, and the class has no constructor"
+                    ),
+                ));
+            }
+            if !method.returns_only_errors() {
+                return Err(syn::Error::new_spanned(
+                    &method.sig,
+                    "a property validator returns `Result<(), E>`: an `Err` refuses the value, \
+                     any other result would be dropped",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Get methods that should be included.

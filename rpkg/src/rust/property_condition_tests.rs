@@ -41,6 +41,54 @@ impl S7Gauge {
     }
 }
 
+/// An S7 class with one property per way of setting it, and a validator.
+#[derive(ExternalPtr)]
+pub struct S7Steps {
+    steps: Vec<String>,
+}
+
+/// @noRd
+#[miniextendr(s7, noexport)]
+impl S7Steps {
+    pub fn new(steps: Vec<String>) -> Self {
+        Self { steps }
+    }
+
+    #[miniextendr(s7(getter))]
+    pub fn steps(&self) -> Vec<String> {
+        self.steps.clone()
+    }
+
+    /// Changes the shared value.
+    #[miniextendr(s7(setter, prop = "steps"))]
+    pub fn set_steps(&mut self, value: Vec<String>) {
+        self.steps = value;
+    }
+
+    #[miniextendr(s7(validate, prop = "steps"))]
+    pub fn check_steps(value: Vec<String>) -> Result<(), String> {
+        if value.is_empty() {
+            Err("steps must not be empty".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    #[miniextendr(s7(getter, prop = "own_steps"))]
+    pub fn own_steps(&self) -> Vec<String> {
+        self.steps.clone()
+    }
+
+    /// Leaves the other copies of the object as they are.
+    #[miniextendr(s7(setter, prop = "own_steps"))]
+    pub fn with_steps(&self, value: Vec<String>) -> Result<Self, String> {
+        if value.len() > 3 {
+            return Err("at most three steps".into());
+        }
+        Ok(Self { steps: value })
+    }
+}
+
 /// An R6 class whose deep-clone handler refuses a negative value.
 #[derive(ExternalPtr)]
 pub struct R6CloneRefusal {

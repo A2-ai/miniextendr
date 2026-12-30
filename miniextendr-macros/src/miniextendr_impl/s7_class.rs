@@ -847,6 +847,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     .concat();
 
     let value = crate::method_return_builder::plain_return("", "NULL");
+    // Constructor lines that check the properties of the new object.
+    let mut validate_new = Vec::new();
 
     // Generate computed/dynamic properties
     for prop in properties.values() {
@@ -870,20 +872,36 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             prop_parts.push(format!("default = {}", default));
         }
 
-        // Add validator if present
+        // S7 never validates a property with a getter. Its setter below and
+        // the constructor call the validator instead.
+        let mut validate = String::new();
         if let Some(ref validator_ident) = prop.validator_method_ident
             && let Some(validator_method) = find_method(validator_ident)
         {
             let ctx = MethodContext::new(validator_method, type_ident);
             // Validator is called with just the value, not self.
             // sys.call() would name S7 internals here.
-            let validator_call = crate::r_wrapper_builder::DotCallBuilder::new(&ctx.c_ident)
-                .with_lambda_call_attribution(ctx.call_attribution)
-                .with_args(&["value"])
-                .build();
-            prop_parts.push(format!(
-                "validator = function(value) {{ .val <- {validator_call}; {value} }}"
-            ));
+            let call = |value: &str| {
+                crate::r_wrapper_builder::DotCallBuilder::new(&ctx.c_ident)
+                    .with_lambda_call_attribution(ctx.call_attribution)
+                    .with_args(&[value])
+                    .build()
+            };
+            let validator_call = call("value");
+            if let Some(getter) = prop.getter_method_ident.as_deref().and_then(find_method) {
+                validate = format!(".val <- {validator_call}; {raise}; ");
+                let get = MethodContext::new(getter, type_ident)
+                    .without_prelude()
+                    .instance_lambda_call(".mx_ptr");
+                for step in [get, call(".val")] {
+                    validate_new.push(format!("    .val <- {step}"));
+                    validate_new.push(format!("    {raise}"));
+                }
+            } else {
+                prop_parts.push(format!(
+                    "validator = function(value) {{ .val <- {validator_call}; {value} }}"
+                ));
+            }
         }
 
         // Generate getter (with optional deprecation warning)
@@ -912,7 +930,11 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
             // The lambda runs no prelude (`without_prelude`).
             let ctx = MethodContext::new(setter_method, type_ident).without_prelude();
             let setter_call = ctx.instance_lambda_call("self@.ptr");
-            let set = format!(".val <- {setter_call}; {raise}");
+            let mut set = format!("{validate}.val <- {setter_call}; {raise}");
+            if setter_method.setter_effect(type_ident) == Some(super::SetterEffect::Replace) {
+                // Only this object gets the new value; its copies keep theirs.
+                set.push_str("; self@.ptr <- .val");
+            }
 
             if prop.frozen {
                 // Frozen pattern: error if property was already set (non-NULL)
@@ -1005,9 +1027,16 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         constructor.push("  } else {".to_string());
         constructor.push(format!("    .val <- {}", ctx.static_call()));
         constructor.extend(ctx.condition_check_lines("    "));
+        let ptr = if validate_new.is_empty() {
+            ".val"
+        } else {
+            constructor.push("    .mx_ptr <- .val".to_string());
+            constructor.append(&mut validate_new);
+            ".mx_ptr"
+        };
         constructor.push(format!(
-            "    S7::new_object({}, .ptr = .val)",
-            parent_object(".val")
+            "    S7::new_object({}, .ptr = {ptr})",
+            parent_object(ptr)
         ));
         constructor.push("  }".to_string());
         constructor.push("}".to_string());
