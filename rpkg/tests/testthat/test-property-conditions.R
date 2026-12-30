@@ -97,7 +97,7 @@ test_that("s7(field_syntax) covers unexported classes, r_data fields and subclas
   expect_error(steps$steps <- character(), "steps must not be empty")
 
   slots <- S7Slots(2L)
-  expect_setequal(names(slots), c("width", "double_width"))
+  expect_identical(names(slots), c("double_width", "width"))
   slots$width <- 5L
   expect_identical(slots$double_width, 10L)
 

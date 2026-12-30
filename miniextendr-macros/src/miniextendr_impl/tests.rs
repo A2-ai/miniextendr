@@ -5675,6 +5675,16 @@ fn s7_field_syntax_and_no_package_are_opt_in() {
 
 #[test]
 fn s7_field_syntax_refuses_a_second_method() {
+    ParsedImpl::parse(
+        syn::parse_quote!(s7(field_syntax)),
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s7(generic = "other::names"))]
+                pub fn read(&self) -> i32 { 1 }
+            }
+        },
+    )
+    .expect("another package's generic");
     for attr in [
         "r_name = \"$\"",
         "s7(generic = \"names\")",

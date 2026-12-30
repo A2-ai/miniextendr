@@ -1151,8 +1151,8 @@ their field syntax from `r_data_accessors`. `.ptr` stays hidden, from `x@`
 completion too. A name that is no property raises a `miniextendr_no_field`
 error that lists the properties. Names match exactly.
 
-Properties stand in the order the impl block declares them, so a new one in
-the middle shifts the positions after it. `length(x)` is 1, as for every S7
+Properties stand in the order the impl block declares them, followed by the
+`#[r_data]` fields, so a new one in the middle shifts the positions after it. `length(x)` is 1, as for every S7
 object: use `length(names(x))`, or `as.list(x)` for functions such as
 `mapply()`. The methods are registered for a `noexport` class too. Defining
 one of them yourself, `names` for example, is a compile error.

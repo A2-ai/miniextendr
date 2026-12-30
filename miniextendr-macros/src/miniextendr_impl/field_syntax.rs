@@ -1423,7 +1423,11 @@ fn check_s7_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
             (None, Some(generic)) => generic.clone(),
             (None, None) => method.r_method_name(),
         };
-        let bare = generic.rsplit("::").next().unwrap_or(&generic);
+        // `other::names` is another generic.
+        let bare = generic
+            .strip_prefix("base::")
+            .or_else(|| generic.strip_prefix("utils::"))
+            .unwrap_or(&generic);
         let property = attrs.s7.getter || attrs.s7.setter;
         if !property && GENERATED.contains(&bare) {
             return Err(syn::Error::new_spanned(
