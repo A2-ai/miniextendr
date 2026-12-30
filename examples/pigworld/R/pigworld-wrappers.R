@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 14cba69ac93006f1
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 6f2f1c87b7a142c5
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
