@@ -827,7 +827,7 @@ pub(super) fn derive_enum_dataframe(
     //
     // The tag is the first stored column when present.
     let tag = format_ident!("_tag");
-    let length_ref = super::companion_rows(
+    let row_count = super::companion_rows(
         attrs.tag.iter().map(|name| (name.as_str(), &tag)).chain(
             columns
                 .iter()
@@ -845,7 +845,6 @@ pub(super) fn derive_enum_dataframe(
     // `col` reads column `name`. With `borrowed_rows`, an auto-expand column
     // holds slices into the source containers until assembly.
     let column_list_body = |col: &dyn Fn(&syn::Ident) -> TokenStream,
-                            length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
         // Preserve the established aligned order, including factor columns
@@ -935,12 +934,12 @@ pub(super) fn derive_enum_dataframe(
         output.extend(lists);
         let frame = assemble_frame(output, quote! { _n_rows });
         quote! {
-            let _n_rows = #length_ref;
+            let _n_rows = __mx_len;
             #frame
         }
     };
 
-    let companion_column_list = column_list_body(&|name| quote! { self.#name }, length_ref, false);
+    let companion_column_list = column_list_body(&|name| quote! { self.#name }, false);
 
     // A datetime column without its miniextendr-api feature names the feature.
     let datetime_assertions = datetime_feature_assertions(variant_infos.iter().flat_map(|vi| {
@@ -1381,6 +1380,7 @@ pub(super) fn derive_enum_dataframe(
         input,
         df_name,
         attrs.remote.as_ref(),
+        row_count,
         companion_column_list,
         |source| {
             let match_arms = fill_arms(source, false, &|name| {
@@ -1462,7 +1462,7 @@ pub(super) fn derive_enum_dataframe(
             }
         }
     }
-    let borrowed_column_list = column_list_body(&local_column, quote! { __mx_len }, true);
+    let borrowed_column_list = column_list_body(&local_column, true);
     let borrow_impl = fill.expand(
         input,
         borrow_bounds,

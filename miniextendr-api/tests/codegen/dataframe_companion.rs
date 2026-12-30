@@ -261,8 +261,94 @@ fn columnless_companion_rejects_an_unrepresentable_row_count() {
     let columns = MarkerDataFrame {
         _len: usize::try_from(i32::MAX).unwrap() + 1,
     };
+    // A pure Rust shape check has no compact R row-name limit.
+    assert_eq!(
+        miniextendr_api::dataframe::ColumnSource::checked_nrow(&columns).unwrap(),
+        columns._len
+    );
     assert!(matches!(
         columns.try_into_sexp(),
         Err(DataFrameError::BadRowNames(_))
     ));
+}
+
+#[derive(Debug, PartialEq, DataFrameRow)]
+#[dataframe(name = "Samples")]
+struct Sample {
+    id: i32,
+    label: String,
+    value: i32,
+    #[dataframe(skip)]
+    cached: bool,
+}
+
+fn samples(n: i32) -> Samples {
+    (0..n)
+        .map(|id| Sample {
+            id,
+            label: id.to_string(),
+            value: id * 2,
+            cached: true,
+        })
+        .collect()
+}
+
+fn uneven_samples() -> Samples {
+    let mut columns = samples(3);
+    columns.label.pop();
+    columns.value.push(6);
+    columns
+}
+
+#[test]
+fn edited_iterator_reports_all_mismatches_before_consuming_rows() {
+    let Err(err) = SamplesIterator::try_from(uneven_samples()) else {
+        panic!("accepted unequal column lengths");
+    };
+    assert_eq!(
+        err.to_string(),
+        uneven_samples().into_dataframe().unwrap_err().to_string()
+    );
+    let DataFrameError::UnequalLengths { expected, columns } = err else {
+        panic!("unexpected error: {err}");
+    };
+    assert_eq!(expected, 3);
+    assert_eq!(columns, [("label".into(), 2), ("value".into(), 4)]);
+}
+
+#[test]
+#[should_panic(
+    expected = r#"column "label" has length 2 (expected 3); column "value" has length 4 (expected 3)"#
+)]
+fn infallible_iterator_never_silently_truncates() {
+    // Do not call next(): even a caller taking just one row must see the error.
+    let _ = uneven_samples().into_iter();
+}
+
+#[test]
+fn companion_iterators_have_the_exact_remaining_length() {
+    fn check(mut rows: impl ExactSizeIterator<Item = Sample> + std::iter::FusedIterator, n: i32) {
+        for id in 0..n {
+            let remaining = usize::try_from(n - id).unwrap();
+            assert_eq!(rows.len(), remaining);
+            assert_eq!(rows.size_hint(), (remaining, Some(remaining)));
+            assert_eq!(
+                rows.next(),
+                Some(Sample {
+                    id,
+                    label: id.to_string(),
+                    value: id * 2,
+                    cached: false
+                })
+            );
+        }
+        assert_eq!(rows.len(), 0);
+        assert_eq!(rows.size_hint(), (0, Some(0)));
+        assert_eq!(rows.next(), None);
+        assert_eq!(rows.next(), None);
+    }
+    for n in [0, 1, 257] {
+        check(SamplesIterator::try_from(samples(n)).unwrap(), n);
+        check(samples(n).into_iter(), n);
+    }
 }
