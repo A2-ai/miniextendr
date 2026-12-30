@@ -2546,7 +2546,7 @@ fn companion_rows<'a>(
         None => empty,
     };
     let lengths = columns.map(|(label, field)| quote! { (#label, self.#field.len()) });
-    quote! { ::miniextendr_api::dataframe::companion_rows(#expected, &[#(#lengths),*])? }
+    quote! { ::miniextendr_api::dataframe::companion_rows(#expected, &[#(#lengths),*]) }
 }
 
 /// Generate `DataFrameRow` expansion for struct types.
@@ -2845,7 +2845,7 @@ fn derive_struct_dataframe(
     // companion (`ColumnSource::into_column_list`, which reads `self.<col>`)
     // and the borrowed fill (`DataFrameRowBorrow`, which reads its locals), so
     // the two build the same frame: names, order, column types.
-    let length_ref = companion_rows(
+    let row_count = companion_rows(
         flat_cols
             .iter()
             .map(|c| &c.col_name_str)
@@ -2858,7 +2858,6 @@ fn derive_struct_dataframe(
     // `col` reads column `name`. With `borrowed_rows`, an auto-expand column
     // holds slices into the source containers until assembly.
     let column_list_body = |col: &dyn Fn(&syn::Ident) -> TokenStream,
-                            length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
         let mut output = Vec::new();
@@ -2911,12 +2910,12 @@ fn derive_struct_dataframe(
         }
         let frame = assemble_frame(output, quote! { _n_rows });
         quote! {
-            let _n_rows = #length_ref;
+            let _n_rows = __mx_len;
             #frame
         }
     };
 
-    let companion_column_list = column_list_body(&|name| quote! { self.#name }, length_ref, false);
+    let companion_column_list = column_list_body(&|name| quote! { self.#name }, false);
 
     // endregion
 
@@ -3069,7 +3068,7 @@ fn derive_struct_dataframe(
             }
         }
     }
-    let borrowed_column_list = column_list_body(&borrowed_local, quote! { __mx_len }, true);
+    let borrowed_column_list = column_list_body(&borrowed_local, true);
     let borrow_impl = fill.expand(
         input,
         borrow_bounds,
@@ -3241,6 +3240,7 @@ fn derive_struct_dataframe(
         input,
         df_name,
         attrs.remote.as_ref(),
+        row_count,
         companion_column_list,
         |_| {
             if has_len_field {
@@ -3601,55 +3601,31 @@ fn derive_struct_dataframe(
     let into_iterator_impl = if can_iterate {
         let iterator_name = format_ident!("{}Iterator", df_name);
 
-        let iter_field_decls: Vec<_> = flat_cols
-            .iter()
-            .map(|fc| {
-                let name = names.ident(&fc.col_name_str);
-                let ty = &fc.vec_elem_ty;
-                quote! { #name: ::std::vec::IntoIter<#ty> }
-            })
-            .collect();
-
-        let destruct_pattern: Vec<_> = flat_cols
-            .iter()
-            .map(|fc| {
-                let name = names.ident(&fc.col_name_str);
-                quote! { #name }
-            })
-            .collect();
-
-        let mut iter_init_tokens = TokenStream::new();
-        for (i, fc) in flat_cols.iter().enumerate() {
+        let first = names.ident(&flat_cols[0].col_name_str);
+        let fields = flat_cols.iter().map(|fc| {
             let name = names.ident(&fc.col_name_str);
             let ty = &fc.vec_elem_ty;
-            if i > 0 {
-                iter_init_tokens.extend(quote! { , });
-            }
-            iter_init_tokens.extend(quote! { #name: <::std::vec::Vec<#ty> as ::core::iter::IntoIterator>::into_iter(#name) });
-        }
-
-        // Reconstruct each Rust field from its companion column.
-        let mut next_struct_tokens = TokenStream::new();
-        for (i, rf) in resolved.iter().enumerate() {
-            if let ResolvedField::Single(data) = rf {
-                if i > 0 {
-                    next_struct_tokens.extend(quote! { , });
-                }
-                let rust_name = &data.rust_name;
-                let col_name = names.ident(&data.col_name_str);
-                next_struct_tokens.extend(
-                    quote! { #rust_name: ::core::iter::Iterator::next(&mut self.#col_name)? },
-                );
-            }
-        }
+            quote! { #name: ::std::vec::IntoIter<#ty> }
+        });
+        let columns = flat_cols.iter().map(|fc| {
+            let name = names.ident(&fc.col_name_str);
+            quote! { #name: ::core::iter::IntoIterator::into_iter(__mx_columns.#name) }
+        });
+        let next_fields = resolved.iter().filter_map(|field| {
+            let ResolvedField::Single(data) = field else {
+                return None;
+            };
+            let field = &data.rust_name;
+            let column = names.ident(&data.col_name_str);
+            Some(quote! { #field: ::core::iter::Iterator::next(&mut self.#column)? })
+        });
 
         // Skipped fields are reconstructed via `Default::default()` each time
         // `next()` yields a row, so the companion iterates rows only where every
         // `#[dataframe(skip)]` field type implements `Default`.
-        let skip_defaults: Vec<TokenStream> = skipped_fields
+        let skip_defaults = skipped_fields
             .iter()
-            .map(|(name, _)| quote! { , #name: ::core::default::Default::default() })
-            .collect();
+            .map(|(name, _)| quote! { #name: ::core::default::Default::default() });
         let skip_bounds: Vec<(TokenStream, TokenStream)> = skipped_fields
             .iter()
             .map(|(_, ty)| (quote! { #ty }, quote! { ::core::default::Default }))
@@ -3659,7 +3635,22 @@ fn derive_struct_dataframe(
         quote! {
             #vis struct #iterator_name #impl_generics #where_clause {
                 #phantom_field
-                #(#iter_field_decls),*
+                #(#fields),*
+            }
+
+            #[allow(unused_lifetimes)]
+            impl #impl_generics ::core::convert::TryFrom<#df_name #ty_generics>
+                for #iterator_name #ty_generics #iter_where
+            {
+                type Error = ::miniextendr_api::DataFrameError;
+
+                fn try_from(__mx_columns: #df_name #ty_generics) -> ::core::result::Result<Self, Self::Error> {
+                    ::miniextendr_api::dataframe::ColumnSource::checked_nrow(&__mx_columns)?;
+                    ::core::result::Result::Ok(Self {
+                        #phantom_init
+                        #(#columns),*
+                    })
+                }
             }
 
             #[allow(unused_lifetimes)]
@@ -3668,11 +3659,8 @@ fn derive_struct_dataframe(
                 type IntoIter = #iterator_name #ty_generics;
 
                 fn into_iter(self) -> Self::IntoIter {
-                    let #df_name { #(#destruct_pattern,)* .. } = self;
-                    #iterator_name {
-                        #phantom_init
-                        #iter_init_tokens
-                    }
+                    <Self::IntoIter as ::core::convert::TryFrom<Self>>::try_from(self)
+                        .unwrap_or_else(|error| ::core::panic!("{}", error))
                 }
             }
 
@@ -3682,19 +3670,27 @@ fn derive_struct_dataframe(
 
                 fn next(&mut self) -> ::core::option::Option<Self::Item> {
                     ::core::option::Option::Some(#row_name {
-                        #next_struct_tokens
-                        #(#skip_defaults)*
+                        #(#next_fields,)*
+                        #(#skip_defaults,)*
                     })
                 }
+
+                fn size_hint(&self) -> (::core::primitive::usize, ::core::option::Option<::core::primitive::usize>) {
+                    // All columns started equal and advance together.
+                    ::core::iter::Iterator::size_hint(&self.#first)
+                }
             }
+
+            #[allow(unused_lifetimes)]
+            impl #impl_generics ::core::iter::ExactSizeIterator for #iterator_name #ty_generics #iter_where {}
+
+            #[allow(unused_lifetimes)]
+            impl #impl_generics ::core::iter::FusedIterator for #iterator_name #ty_generics #iter_where {}
         }
     } else {
         TokenStream::new()
     };
     // endregion
-
-    // The companion→rows path (`from_dataframe`) is not an inherent method: it is the
-    // companion's `IntoIterator` impl (row-iterable companions only).
 
     // region: from-R readers (rows_from_dataframe, #738/#782)
     //

@@ -81,6 +81,7 @@ pub(super) fn companion_impls(
     input: &DeriveInput,
     df_name: &syn::Ident,
     remote: Option<&Path>,
+    row_count: TokenStream,
     column_list: TokenStream,
     body: impl Fn(&TokenStream) -> TokenStream,
 ) -> TokenStream {
@@ -109,7 +110,14 @@ pub(super) fn companion_impls(
     });
     quote! {
         impl #impl_generics ::miniextendr_api::dataframe::ColumnSource for #df_name #ty_generics #where_clause {
+            fn checked_nrow(&self) -> ::core::result::Result<::core::primitive::usize, ::miniextendr_api::DataFrameError> {
+                #row_count
+            }
+
             fn into_column_list(self) -> ::core::result::Result<::miniextendr_api::List, ::miniextendr_api::DataFrameError> {
+                let __mx_len = ::miniextendr_api::dataframe::frame_row_count(
+                    ::miniextendr_api::dataframe::ColumnSource::checked_nrow(&self)?
+                )?;
                 ::core::result::Result::Ok({ #column_list })
             }
         }
