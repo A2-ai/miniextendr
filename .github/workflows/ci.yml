@@ -2010,6 +2010,19 @@ jobs:
           git status --short -- rpkg/NAMESPACE rpkg/man
           R CMD INSTALL rpkg
 
+      # Use the leg's regenerated help and recorded features, not the
+      # default cross-package fixtures. The inventory is report-only.
+      - name: Trace authored roxygen tags for ${{ matrix.leg }}
+        continue-on-error: true
+        run: Rscript --vanilla scripts/roxygen-inventory.R --rpkg-only "$RUNNER_TEMP/roxygen-inventory.txt"
+
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: roxygen-inventory-${{ matrix.leg }}
+          path: ${{ runner.temp }}/roxygen-inventory.txt
+          if-no-files-found: warn
+
       - name: Run tests
         working-directory: rpkg
         shell: bash

@@ -136,6 +136,53 @@ page_index <- function(package) {
   }
 }
 
+# tools/cargo-features records the requested features. Follow local feature
+# lists (including default) in the fixture manifest, not dependency features
+# such as "miniextendr-api/serde". Cargo need not be installed to read a report.
+expand_features <- function(manifest, selected) {
+  if (!file.exists(manifest)) return(selected)
+  lines <- trimws(sub("#.*", "", read_doc(manifest)))
+  section <- startsWith(lines, "[")
+  features <- c("", lines[section])[1L + cumsum(section)] == "[features]"
+  text <- paste(lines[features], collapse = " ")
+  entries <- regmatches(text, gregexpr("[[:alnum:]_-]+\\s*=\\s*\\[[^]]*\\]", text))[[1L]]
+  names(entries) <- sub("\\s*=.*", "", entries)
+  enabled <- c("default", selected)
+  repeat {
+    values <- entries[names(entries) %in% enabled]
+    local <- unlist(regmatches(values, gregexpr('"[[:alnum:]_-]+"', values)), use.names = FALSE)
+    added <- setdiff(gsub('"', '', local), enabled)
+    if (!length(added)) return(enabled)
+    enabled <- c(enabled, added)
+  }
+}
+
+# Only infer absence from a recorded build and a positive module gate in
+# lib.rs. Unknown predicates, missing metadata and active modules retain
+# "no origin". Never use the caller's CARGO_FEATURES or installed package.
+disabled_modules <- function(package) {
+  record <- file.path(package, "tools/cargo-features")
+  lib <- file.path(package, "src/rust/lib.rs")
+  if (!file.exists(record) || !file.exists(lib)) return(character())
+  selected <- grep("^#", read_doc(record), invert = TRUE, value = TRUE)
+  if (!length(selected)) return(character())
+  enabled <- expand_features(file.path(dirname(lib), "Cargo.toml"),
+                             unlist(strsplit(selected, "[,[:space:]]+"), use.names = FALSE))
+  lines <- read_doc(lib)
+  mods <- grep("^mod [[:alnum:]_]+;$", lines)
+  modules <- character()
+  for (i in mods[mods > 1L]) {
+    guard <- sub('^#\\[cfg\\((.*)\\)\\]$', "\\1", lines[i - 1L])
+    terms <- strsplit(sub('^all\\((.*)\\)$', "\\1", guard), ", *")[[1L]]
+    if (!all(grepl('^feature = "[^"]+"$', terms))) next
+    missing <- setdiff(sub('^feature = "([^"]+)"$', "\\1", terms), enabled)
+    if (!length(missing)) next
+    name <- sub("^mod (.*);$", "\\1.rs", lines[i])
+    modules[name] <- paste(missing, collapse = ", ")
+  }
+  modules
+}
+
 inventory <- function(package, wrapper) {
   # Only package sources. In particular never traverse Cargo's vendor tree.
   root <- file.path(package, "src/rust")
@@ -167,6 +214,8 @@ inventory <- function(package, wrapper) {
   }
   tags$status <- mapply(classify, tags$file, tags$declaration, tags$marker, tags$tag,
                         USE.NAMES = FALSE)
+  tags$feature <- unname(disabled_modules(package)[tags$file])
+  tags$status[tags$status == "no origin" & !is.na(tags$feature)] <- "feature disabled"
   # An explicit impl tag wins only if its replacement actually rendered.
   fields <- tags$tag == "field"
   keys <- paste(tags$file, tags$declaration, sub("\\s.*", "", tags$body))
@@ -181,8 +230,9 @@ inventory <- function(package, wrapper) {
 # Only compare prose with an active wrapper origin; a cfg can omit the declaration.
 report_inventory <- function(rows, report = NULL) {
   if (is.null(rows) || !nrow(rows)) stop("No authored tags found")
+  status <- ifelse(rows$status == "feature disabled", paste0(rows$status, ": ", rows$feature), rows$status)
   details <- sprintf("%s/src/rust/%s:%d [%s] @%s %s", rows$package, rows$file,
-                     rows$line, rows$status, rows$tag, rows$body)
+                     rows$line, status, rows$tag, rows$body)
   if (!is.null(report)) writeLines(details, report, useBytes = TRUE)
   missing <- rows$status %in% c("review wrapper", "review Rd", "no topic")
   cat(sum(missing), "authored roxygen tag(s) not found in the wrappers or help\n")
@@ -191,10 +241,15 @@ report_inventory <- function(rows, report = NULL) {
 
 if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
-  if (length(args) > 1L) stop("usage: Rscript scripts/roxygen-inventory.R [report.txt]")
-  rows <- rbind(inventory("rpkg", "miniextendr-wrappers.R"),
-                inventory("tests/cross-package/producer.pkg", "producer.pkg-wrappers.R"),
-                inventory("tests/cross-package/consumer.pkg", "consumer.pkg-wrappers.R"))
+  rpkg_only <- "--rpkg-only" %in% args
+  args <- args[args != "--rpkg-only"]
+  if (length(args) > 1L) stop("usage: Rscript scripts/roxygen-inventory.R [--rpkg-only] [report.txt]")
+  rows <- inventory("rpkg", "miniextendr-wrappers.R")
+  if (!rpkg_only) {
+    rows <- rbind(rows,
+                  inventory("tests/cross-package/producer.pkg", "producer.pkg-wrappers.R"),
+                  inventory("tests/cross-package/consumer.pkg", "consumer.pkg-wrappers.R"))
+  }
   if (!is.null(rows)) print(addmargins(table(rows$tag, rows$status)))
   report_inventory(rows, if (length(args)) args[[1L]])
 }
