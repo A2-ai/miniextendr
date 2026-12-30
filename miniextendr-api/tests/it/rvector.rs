@@ -1265,6 +1265,46 @@ fn try_zip_map_batches_both_inputs_and_closure_across_blocks() {
 }
 
 #[test]
+fn zip_map_switches_between_clean_and_rejected_blocks_without_replay() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        // Request 3..518: clean block, producer failures, then three clean slots.
+        // A successful producer can still return a fractional or missing value.
+        let x = RVector::try_indexed_fn(520, |i| match i {
+            259 | 514 => Err("unavailable"),
+            258 | 516 => Ok(1.5),
+            260 | 515 => Ok(miniextendr_api::altrep_traits::NA_REAL),
+            _ => Ok(1.0),
+        })
+        .unwrap();
+        let x = RVector::<Option<i32>>::try_from(&x).unwrap();
+        let y = (0..520).collect::<RVector<i32>>();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let out = x
+            .zip_map(&y, {
+                let calls = calls.clone();
+                move |value, i| {
+                    calls.borrow_mut().push((i, value));
+                    i
+                }
+            })
+            .unwrap();
+        let msg = out.try_copy(3..518).unwrap_err().to_string();
+        for reason in [
+            "left input: precision loss (elements 259, 517)",
+            "left input: unavailable (elements 260, 515)",
+        ] {
+            assert!(msg.contains(reason), "{msg}");
+        }
+        let expected = (3..518)
+            .filter(|&i| !matches!(i, 258 | 259 | 514 | 516))
+            .map(|i| (i, (!matches!(i, 260 | 515)).then_some(1)))
+            .collect::<Vec<_>>();
+        assert_eq!(*calls.borrow(), expected);
+    });
+}
+
+#[test]
 fn try_zip_map_reads_a_broadcast_scalar_once_per_request_on_either_side() {
     use std::{cell::Cell, rc::Rc};
     r_test_utils::with_r_thread(|| {
