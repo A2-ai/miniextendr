@@ -151,8 +151,19 @@ stopifnot(feature_rows()$status[1] == "rendered")
 # A real wrapper wins even when the record is stale or a bundle enabled it.
 writeLines("", record)
 stopifnot(feature_rows()$status[1] == "rendered")
-# The feature list may have activated a transitive feature. Never hide a
-# possible missing wrapper just because it is not a direct selection.
-writeLines(c("[features]", 'default = ["bar-probe"]'), file.path(pkg, "src/rust/Cargo.toml"))
+# Direct selections can also enable modules transitively through bundles.
+writeLines(c("[features]", 'default = ["via-default"]', 'via-default = ["bar-probe"]',
+             'all-probes = [', '  "via-default",', ']'), file.path(pkg, "src/rust/Cargo.toml"))
 writeLines("# no matching wrappers", file.path(pkg, "R/features.R"))
+stopifnot(feature_rows()$status[1] == "no origin")
+writeLines(c("[features]", 'default = []', 'via-default = ["bar-probe"]',
+             'all-probes = [', '  "via-default",', ']'), file.path(pkg, "src/rust/Cargo.toml"))
+stopifnot(feature_rows()$status[1] == "feature disabled")
+writeLines("all-probes", record)
+stopifnot(feature_rows()$status[1] == "no origin")
+# A two-feature module still needs the second feature.
+writeLines(c('#[cfg(all(feature = "bar-probe", feature = "second"))]', 'mod progress;'),
+           file.path(pkg, "src/rust/lib.rs"))
+stopifnot(feature_rows()$feature[1] == "second")
+writeLines("second all-probes", record)
 stopifnot(feature_rows()$status[1] == "no origin")

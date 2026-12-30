@@ -136,6 +136,27 @@ page_index <- function(package) {
   }
 }
 
+# tools/cargo-features records the requested features. Follow local feature
+# lists (including default) in the fixture manifest, not dependency features
+# such as "miniextendr-api/serde". Cargo need not be installed to read a report.
+expand_features <- function(manifest, selected) {
+  if (!file.exists(manifest)) return(selected)
+  lines <- trimws(sub("#.*", "", read_doc(manifest)))
+  section <- startsWith(lines, "[")
+  features <- c("", lines[section])[1L + cumsum(section)] == "[features]"
+  text <- paste(lines[features], collapse = " ")
+  entries <- regmatches(text, gregexpr("[[:alnum:]_-]+\\s*=\\s*\\[[^]]*\\]", text))[[1L]]
+  names(entries) <- sub("\\s*=.*", "", entries)
+  enabled <- c("default", selected)
+  repeat {
+    values <- entries[names(entries) %in% enabled]
+    local <- unlist(regmatches(values, gregexpr('"[[:alnum:]_-]+"', values)), use.names = FALSE)
+    added <- setdiff(gsub('"', '', local), enabled)
+    if (!length(added)) return(enabled)
+    enabled <- c(enabled, added)
+  }
+}
+
 # Only infer absence from a recorded build and a positive module gate in
 # lib.rs. Unknown predicates, missing metadata and active modules retain
 # "no origin". Never use the caller's CARGO_FEATURES or installed package.
@@ -145,22 +166,19 @@ disabled_modules <- function(package) {
   if (!file.exists(record) || !file.exists(lib)) return(character())
   selected <- grep("^#", read_doc(record), invert = TRUE, value = TRUE)
   if (!length(selected)) return(character())
-  enabled <- unlist(strsplit(selected, "[,[:space:]]+"), use.names = FALSE)
+  enabled <- expand_features(file.path(dirname(lib), "Cargo.toml"),
+                             unlist(strsplit(selected, "[,[:space:]]+"), use.names = FALSE))
   lines <- read_doc(lib)
   mods <- grep("^mod [[:alnum:]_]+;$", lines)
-  # The record contains requested features. A bundle (including default)
-  # can enable another local feature; don't claim it was disabled if it's
-  # named in a feature list. External dep/feature entries aren't local.
-  manifest <- file.path(package, "src/rust/Cargo.toml")
-  cargo <- if (file.exists(manifest)) read_doc(manifest) else character()
   modules <- character()
   for (i in mods[mods > 1L]) {
-    guard <- lines[i - 1L]
-    if (!grepl('^#\\[cfg\\(feature = "[^"]+"\\)\\]$', guard)) next
-    feature <- sub('^[^"]*"([^"]+)".*', "\\1", guard)
-    if (feature %in% enabled || any(grepl(paste0('"', feature, '"'), cargo, fixed = TRUE))) next
+    guard <- sub('^#\\[cfg\\((.*)\\)\\]$', "\\1", lines[i - 1L])
+    terms <- strsplit(sub('^all\\((.*)\\)$', "\\1", guard), ", *")[[1L]]
+    if (!all(grepl('^feature = "[^"]+"$', terms))) next
+    missing <- setdiff(sub('^feature = "([^"]+)"$', "\\1", terms), enabled)
+    if (!length(missing)) next
     name <- sub("^mod (.*);$", "\\1.rs", lines[i])
-    modules[name] <- feature
+    modules[name] <- paste(missing, collapse = ", ")
   }
   modules
 }
