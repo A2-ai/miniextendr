@@ -74,7 +74,7 @@ writeLines(c("\\name{links}", "\\details{See \\code{\\link[=helper]{helper()}} a
 writeLines(c("\\name{lost}", "\\details{See \\code{\\link[=helper]{helper()}} and another label.}"),
            file.path(pkg, "man/lost.Rd"))
 sidecar <- file.path(pkg, "man/sidecar.Rd")
-writeLines(c("\\name{Sidecar}", "\\describe{\\item{\\code{item}}{Actual text.}}"), sidecar)
+writeLines(c("\\name{Sidecar}", "\\section{Active bindings}{\\describe{\\item{\\code{item}}{Actual text.}}}"), sidecar)
 class_rows <- function() {
   rows <- inventory(pkg, "classes.R")
   rows[rows$file == "classes.rs", ]
@@ -90,7 +90,7 @@ writeLines(sub("struct Sidecar", "struct Unrelated", original), path)
 stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "rendered")))
 writeLines(original, path)
 # An override must reach the right field, not just some prose on the page.
-writeLines(c("\\name{Sidecar}", "\\describe{\\item{\\code{other}}{Actual text.}}"), sidecar)
+writeLines(c("\\name{Sidecar}", "\\section{Active bindings}{\\describe{\\item{\\code{other}}{Actual text.}}}"), sidecar)
 stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "review Rd")))
 
 # A competing title has to come from a wrapper on this page. In particular,
@@ -203,3 +203,146 @@ for (entry in list(c("Env", "new.env()"), c("R6", "R6::R6Class()"), c("S7", "S7:
                paste("Probe <-", entry[2L])), file.path(pkg, "R/default.R"))
   stopifnot(identical(wrapper_index(file.path(pkg, "R/default.R"))$system("lib.rs", 2L), entry[1L]))
 }
+
+# One authored parameter can expand to several classes. A valid sibling
+# cannot cover up a missing wrapper comment, topic or rendered description.
+writeLines(c("/// @param n Number of steps.", "fn new(n: i32) {}"),
+           file.path(pkg, "src/rust/shared.rs"))
+shared <- function(type, doc = "#' @param n Number of steps.") {
+  c(sprintf("# Generated from Rust impl `%s` (shared.rs:10:6)", type),
+    sprintf("# %s::new (shared.rs:2:4)", type), paste("#' @name", type), doc,
+    paste(type, "<- new.env(parent = emptyenv())"))
+}
+shared_rows <- function(...) {
+  writeLines(c(shared("tick"), ...), file.path(pkg, "R/shared.R"))
+  x <- inventory(pkg, "shared.R")
+  x[x$file == "shared.rs", ]
+}
+writeLines(c("\\name{lost}", "\\arguments{\\item{n}{Other text.}}"), file.path(pkg, "man/lost.Rd"))
+partial <- shared_rows(shared("lost"), shared("absent"), shared("silent", "#' @noRd"),
+                       shared("blank", character()))
+stopifnot(nrow(partial) == 1L, partial$status == "review expansion")
+output <- capture.output(report_inventory(partial, report))
+stopifnot(startsWith(output[1L], "1 "), identical(output[-1L], readLines(report)),
+          grepl("lost.*review Rd", output[2L]), grepl("absent.*no topic", output[2L]),
+          grepl("blank.*review wrapper", output[2L]), !grepl("silent|tick", output[2L]))
+stopifnot(shared_rows(shared("silent", "#' @noRd"))$status == "rendered")
+
+# A surviving phrase is not enough: it must still describe the right argument.
+params <- c("x Left value.", "y Right value.", "a,b Both entries.", "... Other options.",
+            "n Steps.", "size Width.", "na.rm Remove missing values.")
+writeLines(c(paste("/// @param", params), "fn lookup() {}"), file.path(pkg, "src/rust/params.rs"))
+writeLines(c("# Generated from Rust fn `lookup` (params.rs:8:4)", "#' @name lookup",
+             paste("#' @param", params)), file.path(pkg, "R/params.R"))
+check_params <- function(left, right, group) {
+  writeLines(c("\\name{lookup}", "\\arguments{", left, right, group,
+               "\\item{...}{Other options.}", "\\item{na_rm}{Remove missing values.}", "}",
+               "\\description{Left value. Right value. \\describe{\\item{\\code{n}}{Steps.}}}",
+               "\\section{Methods}{\\subsection{Arguments}{\\describe{\\item{\\code{size}}{Width.}}}}"),
+             file.path(pkg, "man/lookup.Rd"))
+  x <- inventory(pkg, "params.R")
+  x$status[x$file == "params.rs"]
+}
+stopifnot(identical(check_params("\\item{x}{Right value.}", "\\item{y}{Left value.}",
+                                 "\\item{a}{Both entries.}"),
+                    c(rep("review Rd", 3L), rep("rendered", 3L), "review Rd")))
+stopifnot(identical(check_params("\\item{x}{Left value.}", "\\item{y}{Right value.}",
+                                 "\\item{a, b}{Both entries.}"),
+                    c(rep("rendered", 6L), "review Rd")))
+
+# Names can change between Rust and R. The Rust dots binding becomes `...`,
+# and a trait declaration can give the impl's parameter a different name.
+writeLines(c("/// @param rest Extra `Option`s.", "fn extras(rest: ...) {}",
+             "/// @param amount Added value.", "fn add(&mut self, amount: i32) {}"),
+           file.path(pkg, "src/rust/rename.rs"))
+writeLines(c("# Generated from Rust fn `extras` (rename.rs:2:4)",
+             "#' @param ... Extra `Option`s.", "extras <- function(...) {}",
+             "# Generated from Rust impl `Count` for `Adder` (rename.rs:3:6)",
+             "# <Adder as Count>::add (rename.rs:4:4)", "#' @rdname Adder",
+             "#' \\describe{\\item{\\code{n}}{Added value.}}",
+             "Adder$Count$add <- function(.mx_self, n) {}"), file.path(pkg, "R/rename.R"))
+renamed <- function(dots, amount) {
+  writeLines(c("\\name{extras}", paste0("\\arguments{\\item{", dots, "}{Extra \\code{Option}s.}}")),
+             file.path(pkg, "man/extras.Rd"))
+  writeLines(c("\\name{Adder}", paste0("\\description{\\describe{\\item{\\code{", amount,
+                                      "}}{Added value.}}}")), file.path(pkg, "man/Adder.Rd"))
+  x <- inventory(pkg, "rename.R")
+  x$status[x$file == "rename.rs"]
+}
+stopifnot(all(renamed("...", "n") == "rendered"), all(renamed("rest", "amount") == "review Rd"))
+
+# Section moves preserve every word on the page but lose the intended help.
+prose <- c("@description Overview.", "@details More information.", "@return A result.",
+           "@returns Another result.", "@examples show_it(2)")
+writeLines(c(paste("///", prose), "fn show_it() {}"), file.path(pkg, "src/rust/prose.rs"))
+writeLines(c("# Generated from Rust fn `show_it` (prose.rs:6:4)", "#' @name show_it",
+             paste("#'", prose)), file.path(pkg, "R/prose.R"))
+prose_status <- function(...) {
+  writeLines(c("\\name{show_it}", ...), file.path(pkg, "man/show_it.Rd"))
+  x <- inventory(pkg, "prose.R")
+  x$status[x$file == "prose.rs"]
+}
+stopifnot(identical(prose_status("\\details{Overview.}", "\\description{More information.}",
+                                "\\examples{A result. Another result.}", "\\usage{show_it(2)}"),
+                    rep("review Rd", 5L)))
+stopifnot(identical(prose_status("\\description{Overview.}", "\\details{More information.}",
+                                "\\value{A \\code{result}. Another result.}",
+                                "\\examples{\\dontrun{show_it(2)}}"), rep("rendered", 5L)))
+
+# roxygen2's method description is the introduction, not its subsections.
+method_status <- function(intro, details, returns, examples) {
+  prose_status("\\section{Methods}{\\subsection{\\code{Probe$show_it()}}{", intro,
+               "\\subsection{Usage}{\\preformatted{show_it(2)}}",
+               paste0("\\subsection{Details}{", details, "}"),
+               paste0("\\subsection{Returns}{", returns, "}"),
+               paste0("\\subsection{Examples}{\\preformatted{", examples, "}}"), "}}")
+}
+stopifnot(identical(method_status("Overview.", "More information.", "A result. Another result.",
+                                 "show_it(2)"), rep("rendered", 5L)),
+          identical(method_status("More information.", "Overview.", "show_it(2)",
+                                 "A result. Another result."), rep("review Rd", 5L)))
+
+# Keep the words but move them away from the destination that owns the tag.
+writeLines(c("/// @concept sample family", "fn sample() {}",
+             "/// @describeIn sample Double each value.", "fn twice() {}",
+             "/// @describeIn sample Print each value.", "fn display() {}",
+             "/// @field count Total entries.", "impl Tally {}"),
+           file.path(pkg, "src/rust/named.rs"))
+writeLines(c("# Generated from Rust fn `sample` (named.rs:2:4)", "#' @concept sample family",
+             "sample <- function(x) {}", "# Generated from Rust fn `twice` (named.rs:4:4)",
+             "#' @describeIn sample Double each", "#' value.", "twice <- function(x) {}",
+             "# Generated from Rust fn `display` (named.rs:6:4)",
+             "#' @method print Sample", "#' @describeIn sample Print each value.",
+             "print.Sample <- function(x) {}", "# Generated from Rust impl `Tally` (named.rs:8:6)",
+             "#' @name Tally", "#' @field count Total entries.", "Tally <- R6::R6Class('Tally')"),
+           file.path(pkg, "R/named.R"))
+named_status <- function(concept, twice, display, fields, heading = "Functions") {
+  writeLines(c("\\name{sample}", "\\description{A sample family.}", concept,
+               paste0("\\section{", heading, "}{\\itemize{"),
+               paste0("\\item \\code{twice()}: ", twice),
+               paste0("\\item \\code{print(Sample)}: ", display), "}}"),
+             file.path(pkg, "man/sample.Rd"))
+  writeLines(c("\\name{Tally}", fields), file.path(pkg, "man/Tally.Rd"))
+  x <- inventory(pkg, "named.R")
+  x$status[x$file == "named.rs"]
+}
+wrong <- named_status("\\concept{sample family extension}", "Print each value.", "Double each value.",
+                      "\\arguments{\\item{count}{Total entries.}}")
+stopifnot(identical(wrong, rep("review Rd", 4L)))
+valid <- named_status("\\concept{sample family}", "Double each\nvalue.", "Print each value.",
+                      "\\section{Public fields}{\\describe{\\item{\\code{count}}{Total entries.}}}")
+stopifnot(identical(valid, rep("rendered", 4L)))
+
+# A punctuation change creates another index key. A similarly shaped list
+# outside the generated Functions/Methods section isn't a mini-description.
+other <- named_status("\\concept{sample-family}", "Double each value.", "Print each value.",
+                      "\\section{Active bindings}{\\describe{\\item{\\code{count}}{Total entries.}}}",
+                      heading = "See also")
+stopifnot(identical(other, c(rep("review Rd", 3L), "rendered")))
+# The right label and text on a different topic must not satisfy @describeIn.
+writeLines(c("\\name{elsewhere}", "\\alias{twice}",
+             "\\section{Functions}{\\itemize{\\item \\code{twice()}: Double each value.}}"),
+           file.path(pkg, "man/elsewhere.Rd"))
+misplaced <- named_status("\\concept{sample family}", "Different text.", "Print each value.",
+                          "\\section{Active bindings}{\\describe{\\item{\\code{count}}{Total entries.}}}")
+stopifnot(identical(misplaced, c("rendered", "review Rd", "rendered", "rendered")))
