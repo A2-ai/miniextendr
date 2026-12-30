@@ -550,6 +550,19 @@ pub unsafe fn __mx_call<const N: usize>(
         // the C wrapper left the protect stack as it found it.
         unsafe { sys::Rf_unprotect_unchecked(1) };
     }
+    // SAFETY: the frame is live and no caller holds anything to drop.
+    unsafe { finish_return(value, frame) }
+}
+
+/// Share the protected marker check rather than inlining it into every
+/// instantiation of `__mx_call`. Ordinary returns still need no protection.
+///
+/// # Safety
+///
+/// As for [`__mx_call`]. The result may be unrooted, so nothing may allocate
+/// before the candidate is protected. A lazy marker or a raise can jump out.
+#[inline(never)]
+unsafe fn finish_return(value: SEXP, frame: SEXP) -> SEXP {
     if !crate::error_value::is_condition_candidate(value) {
         return value;
     }
