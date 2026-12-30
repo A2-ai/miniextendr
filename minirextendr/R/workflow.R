@@ -93,7 +93,7 @@ miniextendr_configure <- function(path = ".") {
 #' `R/<pkg>-wrappers.R` is written by the wrapper-gen rule of the package's
 #' `Makevars`, which loads the freshly linked shared object and asks it for the
 #' R side of every `#[miniextendr]` item. Its roxygen `@export` tags are what
-#' [devtools::document()] reads to write `NAMESPACE`, and its doc comments are
+#' [roxygen2::roxygenise()] reads to write `NAMESPACE`, and its doc comments are
 #' what `man/` is rendered from. Installing first therefore shipped a
 #' `NAMESPACE` and `man/` that were one build behind the Rust sources: a new
 #' export was missing from the installed image until a second build (#860), a
@@ -108,8 +108,9 @@ miniextendr_configure <- function(path = ".") {
 #' a throwaway library that links `src/<pkg>.so`, regenerates
 #' `R/<pkg>-wrappers.R` and `src/rust/wasm_registry.rs` from it in place, and
 #' never loads the namespace, so a stale `NAMESPACE` cannot fail it. Step 4's
-#' `document()` reads the current wrappers; its own `pkgload::load_all()`
-#' compile finds the library linked and the wrappers generated from it. Step 5
+#' `roxygenise()` reads the current wrappers and loads that same library with
+#' `pkgload::load_all(compile = FALSE)`, avoiding a second temporary install.
+#' Explicit `source` and `installed` roxygen loaders are respected. Step 5
 #' installs the package once, in place (`R CMD INSTALL`), with `NAMESPACE`,
 #' `man/` and the wrappers already in their final form; it reuses Step 3's
 #' Cargo build. It installs no dependencies: Step 3 already needed them, and
@@ -117,11 +118,11 @@ miniextendr_configure <- function(path = ".") {
 #' needs no special case:
 #' Step 3 writes its first wrappers file the same way.
 #'
-#' `document()` loads the package from source through `pkgload::load_all()`
+#' By default roxygen2 loads the package from source through `pkgload::load_all()`
 #' and leaves that development namespace registered in the session. Its export
 #' table is the `NAMESPACE` as it stood *before* roxygen2 rewrote it, so a
 #' `library()` call in the same session would attach an image missing every
-#' export the build just added. The workflow unloads it after `document()`;
+#' export the build just added. The workflow unloads it after roxygen2;
 #' `library()` then loads the installed package (or, with `install = FALSE`,
 #' `load_all()` reads the current `NAMESPACE`).
 #'
@@ -143,7 +144,7 @@ miniextendr_configure <- function(path = ".") {
 #' @param path Path to the R package root, or `NULL` to use the active project.
 #' @param install Whether to run the final `R CMD INSTALL`. If `FALSE`, the
 #'   workflow stops after roxygen2: autoconf, configure, the compile with
-#'   wrapper regeneration and `document()` still run, so the source tree is
+#'   wrapper regeneration and roxygen2 still run, so the source tree is
 #'   current, but nothing is installed.
 #' @return Invisibly returns TRUE on success
 #' @export
@@ -155,6 +156,13 @@ miniextendr_build <- function(path = ".", install = TRUE) {
   pkg_path <- usethis::proj_get()
   has_devtools <- requireNamespace("devtools", quietly = TRUE)
   warn_release_leftovers(pkg_path)
+
+  # Like devtools::document(), save IDE edits, but before we compile the DLL
+  # that documentation will reuse, not between compilation and loading.
+  if (has_devtools && interactive() && requireNamespace("rstudioapi", quietly = TRUE) &&
+      rstudioapi::hasFun("documentSaveAll")) {
+    rstudioapi::documentSaveAll()
+  }
 
   cli::cli_h2("Step 1: autoconf")
   miniextendr_autoconf()
@@ -173,8 +181,14 @@ miniextendr_build <- function(path = ".", install = TRUE) {
   cli::cli_alert_success("Compiled the crate and regenerated {.path R/*-wrappers.R}")
 
   cli::cli_h2("Step 4: roxygen2 (update NAMESPACE + man pages)")
-  devtools::document(pkg_path)
-  unload_dev_namespace(pkg_path)
+  # devtools::document() doesn't forward roxygen2's load_code argument.
+  tryCatch(
+    withr::with_envvar(devtools::r_env_vars(), {
+      roxygen2::roxygenise(pkg_path, load_code = load_compiled_package)
+      pkgload::dev_topic_index_reset(unname(get_package_name()))
+    }),
+    finally = unload_dev_namespace(pkg_path)
+  )
   cli::cli_alert_success("Updated NAMESPACE and documentation")
 
   if (install) {
@@ -185,6 +199,32 @@ miniextendr_build <- function(path = ".", install = TRUE) {
 
   cli::cli_alert_success("Build complete!")
   invisible(TRUE)
+}
+
+#' Load a just-compiled package for roxygen2
+#'
+#' Only for Step 4 of [miniextendr_build()]. Makevars deliberately stays newer
+#' than the DLL so a regular `load_all()` checks for changes in Rust. Here the
+#' preceding compile has already made that check and refreshed the wrappers.
+#'
+#' @param path Package root supplied by roxygen2.
+#' @return The environment in which roxygen2 should evaluate documentation.
+#' @keywords internal
+load_compiled_package <- function(path) {
+  # Read the resolved option here, after roxygen2 has processed the package's
+  # metadata, rather than sourcing man/roxygen/meta.R a second time.
+  loader <- roxygen2::roxy_meta_get("load", "pkgload")
+  if (identical(loader, "source")) return(roxygen2::load_source(path))
+  if (identical(loader, "installed")) return(roxygen2::load_installed(path))
+  if (!identical(loader, "pkgload")) {
+    cli::cli_abort("Unknown roxygen2 load option: {.val {loader}}.")
+  }
+  loaded <- pkgload::load_all(path, helpers = FALSE, attach_testthat = FALSE, compile = FALSE)
+  # With compile = FALSE pkgload warns instead of aborting on a DLL load error.
+  if (!length(loaded$dll)) {
+    cli::cli_abort("Failed to load the compiled DLL for documentation in {.path {path}}.")
+  }
+  loaded$env
 }
 
 #' Unload the development namespace roxygen2 left loaded
@@ -221,7 +261,7 @@ unload_dev_namespace <- function(pkg_path) {
 #' regenerates the wrappers whenever the library was relinked or the wrappers
 #' file is missing. Nothing here loads the package namespace, so a NAMESPACE
 #' that still exports a removed or renamed function cannot fail it (#1288);
-#' `document()` reconciles NAMESPACE next. On a brand-new package this is
+#' roxygen2 reconciles NAMESPACE next. On a brand-new package this is
 #' also what writes the first wrappers file (#822).
 #'
 #' @param pkg_path Absolute path to the package root.

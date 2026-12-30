@@ -28,6 +28,7 @@ Suggests:
     rcmdcheck,
     rmarkdown,
     roxygen2,
+    rstudioapi,
     S7,
     testthat (>= 3.0.0),
     withr,
