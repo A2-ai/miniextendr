@@ -270,3 +270,34 @@ renamed <- function(dots, amount) {
   x$status[x$file == "rename.rs"]
 }
 stopifnot(all(renamed("...", "n") == "rendered"), all(renamed("rest", "amount") == "review Rd"))
+
+# Section moves preserve every word on the page but lose the intended help.
+prose <- c("@description Overview.", "@details More information.", "@return A result.",
+           "@returns Another result.", "@examples show_it(2)")
+writeLines(c(paste("///", prose), "fn show_it() {}"), file.path(pkg, "src/rust/prose.rs"))
+writeLines(c("# Generated from Rust fn `show_it` (prose.rs:6:4)", "#' @name show_it",
+             paste("#'", prose)), file.path(pkg, "R/prose.R"))
+prose_status <- function(...) {
+  writeLines(c("\\name{show_it}", ...), file.path(pkg, "man/show_it.Rd"))
+  x <- inventory(pkg, "prose.R")
+  x$status[x$file == "prose.rs"]
+}
+stopifnot(identical(prose_status("\\details{Overview.}", "\\description{More information.}",
+                                "\\examples{A result. Another result.}", "\\usage{show_it(2)}"),
+                    rep("review Rd", 5L)))
+stopifnot(identical(prose_status("\\description{Overview.}", "\\details{More information.}",
+                                "\\value{A \\code{result}. Another result.}",
+                                "\\examples{\\dontrun{show_it(2)}}"), rep("rendered", 5L)))
+
+# roxygen2's method description is the introduction, not its subsections.
+method_status <- function(intro, details, returns, examples) {
+  prose_status("\\section{Methods}{\\subsection{\\code{Probe$show_it()}}{", intro,
+               "\\subsection{Usage}{\\preformatted{show_it(2)}}",
+               paste0("\\subsection{Details}{", details, "}"),
+               paste0("\\subsection{Returns}{", returns, "}"),
+               paste0("\\subsection{Examples}{\\preformatted{", examples, "}}"), "}}")
+}
+stopifnot(identical(method_status("Overview.", "More information.", "A result. Another result.",
+                                 "show_it(2)"), rep("rendered", 5L)),
+          identical(method_status("More information.", "Overview.", "show_it(2)",
+                                 "A result. Another result."), rep("review Rd", 5L)))

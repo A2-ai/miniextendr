@@ -191,7 +191,7 @@ wrapper_index <- function(path) {
 # Ordinary arguments live in \arguments. Method docs also use \describe,
 # in the class description/details or an R6 Arguments subsection. Keep the
 # name (including dots and punctuation) paired with its own item body.
-rd_arguments <- function(path) {
+rd_arguments <- function(rd) {
   text <- function(x) trimws(paste(unlist(x), collapse = ""))
   visit <- function(node, methods = FALSE) {
     if (!is.list(node)) return(NULL)
@@ -207,7 +207,40 @@ rd_arguments <- function(path) {
     if (identical(tag, "\\description") || identical(tag, "\\details")) methods <- TRUE
     unlist(lapply(node, visit, methods = methods))
   }
-  visit(tools::parse_Rd(path))
+  visit(rd)
+}
+
+rd_destination <- c(description = "\\description", details = "\\details", examples = "\\examples",
+                    return = "\\value", returns = "\\value")
+
+# Keep each destination separate: a matching phrase in usage or in another
+# section (including another method's arguments) is not evidence for a tag.
+rd_sections <- function(rd) {
+  text <- function(x) words(paste(unlist(x), collapse = " "))
+  tagged <- function(x, tag) identical(attr(x, "Rd_tag"), tag)
+  sections <- character()
+  for (part in rd) {
+    tag <- attr(part, "Rd_tag")
+    if (tag %in% rd_destination) {
+      sections <- c(sections, setNames(text(part), tag))
+    }
+    # roxygen2 writes R6 method descriptions directly under the method
+    # heading, followed by separate Usage, Arguments, Details, etc. blocks.
+    if (!tagged(part, "\\section") || text(part[[1L]]) != "Methods") next
+    for (method in part[[2L]]) {
+      if (!tagged(method, "\\subsection")) next
+      if (!any(vapply(method[[1L]], tagged, logical(1), tag = "\\code"))) next
+      body <- method[[2L]]
+      subhead <- vapply(body, tagged, logical(1), tag = "\\subsection")
+      sections <- c(sections, "\\description" = text(body[!subhead]))
+      for (sub in body[subhead]) {
+        key <- switch(text(sub[[1L]]), Details = "\\details", Returns = "\\value",
+                      Examples = "\\examples", NULL)
+        if (!is.null(key)) sections <- c(sections, setNames(text(sub[[2L]]), key))
+      }
+    }
+  }
+  sections
 }
 
 page_index <- function(package) {
@@ -222,10 +255,15 @@ page_index <- function(package) {
   titles <- vapply(pages, function(lines) {
     words(paste(lines[startsWith(lines, "\\title{")], collapse = " "))
   }, character(1))
-  arguments <- lapply(paths, rd_arguments)
+  content <- lapply(paths, function(path) {
+    rd <- tools::parse_Rd(path)
+    list(arguments = rd_arguments(rd), sections = rd_sections(rd))
+  })
   function(targets) {
     ids <- unique(unlist(names_for[targets], use.names = FALSE))
-    list(text = text[ids], titles = titles[ids], arguments = unlist(arguments[ids]))
+    list(text = text[ids], titles = titles[ids],
+         arguments = unlist(lapply(content[ids], `[[`, "arguments")),
+         sections = unlist(lapply(content[ids], `[[`, "sections")))
   }
 }
 
@@ -303,6 +341,9 @@ inventory <- function(package, wrapper) {
       if (length(keys) == 1L && length(formal) == 1L) keys <- formal
       matched_names <- names(page$arguments)[grepl(marker, page$arguments, fixed = TRUE)]
       if (all(keys %in% matched_names)) return("rendered")
+    } else if (tag %in% names(rd_destination)) {
+      section <- page$sections[names(page$sections) == rd_destination[[tag]]]
+      if (any(grepl(marker, section, fixed = TRUE))) return("rendered")
     } else if (any(grepl(marker, page$text, fixed = TRUE))) return("rendered")
     if (all(vapply(matched, `[[`, logical(1), "suppressed"))) return("noRd")
     if (!length(page$text)) return("no topic")
