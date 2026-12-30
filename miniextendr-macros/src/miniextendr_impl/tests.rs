@@ -5658,9 +5658,59 @@ fn s7_field_syntax_and_no_package_are_opt_in() {
     ] {
         assert!(wrapper.contains(expected), "{expected}: {wrapper}");
     }
-    // Unregistered like every other method of the class.
+    // Unregistered, R would find them nowhere.
     let (hidden, _) = class("s7(field_syntax), noexport");
-    assert!(!hidden.contains("@exportS3Method") && hidden.contains("`$.Score`"));
+    assert!(hidden.contains("#' @noRd\n#' @method $ Score\n#' @export\n"));
+    assert_eq!(
+        class("s7(no_package = true, field_syntax = false)").1,
+        class("s7(no_package)").1
+    );
+}
+
+#[test]
+fn s7_field_syntax_refuses_a_second_method() {
+    for attr in [
+        "r_name = \"$\"",
+        "s7(generic = \"names\")",
+        "s7(generic = \"utils::.DollarNames\")",
+        "as = \"list\"",
+    ] {
+        let parse = |class: &str| {
+            ParsedImpl::parse(
+                syn::parse_str(class).unwrap(),
+                syn::parse_str(&format!(
+                    "impl Score {{ #[miniextendr({attr})] pub fn read(&self) -> Vec<i32> {{ vec![] }} }}"
+                ))
+                .unwrap(),
+            )
+        };
+        parse("s7").expect(attr);
+        let err = parse("s7(field_syntax)").expect_err(attr).to_string();
+        assert!(
+            err.contains("`s7(field_syntax)` generates"),
+            "{attr}: {err}"
+        );
+    }
+}
+
+#[test]
+fn s7_properties_keep_the_declaration_order() {
+    let parsed = parse_impl(
+        ClassSystem::S7,
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s7(getter))]
+                pub fn steps(&self) -> i32 { 1 }
+                #[miniextendr(s7(getter))]
+                pub fn area(&self) -> i32 { 1 }
+                #[miniextendr(s7(setter, prop = "steps"))]
+                pub fn set_steps(&mut self, value: i32) {}
+            }
+        },
+    );
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    let at = |name: &str| wrapper.find(name).expect(name);
+    assert!(at("    steps = S7::new_property(") < at("    area = S7::new_property("));
 }
 
 #[test]

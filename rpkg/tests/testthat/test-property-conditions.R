@@ -86,6 +86,30 @@ test_that("s7(field_syntax) reads and writes the properties like list fields", {
     expect_error(x[[i]] <- 1, class = "miniextendr_no_field")
   }
   expect_error(x[["label", "size"]])
+  expect_no_warning(try(x[[c]], silent = TRUE))
+})
+
+test_that("s7(field_syntax) covers unexported classes, r_data fields and subclasses", {
+  # In declaration order.
+  steps <- S7Steps("x")
+  expect_identical(names(steps), c("steps", "own_steps"))
+  expect_identical(steps[[1]], "x")
+  expect_error(steps$steps <- character(), "steps must not be empty")
+
+  slots <- S7Slots(2L)
+  expect_setequal(names(slots), c("width", "double_width"))
+  slots$width <- 5L
+  expect_identical(slots$double_width, 10L)
+
+  Tagged <- S7::new_class("Tagged",
+    parent = S7Fields, properties = list(tag = S7::class_character),
+    constructor = function(tag) S7::new_object(S7Fields("a", 2L), tag = tag)
+  )
+  x <- Tagged("t")
+  expect_identical(names(x), c("label", "size", "tag"))
+  x$tag <- "u"
+  expect_identical(as.list(x), list(label = "a", size = 2L, tag = "u"))
+  expect_error(x$nope, "`nope` is not a field of `Tagged`")
 })
 
 test_that("s7(no_package) gives the class attribute its short name", {

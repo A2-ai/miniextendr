@@ -545,8 +545,8 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         doc: Option<String>,
     }
 
-    let mut properties: std::collections::BTreeMap<String, S7Property> =
-        std::collections::BTreeMap::new();
+    // In declaration order, which R shows and `x[[1]]` counts in.
+    let mut properties: Vec<S7Property> = Vec::new();
     let mut property_method_idents: std::collections::HashSet<String> =
         std::collections::HashSet::new();
 
@@ -567,18 +567,25 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
             property_method_idents.insert(method_ident.clone());
 
-            let entry = properties.entry(prop_name.clone()).or_insert(S7Property {
-                name: prop_name,
-                getter_method_ident: None,
-                setter_method_ident: None,
-                validator_method_ident: None,
-                class_type: None,
-                default_value: None,
-                required: false,
-                frozen: false,
-                deprecated: None,
-                doc: None,
-            });
+            let index = properties
+                .iter()
+                .position(|p| p.name == prop_name)
+                .unwrap_or_else(|| {
+                    properties.push(S7Property {
+                        name: prop_name,
+                        getter_method_ident: None,
+                        setter_method_ident: None,
+                        validator_method_ident: None,
+                        class_type: None,
+                        default_value: None,
+                        required: false,
+                        frozen: false,
+                        deprecated: None,
+                        doc: None,
+                    });
+                    properties.len() - 1
+                });
+            let entry = &mut properties[index];
 
             if attrs.s7.getter {
                 entry.getter_method_ident = Some(method_ident.clone());
@@ -642,7 +649,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
     // Collect unique S7 class types used in properties
     let mut class_imports: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for prop in properties.values() {
+    for prop in &properties {
         if let Some(ref class_type) = prop.class_type {
             // Extract class name from "S7::class_xxx" or "NULL | S7::class_xxx"
             for part in class_type.split('|') {
@@ -773,7 +780,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         } else {
             std::collections::HashSet::new()
         };
-        for prop in properties.values() {
+        for prop in &properties {
             if constructor_param_names.contains(&prop.name) {
                 continue; // already documented as @param above
             }
@@ -854,7 +861,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     let mut validate_new = Vec::new();
 
     // Generate computed/dynamic properties
-    for prop in properties.values() {
+    for prop in &properties {
         // Generate property definition
         let mut prop_parts = Vec::new();
 
@@ -1106,7 +1113,6 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         lines.extend(super::field_syntax::s7_field_methods(
             parsed_impl,
             !class_has_no_rd,
-            !parsed_impl.noexport,
         ));
     }
     w.head = std::mem::take(&mut lines);

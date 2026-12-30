@@ -1145,10 +1145,17 @@ r@length         # 10 (length preserved)
 | `s7(no_package)` | Defines the class with `package = NULL`: `class(x)` starts with `"Point"` instead of `"mypkg::Point"`. |
 
 `field_syntax` goes through the properties, so getters, setters, validators,
-`s7(r_data_accessors)` fields and a subclass's own properties all take part.
-`.ptr` stays hidden, from `x@` completion too. A name that is no property
-raises a `miniextendr_no_field` error that lists the properties. Names match
-exactly.
+`s7(r_data_accessors)` fields and the properties of a subclass written in R all
+take part. That is why S7 has its own switch, where S3, S4 and env classes get
+their field syntax from `r_data_accessors`. `.ptr` stays hidden, from `x@`
+completion too. A name that is no property raises a `miniextendr_no_field`
+error that lists the properties. Names match exactly.
+
+Properties stand in the order the impl block declares them, so a new one in
+the middle shifts the positions after it. `length(x)` is 1, as for every S7
+object: use `length(names(x))`, or `as.list(x)` for functions such as
+`mapply()`. The methods are registered for a `noexport` class too. Defining
+one of them yourself, `names` for example, is a compile error.
 
 With `no_package`, `inherits(x, "Point")` is `TRUE`, and S3 methods written
 for `Point` in other packages or scripts are found. S7 puts the package in the

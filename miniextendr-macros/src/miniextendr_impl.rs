@@ -1452,17 +1452,19 @@ impl syn::parse::Parse for ImplAttrs {
                                 }
                                 s7_parent_args = Some(value);
                             }
-                            "abstract" => {
-                                if content.peek(syn::Token![=]) {
+                            "abstract" | "no_package" | "field_syntax" => {
+                                let flag = match key_str.as_str() {
+                                    "abstract" => &mut s7_abstract,
+                                    "no_package" => &mut s7_no_package,
+                                    _ => &mut s7_field_syntax,
+                                };
+                                *flag = if content.peek(syn::Token![=]) {
                                     let _: syn::Token![=] = content.parse()?;
-                                    let value: syn::LitBool = content.parse()?;
-                                    s7_abstract = value.value();
+                                    content.parse::<syn::LitBool>()?.value()
                                 } else {
-                                    s7_abstract = true;
-                                }
+                                    true
+                                };
                             }
-                            "no_package" => s7_no_package = true,
-                            "field_syntax" => s7_field_syntax = true,
                             "r_data_accessors" => {
                                 r_data_accessors =
                                     parse_r_data_accessors_value(&content, &key, ClassSystem::S7)?;

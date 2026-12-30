@@ -4486,19 +4486,23 @@ const VALUE_HELPER: &str = r#".miniextendr_value <- function(.val, .call_default
 "#;
 
 /// The property names of an object with `s7(field_syntax)`, and the check of
-/// one index against them.
+/// one index against them. `S7::prop_names()` gives the same names, more than
+/// ten times slower.
 #[cfg(not(target_arch = "wasm32"))]
-const S7_FIELD_HELPERS: &str = r#".miniextendr_s7_fields <- function(x) setdiff(S7::prop_names(x), ".ptr")
+const S7_FIELD_HELPERS: &str = r#".miniextendr_s7_fields <- function(x) {
+  fields <- names(S7::S7_class(x)@properties)
+  fields[fields != ".ptr"]
+}
 .miniextendr_s7_field <- function(x, i, env) {
   fields <- .miniextendr_s7_fields(x)
-  if (length(i) == 1L && !is.na(i)) {
+  if (length(i) == 1L) {
     if (is.character(i) && i %in% fields) return(i)
     if (is.numeric(i) && i %in% seq_along(fields)) return(fields[[i]])
   }
   shown <- if (is.character(i) && length(i) == 1L) i else deparse1(i)
+  known <- if (length(fields)) paste0("its fields are ", paste0("`", fields, "`", collapse = ", ")) else "it has none"
   stop(errorCondition(
-    sprintf("`%s` is not a field of `%s`; its fields are %s", shown, S7::S7_class(x)@name,
-      paste0("`", fields, "`", collapse = ", ")),
+    sprintf("`%s` is not a field of `%s`; %s", shown, S7::S7_class(x)@name, known),
     class = "miniextendr_no_field", call = .miniextendr_frame_call(env)))
 }
 "#;

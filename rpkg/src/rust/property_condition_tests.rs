@@ -5,6 +5,7 @@
 //! unchanged without a word, and a getter lambda handed R the condition object
 //! as the property's value. R6's private `deep_clone` stored it in the clone.
 
+use miniextendr_api::externalptr::RSidecar;
 use miniextendr_api::{ExternalPtr, IntoR, SEXP, miniextendr};
 
 /// An S7 class with an integer property and a fallible one.
@@ -48,7 +49,7 @@ pub struct S7Steps {
 }
 
 /// @noRd
-#[miniextendr(s7, noexport)]
+#[miniextendr(s7(field_syntax), noexport)]
 impl S7Steps {
     pub fn new(steps: Vec<String>) -> Self {
         Self { steps }
@@ -124,6 +125,32 @@ impl S7Fields {
     #[miniextendr(s7(getter))]
     pub fn size(&self) -> i32 {
         self.size
+    }
+}
+
+/// Field syntax over a `#[r_data]` field and a getter.
+#[derive(ExternalPtr)]
+#[externalptr(s7)]
+pub struct S7Slots {
+    #[r_data]
+    _r: RSidecar,
+    #[r_data]
+    pub width: i32,
+}
+
+/// @noRd
+#[miniextendr(s7(r_data_accessors, field_syntax), noexport)]
+impl S7Slots {
+    pub fn new(width: i32) -> Self {
+        Self {
+            _r: RSidecar,
+            width,
+        }
+    }
+
+    #[miniextendr(s7(getter))]
+    pub fn double_width(&self) -> i32 {
+        self.width * 2
     }
 }
 

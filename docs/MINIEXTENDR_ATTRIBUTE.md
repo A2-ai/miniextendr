@@ -1807,9 +1807,13 @@ impl MyClass { /* ... */ }
     parent = "ParentClass",
     abstract = true,
     r_data_accessors,
+    field_syntax,   // x$name, x[["name"]], names(x) over the properties
+    no_package,     // class(x) starts with "MyClass", not "pkg::MyClass"
 ))]
 impl MyClass { /* ... */ }
 ```
+
+See [Class Options](CLASS_SYSTEMS.md#class-options) for the last two.
 
 For a hand-written parent with required constructor arguments, supply the
 complete R argument list with `s7(parent = "pkg::Base", parent_args = "label = 'child'")`.

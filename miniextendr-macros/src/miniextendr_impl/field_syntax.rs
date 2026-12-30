@@ -1092,11 +1092,9 @@ pub(super) fn s4_field_methods(
 ///
 /// S3 methods, which come before S7's own refusals (`$.S7_object`). The
 /// wrapper writer also registers them for `pkg::Class`, the class attribute.
-pub(super) fn s7_field_methods(
-    parsed_impl: &ParsedImpl,
-    on_page: bool,
-    register: bool,
-) -> Vec<String> {
+/// They are registered for a `noexport` class too, as `S7::method<-` registers
+/// its other methods: unregistered, R would find them nowhere.
+pub(super) fn s7_field_methods(parsed_impl: &ParsedImpl, on_page: bool) -> Vec<String> {
     const FIELD: &str = ".miniextendr_s7_field";
     let class_name = parsed_impl.class_name();
     let x = ("x", "An object.");
@@ -1171,13 +1169,11 @@ pub(super) fn s7_field_methods(
                 } else {
                     lines.push("#' @noRd".to_string());
                 }
-                if register {
-                    lines.push(format!("#' @exportS3Method {generic} {class_name}"));
-                }
+                lines.push(format!("#' @exportS3Method {generic} {class_name}"));
                 bare
             }
             None => {
-                s3_method_doc(&mut lines, parsed_impl, generic, on_page, register, params);
+                s3_method_doc(&mut lines, parsed_impl, generic, on_page, true, params);
                 generic
             }
         };
@@ -1320,6 +1316,9 @@ const LIST_METHODS: &[&str] = &["length", "[", "c", "unlist", "with"];
 /// [`LIST_METHODS`]. Env classes have no check: their methods are not
 /// S3 methods.
 pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
+    if parsed_impl.s7_field_syntax {
+        return check_s7_collisions(parsed_impl);
+    }
     let writers = parsed_impl.r_data_accessors.writers();
     let generated: &[&str] = match (parsed_impl.class_system, writers) {
         _ if !parsed_impl.r_data_accessors.enabled() => return Ok(()),
@@ -1399,6 +1398,44 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
                 method.ident
             ),
         ));
+    }
+    Ok(())
+}
+
+/// The generics [`s7_field_methods`] writes methods for. An S7 method on one
+/// of them would win over the S3 method without a word, and disagree with the
+/// others about the fields.
+fn check_s7_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
+    const GENERATED: &[&str] = &[
+        "$",
+        "[[",
+        "$<-",
+        "[[<-",
+        "names",
+        "as.list",
+        ".DollarNames",
+        ".AtNames",
+    ];
+    for method in parsed_impl.instance_methods() {
+        let attrs = &method.method_attrs;
+        let generic = match (&attrs.as_coercion, &attrs.generic) {
+            (Some(target), _) => target.generic.to_string(),
+            (None, Some(generic)) => generic.clone(),
+            (None, None) => method.r_method_name(),
+        };
+        let bare = generic.rsplit("::").next().unwrap_or(&generic);
+        let property = attrs.s7.getter || attrs.s7.setter;
+        if !property && GENERATED.contains(&bare) {
+            return Err(syn::Error::new_spanned(
+                &method.ident,
+                format!(
+                    "`{}` defines the `{bare}` method of `{}`, which `s7(field_syntax)` generates \
+                     for the properties. Remove the method or the option.",
+                    method.ident,
+                    parsed_impl.class_name()
+                ),
+            ));
+        }
     }
     Ok(())
 }
