@@ -984,9 +984,9 @@ pub struct ParsedImpl {
     /// When true, marks this as an abstract S7 class that cannot be instantiated.
     /// Propagated from [`ImplAttrs::s7_abstract`].
     pub s7_abstract: bool,
-    /// `s7(no_package)`: `new_class(package = NULL)`, so the class attribute
+    /// `s7(unqualified_class)`: `new_class(package = NULL)`, so the class attribute
     /// is the short name.
-    pub s7_no_package: bool,
+    pub s7_unqualified_class: bool,
     /// `s7(field_syntax)`: `$`, `[[`, `names()` and `as.list()` over the
     /// S7 properties.
     pub s7_field_syntax: bool,
@@ -1074,9 +1074,9 @@ pub struct ImplAttrs {
     pub s7_parent_args: Option<syn::LitStr>,
     /// S7 abstract class flag. Abstract classes cannot be instantiated.
     pub s7_abstract: bool,
-    /// `s7(no_package)`: `new_class(package = NULL)`, so the class attribute
+    /// `s7(unqualified_class)`: `new_class(package = NULL)`, so the class attribute
     /// is the short name.
-    pub s7_no_package: bool,
+    pub s7_unqualified_class: bool,
     /// `s7(field_syntax)`: `$`, `[[`, `names()` and `as.list()` over the
     /// S7 properties.
     pub s7_field_syntax: bool,
@@ -1172,7 +1172,7 @@ impl syn::parse::Parse for ImplAttrs {
         let mut s7_parent = None;
         let mut s7_parent_args = None;
         let mut s7_abstract = false;
-        let mut s7_no_package = false;
+        let mut s7_unqualified_class = false;
         let mut s7_field_syntax = false;
         let mut r_data_accessors = RDataAccessors::Off;
         let mut field_lookup: Option<(FieldLookup, proc_macro2::Span)> = None;
@@ -1452,10 +1452,10 @@ impl syn::parse::Parse for ImplAttrs {
                                 }
                                 s7_parent_args = Some(value);
                             }
-                            "abstract" | "no_package" | "field_syntax" => {
+                            "abstract" | "unqualified_class" | "field_syntax" => {
                                 let flag = match key_str.as_str() {
                                     "abstract" => &mut s7_abstract,
-                                    "no_package" => &mut s7_no_package,
+                                    "unqualified_class" => &mut s7_unqualified_class,
                                     _ => &mut s7_field_syntax,
                                 };
                                 *flag = if content.peek(syn::Token![=]) {
@@ -1476,7 +1476,7 @@ impl syn::parse::Parse for ImplAttrs {
                                 return Err(syn::Error::new(
                                     key.span(),
                                     format!(
-                                        "unknown s7 option: {} (expected parent, parent_args, abstract, no_package, field_syntax, r_data_accessors)",
+                                        "unknown s7 option: {} (expected parent, parent_args, abstract, unqualified_class, field_syntax, r_data_accessors)",
                                         key_str
                                     ),
                                 ));
@@ -1699,7 +1699,7 @@ impl syn::parse::Parse for ImplAttrs {
             s7_parent,
             s7_parent_args,
             s7_abstract,
-            s7_no_package,
+            s7_unqualified_class,
             s7_field_syntax,
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
@@ -3456,7 +3456,7 @@ impl ParsedImpl {
             s7_parent: attrs.s7_parent,
             s7_parent_args: attrs.s7_parent_args,
             s7_abstract: attrs.s7_abstract,
-            s7_no_package: attrs.s7_no_package,
+            s7_unqualified_class: attrs.s7_unqualified_class,
             s7_field_syntax: attrs.s7_field_syntax,
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
@@ -3619,7 +3619,7 @@ impl ParsedImpl {
                 }
                 for (name, set) in [
                     ("abstract", self.s7_abstract),
-                    ("no_package", self.s7_no_package),
+                    ("unqualified_class", self.s7_unqualified_class),
                     ("field_syntax", self.s7_field_syntax),
                 ] {
                     if set {

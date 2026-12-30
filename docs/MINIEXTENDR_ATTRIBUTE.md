@@ -1807,8 +1807,8 @@ impl MyClass { /* ... */ }
     parent = "ParentClass",
     abstract = true,
     r_data_accessors,
-    field_syntax,   // x$name, x[["name"]], names(x) over the properties
-    no_package,     // class(x) starts with "MyClass", not "pkg::MyClass"
+    field_syntax,      // x$name, x[["name"]], names(x) over the properties
+    unqualified_class, // class(x) starts with "MyClass", not "pkg::MyClass"
 ))]
 impl MyClass { /* ... */ }
 ```

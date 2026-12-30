@@ -490,7 +490,7 @@ fn s3_methods_of_s7_classes_get_the_qualified_name() {
     }
 }
 
-/// `s7(no_package)`: the class attribute is the short name already.
+/// `s7(unqualified_class)`: the class attribute is the short name already.
 #[test]
 fn a_class_without_a_package_needs_one_registration() {
     let method = "#' @method format Shape\n#' @export\nf <- function(x, ...) 1\n";

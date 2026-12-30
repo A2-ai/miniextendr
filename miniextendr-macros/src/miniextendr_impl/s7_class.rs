@@ -832,7 +832,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         ));
     }
 
-    if parsed_impl.s7_no_package {
+    if parsed_impl.s7_unqualified_class {
         lines.push("  package = NULL,".to_string());
     }
     if parsed_impl.s7_abstract {

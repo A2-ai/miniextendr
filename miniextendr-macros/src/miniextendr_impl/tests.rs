@@ -16,7 +16,7 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         s7_parent: None,
         s7_parent_args: None,
         s7_abstract: false,
-        s7_no_package: false,
+        s7_unqualified_class: false,
         s7_field_syntax: false,
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
@@ -5639,7 +5639,7 @@ fn s7_setter_return_type_decides_where_the_value_goes() {
 }
 
 #[test]
-fn s7_field_syntax_and_no_package_are_opt_in() {
+fn s7_field_syntax_and_unqualified_class_are_opt_in() {
     let class = |attr: &str| {
         let parsed = ParsedImpl::parse(
             syn::parse_str(attr).unwrap(),
@@ -5652,10 +5652,10 @@ fn s7_field_syntax_and_no_package_are_opt_in() {
     };
     let (plain, settings) = class("s7");
     assert!(!plain.contains("package = NULL") && !plain.contains("miniextendr_s7_field"));
-    assert!(!settings.contains("no_package"), "{settings}");
+    assert!(!settings.contains("unqualified_class"), "{settings}");
 
-    let (wrapper, settings) = class("s7(no_package, field_syntax)");
-    assert!(settings.contains("no_package") && settings.contains("field_syntax"));
+    let (wrapper, settings) = class("s7(unqualified_class, field_syntax)");
+    assert!(settings.contains("unqualified_class") && settings.contains("field_syntax"));
     for expected in [
         "Score <- S7::new_class(\"Score\",\n  package = NULL,\n",
         "#' @method $ Score\n#' @export\n`$.Score` <- function(x, name) {\n",
@@ -5668,8 +5668,8 @@ fn s7_field_syntax_and_no_package_are_opt_in() {
     let (hidden, _) = class("s7(field_syntax), noexport");
     assert!(hidden.contains("#' @noRd\n#' @method $ Score\n#' @export\n"));
     assert_eq!(
-        class("s7(no_package = true, field_syntax = false)").1,
-        class("s7(no_package)").1
+        class("s7(unqualified_class = true, field_syntax = false)").1,
+        class("s7(unqualified_class)").1
     );
 }
 

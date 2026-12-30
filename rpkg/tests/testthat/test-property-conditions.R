@@ -112,7 +112,7 @@ test_that("s7(field_syntax) covers unexported classes, r_data fields and subclas
   expect_error(x$nope, "`nope` is not a field of `Tagged`")
 })
 
-test_that("s7(no_package) gives the class attribute its short name", {
+test_that("s7(unqualified_class) gives the class attribute its short name", {
   p <- S7Unqualified(1)
   expect_identical(class(p), c("S7Unqualified", "S7_object"))
   expect_true(inherits(p, "S7Unqualified"))

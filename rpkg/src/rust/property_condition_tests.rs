@@ -162,7 +162,7 @@ pub struct S7Unqualified {
 
 /// @title S7 class with a short class attribute
 /// @description A point that `inherits()` knows by its short name.
-#[miniextendr(s7(no_package, field_syntax), internal)]
+#[miniextendr(s7(unqualified_class, field_syntax), internal)]
 impl S7Unqualified {
     /// @param x The coordinate.
     pub fn new(x: f64) -> Self {

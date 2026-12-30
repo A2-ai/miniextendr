@@ -3798,7 +3798,7 @@ fn register_s3_methods_of_s7_classes(
         return content.to_owned();
     }
 
-    // The class attribute of an `s7(no_package)` class is the short name, so
+    // The class attribute of an `s7(unqualified_class)` class is the short name, so
     // the first entry is the only one it needs.
     let unqualified: HashSet<&str> = s7_classes
         .iter()

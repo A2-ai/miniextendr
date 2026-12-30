@@ -1142,7 +1142,7 @@ r@length         # 10 (length preserved)
 | Option | Effect |
 |--------|--------|
 | `s7(field_syntax)` | The properties can also be read and written as `x$name` and `x[["name"]]`, by position (`x[[1]]`), and listed with `names(x)` and `as.list(x)`. |
-| `s7(no_package)` | Defines the class with `package = NULL`: `class(x)` starts with `"Point"` instead of `"mypkg::Point"`. |
+| `s7(unqualified_class)` | Defines the class with `package = NULL`: `class(x)` starts with `"Point"` instead of `"mypkg::Point"`. |
 
 `field_syntax` goes through the properties, so getters, setters, validators,
 `s7(r_data_accessors)` fields and the properties of a subclass written in R all
@@ -1157,7 +1157,7 @@ object: use `length(names(x))`, or `as.list(x)` for functions such as
 `mapply()`. The methods are registered for a `noexport` class too. Defining
 one of them yourself, `names` for example, is a compile error.
 
-With `no_package`, `inherits(x, "Point")` is `TRUE`, and S3 methods written
+With `unqualified_class`, `inherits(x, "Point")` is `TRUE`, and S3 methods written
 for `Point` in other packages or scripts are found. S7 puts the package in the
 name to keep classes of different packages apart, so use it only when code
 relies on the short name.
