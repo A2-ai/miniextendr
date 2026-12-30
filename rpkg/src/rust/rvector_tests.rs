@@ -39,6 +39,11 @@ pub fn rvector_zip_sub(x: RVector<f64>, y: RVector<f64>) -> Result<RVector<f64>,
 }
 
 #[miniextendr(noexport)]
+pub fn rvector_dot(x: RVector<f64>, y: RVector<f64>) -> Result<f64, SexpError> {
+    x.try_zip_fold(&y, 0.0, |sum, a, b| Ok(sum + a * b))
+}
+
+#[miniextendr(noexport)]
 pub fn rvector_nullable_sqrt(x: RVector<Option<f64>>) -> RVector<Option<f64>> {
     x.map(|v| v.map(f64::sqrt))
 }

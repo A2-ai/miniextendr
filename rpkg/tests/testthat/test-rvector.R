@@ -264,6 +264,19 @@ test_that("lazy zip pairs by position and only broadcasts scalars", {
   expect_identical(readRDS(path), list(c(0, 18, NA_real_, NaN), c(9, 18, NA_real_, NaN)))
 })
 
+test_that("paired folds reduce only matching vectors or scalar broadcasts", {
+  dot <- miniextendr:::rvector_dot
+  x <- as.double(seq_len(513L))
+  y <- miniextendr:::rvector_map(x, 2)
+  expect_identical(dot(x, y), sum(x * y))
+  expect_identical(dot(y, y), sum(y * y))
+  expect_identical(dot(2, y), sum(2 * y))
+  expect_identical(dot(y, 2), sum(y * 2))
+  expect_identical(dot(numeric(), 1), 0)
+  expect_identical(dot(1, numeric()), 0)
+  expect_error(dot(x, c(1, 2)), "equal lengths or a scalar.*513 and 2")
+})
+
 test_that("both zip operands participate in mutable borrow checks", {
   x <- c(4, 8)
   y <- c(1, 2)

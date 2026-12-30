@@ -2580,6 +2580,196 @@ fn bounded_scan_can_reenter_r_or_stop_early() {
 }
 
 #[test]
+fn zip_fold_reads_only_the_two_columns_in_blocks_and_stops_on_reducer_error() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new([Cell::new(0), Cell::new(0)]);
+        let [x, y] = [0, 1].map(|j| {
+            let reads = reads.clone();
+            RVector::indexed_fn(600, move |i| {
+                reads[j].set(reads[j].get() + 1);
+                i32::try_from(i + j).unwrap()
+            })
+            .unwrap()
+        });
+        let mut visited = Vec::new();
+        let err = x
+            .try_zip_fold(&y, (), |(), a, b| {
+                visited.push((a, b));
+                if a == 2 {
+                    Err(SexpError::InvalidValue("stop".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("stop"));
+        assert_eq!(visited, [(0, 1), (1, 2), (2, 3)]);
+        assert_eq!(reads.each_ref().map(|n| n.replace(0)), [256, 256]);
+        let squares = x
+            .try_zip_fold(&x.clone(), 0, |acc, a, b| Ok(acc + a * b))
+            .unwrap();
+        assert_eq!(squares, (0..600).map(|i| i * i).sum::<i32>());
+        assert_eq!(reads.each_ref().map(Cell::get), [600, 0]);
+        assert!(unsafe { sys::DATAPTR_OR_NULL(x.as_sexp()).is_null() });
+    });
+}
+
+#[test]
+fn zip_fold_checks_shape_first_and_broadcasts_once_across_blocks() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let counted = |n| {
+            let reads = reads.clone();
+            RVector::indexed_fn(n, move |_| {
+                reads.set(reads.get() + 1);
+                2.0
+            })
+            .unwrap()
+        };
+        let scalar = counted(1);
+        let empty = counted(0);
+        assert_eq!(
+            empty
+                .try_zip_fold(&scalar, 7, |_, _, _| unreachable!())
+                .unwrap(),
+            7
+        );
+        assert!(
+            counted(2)
+                .try_zip_fold(&counted(3), (), |_, _, _| unreachable!())
+                .is_err()
+        );
+        assert_eq!(reads.get(), 0);
+        let x = RVector::<Option<i32>>::try_from_sexp(r("c(1:256, NA_integer_, 258:513)").get())
+            .unwrap();
+        let diff = |mut out: Vec<_>, a: Option<i32>, b: f64| {
+            out.push(a.map(|a| f64::from(a) - b));
+            Ok(out)
+        };
+        let xs = x.try_zip_fold(&scalar, Vec::new(), diff).unwrap();
+        let ys = scalar
+            .try_zip_fold(&x, Vec::new(), |v, b, a| diff(v, a, b))
+            .unwrap();
+        assert_eq!(reads.get(), 2);
+        assert_eq!(xs, ys);
+        assert_eq!(xs.len(), 513);
+        assert_eq!(&xs[255..258], &[Some(254.), None, Some(256.)]);
+        assert_eq!(xs[512], Some(511.));
+    });
+}
+
+#[test]
+fn zip_fold_batches_both_sides_without_resuming_or_replaying_failed_blocks() {
+    r_test_utils::with_r_thread(|| {
+        let left = RVector::try_indexed_fn(600, |i| {
+            if i == 280 || i == 515 {
+                Err("invalid left")
+            } else {
+                Ok(3_i32)
+            }
+        })
+        .unwrap();
+        let right = RVector::<Option<i32>>::try_from_sexp(
+            r("replace(as.double(1:600), c(281, 600), 0.5)").get(),
+        )
+        .unwrap();
+        let mut calls = 0;
+        let msg = left
+            .try_zip_fold(&right, (), |(), _, _| {
+                calls += 1;
+                Ok(())
+            })
+            .unwrap_err()
+            .to_string();
+        assert_eq!(calls, 256);
+        for reason in [
+            "left input: invalid left (elements 281, 516)",
+            "right input: precision loss (elements 281, 600)",
+        ] {
+            assert!(msg.contains(reason), "{msg}");
+        }
+        let bad = RVector::<Option<i32>>::try_from_sexp(r("0.5").get()).unwrap();
+        let msg = bad
+            .try_zip_fold(
+                &(0..2).collect::<RVector<i32>>(),
+                (),
+                |_, _, _| unreachable!(),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("left input: precision loss (elements 1, 2)"),
+            "{msg}"
+        );
+    });
+}
+
+#[test]
+fn zip_fold_reports_a_failed_scalar_at_every_position_with_one_read() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(Cell::new(0));
+        let scalar = RVector::try_indexed_fn(1, {
+            let reads = reads.clone();
+            move |_| {
+                reads.set(reads.get() + 1);
+                Err::<i32, _>("missing rate")
+            }
+        })
+        .unwrap();
+        let x = (0..513).collect::<RVector<i32>>();
+        let err = x
+            .try_zip_fold(&scalar, (), |_, _, _| unreachable!())
+            .unwrap_err();
+        assert_eq!(reads.get(), 1);
+        assert!(err.to_string().contains("right input: missing rate"));
+        let SexpError::Elements { index, .. } = err else {
+            panic!("expected batched positions")
+        };
+        assert_eq!(index, (1..=513).collect::<Vec<_>>());
+    });
+}
+
+#[test]
+fn zip_fold_distinguishes_decoders_and_reads_published_storage() {
+    r_test_utils::with_r_thread(|| {
+        let x = RVector::<i32>::try_from_sexp(r("c(1L, NA_integer_, 3L)").get()).unwrap();
+        let y = RVector::<Option<i32>>::try_from(&x).unwrap();
+        assert_eq!(x.as_sexp(), y.as_sexp());
+        let mut seen = Vec::new();
+        x.try_zip_fold(&y, (), |(), a, b| {
+            seen.push((a, b));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, [(1, Some(1)), (i32::MIN, None), (3, Some(3))]);
+        let xs = (0..513).collect::<RVector<_>>().map(|_| 1.0);
+        let ys = (0..513).collect::<RVector<_>>().map(|_| 2.0);
+        let mut calls = 0;
+        let dot = xs
+            .try_zip_fold(&ys, 0.0, |acc, a, b| {
+                if calls == 0 {
+                    // The first block is private. The next one must observe R's edits.
+                    unsafe {
+                        let ptr = f64::dataptr_mut(ys.as_sexp());
+                        *ptr.add(1) = 8.0;
+                        *ptr.add(256) = 9.0;
+                        sys::R_gc();
+                    }
+                }
+                calls += 1;
+                Ok(acc + a * b)
+            })
+            .unwrap();
+        assert_eq!(dot, 513.0 * 2.0 + 7.0);
+        assert_eq!(calls, 513);
+        assert_eq!(ys.get(1).unwrap(), 8.0);
+    });
+}
+
+#[test]
 fn fold_moves_the_accumulator_and_decodes_nullable_storage_in_order() {
     r_test_utils::with_r_thread(|| {
         let empty = std::iter::empty().collect::<RVector<i32>>();

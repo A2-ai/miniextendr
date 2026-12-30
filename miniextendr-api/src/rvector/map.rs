@@ -86,6 +86,20 @@ impl<T: super::LazyElement> RVector<T> {
 }
 
 impl<T: MapElement> RVector<T> {
+    fn zip_len<V>(&self, other: &RVector<V>, op: &str) -> Result<usize, SexpError> {
+        match (self.len(), other.len()) {
+            (1, n) | (n, 1) => Ok(n),
+            (n, m) if n == m => Ok(n),
+            (n, m) => {
+                Err(format!("{op} requires equal lengths or a scalar, got {n} and {m}").into())
+            }
+        }
+    }
+
+    fn same_input<V: MapElement>(&self, other: &RVector<V>) -> bool {
+        TypeId::of::<T>() == TypeId::of::<V>() && self.as_sexp() == other.as_sexp()
+    }
+
     /// Combine native slots lazily. Equal lengths pair by index. A length-one
     /// input broadcasts to the other length (including zero); other unequal
     /// lengths are errors. No truncation or partial recycling. Like [`Self::map`],
@@ -123,18 +137,10 @@ impl<T: MapElement> RVector<T> {
         other: &RVector<V>,
         f: impl Fn(T, V) -> Result<U, E> + 'static,
     ) -> Result<RVector<U>, SexpError> {
-        let len = match (self.len(), other.len()) {
-            (1, n) | (n, 1) => n,
-            (n, m) if n == m => n,
-            (n, m) => {
-                return Err(
-                    format!("zip_map requires equal lengths or a scalar, got {n} and {m}").into(),
-                );
-            }
-        };
+        let len = self.zip_len(other, "zip_map")?;
         let left_scalar = self.len() == 1;
         let right_scalar = other.len() == 1;
-        let shared = TypeId::of::<T>() == TypeId::of::<V>() && self.as_sexp() == other.as_sexp();
+        let shared = self.same_input(other);
         self.map_pair(other, len, move |x, y, start, dst, report| {
             // Keep one diagnostic for the entire requested region, not one
             // per scratch block. Neither failed input masks the other.
@@ -151,14 +157,7 @@ impl<T: MapElement> RVector<T> {
                 (Err(e), _) if shared && matches!(report, Report::Slots(_)) => {
                     report.push(i, e.clone());
                 }
-                _ => {
-                    if let Err(e) = a {
-                        report.push(i, format!("left input: {}", e.r_reason(false)).into());
-                    }
-                    if let Err(e) = b {
-                        report.push(i, format!("right input: {}", e.r_reason(false)).into());
-                    }
-                }
+                _ => pair_errors(a, b, |e| report.push(i, e)),
             };
             // A self-pair must read once per position, not double the work
             // at every layer. Different decoders still need separate visits.
@@ -196,6 +195,68 @@ impl<T: MapElement> RVector<T> {
                 }
             }
         })
+    }
+
+    /// Reduce two vectors in position order without building a mapped vector.
+    /// Lengths must match or one side must be a scalar, as for [`Self::zip_map`].
+    /// Each input supplies up to 256 slots at a time, outside the reducer. A
+    /// broadcast scalar is read once. The reducer can borrow, move a non-`Copy`
+    /// accumulator or call R. Use [`Self::iter`] for element-at-a-time reads.
+    ///
+    /// As in [`Self::try_fold`], a reducer error stops immediately. Recoverable
+    /// input errors are collected across blocks without resuming the reducer.
+    ///
+    /// ```no_run
+    /// # use miniextendr_api::{RVector, SexpError};
+    /// fn dot(x: &RVector<f64>, y: &RVector<f64>) -> Result<f64, SexpError> {
+    ///     x.try_zip_fold(y, 0.0, |sum, a, b| Ok(sum + a * b))
+    /// }
+    /// ```
+    pub fn try_zip_fold<V: MapElement, A>(
+        &self,
+        other: &RVector<V>,
+        init: A,
+        mut reduce: impl FnMut(A, T, V) -> Result<A, SexpError>,
+    ) -> Result<A, SexpError> {
+        let len = self.zip_len(other, "try_zip_fold")?;
+        if self.same_input(other) {
+            return self.try_fold(init, |acc, a| {
+                // The exact type test folds away at monomorphization.
+                let b = *(&a as &dyn Any).downcast_ref::<V>().unwrap();
+                reduce(acc, a, b)
+            });
+        }
+        let mut left = FoldInput::new(self);
+        let mut right = FoldInput::new(other);
+        let mut errors = ElementErrors::default();
+        let mut valid = true;
+        let mut acc = init;
+        for start in (0..len).step_by(BLOCK) {
+            let n = BLOCK.min(len - start);
+            valid &= left.read(start, n)?;
+            valid &= right.read(start, n)?;
+            // In a clean block the slot types alone determine decoding. Keep
+            // producer diagnostics and broadcast bookkeeping out of this loop.
+            let mut range = 0..n;
+            if valid {
+                for i in range.by_ref() {
+                    match (T::decode(left.slots[i]), V::decode(right.slots[i])) {
+                        (Ok(a), Ok(b)) => acc = reduce(acc, a, b)?,
+                        (a, b) => {
+                            pair_errors(&a, &b, |e| errors.push(start + i, e));
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            for i in range {
+                pair_errors(&left.decode(start, i), &right.decode(start, i), |e| {
+                    errors.push(start + i, e)
+                });
+            }
+        }
+        errors.into_result(acc, "element")
     }
 
     // Both binary transforms use the same R-visible edges for collection
@@ -264,6 +325,61 @@ impl<T: MapElement> RVector<T> {
                 }
             }
         })
+    }
+}
+
+fn pair_errors<T, V>(
+    a: &Result<T, SexpError>,
+    b: &Result<V, SexpError>,
+    mut push: impl FnMut(SexpError),
+) {
+    if let Err(e) = a {
+        push(format!("left input: {}", e.r_reason(false)).into());
+    }
+    if let Err(e) = b {
+        push(format!("right input: {}", e.r_reason(false)).into());
+    }
+}
+
+// Keep only private Rust slots across calls to the reducer. A scalar uses
+// slot zero throughout, including its original diagnostic if it failed.
+struct FoldInput<'a, T: MapElement> {
+    vector: &'a RVector<T>,
+    slots: [T::Raw; BLOCK],
+    failed: Rejected,
+}
+
+impl<'a, T: MapElement> FoldInput<'a, T> {
+    fn new(vector: &'a RVector<T>) -> Self {
+        Self {
+            vector,
+            slots: [T::Raw::R_NA; BLOCK],
+            failed: Rejected::default(),
+        }
+    }
+
+    fn read(&mut self, start: usize, n: usize) -> Result<bool, SexpError> {
+        let scalar = self.vector.len() == 1;
+        if !scalar || start == 0 {
+            let slots = &mut self.slots[..if scalar { 1 } else { n }];
+            // SAFETY: vector roots the admitted range; slots are private.
+            self.failed = unsafe { Rejected::read::<T>(self.vector.as_sexp(), start, slots)? };
+            if scalar {
+                let value = self.slots[0];
+                self.slots[1..].fill(value);
+            }
+        }
+        Ok(self.failed.0.is_empty())
+    }
+
+    fn decode(&mut self, start: usize, i: usize) -> Result<T, SexpError> {
+        if self.vector.len() == 1 {
+            return match self.failed.0.get(&0) {
+                Some(e) => Err(e.clone()),
+                None => T::decode(self.slots[0]),
+            };
+        }
+        self.failed.decode::<T>(start + i, self.slots[i])
     }
 }
 

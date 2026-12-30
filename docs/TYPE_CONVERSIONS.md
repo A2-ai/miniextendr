@@ -589,6 +589,29 @@ When both arguments are the same R object with the same Rust element type,
 value twice. This also applies to cloned handles, not to different views
 of the same storage. A later request reads the source again.
 
+To reduce two columns to one value, `try_zip_fold` reads both in blocks
+of at most 256 slots. It does not construct an intermediate vector or read
+any other column. For example, a dot product on two double columns is:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn dot(x: &RVector<f64>, y: &RVector<f64>) -> Result<f64, SexpError> {
+    x.try_zip_fold(y, 0.0, |sum, a, b| Ok(sum + a * b))
+}
+```
+
+This uses Rust arithmetic, not R's `sum` missing-value rules. Use
+`RVector<Option<f64>>` to handle `NA` explicitly. Lengths count cells, not
+matrix rows. `try_zip_fold` follows the same pairing rules as `zip_map`,
+reading a broadcast scalar once for the whole reduction. The closure can
+borrow local state and call R. A reducer error stops immediately, though the
+current block may already have been read. Recoverable input failures are
+collected across both columns without resuming the reducer. For exact
+single-cell stopping use `x.iter().zip(y)` after checking the lengths:
+ordinary iterator `zip` stops at the shorter input and does not broadcast.
+
 `try_zip_map` checks the same length rules at construction, but the closure
 can reject individual pairs. The example below returns `NA` if either value
 is missing and raises an error for a zero divisor in a complete pair. Reading

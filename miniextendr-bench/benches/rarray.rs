@@ -138,3 +138,45 @@ fn lazy_steps_get(bencher: divan::Bencher, steps: usize) {
     }
     bencher.bench_local(|| divan::black_box(&v).get(500).unwrap());
 }
+
+// Compare the same dot product, including creation of the temporary lazy map
+// but not input construction. Keep the two columns distinct.
+fn dot_inputs(n: usize) -> (miniextendr_api::RVector<f64>, miniextendr_api::RVector<f64>) {
+    ((0..n).map(|_| 2.0).collect(), (0..n).map(|_| 3.0).collect())
+}
+
+#[divan::bench(args = [16usize, 16_384, 1_048_576])]
+fn dot_zip_iter(bencher: divan::Bencher, n: usize) {
+    in_wrapper(|| {
+        let (x, y) = dot_inputs(n);
+        bencher.bench_local(|| {
+            x.iter()
+                .zip(&y)
+                .try_fold(0.0, |s, (a, b)| {
+                    Ok::<_, miniextendr_api::SexpError>(s + a? * b?)
+                })
+                .unwrap()
+        });
+    });
+}
+
+#[divan::bench(args = [16usize, 16_384, 1_048_576])]
+fn dot_zip_map(bencher: divan::Bencher, n: usize) {
+    in_wrapper(|| {
+        let (x, y) = dot_inputs(n);
+        bencher.bench_local(|| {
+            x.zip_map(&y, |a, b| a * b)
+                .unwrap()
+                .try_fold(0.0, |s, product| Ok(s + product))
+                .unwrap()
+        });
+    });
+}
+
+#[divan::bench(args = [16usize, 16_384, 1_048_576])]
+fn dot_zip_fold(bencher: divan::Bencher, n: usize) {
+    in_wrapper(|| {
+        let (x, y) = dot_inputs(n);
+        bencher.bench_local(|| x.try_zip_fold(&y, 0.0, |s, a, b| Ok(s + a * b)).unwrap());
+    });
+}
