@@ -2,6 +2,7 @@
 """Measure warm-dependency rebuilds using the scaffold's actual R link and wrapper pass."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -131,18 +132,30 @@ def build(pkg, env, n, edit):
     return dict(samples), elapsed, (pkg / 'src/mxbench.so').stat().st_size
 
 
-def elf_script(src, names):
-    # This is deliberately a two-link experiment, never a package install rule.
+def rust_symbols(names):
     candidates = sorted(s for s in names if re.fullmatch(r'_R[a-zA-Z0-9_]+', s))
     decoded = subprocess.check_output(['c++filt', '-s', 'rust', '-n'], text=True,
                                       input=''.join(s + '\n' for s in candidates)).splitlines()
     if len(candidates) != len(decoded):
         raise ValueError('Unexpected Rust demangler output')
     private = {s for s, d in zip(candidates, decoded) if s != d}
-    if not private or '_ReaderForPackage' in private:
-        raise ValueError('Expected Rust v0 definitions and a public C sentinel')
-    (src / 'local.map').write_text('{ local:\n' + ''.join(f'  {s};\n' for s in sorted(private)) + '};\n')
+    if not private or private & {'_ReaderForPackage', '_ReaderFromArchive'}:
+        raise ValueError('Expected Rust v0 definitions and public sentinel symbols')
     return private
+
+
+def elf_map(archive, output):
+    # Use only the static archive. No preliminary shared library is needed.
+    names = subprocess.check_output(['nm', '-g', '--defined-only', '-j', archive], text=True)
+    private = rust_symbols(set(names.splitlines()))
+    output.write_text('{ local:\n' + ''.join(f'  {s};\n' for s in sorted(private)) + '};\n')
+
+
+def archive_hash(src):
+    # configure selects a target-specific libdir for some feature sets.
+    fields = (src / 'Makevars').read_text().splitlines()
+    libdir = next(line.split('=', 1)[1].strip() for line in fields if line.startswith('CARGO_LIBDIR '))
+    return hashlib.sha256((Path(libdir) / 'libmxbench.a').read_bytes()).digest()
 
 
 def footprint(work, runtime, elf):
@@ -153,9 +166,18 @@ def footprint(work, runtime, elf):
     (src / 'probe.c').write_text('void _ReaderForPackage(void) {}\n')
     lib = src / 'rust/lib.rs'
     lib.write_text(lib.read_text().replace('use miniextendr_api::miniextendr;', ''))
+    if elf:
+        # The C probe lives outside the archive. Also protect a public name in it.
+        with lib.open('a') as f:
+            f.write('#[unsafe(export_name = "_ReaderFromArchive")]\npub extern "C" fn reader() {}\n')
+        shutil.copyfile(__file__, pkg / 'tools/bench-exports.py')
     run(pkg, env, pkg, 'autoconf')
     print('exports\tlink\tdll_bytes\tpublic_symbols\trust_v0_symbols', flush=True)
     darwin = sys.platform == 'darwin'
+    prefix = '_' if darwin else ''
+    required = {prefix + 'R_init_mxbench', prefix + '_ReaderForPackage'}
+    if elf:
+        required.add('_ReaderFromArchive')
     nm = ['nm', '-gUj'] if darwin else ['nm', '-D', '--defined-only', '-j']
     template = src / 'Makevars.in'
     original = template.read_text()
@@ -164,27 +186,41 @@ def footprint(work, runtime, elf):
         if n:
             path = src / 'rust/exports.rs'
             path.write_text('use miniextendr_api::miniextendr;\n' + path.read_text())
-        for mode in (('standard', 'elf-local') if elf else ('standard',)):
-            flags = '' if mode == 'standard' else '\nPKG_LIBS += -Wl,--version-script=local.map,--gc-sections\n'
+        # Link the experimental DLL first. The ordinary DLL is only an oracle.
+        for mode in (('elf-archive', 'standard') if elf else ('standard',)):
+            flags = ''
+            if mode == 'elf-archive':
+                flags = """
+PKG_LIBS += -Wl,--version-script=../rust-target/local.map,--gc-sections
+$(SHLIB): ../rust-target/local.map
+../rust-target/local.map: $(CARGO_AR) $(CARGO_LINK_CONFIG)
+\tpython3 ../tools/bench-exports.py --elf-map "$(CARGO_AR)" "$@"
+"""
             template.write_text(original + flags)
             run(pkg, env, pkg, 'bash', './configure')
             run(pkg, env, src, 'R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
             run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0')
             dll = src / 'mxbench.so'
             names = set(subprocess.check_output([*nm, dll], text=True).splitlines())
-            prefix = '_' if darwin else ''
-            missing = {prefix + s for s in ('R_init_mxbench', '_ReaderForPackage')} - names
+            missing = required - names
             if missing:
                 raise ValueError(f'Native exports lost: {missing}')
-            rust = sum(s.startswith(prefix + '_R') and s != prefix + '_ReaderForPackage' for s in names)
+            rust = sum(s.startswith(prefix + '_R') for s in names - required)
             print(n, mode, dll.stat().st_size, len(names), rust, sep='\t', flush=True)
             if elf:
                 wrappers = [(pkg / f).read_bytes() for f in ('R/mxbench-wrappers.R', 'src/rust/wasm_registry.rs')]
-                if mode == 'standard':
-                    public = names - elf_script(src, names)
+                if mode == 'elf-archive':
+                    localized = names
                     expected = wrappers
-                elif names != public or wrappers != expected:
-                    raise ValueError(f'ELF registration or export mismatch: {names ^ public}')
+                    digest = archive_hash(src)
+                else:
+                    public = names - rust_symbols(names)
+                    if archive_hash(src) != digest:
+                        raise ValueError('Cargo archive changed between ELF links')
+                    if localized != public:
+                        raise ValueError(f'ELF export mismatch: {localized ^ public}')
+                    if wrappers != expected:
+                        raise ValueError('ELF links generated different R or wasm wrappers')
 
 
 def main():
@@ -195,8 +231,11 @@ def main():
     p.add_argument('--profile', choices=['release', 'dev'], default='release')
     p.add_argument('--core', action='store_true', help='compare monorepo core CGU=1 with the Cargo default')
     p.add_argument('--runtime', type=Path, action='append', help='checkout to compile against; repeat for A/B')
-    p.add_argument('--elf', action='store_true', help='compare a test-only ELF version script and section GC')
+    p.add_argument('--elf', action='store_true', help='compare archive-derived ELF localization and section GC against a normal link')
+    p.add_argument('--elf-map', nargs=2, type=Path, help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.elf_map:
+        return elf_map(*args.elf_map)
     if args.elf and not sys.platform.startswith('linux'):
         p.error('--elf requires a native Linux runner')
     if min(args.sizes + [args.rounds]) < 1:

@@ -218,6 +218,13 @@ backwards-compat shim. For a raw `SEXP`, validate it once with
 `let df = DataFrame::from_sexp(sexp)?;`. Both `Vec::<Row>::from_dataframe(&df)?`
 and, with `rayon`, `Vec::<Row>::from_dataframe_par(&df)?` borrow that rooted frame.
 
+The derive now implements a single `DataFrameRow::rows_from_dataframe(df, mode)`
+hook instead of separate sequential and parallel hooks. If you called those
+hooks directly, use the `Vec::<Row>` calls above. For a manual implementation,
+`miniextendr_api::dataframe::RowRead` selects `Sequential` or, with `rayon`,
+`Parallel`. Decode and validate the columns on the R thread in either mode.
+Only assembly of the Rust rows may run on workers.
+
 The serde columnar assembler has been aligned with the façade (#783): there is
 no separate columnar frame type, and all serde column helpers return
 `DataFrame`. The streaming serde-row builder is `SerdeRowBuilder` (paired
