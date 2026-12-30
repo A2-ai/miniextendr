@@ -937,10 +937,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Same trick as rust-lint: cargo check never links libR, so a dummy
-      # R_HOME satisfies build.rs without installing R.
-      - name: Set dummy R_HOME
-        run: echo "R_HOME=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
 
       # [workspace.package] rust-version is the single source of the floor.
       - name: Read rust-version
@@ -957,6 +956,15 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
         run: cargo check --workspace --all-targets --locked
+
+      # On Rust 1.88, lld can discard the linkme tables and still link a
+      # loadable DLL. Check the installed API, not just compiler exit status.
+      - name: Exercise installed registrations with lld
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.msrv.outputs.version }}
+        run: |
+          command -v ld.lld || { sudo apt-get update && sudo apt-get install -y lld; }
+          python3 tests/perf/check-lld-registration.py "$RUNNER_TEMP/registration"
 
   # ===========================================================================
   # Rust tests (cargo test) — runs independently of R CMD check

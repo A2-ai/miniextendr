@@ -1989,31 +1989,21 @@ fn scalar_and_dataframe_readers_check_wide_integer_bounds() {
         let error = dataframe_to_vec::<Row<i64>>(frame.as_sexp()).err().unwrap();
         assert_eq!(
             error.to_string(),
-            "row 1: overflow converting f64 to i64; row 3: overflow converting f64 to i64"
+            r#"row 1: column "value": 9.223372036854776e18 is out of range for i64; row 3: column "value": 9.223372036854776e18 is out of range for i64"#
         );
-        for result in read::<i64>(signed_limit) {
-            assert!(
-                matches!(
-                    result,
-                    Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "i64"
-                    } | RSerdeError::NotInteger { to: "i64", .. })
-                ),
-                "{result:?}"
-            );
-        }
-        for result in read::<u64>(unsigned_limit) {
-            assert!(
-                matches!(
-                    result,
-                    Err(RSerdeError::Overflow {
-                        from: "f64",
-                        to: "u64"
-                    } | RSerdeError::NotInteger { to: "u64", .. })
-                ),
-                "{result:?}"
-            );
+        for (errors, message) in [
+            (
+                read::<i64>(signed_limit).map(Result::unwrap_err),
+                "9.223372036854776e18 is out of range for i64",
+            ),
+            (
+                read::<u64>(unsigned_limit).map(Result::unwrap_err),
+                "1.8446744073709552e19 is out of range for u64",
+            ),
+        ] {
+            let [scalar, frame] = errors;
+            assert_eq!(scalar.to_string(), message);
+            assert_eq!(frame.to_string(), format!(r#"column "value": {message}"#));
         }
         for result in read::<i64>(signed_limit.next_down()) {
             assert_eq!(result.unwrap(), i64::MAX - 1023);

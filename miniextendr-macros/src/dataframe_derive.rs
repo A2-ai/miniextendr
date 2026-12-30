@@ -2540,6 +2540,7 @@ fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStr
 fn companion_rows<'a>(
     mut columns: impl Iterator<Item = (&'a str, &'a syn::Ident)>,
     empty: TokenStream,
+    validate_tags: Option<TokenStream>,
     maps: impl Iterator<Item = TokenStream>,
 ) -> TokenStream {
     let expected = match columns.next() {
@@ -2550,14 +2551,20 @@ fn companion_rows<'a>(
     let shape =
         quote! { ::miniextendr_api::dataframe::companion_rows(#expected, &[#(#lengths),*]) };
     let maps: Vec<_> = maps.collect();
-    if maps.is_empty() {
+    if maps.is_empty() && validate_tags.is_none() {
         return shape;
     }
+    let validate_maps = (!maps.is_empty()).then(|| {
+        quote! {
+            let mut __mx_maps = ::miniextendr_api::dataframe::MapChecks::default();
+            #(#maps)*
+            __mx_maps.finish().map_err(::miniextendr_api::DataFrameError::Conversion)?;
+        }
+    });
     quote! {
         let __mx_rows = #shape?;
-        let mut __mx_maps = ::miniextendr_api::dataframe::MapChecks::default();
-        #(#maps)*
-        __mx_maps.finish().map_err(::miniextendr_api::DataFrameError::Conversion)?;
+        #validate_tags
+        #validate_maps
         ::core::result::Result::Ok(__mx_rows)
     }
 }
@@ -2866,6 +2873,7 @@ fn derive_struct_dataframe(
             .chain(struct_cols.iter().map(|c| &c.col_name_str))
             .map(|name| (name.as_str(), names.ident(name))),
         quote! { self._len },
+        None,
         resolved.iter().filter_map(|field| {
             let ResolvedField::Map(data) = field else {
                 return None;

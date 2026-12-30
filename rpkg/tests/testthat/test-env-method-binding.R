@@ -22,6 +22,26 @@ test_that("retained env methods bind independent receivers and keep them alive",
   expect_identical(environment(SimpleCounter$get_value), asNamespace("miniextendr"))
 })
 
+test_that("qualified trait lookups return independent namespaces and stable methods", {
+  saved <- local({
+    counter <- SimpleCounter$new_counter(10L)
+    first <- counter$Counter
+    second <- counter[["Counter"]]
+    expect_identical(parent.env(first), emptyenv())
+    expect_setequal(names(first), names(SimpleCounter$Counter))
+    expect_identical(first$default_initial, SimpleCounter$Counter$default_initial)
+    expect_identical(first$MAX_VALUE, SimpleCounter$Counter$MAX_VALUE)
+
+    read <- first[["value"]]
+    first$value <- function() -1L
+    expect_identical(second$value(), 10L)
+    list(read = read, add = first$checked_add)
+  })
+  gc(full = TRUE)
+  saved$add(7L)
+  expect_identical(saved$read(), 17L)
+})
+
 test_that("env method lookup preserves statics, indexing and missing names", {
   a <- SimpleCounter$new_counter(10L)
   b <- PanickyCounter$new_panicky(100L)

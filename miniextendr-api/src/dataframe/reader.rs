@@ -55,6 +55,28 @@ fn expansion(bases: &[&str], label: &str) -> Option<(usize, usize)> {
     Some((slot, suffix.parse().ok()?))
 }
 
+/// Validate the entire tag column before reading any variant payloads.
+/// Edited companions lend their tags directly; R may also supply missing tags.
+#[doc(hidden)]
+pub fn check_variant_tags<'a>(
+    tags: impl Iterator<Item = Option<&'a str>>,
+    known: fn(&str) -> bool,
+) -> Result<(), String> {
+    let mut errors = crate::from_r::BatchedErrors::default();
+    for (row, tag) in tags.enumerate() {
+        match tag {
+            Some(tag) if known(tag) => {}
+            Some(tag) => errors.push(row, || format!("unknown variant tag {tag:?}")),
+            None => errors.push(row, || "variant tag is NA".to_owned()),
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.position_message("row"))
+    }
+}
+
 /// The present cells of an expanded field, gathered into the container each
 /// row keeps. The parallel struct reader does this for strings on R's thread:
 /// the workers then neither clone them nor free the columns' buffers.
@@ -179,6 +201,16 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
             ));
         }
         Ok(values)
+    }
+
+    pub fn tags(&mut self, name: &str, known: fn(&str) -> bool) -> Result<Vec<String>, String> {
+        let tags = self.read(name, "tag column", |column| {
+            Vec::<Option<String>>::try_from_sexp(column)
+                .map_err(|e| format!("tag column `{name}` could not be read as strings: {e}"))
+        })?;
+        check_variant_tags(tags.iter().map(Option::as_deref), known)?;
+        // Missing tags have already been rejected. Keep the owned strings for dispatch.
+        Ok(tags.into_iter().map(Option::unwrap).collect())
     }
 
     /// Report map errors before sequential or Rayon row assembly.
