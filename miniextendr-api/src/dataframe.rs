@@ -60,7 +60,7 @@ pub enum DataFrameError {
     NoNames,
     /// Could not extract `nrow` from `row.names` attribute.
     BadRowNames(String),
-    /// Columns have unequal row counts (when promoting from a named list).
+    /// Columns in a named list or row companion have unequal row counts.
     UnequalLengths {
         /// First column row count.
         expected: usize,
@@ -1533,16 +1533,28 @@ impl<T> SameColumn<T> for T {
 
 // region: ColumnSource — internal column-assembly engine (ex-public convert::IntoDataFrame)
 
-/// Internal engine that turns a value into a `data.frame`-shaped [`List`].
-///
-/// This was the historical public `convert::IntoDataFrame` (`-> List`). It is now an internal
-/// engine: the public [`IntoDataFrame`] (`-> Result<DataFrame, _>`) and the enum-flatten
-/// codegen both delegate to it. Not part of the public verb surface.
+/// Assemble a checked column list for a frame or for flattening into its parent.
 #[doc(hidden)]
 pub trait ColumnSource {
-    /// Convert into a `data.frame`-shaped [`List`] (named columns, `data.frame` class,
-    /// `row.names`).
-    fn into_column_list(self) -> List;
+    fn into_column_list(self) -> Result<List, DataFrameError>;
+}
+
+/// Check the editable Rust columns before expanding them or allocating in R.
+/// An expansion may contribute no R columns, but still carries a row count.
+#[doc(hidden)]
+pub fn companion_rows(expected: usize, lengths: &[(&str, usize)]) -> Result<usize, DataFrameError> {
+    let mut columns = Vec::new();
+    for &(name, len) in lengths {
+        if len != expected {
+            columns.push((name.to_owned(), len));
+        }
+    }
+    if !columns.is_empty() {
+        return Err(DataFrameError::UnequalLengths { expected, columns });
+    }
+    i32::try_from(expected)
+        .map_err(|_| DataFrameError::BadRowNames("row count exceeds i32::MAX".into()))?;
+    Ok(expected)
 }
 
 /// Append a nested row's columns directly to the parent. A bare flatten uses

@@ -825,19 +825,18 @@ pub(super) fn derive_enum_dataframe(
     // and the borrowed fill (`DataFrameRowBorrow`, which reads its locals), so
     // the two build the same frame: names, order, column types.
     //
-    // The first "real" column for length reference. If tag exists, use _tag.
-    let length_ref = if has_tag {
-        quote! { self._tag.len() }
-    } else if let Some(first_col) = columns.first() {
-        let first = names.ident(&first_col.col_name);
-        quote! { self.#first.len() }
-    } else if let Some(first_ac) = auto_expand_cols.first() {
-        let first = names.ident(&first_ac.base_name);
-        quote! { self.#first.len() }
-    } else {
-        // No columns and no tag — degenerate case, length is 0
-        quote! { 0usize }
-    };
+    // The tag is the first stored column when present.
+    let tag = format_ident!("_tag");
+    let length_ref = super::companion_rows(
+        attrs.tag.iter().map(|name| (name.as_str(), &tag)).chain(
+            columns
+                .iter()
+                .map(|c| &c.col_name)
+                .chain(auto_expand_cols.iter().map(|c| &c.base_name))
+                .map(|name| (name.as_str(), names.ident(name))),
+        ),
+        quote! { 0usize },
+    );
 
     // Build the set of column names that are struct-col placeholders (to skip in normal push).
     let struct_col_names: std::collections::HashSet<String> =
@@ -849,25 +848,6 @@ pub(super) fn derive_enum_dataframe(
                             length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
-        // Length checks for all columns
-        let length_checks: Vec<TokenStream> = columns
-            .iter()
-            .map(|c| {
-                let column = col(names.ident(&c.col_name));
-                let name_str = &c.col_name;
-                quote! {
-                    ::core::assert!(
-                        #column.len() == _n_rows,
-                        "column length mismatch in {}: column `{}` has length {} but expected {}",
-                        ::core::stringify!(#df_name),
-                        #name_str,
-                        #column.len(),
-                        _n_rows,
-                    );
-                }
-            })
-            .collect();
-
         // Preserve the established aligned order, including factor columns
         // before expansions and per-element list columns after them.
         let mut output = Vec::new();
@@ -956,7 +936,6 @@ pub(super) fn derive_enum_dataframe(
         let frame = assemble_frame(output, quote! { _n_rows });
         quote! {
             let _n_rows = #length_ref;
-            #(#length_checks)*
             #frame
         }
     };

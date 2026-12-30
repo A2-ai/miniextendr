@@ -3,7 +3,7 @@
 //! whatever `#[dataframe(name = "...")]` calls it.
 use crate::r_test_utils;
 
-use miniextendr_api::dataframe::{DataFrame, IntoDataFrame};
+use miniextendr_api::dataframe::{DataFrame, DataFrameError, IntoDataFrame};
 use miniextendr_api::{DataFrameRow, IntoR};
 
 #[derive(Clone, DataFrameRow)]
@@ -172,4 +172,97 @@ fn absent_nested_rows_keep_their_columns() {
         assert_eq!(strings(&frame, "to_place.name"), [None]);
         assert_eq!(doubles(&frame, "to_value"), [None]);
     });
+}
+
+#[test]
+fn edited_companions_report_all_lengths_before_expansion() {
+    #[derive(Clone, DataFrameRow)]
+    struct Record {
+        id: i32,
+        level: i32,
+        #[dataframe(expand)]
+        labels: Vec<String>,
+        #[dataframe(rename = "next.place")]
+        next: Option<Home>,
+    }
+
+    let mut columns = RecordDataFrame::from(vec![
+        Record {
+            id: 1,
+            level: 2,
+            labels: vec!["first".into()],
+            next: None,
+        };
+        2
+    ]);
+    columns.labels.pop();
+    // Reject the edited shape before any R call, even outside the R thread.
+    let err = columns.clone().into_dataframe().unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        r#"column "labels" has length 1 (expected 2)"#
+    );
+    // Empty vectors would emit no expanded columns. Their outer length still counts.
+    columns.labels.clear();
+    columns.level.pop();
+    columns.id.push(3);
+    for err in [
+        columns.clone().into_dataframe().unwrap_err(),
+        columns.try_into_sexp().unwrap_err(),
+    ] {
+        let DataFrameError::UnequalLengths { expected, columns } = err else {
+            panic!("unexpected error: {err}");
+        };
+        assert_eq!(expected, 3);
+        assert_eq!(
+            columns,
+            [
+                ("level".into(), 1),
+                ("labels".into(), 0),
+                ("next.place".into(), 2)
+            ]
+        );
+    }
+}
+
+#[test]
+fn edited_enum_expansions_use_the_tag_row_count() {
+    #[derive(Clone, DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Entry {
+        Values {
+            #[dataframe(expand)]
+            labels: Vec<String>,
+        },
+        Empty,
+    }
+    let mut columns = EntryDataFrame::from(vec![
+        Entry::Values {
+            labels: vec!["first".into()],
+        },
+        Entry::Empty,
+    ]);
+    columns.labels.pop();
+    for err in [
+        columns.clone().into_dataframe().unwrap_err(),
+        columns.try_into_sexp().unwrap_err(),
+    ] {
+        assert_eq!(
+            err.to_string(),
+            r#"column "labels" has length 1 (expected 2)"#
+        );
+    }
+}
+
+#[test]
+fn columnless_companion_rejects_an_unrepresentable_row_count() {
+    #[derive(DataFrameRow)]
+    struct Marker;
+    let columns = MarkerDataFrame {
+        _len: usize::try_from(i32::MAX).unwrap() + 1,
+    };
+    assert!(matches!(
+        columns.try_into_sexp(),
+        Err(DataFrameError::BadRowNames(_))
+    ));
 }

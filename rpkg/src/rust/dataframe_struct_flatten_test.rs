@@ -28,7 +28,7 @@
 #![allow(dead_code)]
 
 use miniextendr_api::{DataFrame, IntoDataFrame};
-use miniextendr_api::{DataFrameRow, IntoList, List, miniextendr};
+use miniextendr_api::{DataFrameRow, IntoList, miniextendr};
 
 // region: Inner types
 
@@ -391,12 +391,22 @@ pub fn qual_located_basic() -> DataFrame {
 
 // endregion
 
+// A user-edited companion must fail through IntoR, not a panic in flattening.
+#[miniextendr(noexport)]
+pub fn flat_unequal_companion() -> FlatSegmentDataFrame {
+    FlatSegmentDataFrame {
+        id: vec![1, 2],
+        a: vec![FlatPoint::default()],
+        b: Vec::new(),
+    }
+}
+
 // region: gctorture fixtures (no-arg, self-contained)
 
 /// Drives flattening with a non-trivial row count under gctorture.
 /// Pairs with the existing `rpkg/src/rust/gc_stress_fixtures.rs` sweep.
 #[miniextendr(noexport)]
-pub fn gc_stress_struct_flatten() -> List {
+pub fn gc_stress_struct_flatten() -> FlatLocatedDataFrame {
     let rows: Vec<FlatLocated> = (0..32)
         .map(|i| FlatLocated {
             id: i,
@@ -406,14 +416,12 @@ pub fn gc_stress_struct_flatten() -> List {
             },
         })
         .collect();
-    let df = FlatLocatedDataFrame::from(rows);
-    use miniextendr_api::convert::ColumnSource as _;
-    df.into_column_list()
+    FlatLocatedDataFrame::from(rows)
 }
 
 /// Drives nested flattening under gctorture.
 #[miniextendr(noexport)]
-pub fn gc_stress_struct_flatten_nested() -> List {
+pub fn gc_stress_struct_flatten_nested() -> FlatNestedDataFrame {
     let rows: Vec<FlatNested> = (0..16)
         .map(|i| FlatNested {
             id: i,
@@ -425,9 +433,7 @@ pub fn gc_stress_struct_flatten_nested() -> List {
             },
         })
         .collect();
-    let df = FlatNestedDataFrame::from(rows);
-    use miniextendr_api::convert::ColumnSource as _;
-    df.into_column_list()
+    FlatNestedDataFrame::from(rows)
 }
 
 // endregion

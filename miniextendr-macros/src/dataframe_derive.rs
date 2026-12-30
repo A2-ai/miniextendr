@@ -2157,7 +2157,9 @@ fn expand_struct(
     };
     FrameColumn::Expand(quote! {{
         #rows
-        let __inner = ::miniextendr_api::convert::ColumnSource::into_column_list(#source);
+        // This companion is freshly transposed from rows, never user-edited.
+        let __inner = ::miniextendr_api::convert::ColumnSource::into_column_list(#source)
+            .expect("nested columns built from the same rows");
         // SAFETY: R's main thread. Each dense row has exactly one position
         // in the parent, collected from its own column in the same pass.
         unsafe {
@@ -2534,6 +2536,20 @@ fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStr
     }
 }
 
+/// The first stored vector determines the row count. Pass just the other
+/// lengths and their R labels to one runtime check, not an assertion per field.
+fn companion_rows<'a>(
+    mut columns: impl Iterator<Item = (&'a str, &'a syn::Ident)>,
+    empty: TokenStream,
+) -> TokenStream {
+    let expected = match columns.next() {
+        Some((_, field)) => quote! { self.#field.len() },
+        None => empty,
+    };
+    let lengths = columns.map(|(label, field)| quote! { (#label, self.#field.len()) });
+    quote! { ::miniextendr_api::dataframe::companion_rows(#expected, &[#(#lengths),*])? }
+}
+
 /// Generate `DataFrameRow` expansion for struct types.
 ///
 /// Produces:
@@ -2830,18 +2846,15 @@ fn derive_struct_dataframe(
     // companion (`ColumnSource::into_column_list`, which reads `self.<col>`)
     // and the borrowed fill (`DataFrameRowBorrow`, which reads its locals), so
     // the two build the same frame: names, order, column types.
-    let length_ref = if !flat_cols.is_empty() {
-        let first = names.ident(&flat_cols[0].col_name_str);
-        quote! { self.#first.len() }
-    } else if !auto_expand_cols.is_empty() {
-        let first = names.ident(&auto_expand_cols[0].col_name_str);
-        quote! { self.#first.len() }
-    } else if !struct_cols.is_empty() {
-        let first = names.ident(&struct_cols[0].col_name_str);
-        quote! { self.#first.len() }
-    } else {
-        quote! { self._len }
-    };
+    let length_ref = companion_rows(
+        flat_cols
+            .iter()
+            .map(|c| &c.col_name_str)
+            .chain(auto_expand_cols.iter().map(|c| &c.col_name_str))
+            .chain(struct_cols.iter().map(|c| &c.col_name_str))
+            .map(|name| (name.as_str(), names.ident(name))),
+        quote! { self._len },
+    );
 
     // `col` reads column `name`. With `borrowed_rows`, an auto-expand column
     // holds slices into the source containers until assembly.
@@ -2849,38 +2862,6 @@ fn derive_struct_dataframe(
                             length_ref: TokenStream,
                             borrowed_rows: bool|
      -> TokenStream {
-        let mut length_checks: Vec<TokenStream> = flat_cols
-            .iter()
-            .map(|fc| {
-                let column = col(names.ident(&fc.col_name_str));
-                let name_str = &fc.col_name_str;
-                quote! {
-                    ::core::assert!(
-                        #column.len() == _n_rows,
-                        "column length mismatch in {}: column `{}` has length {} but expected {}",
-                        ::core::stringify!(#df_name),
-                        #name_str,
-                        #column.len(),
-                        _n_rows,
-                    );
-                }
-            })
-            .collect();
-        for sc in &struct_cols {
-            let column = col(names.ident(&sc.col_name_str));
-            let name_str = &sc.col_name_str;
-            length_checks.push(quote! {
-                ::core::assert!(
-                    #column.len() == _n_rows,
-                    "column length mismatch in {}: struct column `{}` has length {} but expected {}",
-                    ::core::stringify!(#df_name),
-                    #name_str,
-                    #column.len(),
-                    _n_rows,
-                );
-            });
-        }
-
         let mut output = Vec::new();
         if let Some(name) = &attrs.tag {
             // The struct name is constant. Generate the column from the same
@@ -2932,7 +2913,6 @@ fn derive_struct_dataframe(
         let frame = assemble_frame(output, quote! { _n_rows });
         quote! {
             let _n_rows = #length_ref;
-            #(#length_checks)*
             #frame
         }
     };
