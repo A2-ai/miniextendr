@@ -161,8 +161,13 @@ in variants), struct-flatten variant fields (inner `DataFrameRow` structs), nest
 payload-bearing enum flatten (inner enum that itself has a reader), `as_factor`
 unit-only nested enums, and **map-column fields** (`HashMap`/`BTreeMap` with bare-scalar
 keys and values — the `<field>_keys` / `<field>_values` list-columns are zipped back
-into the map per row). The reader reads the tag column first, then per-row dispatches
-to each active variant's field assemblers. Struct-flatten/nested-enum paths densify the
+into the map per row). Before reading payloads, both sequential and parallel readers
+check the tag column against the enum's variant names. Unknown names and missing
+(`NA`) tags are reported together with one-based row numbers. For example, two
+occurrences of `Bogus` produce `unknown variant tag "Bogus" (rows 1, 3)`. Edited
+enum companions also reject unknown tags before building R columns.
+
+Struct-flatten/nested-enum paths densify the
 sub-frame (keeping only present rows) before recursing into the inner reader. `BTreeMap`
 round-trips byte-for-byte (sorted key order); `HashMap` preserves the key→value
 associations but not the (non-deterministic) column order.

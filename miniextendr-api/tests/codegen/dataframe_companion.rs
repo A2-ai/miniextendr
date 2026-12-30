@@ -17,7 +17,7 @@ struct Place<'a> {
 /// A nested field names its row type without arguments.
 type Home = Place<'static>;
 
-#[derive(Clone, DataFrameRow)]
+#[derive(Clone, Debug, DataFrameRow)]
 #[dataframe(name = "States", tag = "kind")]
 enum State {
     On { level: i32 },
@@ -452,6 +452,14 @@ fn missing_map_cells_are_not_empty_maps() {
     ]);
     columns.entries_keys[0] = None;
     columns.entries_values[0] = None;
+    columns._tag[1] = "Unknown";
+    assert_eq!(
+        miniextendr_api::dataframe::ColumnSource::checked_nrow(&columns)
+            .unwrap_err()
+            .to_string(),
+        r#"unknown variant tag "Unknown" (row 2)"#
+    );
+    columns._tag[1] = "Absent";
     let msg = "map column `entries` is NA but field is required (row 1)";
     assert_eq!(columns.try_into_sexp().unwrap_err().to_string(), msg);
 
@@ -472,4 +480,50 @@ fn missing_map_cells_are_not_empty_maps() {
     );
     columns.entries_values[0] = None;
     assert_eq!(columns.into_dataframe().unwrap_err().to_string(), msg);
+}
+
+#[test]
+fn edited_tags_report_all_unknown_variants() {
+    let mut states = States::from(vec![State::Off; 5]);
+    states._tag = vec!["Bogus", "Off", "Missing", "Off", "Bogus"];
+    let message =
+        r#"unknown variant tag "Bogus" (rows 1, 5); unknown variant tag "Missing" (row 3)"#;
+    // Both must fail before touching R, even outside the R thread.
+    assert_eq!(
+        states.clone().into_dataframe().unwrap_err().to_string(),
+        message
+    );
+    assert_eq!(states.try_into_sexp().unwrap_err().to_string(), message);
+}
+
+#[test]
+fn enum_tags_are_checked_before_payloads_in_both_modes() {
+    use miniextendr_api::dataframe::FromDataFrame;
+    r_test_utils::with_r_thread(|| {
+        // Missing payload columns must not hide a bad discriminant. NA and
+        // the empty string are distinct, and valid tags still count as rows.
+        let source = unsafe {
+            miniextendr_api::OwnedProtect::new(
+                miniextendr_api::expression::r_eval_str_global(
+                    "data.frame(kind=c('Bogus', NA_character_, 'Off', '', 'Bogus', NA_character_))",
+                )
+                .unwrap(),
+            )
+        };
+        let frame = DataFrame::from_sexp(source.get()).unwrap();
+        let message = r#"unknown variant tag "Bogus" (rows 1, 5); variant tag is NA (rows 2, 6); unknown variant tag "" (row 4)"#;
+        assert_eq!(
+            Vec::<State>::from_dataframe(&frame)
+                .unwrap_err()
+                .to_string(),
+            message
+        );
+        #[cfg(feature = "rayon")]
+        assert_eq!(
+            Vec::<State>::from_dataframe_par(&frame)
+                .unwrap_err()
+                .to_string(),
+            message
+        );
+    });
 }
