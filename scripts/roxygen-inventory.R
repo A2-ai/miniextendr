@@ -36,6 +36,10 @@ source_tags <- function(path) {
   # Include field names: both @field and the rendered item lead with the name.
   named <- tag %in% c("param", "describeIn")
   marker[named] <- sub("^\\S+\\s*", "", marker[named])
+  # A named Rust dots binding is still `...` in R.
+  argument <- ifelse(tag == "param", sub("\\s.*", "", body), "")
+  dots <- sub("^.*\\b(\\w+)\\s*:\\s*(\\.\\.\\.|&Dots\\b|LazyDots\\b).*", "\\1", lines[declaration])
+  argument[!is.na(dots) & argument == dots] <- "..."
   # A struct field and the impl following it can both document the same
   # binding. Distinguish the fallback on the actual field from the impl tag.
   field_default <- logical(length(at))
@@ -48,7 +52,7 @@ source_tags <- function(path) {
     between <- trimws(lines[seq.int(at[i] + 1L, declaration[i])])
     field_default[i] <- any(startsWith(between, paste0("pub ", name, ":")))
   }
-  data.frame(file = sub("^.*/src/rust/", "", path), line = at, declaration, tag, body, field_default,
+  data.frame(file = sub("^.*/src/rust/", "", path), line = at, declaration, tag, body, argument, field_default,
              marker = ifelse(prose, words(marker), ""))
 }
 
@@ -129,7 +133,14 @@ wrapper_index <- function(path) {
     }
     page <- grep("^@(rdname|name|describeIn) +", comments, value = TRUE)
     binding <- grep("^[^ #]+ <- ", group, value = TRUE)
-    list(text = words(paste(comments, collapse = " ")),
+    # Trait methods use the declaration's formal names, not necessarily
+    # the impl's. A single argument after the receiver is unambiguous.
+    formal <- NULL
+    if (startsWith(group[1L], "# <")) {
+      method <- grep(" <- function\\(\\.mx_self, [[:alnum:]_.]+\\)", binding, value = TRUE)
+      if (length(method) == 1L) formal <- sub(".*\\.mx_self, ([[:alnum:]_.]+)\\).*", "\\1", method)
+    }
+    list(text = words(paste(comments, collapse = " ")), formal = formal,
          targets = unique(c(sub("^@\\w+ +([^ ]+).*", "\\1", page),
                             gsub("`", "", sub(" <- .*", "", binding)))),
          titles = words(sub("^@title +", "", grep("^@title +", comments, value = TRUE))),
@@ -177,6 +188,28 @@ wrapper_index <- function(path) {
   list(lookup = lookup, titles = titles, system = system_index(lines, header, origin, loc))
 }
 
+# Ordinary arguments live in \arguments. Method docs also use \describe,
+# in the class description/details or an R6 Arguments subsection. Keep the
+# name (including dots and punctuation) paired with its own item body.
+rd_arguments <- function(path) {
+  text <- function(x) trimws(paste(unlist(x), collapse = ""))
+  visit <- function(node, methods = FALSE) {
+    if (!is.list(node)) return(NULL)
+    tag <- attr(node, "Rd_tag")
+    if (identical(tag, "\\arguments") || (methods && identical(tag, "\\describe"))) {
+      items <- Filter(function(x) identical(attr(x, "Rd_tag"), "\\item") && length(x) == 2L, node)
+      return(unlist(lapply(items, function(item) {
+        keys <- trimws(strsplit(text(item[[1L]]), ",", fixed = TRUE)[[1L]])
+        setNames(rep(words(paste(unlist(item[[2L]]), collapse = " ")), length(keys)), keys)
+      })))
+    }
+    if (identical(tag, "\\subsection")) methods <- text(node[[1L]]) == "Arguments"
+    if (identical(tag, "\\description") || identical(tag, "\\details")) methods <- TRUE
+    unlist(lapply(node, visit, methods = methods))
+  }
+  visit(tools::parse_Rd(path))
+}
+
 page_index <- function(package) {
   paths <- list.files(file.path(package, "man"), pattern = "\\.Rd$", full.names = TRUE)
   pages <- lapply(paths, read_doc)
@@ -189,9 +222,10 @@ page_index <- function(package) {
   titles <- vapply(pages, function(lines) {
     words(paste(lines[startsWith(lines, "\\title{")], collapse = " "))
   }, character(1))
+  arguments <- lapply(paths, rd_arguments)
   function(targets) {
     ids <- unique(unlist(names_for[targets], use.names = FALSE))
-    list(text = text[ids], titles = titles[ids])
+    list(text = text[ids], titles = titles[ids], arguments = unlist(arguments[ids]))
   }
 }
 
@@ -254,7 +288,7 @@ inventory <- function(package, wrapper) {
   if (is.null(tags)) return(NULL)
   blocks <- wrapper_index(file.path(package, "R", wrapper))
   pages <- page_index(package)
-  classify <- function(candidates, marker, tag) {
+  classify <- function(candidates, marker, tag, argument) {
     if (all(vapply(candidates, `[[`, logical(1), "suppressed"))) return("noRd")
     matched <- Filter(function(block) grepl(marker, block$text, fixed = TRUE), candidates)
     if (!length(matched)) return("review wrapper")
@@ -263,18 +297,24 @@ inventory <- function(package, wrapper) {
     if (tag == "title") {
       if (marker %in% page$titles) return("rendered")
       if (any(page$titles %in% unlist(blocks$titles[targets]))) return("shared title")
+    } else if (tag == "param") {
+      keys <- strsplit(argument, ",", fixed = TRUE)[[1L]]
+      formal <- unique(unlist(lapply(matched, `[[`, "formal")))
+      if (length(keys) == 1L && length(formal) == 1L) keys <- formal
+      matched_names <- names(page$arguments)[grepl(marker, page$arguments, fixed = TRUE)]
+      if (all(keys %in% matched_names)) return("rendered")
     } else if (any(grepl(marker, page$text, fixed = TRUE))) return("rendered")
     if (all(vapply(matched, `[[`, logical(1), "suppressed"))) return("noRd")
     if (!length(page$text)) return("no topic")
     "review Rd"
   }
-  check_tag <- function(file, declaration, marker, tag) {
+  check_tag <- function(file, declaration, marker, tag, argument) {
     if (!nzchar(marker)) return("directive")
     expansions <- blocks$lookup(file, declaration)
     if (!length(expansions)) return("no origin")
-    vapply(expansions, classify, character(1), marker = marker, tag = tag)
+    vapply(expansions, classify, character(1), marker = marker, tag = tag, argument = argument)
   }
-  checks <- Map(check_tag, tags$file, tags$declaration, tags$marker, tags$tag)
+  checks <- Map(check_tag, tags$file, tags$declaration, tags$marker, tags$tag, tags$argument)
   # Keep a single report row per source tag, listing every affected owner.
   problems <- c("review wrapper", "review Rd", "no topic")
   tags$detail <- vapply(checks, function(x) {

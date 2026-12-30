@@ -74,7 +74,7 @@ writeLines(c("\\name{links}", "\\details{See \\code{\\link[=helper]{helper()}} a
 writeLines(c("\\name{lost}", "\\details{See \\code{\\link[=helper]{helper()}} and another label.}"),
            file.path(pkg, "man/lost.Rd"))
 sidecar <- file.path(pkg, "man/sidecar.Rd")
-writeLines(c("\\name{Sidecar}", "\\describe{\\item{\\code{item}}{Actual text.}}"), sidecar)
+writeLines(c("\\name{Sidecar}", "\\description{\\describe{\\item{\\code{item}}{Actual text.}}}"), sidecar)
 class_rows <- function() {
   rows <- inventory(pkg, "classes.R")
   rows[rows$file == "classes.rs", ]
@@ -90,7 +90,7 @@ writeLines(sub("struct Sidecar", "struct Unrelated", original), path)
 stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "rendered")))
 writeLines(original, path)
 # An override must reach the right field, not just some prose on the page.
-writeLines(c("\\name{Sidecar}", "\\describe{\\item{\\code{other}}{Actual text.}}"), sidecar)
+writeLines(c("\\name{Sidecar}", "\\description{\\describe{\\item{\\code{other}}{Actual text.}}}"), sidecar)
 stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "review Rd")))
 
 # A competing title has to come from a wrapper on this page. In particular,
@@ -227,3 +227,46 @@ stopifnot(startsWith(output[1L], "1 "), identical(output[-1L], readLines(report)
           grepl("lost.*review Rd", output[2L]), grepl("absent.*no topic", output[2L]),
           grepl("blank.*review wrapper", output[2L]), !grepl("silent|tick", output[2L]))
 stopifnot(shared_rows(shared("silent", "#' @noRd"))$status == "rendered")
+
+# A surviving phrase is not enough: it must still describe the right argument.
+params <- c("x Left value.", "y Right value.", "a,b Both entries.", "... Other options.",
+            "n Steps.", "size Width.", "na.rm Remove missing values.")
+writeLines(c(paste("/// @param", params), "fn lookup() {}"), file.path(pkg, "src/rust/params.rs"))
+writeLines(c("# Generated from Rust fn `lookup` (params.rs:8:4)", "#' @name lookup",
+             paste("#' @param", params)), file.path(pkg, "R/params.R"))
+check_params <- function(left, right, group) {
+  writeLines(c("\\name{lookup}", "\\arguments{", left, right, group,
+               "\\item{...}{Other options.}", "\\item{na_rm}{Remove missing values.}", "}",
+               "\\description{Left value. Right value. \\describe{\\item{\\code{n}}{Steps.}}}",
+               "\\section{Methods}{\\subsection{Arguments}{\\describe{\\item{\\code{size}}{Width.}}}}"),
+             file.path(pkg, "man/lookup.Rd"))
+  x <- inventory(pkg, "params.R")
+  x$status[x$file == "params.rs"]
+}
+stopifnot(identical(check_params("\\item{x}{Right value.}", "\\item{y}{Left value.}",
+                                 "\\item{a}{Both entries.}"),
+                    c(rep("review Rd", 3L), rep("rendered", 3L), "review Rd")))
+stopifnot(identical(check_params("\\item{x}{Left value.}", "\\item{y}{Right value.}",
+                                 "\\item{a, b}{Both entries.}"),
+                    c(rep("rendered", 6L), "review Rd")))
+
+# Names can change between Rust and R. The Rust dots binding becomes `...`,
+# and a trait declaration can give the impl's parameter a different name.
+writeLines(c("/// @param rest Extra `Option`s.", "fn extras(rest: ...) {}",
+             "/// @param amount Added value.", "fn add(&mut self, amount: i32) {}"),
+           file.path(pkg, "src/rust/rename.rs"))
+writeLines(c("# Generated from Rust fn `extras` (rename.rs:2:4)",
+             "#' @param ... Extra `Option`s.", "extras <- function(...) {}",
+             "# Generated from Rust impl `Count` for `Adder` (rename.rs:3:6)",
+             "# <Adder as Count>::add (rename.rs:4:4)", "#' @rdname Adder",
+             "#' \\describe{\\item{\\code{n}}{Added value.}}",
+             "Adder$Count$add <- function(.mx_self, n) {}"), file.path(pkg, "R/rename.R"))
+renamed <- function(dots, amount) {
+  writeLines(c("\\name{extras}", paste0("\\arguments{\\item{", dots, "}{Extra \\code{Option}s.}}")),
+             file.path(pkg, "man/extras.Rd"))
+  writeLines(c("\\name{Adder}", paste0("\\description{\\describe{\\item{\\code{", amount,
+                                      "}}{Added value.}}}")), file.path(pkg, "man/Adder.Rd"))
+  x <- inventory(pkg, "rename.R")
+  x$status[x$file == "rename.rs"]
+}
+stopifnot(all(renamed("...", "n") == "rendered"), all(renamed("rest", "amount") == "review Rd"))
