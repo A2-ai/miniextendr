@@ -36,7 +36,7 @@ stopifnot(identical(trace_tags(pkg, wrapper)$status,
 # generated texts, an equal copy and an R6 method's own argument don't.
 authored <- words("Shared text.")
 stopifnot(!length(competing_params(wrapper, authored)))
-writeLines(c(lines, "", "#' @rdname page", "#' @param x (undocumented)", "#' @param y One.", "again <- function(x, y) {}",
+writeLines(c(lines, "", "#' @name again", "#' @rdname page", "#' @param x (undocumented)", "#' @param y One.", "again <- function(x, y) {}",
              "", "#' @rdname page", "#' @param x Shared text.", "#' @param y Two.", "more <- function(x, y) {}",
              "  #' @rdname page", "  #' @param x Of the method."), wrapper)
 stopifnot(identical(competing_params(wrapper, authored), "page, x: Shared text | undocumented"))

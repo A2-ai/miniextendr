@@ -96,7 +96,8 @@ competing_params <- function(wrapper, authored) {
   params <- do.call(rbind, lapply(seq_along(blocks), function(i) {
     tags <- doc_tags(blocks[[i]])
     if ("noRd" %in% tags$tag) return(NULL)
-    page <- tags$text[tags$tag %in% c("rdname", "describeIn", "name")]
+    # `@rdname` wins over `@name`, whichever comes first.
+    page <- unlist(lapply(c("rdname", "describeIn", "name"), function(x) tags$text[tags$tag == x]))
     tags <- tags[tags$tag == "param", ]
     if (!nrow(tags)) return(NULL)
     args <- strsplit(sub("\\s.*", "", tags$text), ",", fixed = TRUE)
