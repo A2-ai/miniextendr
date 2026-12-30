@@ -50,6 +50,12 @@ test_that("gc_stress_dataframe_to_vec_nested — survives gctorture(TRUE)", {
   expect_equal(n, 10L)
 })
 
+test_that("cached serde fields keep sibling columns distinct under forced GC", {
+  skip_gc_stress_if_disabled()
+  skip_if_not(exists("gc_stress_serde_frame_keys", envir = asNamespace("miniextendr"), inherits = FALSE))
+  expect_true(with_gc_torture(miniextendr:::gc_stress_serde_frame_keys()))
+})
+
 # endregion
 
 # region: gc_stress_with_dataframe_rows ----------------------------------------

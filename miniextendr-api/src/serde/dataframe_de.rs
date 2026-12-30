@@ -83,7 +83,9 @@ use crate::{IsNA, ProtectScope, SEXP, SEXPTYPE, SexpExt};
 use serde::de::{
     self, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 mod split;
 pub use split::{dataframe_to_results_split, dataframe_to_vec_split};
@@ -578,6 +580,10 @@ struct Frame<'scope> {
     names: Vec<String>,
     /// The first column for each nonempty full name, marked if ambiguous.
     index: HashMap<String, Column>,
+    /// Shared across rows of this frame only. A visitor can enter a nested
+    /// map while its parent is still iterating, so it holds an Rc, not a
+    /// borrow of the cache.
+    fields: RefCell<HashMap<String, Rc<[Field]>>>,
     nrow: usize,
     cfg: EnumReadConfig,
     _scope: &'scope ProtectScope,
@@ -627,6 +633,7 @@ impl<'scope> Frame<'scope> {
         Ok(Self {
             names,
             index,
+            fields: RefCell::default(),
             nrow: view.nrow(),
             cfg,
             _scope: scope,
@@ -779,23 +786,55 @@ impl<'de> Deserializer<'de> for RowDeserializer<'de> {
     }
 }
 
-/// `MapAccess` that yields struct fields, optionally under a `prefix`.
-///
-/// At the top level `prefix == ""` and emitted keys are the heads of every
-/// column name. For a nested struct accessed via field `address`, the
-/// recursive `RowMapAccess` carries `prefix = "address_"` and emits heads
-/// derived from columns starting with that prefix.
-///
-/// Each emitted key is the **first underscore-delimited segment** of a
-/// column name after stripping the prefix. The visitor's choice of
-/// `deserialize_*` decides whether to read a scalar cell or recurse via
-/// [`MaybeNestedDeserializer`].
+/// A field can be read as a scalar (`address`) or as a nested map
+/// (`address_*`). Only the visitor knows which interpretation to use.
+struct Field {
+    prefix: String,
+    bare_col: Option<Column>,
+}
+
+impl Field {
+    fn name(&self) -> &str {
+        // A top-level newtype payload has the empty prefix.
+        self.prefix.strip_suffix('_').unwrap_or(&self.prefix)
+    }
+}
+
+impl Frame<'_> {
+    /// Discover each requested level once, in first-column order. Do not
+    /// descend into ignored fields or reject a repeated name until read.
+    fn fields_at(&self, prefix: &str) -> Rc<[Field]> {
+        let mut cache = self.fields.borrow_mut();
+        if let Some(fields) = cache.get(prefix) {
+            return Rc::clone(fields);
+        }
+        let mut seen = HashSet::new();
+        let fields: Rc<[Field]> = self
+            .names
+            .iter()
+            .filter_map(|name| {
+                let rest = name.strip_prefix(prefix)?;
+                let head = rest.split_once('_').map_or(rest, |(head, _)| head);
+                if !seen.insert(head) {
+                    return None;
+                }
+                let path = &name[..prefix.len() + head.len()];
+                Some(Field {
+                    prefix: format!("{path}_"),
+                    bare_col: self.column(path),
+                })
+            })
+            .collect();
+        cache.insert(prefix.to_owned(), Rc::clone(&fields));
+        fields
+    }
+}
+
+/// The cursor is local to this row and nesting level, not to the cache.
 struct RowMapAccess<'sexp> {
     row: &'sexp Row<'sexp>,
-    prefix: String,
-    /// Distinct heads at this nesting level, in first-occurrence order.
-    keys: Vec<String>,
-    /// Cursor over `keys`.
+    fields: Rc<[Field]>,
+    prefix_len: usize,
     idx: usize,
 }
 
@@ -803,35 +842,11 @@ impl<'sexp> RowMapAccess<'sexp> {
     fn new(row: &'sexp Row<'sexp>, prefix: &str) -> Self {
         Self {
             row,
-            prefix: prefix.to_owned(),
-            keys: derive_keys_at_prefix(&row.frame.names, prefix),
+            fields: row.frame.fields_at(prefix),
+            prefix_len: prefix.len(),
             idx: 0,
         }
     }
-}
-
-/// Derive the distinct keys visible at a given prefix.
-///
-/// Algorithm: for every column name starting with `prefix`, take the part
-/// up to the first `_` after the prefix (or the whole remainder if no `_`).
-/// Deduplicate while preserving the first-occurrence order in
-/// `column_names`.
-fn derive_keys_at_prefix(column_names: &[String], prefix: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    for name in column_names {
-        let Some(rest) = name.strip_prefix(prefix) else {
-            continue;
-        };
-        let head = match rest.find('_') {
-            Some(i) => &rest[..i],
-            None => rest,
-        };
-        if seen.insert(head) {
-            out.push(head.to_owned());
-        }
-    }
-    out
 }
 
 impl<'de> MapAccess<'de> for RowMapAccess<'de> {
@@ -841,10 +856,10 @@ impl<'de> MapAccess<'de> for RowMapAccess<'de> {
         &mut self,
         seed: K,
     ) -> Result<Option<K::Value>, Self::Error> {
-        if self.idx >= self.keys.len() {
+        if self.idx >= self.fields.len() {
             return Ok(None);
         }
-        let name = self.keys[self.idx].as_str();
+        let name = &self.fields[self.idx].name()[self.prefix_len..];
         seed.deserialize(de::value::StrDeserializer::new(name))
             .map(Some)
     }
@@ -853,72 +868,52 @@ impl<'de> MapAccess<'de> for RowMapAccess<'de> {
         &mut self,
         seed: V,
     ) -> Result<V::Value, Self::Error> {
-        let head = self.keys[self.idx].clone();
+        let field = &self.fields[self.idx];
         self.idx += 1;
-
-        // The bare column at `prefix + head` (if any), or the nested columns
-        // below it.
-        seed.deserialize(MaybeNestedDeserializer::new(
-            self.row,
-            format!("{}{}", self.prefix, head),
-        ))
+        seed.deserialize(MaybeNestedDeserializer {
+            row: self.row,
+            field,
+        })
     }
 }
 
-/// Deserialiser handed to the visitor for each map value.
-///
-/// Carries both possible interpretations of a key: a bare column (for
-/// scalar fields) and a nested prefix (for nested struct fields). The
-/// visitor's `deserialize_*` call picks which one.
-struct MaybeNestedDeserializer<'sexp> {
+/// Field metadata is needed only during this visit. A borrowed cell is
+/// instead tied to the row, which roots the string it points into.
+struct MaybeNestedDeserializer<'sexp, 'field> {
     row: &'sexp Row<'sexp>,
-    /// Full column name (`prefix + head`) for the scalar interpretation.
-    bare_name: String,
-    /// The bare column, or `None` if no such column exists.
-    bare_col: Option<Column>,
-    /// Prefix for the nested-struct interpretation (e.g., `"address_"`).
-    nested_prefix: String,
+    field: &'field Field,
 }
 
-impl<'sexp> MaybeNestedDeserializer<'sexp> {
-    /// The column `name`, or a nested struct in the columns `<name>_*`.
-    fn new(row: &'sexp Row<'sexp>, name: String) -> Self {
-        Self {
-            row,
-            bare_col: row.frame.column(&name),
-            nested_prefix: format!("{name}_"),
-            bare_name: name,
-        }
-    }
-
+impl<'sexp> MaybeNestedDeserializer<'sexp, '_> {
     /// Build a `CellDeserializer` for the bare-column path, erroring if the
     /// bare column does not exist.
     fn cell_de<'a>(&'a self) -> Result<CellDeserializer<'sexp, 'a>, RSerdeError> {
         let col = self
+            .field
             .bare_col
-            .ok_or_else(|| RSerdeError::MissingField(self.bare_name.clone()))?
-            .unique(&self.bare_name)?;
+            .ok_or_else(|| RSerdeError::MissingField(self.field.name().to_owned()))?
+            .unique(self.field.name())?;
         Ok(CellDeserializer {
             row: self.row,
             col,
-            col_name: &self.bare_name,
+            col_name: self.field.name(),
         })
     }
 
     /// Tag-column name for this field when read as a flattened enum.
     ///
     /// Uses the caller-supplied override (`field → column`, #1061) if present;
-    /// otherwise the default `<field>_variant` (`nested_prefix` already carries
+    /// otherwise the default `<field>_variant` (`field.prefix` already carries
     /// the trailing `_`).
     fn tag_column_name(&self) -> String {
-        match self.row.frame.cfg.field_tag(&self.bare_name) {
+        match self.row.frame.cfg.field_tag(self.field.name()) {
             Some(name) => name.to_owned(),
-            None => format!("{}variant", self.nested_prefix),
+            None => format!("{}variant", self.field.prefix),
         }
     }
 }
 
-impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
+impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de, '_> {
     type Error = RSerdeError;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -926,10 +921,10 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         // into the nested-prefix map. This is a best-effort fallback for
         // visitors that don't pick a concrete `deserialize_*` path; user
         // code via `#[derive(Deserialize)]` always picks one.
-        if self.bare_col.is_some() {
+        if self.field.bare_col.is_some() {
             self.cell_de()?.deserialize_any(visitor)
         } else {
-            visitor.visit_map(RowMapAccess::new(self.row, &self.nested_prefix))
+            visitor.visit_map(RowMapAccess::new(self.row, &self.field.prefix))
         }
     }
 
@@ -939,11 +934,11 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         _fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(RowMapAccess::new(self.row, &self.nested_prefix))
+        visitor.visit_map(RowMapAccess::new(self.row, &self.field.prefix))
     }
 
     fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        visitor.visit_map(RowMapAccess::new(self.row, &self.nested_prefix))
+        visitor.visit_map(RowMapAccess::new(self.row, &self.field.prefix))
     }
 
     /// Nested enum field (#1060): flatten a `<field>_variant` tag column plus
@@ -952,7 +947,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
     /// Symmetric with the writer's
     /// [`vec_to_dataframe_flatten_enums`](crate::serde::vec_to_dataframe_flatten_enums):
     /// the tag column supplies the variant name and the payload columns (read
-    /// under `nested_prefix`) supply the fields.
+    /// under `field.prefix`) supply the fields.
     fn deserialize_enum<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -964,14 +959,14 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         visitor.visit_enum(DfEnumAccess {
             row: self.row,
             variant,
-            payload_prefix: self.nested_prefix,
+            payload_prefix: self.field.prefix.clone(),
         })
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         // Bare scalar column present → delegate to the cell deserialiser's
         // NA-aware path.
-        if self.bare_col.is_some() {
+        if self.field.bare_col.is_some() {
             return self.cell_de()?.deserialize_option(visitor);
         }
         // No bare column. This is either an `Option<NestedStruct>` or an
@@ -992,7 +987,7 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         // Per-field opt-out (#1320): the caller declared this field a nested
         // struct via [`dataframe_to_vec_with_struct_fields`] — never consult
         // the tag-column heuristic, always read the payload.
-        if self.row.frame.cfg.is_struct_field(&self.bare_name) {
+        if self.row.frame.cfg.is_struct_field(self.field.name()) {
             return visitor.visit_some(self);
         }
         let tag_name = self.tag_column_name();
@@ -1336,16 +1331,13 @@ impl<'de> VariantAccess<'de> for DfVariantAccess<'de> {
         // deserializer that recurses into the prefixed columns as a struct/map;
         // a scalar newtype (which the writer rejects) would surface a missing
         // bare column here.
+        let field = Field {
+            prefix: self.payload_prefix,
+            bare_col: None,
+        };
         let de = MaybeNestedDeserializer {
             row: self.row,
-            // `bare_name` (no trailing `_`) is only used for error messages.
-            bare_name: self
-                .payload_prefix
-                .strip_suffix('_')
-                .unwrap_or(&self.payload_prefix)
-                .to_owned(),
-            bare_col: None,
-            nested_prefix: self.payload_prefix,
+            field: &field,
         };
         seed.deserialize(de)
     }
@@ -1394,7 +1386,14 @@ impl<'de> SeqAccess<'de> for EnumTupleSeqAccess<'de> {
         }
         let col_name = format!("{}_{}", self.access.payload_prefix, self.idx);
         self.idx += 1;
-        let de = MaybeNestedDeserializer::new(self.access.row, col_name);
+        let field = Field {
+            bare_col: self.access.row.frame.column(&col_name),
+            prefix: format!("{col_name}_"),
+        };
+        let de = MaybeNestedDeserializer {
+            row: self.access.row,
+            field: &field,
+        };
         seed.deserialize(de).map(Some)
     }
 
