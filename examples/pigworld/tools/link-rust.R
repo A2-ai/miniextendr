@@ -1,41 +1,55 @@
-# Run from src/ after Cargo, before the Darwin shared-library link. Archive
-# extraction keeps linkme's registrations, but exporting every Rust definition
-# also makes those definitions roots for ld's dead-strip pass.
-rust_definitions <- function(archive) {
-  if (!nzchar(Sys.which("xcrun"))) return(character())
+# Run from src/ after Cargo, before the native shared-library link. Archive
+# extraction keeps linkme's registrations, but exported Rust definitions are
+# also roots for the linker's dead-code pass.
+rust_definitions <- function(archive, darwin) {
+  if (darwin) {
+    # Inspect native symbols, not embedded bitcode from a different LLVM release.
+    nm <- demangler <- "xcrun"
+    nm_args <- c("llvm-nm", "--no-llvm-bc", "--defined-only", "--extern-only", "--just-symbol-name")
+    decode_args <- c("llvm-cxxfilt", "--no-strip-underscore")
+  } else {
+    nm <- "nm"
+    demangler <- "c++filt"
+    nm_args <- c("-g", "--defined-only", "-j")
+    decode_args <- c("-s", "rust", "-n")
+  }
+  if (any(!nzchar(Sys.which(c(nm, demangler))))) return(character())
 
   # Files avoid system2(stdout = TRUE)'s line-length limit on long Rust types.
-  # Inspect native symbols, not embedded bitcode from a different LLVM release.
   symbols <- tempfile()
-  status <- system2("xcrun", c("llvm-nm", "--no-llvm-bc", "--defined-only",
-                              "--extern-only", "--just-symbol-name", shQuote(archive)),
-                    stdout = symbols, stderr = FALSE)
+  status <- system2(nm, c(nm_args, shQuote(archive)), stdout = symbols, stderr = FALSE)
   if (status != 0L) return(character())
   names <- readLines(symbols, encoding = "bytes")
-  # A Mach-O C export such as _ReaderForPackage also starts with __R.
-  # Use only exact, demangled v0 names, never linker patterns.
-  names <- unique(grep("^__R[A-Za-z0-9_]+$", names, value = TRUE, useBytes = TRUE))
+  # The C export _ReaderForPackage starts with _R too. Use exact demangled
+  # v0 names, never linker patterns. Mach-O adds one leading underscore.
+  pattern <- if (darwin) "^__R[A-Za-z0-9_]+$" else "^_R[A-Za-z0-9_]+$"
+  names <- unique(grep(pattern, names, value = TRUE, useBytes = TRUE))
   if (!length(names)) return(character())
-  mangled <- substring(names, 2L)
+  mangled <- if (darwin) substring(names, 2L) else names
   writeLines(mangled, symbols)
   decoded <- tempfile()
-  status <- system2("xcrun", c("llvm-cxxfilt", "--no-strip-underscore"),
-                    stdin = symbols, stdout = decoded, stderr = FALSE)
+  status <- system2(demangler, decode_args, stdin = symbols, stdout = decoded, stderr = FALSE)
   if (status != 0L) return(character())
   demangled <- readLines(decoded, encoding = "bytes")
   if (length(demangled) != length(mangled)) return(character())
   names[demangled != mangled]
 }
 
-# Older command line tools may lack either LLVM program or the required flags.
-# Write an empty response in that case, even if a previous build optimized.
+# Missing or incompatible tools leave the ordinary link intact. Replace even
+# a previously successful response so stale flags never reach the driver.
 args <- commandArgs(trailingOnly = TRUE)
-private <- rust_definitions(args[[1L]])
+darwin <- identical(args[[3L]], "darwin")
+private <- rust_definitions(args[[1L]], darwin)
 response <- args[[2L]]
 flags <- character()
 if (length(private)) {
   listing <- paste0(response, ".symbols")
-  writeLines(private, listing)
-  flags <- paste0("-Wl,-dead_strip,-unexported_symbols_list,", listing)
+  if (darwin) {
+    writeLines(private, listing)
+    flags <- paste0("-Wl,-dead_strip,-unexported_symbols_list,", listing)
+  } else {
+    writeLines(c("{ local:", paste0("  ", private, ";"), "};"), listing)
+    flags <- paste0("-Wl,--gc-sections,--version-script=", listing)
+  }
 }
 writeLines(flags, response)

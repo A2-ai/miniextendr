@@ -563,24 +563,29 @@ dnl the lines out. The block is emitted as the FIRST table in each install-mode
 dnl branch of .cargo/config.toml (TOML table-scoping requires it).
 
 dnl Rust target triple for *_<target> environment variables. Prefer the user's
-dnl explicit CARGO_BUILD_TARGET; otherwise ask rustc for its default host.
-CARGO_ENV_RUST_TARGET="$CARGO_BUILD_TARGET"
-if test -z "$CARGO_ENV_RUST_TARGET"; then
-  CARGO_ENV_RUST_TARGET=`"$RUSTC" -vV 2>/dev/null | $SED -n 's/^host: //p'`
-fi
+dnl explicit CARGO_BUILD_TARGET; otherwise use rustc's default host.
+rust_host=$("$RUSTC" $RUST_TOOLCHAIN -vV 2>/dev/null | $SED -n 's/^host: //p')
+CARGO_ENV_RUST_TARGET=${CARGO_BUILD_TARGET:-$rust_host}
 
-dnl Darwin: preserve public C symbols while letting ld discard unused Rust code.
-dnl Host R cannot load wasm side modules. Do not pass Darwin flags to cross links.
-AC_ARG_VAR([MINIEXTENDR_DEAD_STRIP], [Set to 0 to disable Darwin Rust symbol localization])
-RUST_LINK_DEP=
-RUST_LINK_ARG=
-case "$host_os:$CARGO_ENV_RUST_TARGET:$MINIEXTENDR_DEAD_STRIP" in
-  darwin*:*-apple-darwin:0) ;;
-  darwin*:*-apple-darwin:*)
-    RUST_LINK_DEP='../rust-target/rust-link.rsp'
-    RUST_LINK_ARG="@$RUST_LINK_DEP"
+dnl Keep Darwin's profile selection. On GNU/Linux use native release links only.
+AC_ARG_VAR([MINIEXTENDR_DEAD_STRIP], [Set to 0 to disable Darwin and GNU/Linux Rust symbol localization])
+RUST_LINK_FORMAT=
+case "$host_os:$CARGO_ENV_RUST_TARGET:$CARGO_PROFILE:$MINIEXTENDR_DEAD_STRIP" in
+  *:0) ;;
+  darwin*:*-apple-darwin:*) RUST_LINK_FORMAT=darwin ;;
+  linux-gnu*:*-linux-gnu*:release:*)
+    if test "$build" = "$host" && test "$CARGO_ENV_RUST_TARGET" = "$rust_host"; then
+      RUST_LINK_FORMAT=elf
+    fi
     ;;
 esac
+RUST_LINK_DEP=
+RUST_LINK_ARG=
+if test -n "$RUST_LINK_FORMAT"; then
+  RUST_LINK_DEP='../rust-target/rust-link.rsp'
+  RUST_LINK_ARG="@$RUST_LINK_DEP"
+fi
+AC_SUBST([RUST_LINK_FORMAT])
 AC_SUBST([RUST_LINK_DEP])
 AC_SUBST([RUST_LINK_ARG])
 
