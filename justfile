@@ -709,6 +709,10 @@ bench-compile *flags:
 bench-fields:
     Rscript tests/perf/field-reads.R
 
+# Measure the installed showcase on Linux or macOS. Build with just showcase-build first.
+bench-pigworld:
+    RAYON_NUM_THREADS=4 Rscript tests/perf/pigworld.R
+
 # Time scaffolded bridge builds and verify every R wrapper (see --help)
 [positional-arguments]
 bench-exports *flags:

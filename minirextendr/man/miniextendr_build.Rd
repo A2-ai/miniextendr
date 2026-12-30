@@ -11,7 +11,7 @@ miniextendr_build(path = ".", install = TRUE)
 
 \item{install}{Whether to run the final \verb{R CMD INSTALL}. If \code{FALSE}, the
 workflow stops after roxygen2: autoconf, configure, the compile with
-wrapper regeneration and \code{document()} still run, so the source tree is
+wrapper regeneration and roxygen2 still run, so the source tree is
 current, but nothing is installed.}
 }
 \value{
@@ -29,7 +29,7 @@ Rust crate, use \code{\link[=cargo_build]{cargo_build()}} instead.
 \verb{R/<pkg>-wrappers.R} is written by the wrapper-gen rule of the package's
 \code{Makevars}, which loads the freshly linked shared object and asks it for the
 R side of every \verb{#[miniextendr]} item. Its roxygen \verb{@export} tags are what
-\code{\link[devtools:document]{devtools::document()}} reads to write \code{NAMESPACE}, and its doc comments are
+\code{\link[roxygen2:roxygenise]{roxygen2::roxygenise()}} reads to write \code{NAMESPACE}, and its doc comments are
 what \verb{man/} is rendered from. Installing first therefore shipped a
 \code{NAMESPACE} and \verb{man/} that were one build behind the Rust sources: a new
 export was missing from the installed image until a second build (#860), a
@@ -44,8 +44,9 @@ source tree with \code{\link[pkgbuild:compile_dll]{pkgbuild::compile_dll()}}: a 
 a throwaway library that links \verb{src/<pkg>.so}, regenerates
 \verb{R/<pkg>-wrappers.R} and \code{src/rust/wasm_registry.rs} from it in place, and
 never loads the namespace, so a stale \code{NAMESPACE} cannot fail it. Step 4's
-\code{document()} reads the current wrappers; its own \code{pkgload::load_all()}
-compile finds the library linked and the wrappers generated from it. Step 5
+\code{roxygenise()} reads the current wrappers and loads that same library with
+\code{pkgload::load_all(compile = FALSE)}, avoiding a second temporary install.
+Explicit \code{source} and \code{installed} roxygen loaders are respected. Step 5
 installs the package once, in place (\verb{R CMD INSTALL}), with \code{NAMESPACE},
 \verb{man/} and the wrappers already in their final form; it reuses Step 3's
 Cargo build. It installs no dependencies: Step 3 already needed them, and
@@ -53,11 +54,11 @@ the library they live in (rv, renv) is left as it is. A brand-new package
 needs no special case:
 Step 3 writes its first wrappers file the same way.
 
-\code{document()} loads the package from source through \code{pkgload::load_all()}
+By default roxygen2 loads the package from source through \code{pkgload::load_all()}
 and leaves that development namespace registered in the session. Its export
 table is the \code{NAMESPACE} as it stood \emph{before} roxygen2 rewrote it, so a
 \code{library()} call in the same session would attach an image missing every
-export the build just added. The workflow unloads it after \code{document()};
+export the build just added. The workflow unloads it after roxygen2;
 \code{library()} then loads the installed package (or, with \code{install = FALSE},
 \code{load_all()} reads the current \code{NAMESPACE}).
 }

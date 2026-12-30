@@ -155,8 +155,10 @@ miniextendr_build(path = "mypackage", install = FALSE)  # stop after roxygen2
 It runs `autoconf` and `./configure`, then compiles the crate with
 `pkgbuild::compile_dll()` (`make` → cargo build → shared-library link →
 `tools/write-wrappers.R`) before roxygen2 runs, so roxygen2 reads a current
-`R/<pkg>-wrappers.R` from its first pass. It then unloads the development
-namespace and installs.
+`R/<pkg>-wrappers.R` from its first pass. The default roxygen2 loader uses
+`pkgload::load_all(compile = FALSE)` here to load the just-built DLL without
+a second temporary install. Explicit `source` and `installed` loaders still
+apply. The workflow then unloads the development namespace and installs.
 
 ### `devtools::document()`
 
