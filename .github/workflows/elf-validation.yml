@@ -1,0 +1,89 @@
+name: Validate ELF registration and footprint
+on:
+  push:
+    branches: [test/elf-retention-census]
+permissions:
+  contents: read
+concurrency:
+  group: elf-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cross, vendor, full]
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: '0'
+      PKG_INCLUDE_LINKINGTO: 'TRUE'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: taiki-e/install-action@just
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          working-directory: rpkg
+          extra-packages: any::devtools, any::withr, any::usethis, any::roxygen2
+          needs: check
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-vendor
+        if: matrix.suite == 'vendor'
+        with:
+          configure-and-vendor: 'false'
+      - name: Confirm both linkers
+        run: |
+          command -v ld.lld || { sudo apt-get update && sudo apt-get install -y lld; }
+          ld.bfd --version
+          ld.lld --version
+      - name: Compare release links and run package tests
+        run: python3 tests/perf/elf/matrix.py ${{ matrix.suite }}
+      - name: Check scaffold opt-out against the real default
+        if: matrix.suite == 'cross'
+        run: just bench-exports --elf
+  registration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: ['1.88.0', '1.95.0', stable]
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - name: Identify toolchains
+        run: |
+          command -v ld.lld || { sudo apt-get update && sudo apt-get install -y lld; }
+          rustc -Vv
+          ld.bfd --version
+          ld.lld --version
+      - name: Check both installed variants with both linkers
+        run: |
+          python3 tests/perf/retention.py bfd "$RUNNER_TEMP/bfd" --control
+          python3 tests/perf/retention.py lld "$RUNNER_TEMP/lld" --control
+      - name: Measure the two-export scaffold
+        if: matrix.rust == 'stable'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/bench
+        run: |
+          python3 tests/perf/bench-exports.py --footprint
+          python3 tests/perf/elf/census.py "$CARGO_TARGET_DIR"/mx-exports-*/rpkg/src/mxbench.so mxbench

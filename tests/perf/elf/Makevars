@@ -1,0 +1,3 @@
+# R_MAKEVARS_USER for these installs only. Keep R's own driver and arguments.
+mx_driver := $(SHLIB_LD)
+override SHLIB_LD = $(if $(CARGO_AR),python3 $(MX_ELF_PROBE)/link.py "$(CARGO_AR)") $(mx_driver)
