@@ -1713,6 +1713,7 @@ pub unsafe fn append_frame_columns(
 #[macro_export]
 #[cfg(feature = "rayon")]
 macro_rules! __dataframe_row_when_rayon {
+    (@choose { $parallel:expr } else { $sequential:expr }) => { $parallel };
     ($($item:tt)*) => { $($item)* };
 }
 
@@ -1721,6 +1722,9 @@ macro_rules! __dataframe_row_when_rayon {
 #[macro_export]
 #[cfg(not(feature = "rayon"))]
 macro_rules! __dataframe_row_when_rayon {
+    (@choose { $parallel:expr } else { $sequential:expr }) => {
+        $sequential
+    };
     ($($item:tt)*) => {};
 }
 
