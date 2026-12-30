@@ -1,0 +1,45 @@
+name: Validate package-owned ELF version scripts
+on:
+  push:
+    branches: [test/elf-retention-census]
+    paths: [.github/workflows/elf-scripts.yml]
+permissions:
+  contents: read
+jobs:
+  maps:
+    strategy:
+      fail-fast: false
+      matrix:
+        linker: [bfd, lld]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../bench
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: e3e8477a7ebc73e124a062307eeae5d940b37320
+          persist-credentials: false
+      - uses: taiki-e/install-action@just
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require the selected linker on every link
+        run: |
+          command -v ld.lld || { sudo apt-get update && sudo apt-get install -y lld; }
+          echo "override SHLIB_LD := \$(SHLIB_LD) -fuse-ld=${{ matrix.linker }} -Wl,-v" > "$RUNNER_TEMP/Makevars.site"
+          echo "R_MAKEVARS_SITE=$RUNNER_TEMP/Makevars.site" >> "$GITHUB_ENV"
+      - name: Switch package maps and back, executing both R functions every time
+        run: just bench-exports --elf
+      - name: Verify the actual link commands and both map spellings
+        if: always()
+        run: |
+          cd "$CARGO_TARGET_DIR"/mx-exports-*
+          grep -E '(-o mxbench.so|GNU ld |LLD [0-9]|Error|error:)' build.log | cut -c1-400
+          banner='GNU ld '
+          if [[ '${{ matrix.linker }}' == lld ]]; then banner='LLD [0-9]'; fi
+          test "$(grep -Ec "$banner" build.log)" -ge 7
+          grep -q -- '--version-script=package.map' build.log
+          grep -q -- '--version-script,package.map' build.log
