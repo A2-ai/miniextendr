@@ -144,13 +144,6 @@ def rust_symbols(names):
     return private
 
 
-def elf_map(archive, output):
-    # Use only the static archive. No preliminary shared library is needed.
-    names = subprocess.check_output(['nm', '-g', '--defined-only', '-j', archive], text=True)
-    private = rust_symbols(set(names.splitlines()))
-    output.write_text('{ local:\n' + ''.join(f'  {s};\n' for s in sorted(private)) + '};\n')
-
-
 def archive_hash(src):
     # configure selects a target-specific libdir for some feature sets.
     fields = (src / 'Makevars').read_text().splitlines()
@@ -170,7 +163,6 @@ def footprint(work, runtime, elf):
         # The C probe lives outside the archive. Also protect a public name in it.
         with lib.open('a') as f:
             f.write('#[unsafe(export_name = "_ReaderFromArchive")]\npub extern "C" fn reader() {}\n')
-        shutil.copyfile(__file__, pkg / 'tools/bench-exports.py')
     run(pkg, env, pkg, 'autoconf')
     print('exports\tlink\tdll_bytes\tpublic_symbols\trust_v0_symbols', flush=True)
     darwin = sys.platform == 'darwin'
@@ -179,24 +171,16 @@ def footprint(work, runtime, elf):
     if elf:
         required.add('_ReaderFromArchive')
     nm = ['nm', '-gUj'] if darwin else ['nm', '-D', '--defined-only', '-j']
-    template = src / 'Makevars.in'
-    original = template.read_text()
     for n in (0, 2):
         generate(pkg, n, 0)
         if n:
             path = src / 'rust/exports.rs'
             path.write_text('use miniextendr_api::miniextendr;\n' + path.read_text())
-        # Link the experimental DLL first. The ordinary DLL is only an oracle.
+        # Check the shipped template, including its opt-out. Only the ordinary
+        # link serves as the independent oracle for expected dynamic exports.
         for mode in (('elf-archive', 'standard') if elf else ('standard',)):
-            flags = ''
-            if mode == 'elf-archive':
-                flags = """
-PKG_LIBS += -Wl,--version-script=../rust-target/local.map,--gc-sections
-$(SHLIB): ../rust-target/local.map
-../rust-target/local.map: $(CARGO_AR) $(CARGO_LINK_CONFIG)
-\tpython3 ../tools/bench-exports.py --elf-map "$(CARGO_AR)" "$@"
-"""
-            template.write_text(original + flags)
+            if elf:
+                env['MINIEXTENDR_DEAD_STRIP'] = '0' if mode == 'standard' else '1'
             run(pkg, env, pkg, 'bash', './configure')
             run(pkg, env, src, 'R', 'CMD', 'SHLIB', '-o', 'mxbench.so', 'stub.c', 'probe.c')
             run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), str(n), '0')
@@ -232,10 +216,7 @@ def main():
     p.add_argument('--core', action='store_true', help='compare monorepo core CGU=1 with the Cargo default')
     p.add_argument('--runtime', type=Path, action='append', help='checkout to compile against; repeat for A/B')
     p.add_argument('--elf', action='store_true', help='compare archive-derived ELF localization and section GC against a normal link')
-    p.add_argument('--elf-map', nargs=2, type=Path, help=argparse.SUPPRESS)
     args = p.parse_args()
-    if args.elf_map:
-        return elf_map(*args.elf_map)
     if args.elf and not sys.platform.startswith('linux'):
         p.error('--elf requires a native Linux runner')
     if min(args.sizes + [args.rounds]) < 1:

@@ -26,7 +26,7 @@ localize <- function(pkg) {
   old <- setwd(lib)
   on.exit(setwd(old))
   dll <- paste0(pkg, .Platform$dynlib.ext)
-  stopifnot(system2(rscript, c("--vanilla", shQuote(helper), shQuote(archive), "link.rsp")) == 0L)
+  stopifnot(system2(rscript, c("--vanilla", shQuote(helper), shQuote(archive), "link.rsp", "darwin")) == 0L)
   hidden <- readLines("link.rsp.symbols")
   writeLines(paste("PKG_LIBS = @link.rsp", shQuote(archive)), "Makevars")
   stopifnot(system2(file.path(R.home("bin"), "R"), c("CMD", "SHLIB", "-o", dll, "stub.c")) == 0L)
