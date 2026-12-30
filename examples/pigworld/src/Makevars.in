@@ -93,19 +93,29 @@ FORCE_CARGO:
 # compare contents to keep no-op installs from relinking (A2-ai/miniextendr#1498).
 $(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP) @RUST_LINK_DEP@
 
-# Only selected native links need this response. Cargo and the config stamp
-# both keep their mtimes on an unchanged install.
+# GNU ld cannot combine our anonymous map with another version script.
+# Look at R's final link flags, including additions from the user's Makevars.
+# Leave an empty response in place of any previous localization flags.
 ../rust-target/rust-link.rsp: $(CARGO_AR) $(CARGO_LINK_CONFIG) ../tools/link-rust.R
-	"$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@" "@RUST_LINK_FORMAT@"
+	@if [ "@RUST_LINK_FORMAT@" = elf ] && \
+	    printf '%s\n' $(SHLIB_LINK) $(ALL_LIBS) | grep -Eq '(^|,)--?version-script([=,]|$$)'; then \
+	  : > "$@"; \
+	else \
+	  "$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@" "@RUST_LINK_FORMAT@"; \
+	fi
 
 # Written by the Cargo recipe, including on a warm cache hit.
 ../rust-target/native-libs.rsp: $(CARGO_AR)
 
+# An external version script can appear or disappear without changing Makevars.
 $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
-	@if ! cmp -s "$(ABS_RPKG_SRCDIR)/Makevars" "$(CARGO_LINK_CONFIG)"; then \
-	  cp "$(ABS_RPKG_SRCDIR)/Makevars" "$(CARGO_LINK_CONFIG)"; \
-	fi
+	@set -e; \
+	config() { \
+	  cat "$(ABS_RPKG_SRCDIR)/Makevars"; \
+	  if [ "@RUST_LINK_FORMAT@" = elf ]; then printf '%s\n' $(SHLIB_LINK) $(ALL_LIBS) | cksum; fi; \
+	}; \
+	if ! config | cmp -s - "$@"; then config > "$@"; fi
 
 # Build the Rust static library
 # FORCE_CARGO ensures Cargo is always invoked; Cargo handles incremental builds.
