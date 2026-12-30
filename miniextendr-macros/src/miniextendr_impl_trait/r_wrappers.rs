@@ -30,6 +30,36 @@ pub(super) struct TraitWrapperOpts {
     pub(super) impl_preconditions: Option<bool>,
 }
 
+impl TraitWrapperOpts {
+    fn suppress_all_rd(&self) -> bool {
+        self.class_has_no_rd || (self.noexport && !self.internal)
+    }
+
+    /// Separate members even when they share an Rd page. A plain comment
+    /// survives removal of all roxygen lines, without registering anything.
+    fn member_origin(
+        &self,
+        type_ident: &syn::Ident,
+        trait_name: &syn::Ident,
+        member: &syn::Ident,
+    ) -> String {
+        let visibility = if self.suppress_all_rd() {
+            " [noRd]"
+        } else {
+            ""
+        };
+        // An inherited default can point into a dependency. Never write
+        // the build machine's path or match its lib.rs to the package's.
+        let span = member.span();
+        let position = if std::path::Path::new(&span.file()).is_absolute() {
+            "(external declaration)".to_owned()
+        } else {
+            crate::source_position(span)
+        };
+        format!("# <{type_ident} as {trait_name}>::{member}{visibility} {position}")
+    }
+}
+
 /// Whether the trait wrappers of `class_system` for `methods` and `consts`
 /// bind the `Class$Trait` namespace in the class's own object
 /// ([`trait_namespace_env`]): Env always, R6 for any member, S3 and vctrs for
@@ -72,7 +102,6 @@ pub(super) fn generate_trait_r_wrapper(
         class_system,
         class_has_no_rd,
         internal,
-        noexport,
         ..
     } = opts;
     reject_unsupported_describe_in(methods, class_system)?;
@@ -94,10 +123,9 @@ pub(super) fn generate_trait_r_wrapper(
     // the same impl block (mirrors the standalone-fn precedent, where `internal`
     // + `noexport` together is a compile error). See #431 for the inherent-impl
     // S3 generator's analogous `should_register_s3method = !noexport` rule.
-    let suppress_all_rd = class_has_no_rd || (noexport && !internal);
     let is_roxygen =
         |line: &str| line.starts_with("#'") || line.starts_with(CLASS_MEMBER_DEFAULT_PREFIX);
-    if suppress_all_rd {
+    if opts.suppress_all_rd() {
         if matches!(class_system, ClassSystem::S3 | ClassSystem::Vctrs) {
             // A user-written `@noRd` still preserves S3 dispatch registration
             // (`@method`/`@export`) so `S3method()` lands in NAMESPACE — the
@@ -635,6 +663,7 @@ fn generate_trait_env_r_wrapper(
 
     for method in methods {
         let r_name = method.r_method_name();
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
 
@@ -685,6 +714,7 @@ fn generate_trait_env_r_wrapper(
 
     // Generate const wrappers
     for trait_const in consts {
+        lines.push(opts.member_origin(type_ident, trait_name, &trait_const.ident));
         let const_name = &trait_const.ident;
         let const_str = const_name.to_string();
         let target = trait_namespace_target(ClassSystem::Env, type_ident, trait_name, &const_str);
@@ -764,6 +794,7 @@ fn generate_trait_s3_r_wrapper(
         let (generic_package, generic_name) = crate::naming::split_generic(&qualified_generic);
         let receiver = method.receiver(ClassSystem::S3);
         let s3_method_name = format!("{generic_name}.{class_str}");
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions)
             .with_s3_dispatch();
@@ -921,6 +952,7 @@ fn generate_trait_s3_r_wrapper(
     // Generate static methods in Type$Trait$ namespace
     for method in &static_methods {
         let r_name = method.r_method_name();
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::S3);
@@ -949,6 +981,7 @@ fn generate_trait_s3_r_wrapper(
 
     // Generate const wrappers in Type$Trait$ namespace
     for trait_const in consts {
+        lines.push(opts.member_origin(type_ident, trait_name, &trait_const.ident));
         let const_name = &trait_const.ident;
         let const_str = const_name.to_string();
         let target = trait_namespace_target(ClassSystem::S3, type_ident, trait_name, &const_str);
@@ -1032,6 +1065,7 @@ fn generate_trait_s4_r_wrapper(
             .clone()
             .unwrap_or_else(|| format!("s4_trait_{}_{}", trait_name, method.r_method_name()));
         let receiver = &*method.receiver(ClassSystem::S4);
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
 
@@ -1148,6 +1182,7 @@ fn push_flat_trait_members(
     let system = opts.class_system;
     for method in methods.iter().filter(|m| !m.has_self) {
         let r_name = method.r_method_name();
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
         let fn_name = ctx.namespace_target(system);
@@ -1190,6 +1225,7 @@ fn push_flat_trait_members(
 
     // Generate const wrappers as standalone functions (flat name, as above)
     for trait_const in consts {
+        lines.push(opts.member_origin(type_ident, trait_name, &trait_const.ident));
         let const_name = &trait_const.ident;
         let const_str = const_name.to_string();
         let fn_name = trait_namespace_target(system, type_ident, trait_name, &const_str);
@@ -1265,6 +1301,7 @@ fn generate_trait_s7_r_wrapper(
     // Generate S7 generics + methods for instance methods
     for method in &instance_methods {
         let generic_name = format!("s7_trait_{}_{}", trait_name, method.r_method_name());
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
         // The wrapper writer names the member when its shortcut collides.
@@ -1504,6 +1541,7 @@ fn generate_trait_r6_r_wrapper(
 
     // Generate instance methods in the Type$Trait$ namespace
     for method in &instance_methods {
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::R6);
@@ -1546,6 +1584,7 @@ fn generate_trait_r6_r_wrapper(
     // Generate static methods in Type$Trait$ namespace
     for method in &static_methods {
         let r_name = method.r_method_name();
+        lines.push(opts.member_origin(type_ident, trait_name, &method.ident));
         let ctx = TraitMethodContext::new(method, type_ident, trait_name)
             .with_impl_preconditions(opts.impl_preconditions);
         let target = ctx.namespace_target(ClassSystem::R6);
@@ -1571,6 +1610,7 @@ fn generate_trait_r6_r_wrapper(
 
     // Generate const wrappers in Type$Trait$ namespace
     for trait_const in consts {
+        lines.push(opts.member_origin(type_ident, trait_name, &trait_const.ident));
         let const_name = &trait_const.ident;
         let const_str = const_name.to_string();
         let target = trait_namespace_target(ClassSystem::R6, type_ident, trait_name, &const_str);

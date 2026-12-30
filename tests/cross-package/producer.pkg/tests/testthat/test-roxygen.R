@@ -27,3 +27,13 @@ test_that("S3Point documents both roles of x on its shared page", {
   expect_identical(paste(unlist(x[[1L]][[2L]]), collapse = ""),
                    "X coordinate for new_s3point(); an S3Point object for the methods.")
 })
+
+test_that("trait origins distinguish local methods from external defaults", {
+  path <- test_path("..", "..", "R", "producer.pkg-wrappers.R")
+  skip_if_not(file.exists(path), "needs the generated source wrapper")
+  wrapper <- readLines(path, warn = FALSE)
+  local <- grep("^# <SimpleCounter as Counter>::increment ", wrapper, value = TRUE)
+  expect_length(local, 1L)
+  expect_match(local, "\\(lib[.]rs:[0-9]+:[0-9]+\\)$")
+  expect_true("# <SimpleCounter as Counter>::raise_error_with_parents (external declaration)" %in% wrapper)
+})

@@ -55,7 +55,10 @@ source_tags <- function(path) {
 wrapper_index <- function(path) {
   lines <- read_doc(path)
   header <- grepl("^# Generated from Rust ", lines)
-  block <- cumsum(header)
+  # A trait impl has one generated header but a separate source location
+  # and documentation block per method or constant.
+  member <- grepl("^# <[^>]+ as [^>]+>::", lines)
+  block <- cumsum(header | member)
   origin <- grep("^\\s*# .*\\([^()]+\\.rs:[0-9]+:[0-9]+\\)$", lines)
   loc <- sub("^.*\\(([^()]+\\.rs):([0-9]+):[0-9]+\\)$", "\\1:\\2", lines[origin])
   loc <- basename(loc)
@@ -63,6 +66,11 @@ wrapper_index <- function(path) {
   groups <- split(lines, block)
   fragment <- function(group) {
     comments <- sub("^\\s*#' *", "", grep("^\\s*#'", group, value = TRUE))
+    # Non-S3 trait impls strip even the @noRd tag. Read the equivalent
+    # visibility flag from the member header, not from its documentation.
+    if (startsWith(group[1L], "# <") && grepl(" [noRd] (", group[1L], fixed = TRUE)) {
+      comments <- c(comments, "@noRd")
+    }
     page <- grep("^@(rdname|name|describeIn) +", comments, value = TRUE)
     binding <- grep("^[^ #]+ <- ", group, value = TRUE)
     list(text = words(paste(comments, collapse = " ")),

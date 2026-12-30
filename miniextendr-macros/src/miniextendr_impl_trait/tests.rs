@@ -188,6 +188,49 @@ fn opts(
     }
 }
 
+#[test]
+fn trait_origins_distinguish_methods_and_record_suppressed_help() {
+    let mut renamed = make_test_method("read", true);
+    renamed.r_name = Some("fetch".to_owned());
+    let methods = [renamed, make_test_method("create", false)];
+    for system in [
+        ClassSystem::Env,
+        ClassSystem::S3,
+        ClassSystem::S4,
+        ClassSystem::S7,
+        ClassSystem::R6,
+        ClassSystem::Vctrs,
+    ] {
+        for (no_rd, internal, noexport, suffix) in [
+            (false, false, false, ""),
+            (true, false, false, " [noRd]"),
+            (false, false, true, " [noRd]"),
+            (false, true, true, ""),
+        ] {
+            let wrapper = render_trait_r_wrapper(
+                &format_ident!("Widget"),
+                &format_ident!("Access"),
+                &methods,
+                &[],
+                opts(system, no_rd, internal, noexport),
+            )
+            .unwrap();
+            for method in &methods {
+                let expected = format!(
+                    "# <Widget as Access>::{}{suffix} {}",
+                    method.ident,
+                    crate::source_position(method.ident.span())
+                );
+                assert_eq!(
+                    wrapper.lines().filter(|line| *line == expected).count(),
+                    1,
+                    "{system:?}: {expected} in {wrapper}"
+                );
+            }
+        }
+    }
+}
+
 // S3 generates @exportMethod, S4 generates @export + @exportMethod.
 // Env does not generate @export at all (uses $ dispatch), so internal/noexport
 // are no-ops for Env — we test with S3 and S4 instead.

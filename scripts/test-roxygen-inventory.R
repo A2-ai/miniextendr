@@ -19,6 +19,20 @@ writeLines(c("# Generated from Rust source (lib.rs:2:1)", "#' @param x Shared te
            file.path(pkg, "R/wrapper.R"))
 writeLines(c("\\name{first}", "\\arguments{\\item{x}{Shared text.}}"), file.path(pkg, "man/first.Rd"))
 writeLines(c("\\name{combined}", "\\value{Different text.}"), file.path(pkg, "man/group.Rd"))
+
+# Trace the same declarations as trait members. A sibling's copy of the
+# same text on the same topic cannot cover for the second member.
+writeLines(c("# Generated from Rust impl `Access` for `Object` (lib.rs:1:17)",
+             "# <Object as Access>::first (lib.rs:2:1)", "#' @rdname first",
+             "#' @param x Shared text.", "first <- function(x) {}",
+             "# <Object as Access>::second (lib.rs:4:1)", "#' @rdname first",
+             "second <- function(x) {}",
+             "# Generated from Rust impl `Hidden` for `Object` (lib.rs:7:12)",
+             "# <Object as Hidden>::fourth [noRd] (lib.rs:8:1)", "fourth <- function() {}"),
+           file.path(pkg, "R/traits.R"))
+trait_status <- inventory(pkg, "traits.R")$status
+stopifnot(identical(trait_status[c(1L, 2L, 4L)], c("rendered", "review wrapper", "noRd")))
+
 rows <- inventory(pkg, "wrapper.R")
 stopifnot(identical(rows$status, c("rendered", "review wrapper", "review Rd",
                                    "noRd", "no origin", "no topic")))
