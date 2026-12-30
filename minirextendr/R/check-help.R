@@ -23,9 +23,11 @@
 #' Examples are compared as consecutive nonblank lines, ignoring outer
 #' indentation. Prose checks are for literal text, not general Markdown,
 #' templates, inherited tags or evaluated expressions. They ignore wrapping
-#' and common inline markup such as links and emphasis. Tables, code fences,
-#' renamed trait parameters and repeated arguments on shared pages may differ
-#' from their literal source. Check the rendered page before changing it.
+#' and common inline markup such as links and emphasis. For pipe tables
+#' with outer pipes, the checker compares cells in order, not alignment.
+#' For triple-backtick fences it checks the code, not the language label.
+#' Renamed trait parameters and repeated arguments on shared pages may
+#' differ from their literal source. Check the rendered page before changing it.
 #'
 #' @param path R package directory.
 #' @param tags Names without the at sign. Choose from `"examples"`, `"param"`,
@@ -254,18 +256,53 @@ help_code <- function(text) {
 }
 
 #' @rdname help_text_internals
-help_prose <- function(row, fields) {
-  normalize <- function(x) trimws(gsub("[[:space:]]+", " ", gsub("`", "", x, fixed = TRUE)))
-  expected <- row$text
-  if (!"line" %in% names(fields)) {
-    # Compare visible prose, not a link's destination. Never render Markdown:
-    # roxygen2 can evaluate inline R. Leave indexing inside code spans alone.
-    pattern <- paste0("`[^`]*`(*SKIP)(*F)|\\[([^][\\n]+)\\]",
-                      "(?:\\[[^][\\n]*\\]|\\([^)\\n]*\\))?")
-    expected <- gsub(pattern, "\\1", expected, perl = TRUE)
-    expected <- gsub("(?m)^[-*] +", "", expected, perl = TRUE)
-    expected <- gsub("`[^`]*`(*SKIP)(*F)|\\*{1,2}([^*\\n]+)\\*{1,2}", "\\1", expected, perl = TRUE)
+help_markdown <- function(text) {
+  # Never ask roxygen2 to render untrusted input: inline R can execute.
+  # Protect code before treating brackets as links or stars as emphasis.
+  code <- paste0("(?ms)^```[^`\n]*\n.*?^```$|",
+                 "(?<!`)(`{1,2})(?!`).+?(?<!`)\\1(?!`)")
+  spans <- gregexpr(code, text, perl = TRUE)
+  literal <- regmatches(text, spans)[[1L]]
+  if (length(literal)) {
+    fenced <- startsWith(literal, "```")
+    literal[fenced] <- sub("^```[^\n]*\n", "``` ", literal[fenced])
+    literal[!fenced] <- trimws(gsub("^`{1,2}|`{1,2}$", "", literal[!fenced]))
+    # Number the slots: a link destination may itself contain a span
+    # that is dropped with the destination, unlike the visible label.
+    regmatches(text, spans) <- list(paste0("\001", seq_along(literal), "\001"))
   }
+  # Keep cell boundaries, including empty cells. Only the alignment row
+  # disappears when a pipe table becomes an Rd tabular block.
+  lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  rule <- "^\\|([ \t]*:?-+:?[ \t]*\\|)+$"
+  for (i in grep(rule, lines)) {
+    if (i == 1L || !grepl("^\\|.*\\|$", lines[i - 1L])) next
+    end <- i
+    while (end < length(lines) && grepl("^\\|.*\\|$", lines[end + 1L])) end <- end + 1L
+    rows <- (i - 1L):end
+    lines[rows] <- gsub("|", " | ", lines[rows], fixed = TRUE)
+    lines[i] <- ""
+  }
+  text <- paste(lines, collapse = "\n")
+  text <- gsub("\\[([^][\n]+)\\](?:\\[[^][\n]*\\]|\\([^)\n]*\\))?", "\\1", text, perl = TRUE)
+  text <- gsub("(?m)^[-*] +", "", text, perl = TRUE)
+  text <- gsub("\\*{1,2}([^*\n]+)\\*{1,2}", "\\1", text, perl = TRUE)
+  if (length(literal)) {
+    slots <- gregexpr("\001[0-9]+\001", text)
+    id <- as.integer(gsub("\001", "", regmatches(text, slots)[[1L]], fixed = TRUE))
+    regmatches(text, slots) <- list(literal[id])
+  }
+  text
+}
+
+#' @rdname help_text_internals
+help_prose <- function(row, fields) {
+  wrapper <- "line" %in% names(fields)
+  normalize <- function(x) {
+    if (wrapper) x <- gsub("`", "", x, fixed = TRUE)
+    trimws(gsub("[[:space:]]+", " ", x))
+  }
+  expected <- if (wrapper) row$text else help_markdown(row$text)
   expected <- normalize(expected)
   actual <- normalize(fields$text[fields$tag == row$tag])
   if (row$tag != "param") return(nzchar(expected) && any(grepl(expected, actual, fixed = TRUE)))
@@ -303,18 +340,39 @@ help_page <- function(file, prose) {
     }
   }
   examples <- Filter(function(x) identical(attr(x, "Rd_tag"), "\\examples"), page)
+  # Read visible text without including table alignment or the conditional
+  # HTML divs roxygen2 emits around preformatted code.
+  prose_text <- function(node) {
+    if (!is.list(node)) return(as.character(node))
+    tag <- attr(node, "Rd_tag")
+    if (identical(tag, "\\if") && text(node[[1L]]) == "html" &&
+        length(node[[2L]]) == 1L && identical(attr(node[[2L]][[1L]], "Rd_tag"), "\\out") &&
+        grepl('^(<div class="sourceCode[^"]*">|</div>)$', text(node[[2L]]))) return("")
+    if (identical(tag, "\\preformatted")) return(paste0("``` ", text(node), " ```"))
+    if (identical(tag, "\\tabular")) {
+      # The first argument is alignment. Split only on parsed row breaks,
+      # not on the newlines introduced by wrapping a long cell.
+      parts <- vapply(node[[2L]], function(child) {
+        switch(attr(child, "Rd_tag"), "\\tab" = " | ", "\\cr" = "\r", prose_text(child))
+      }, "")
+      rows <- trimws(strsplit(paste(parts, collapse = ""), "\r", fixed = TRUE)[[1L]])
+      return(paste0(" | ", rows[nzchar(rows)], " | ", collapse = ""))
+    }
+    paste(vapply(node, prose_text, ""), collapse = "")
+  }
   # R6 method parameters and return values live inside nested subsections.
   fields <- list()
   walk <- function(node) {
     if (!is.list(node)) return(NULL)
     tag <- attr(node, "Rd_tag")
     if (identical(tag, "\\item") && length(node) == 2L) {
-      fields[[length(fields) + 1L]] <<- data.frame(tag = "param", text = paste(gsub(",\\s*", ",", text(node[[1L]])), text(node[[2L]])))
+      args <- gsub(",\\s*", ",", text(node[[1L]]))
+      fields[[length(fields) + 1L]] <<- data.frame(tag = "param", text = paste(args, prose_text(node[[2L]])))
     } else if (identical(tag, "\\value") || identical(tag, "\\details")) {
       key <- if (tag == "\\value") "return" else "details"
-      fields[[length(fields) + 1L]] <<- data.frame(tag = key, text = text(node))
+      fields[[length(fields) + 1L]] <<- data.frame(tag = key, text = prose_text(node))
     } else if (identical(tag, "\\subsection") && text(node[[1L]]) == "Returns") {
-      fields[[length(fields) + 1L]] <<- data.frame(tag = "return", text = text(node[[2L]]))
+      fields[[length(fields) + 1L]] <<- data.frame(tag = "return", text = prose_text(node[[2L]]))
     }
     for (child in node) walk(child)
   }

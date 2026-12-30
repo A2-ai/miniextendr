@@ -210,3 +210,56 @@ test_that("a matching name and line in another module cannot hide an absent orig
   expect_identical(report$wrapper, c(TRUE, FALSE))
   expect_identical(report$rd, c(TRUE, NA))
 })
+
+test_that("pipe tables keep their cell contents, order and empty cells", {
+  docs <- c("@param x Modes:", "| Key | Action | Note |", "|:---|---:|:---:|",
+            "| `a` | **Read** | |", "| b | Write | [help()] |", "Choose one.")
+  rd <- c("\\name{pick}", "\\arguments{\\item{x}{Modes:\\tabular{lrc}{",
+          " Key \\tab Action \\tab Note \\cr",
+          " \\code{a} \\tab \\strong{Read} \\tab \\cr",
+          " b \\tab Write \\tab \\code{\\link[=help]{help()}} \\cr",
+          "}", "Choose one.}}")
+  root <- help_fixture(
+    c(paste("///", docs), "#[miniextendr]", "pub fn pick() {}"),
+    c("# Generated from Rust fn `pick` (lib.rs:8:8)", paste("#'", docs), "pick <- function(x) x"), rd
+  )
+  expect_true(miniextendr_check_help(root, "param")$rd)
+  for (bad in list(sub("Write", "Read", rd), rd[-4], rd[c(1:3, 5, 4, 6:7)],
+                   sub("\\strong{Read} \\tab", "\\tab \\strong{Read}", rd, fixed = TRUE))) {
+    writeLines(bad, file.path(root, "man/not-the-alias.Rd"))
+    expect_error(miniextendr_check_help(root, "param"), "@param.*: Rd")
+  }
+})
+
+test_that("only the fence and HTML wrapper disappear, not literal code", {
+  docs <- c("@details Try:", "```r", "x <- a[[1]] * b[2] * 3", "stop('not run')", "```",
+            "Then:", "```", "[label](url)", "```", "Done.")
+  rd <- c("\\name{pick}", "\\details{Try:",
+          '\\if{html}{\\out{<div class="sourceCode r">}}\\preformatted{x <- a[[1]] * b[2] * 3',
+          "stop('not run')", "}\\if{html}{\\out{</div>}}", "Then:",
+          "\\preformatted{[label](url)}", "Done.}")
+  root <- help_fixture(
+    c(paste("///", docs), "#[miniextendr]", "pub fn pick() {}"),
+    c("# Generated from Rust fn `pick` (lib.rs:12:8)", paste("#'", docs), "pick <- function() 1"), rd
+  )
+  expect_true(miniextendr_check_help(root, "details")$rd)
+  for (bad in list(rd[-4], sub("b[2]", "b2", rd, fixed = TRUE),
+                   sub("[label](url)", "label", rd, fixed = TRUE))) {
+    writeLines(bad, file.path(root, "man/not-the-alias.Rd"))
+    expect_error(miniextendr_check_help(root, "details"), "@details.*: Rd")
+  }
+})
+
+test_that("padded code spans protect nested backticks and subscripts", {
+  docs <- c("@return Call `` `fun`(x[[1]]) ``. Also (``", "`key` = 1", "``).")
+  rd <- c("\\name{pick}", "\\value{Call \\code{`fun`(x[[1]])}. Also (\\verb{`key` = 1}).}")
+  root <- help_fixture(
+    c(paste("///", docs), "#[miniextendr]", "pub fn pick() {}"),
+    c("# Generated from Rust fn `pick` (lib.rs:5:8)", paste("#'", docs), "pick <- function() 1"), rd
+  )
+  expect_true(miniextendr_check_help(root, "return")$rd)
+  for (bad in list(sub("[[1]]", "[1]", rd, fixed = TRUE), sub("`key`", "key", rd))) {
+    writeLines(bad, file.path(root, "man/not-the-alias.Rd"))
+    expect_error(miniextendr_check_help(root, "return"), "@return.*: Rd")
+  }
+})
