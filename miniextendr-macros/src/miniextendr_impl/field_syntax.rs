@@ -1084,6 +1084,115 @@ pub(super) fn s4_field_methods(
     lines
 }
 
+/// `$`, `[[`, `names()`, `as.list()`, completion and the two replacements for
+/// an S7 class with `s7(field_syntax)`. They read and write the object's S7
+/// properties, so getters, setters, validators, `#[r_data]` fields and the
+/// properties of a subclass all take part; only `.ptr` stays hidden. The S7
+/// setter decides whether a property can be assigned.
+///
+/// S3 methods, which come before S7's own refusals (`$.S7_object`). The
+/// wrapper writer also registers them for `pkg::Class`, the class attribute.
+/// They are registered for a `noexport` class too, as `S7::method<-` registers
+/// its other methods: unregistered, R would find them nowhere.
+pub(super) fn s7_field_methods(parsed_impl: &ParsedImpl, on_page: bool) -> Vec<String> {
+    const FIELD: &str = ".miniextendr_s7_field";
+    let class_name = parsed_impl.class_name();
+    let x = ("x", "An object.");
+    let name = ("name", "A property name, exactly.");
+    let i = (
+        "i",
+        "A property name, exactly, or its position in `names(x)`.",
+    );
+    let dots = ("...", "Unused.");
+    let exact = ("exact", "Ignored: names always match exactly.");
+    let value = ("value", "The new value, which the property's setter takes.");
+    let pattern = (
+        "pattern",
+        "A regular expression; the names matching it are the completions.",
+    );
+    let mut lines = vec![format!(
+        "# Field syntax for the S7 properties of {class_name} (`s7(field_syntax)`)."
+    )];
+    // Generic, formals, their descriptions, and the body.
+    type Method<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], &'a str);
+    let methods: [Method<'_>; 8] = [
+        ("names", "x", &[x], ".miniextendr_s7_fields(x)"),
+        (
+            "$",
+            "x, name",
+            &[x, name],
+            "S7::prop(x, {FIELD}(x, name, environment()))",
+        ),
+        (
+            "[[",
+            SUBSET_FORMALS,
+            &[x, i, dots, exact],
+            "S7::prop(x, {FIELD}(x, i, environment()))",
+        ),
+        (
+            "as.list",
+            AS_LIST_FORMALS,
+            &[x, dots],
+            "S7::props(x, .miniextendr_s7_fields(x))",
+        ),
+        (
+            "$<-",
+            "x, name, value",
+            &[x, name, value],
+            "S7::prop(x, {FIELD}(x, name, environment())) <- value\nx",
+        ),
+        (
+            "[[<-",
+            SUBSET_ASSIGN_FORMALS,
+            &[x, i, dots, value],
+            "S7::prop(x, {FIELD}(x, i, environment())) <- value\nx",
+        ),
+        (
+            "utils::.DollarNames",
+            "x, pattern = \"\"",
+            &[x, pattern],
+            "grep(pattern, .miniextendr_s7_fields(x), value = TRUE)",
+        ),
+        (
+            "utils::.AtNames",
+            "x, pattern = \"\"",
+            &[x, pattern],
+            "grep(pattern, .miniextendr_s7_fields(x), value = TRUE)",
+        ),
+    ];
+    for (generic, formals, params, body) in methods {
+        let bare = match generic.split_once("::") {
+            // `@method` + `@export` would write an unqualified generic.
+            Some((_, bare)) => {
+                if on_page {
+                    lines.extend(page_lines(parsed_impl, params));
+                } else {
+                    lines.push("#' @noRd".to_string());
+                }
+                lines.push(format!("#' @exportS3Method {generic} {class_name}"));
+                bare
+            }
+            None => {
+                s3_method_doc(&mut lines, parsed_impl, generic, on_page, true, params);
+                generic
+            }
+        };
+        lines.push(format!(
+            "{} <- function({formals}) {{",
+            crate::naming::r_def_name(&format!("{bare}.{class_name}"))
+        ));
+        if generic.starts_with("[[") {
+            lines.push(dots_check(formals, None, "  "));
+        }
+        for line in body.lines() {
+            lines.push(format!("  {}", line.replace("{FIELD}", FIELD)));
+        }
+        lines.push("}".to_string());
+        lines.push(String::new());
+    }
+    lines
+}
+
 /// The field branch at the top of an env class's `$.Class` (and its
 /// `[[.Class` alias), ahead of the method lookup: a field wins over a method
 /// of the same name, as R6's active bindings do, and a field read doesn't
@@ -1207,6 +1316,9 @@ const LIST_METHODS: &[&str] = &["length", "[", "c", "unlist", "with"];
 /// [`LIST_METHODS`]. Env classes have no check: their methods are not
 /// S3 methods.
 pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
+    if parsed_impl.s7_field_syntax {
+        return check_s7_collisions(parsed_impl);
+    }
     let writers = parsed_impl.r_data_accessors.writers();
     let generated: &[&str] = match (parsed_impl.class_system, writers) {
         _ if !parsed_impl.r_data_accessors.enabled() => return Ok(()),
@@ -1286,6 +1398,48 @@ pub(super) fn check_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
                 method.ident
             ),
         ));
+    }
+    Ok(())
+}
+
+/// The generics [`s7_field_methods`] writes methods for. An S7 method on one
+/// of them would win over the S3 method without a word, and disagree with the
+/// others about the fields.
+fn check_s7_collisions(parsed_impl: &ParsedImpl) -> syn::Result<()> {
+    const GENERATED: &[&str] = &[
+        "$",
+        "[[",
+        "$<-",
+        "[[<-",
+        "names",
+        "as.list",
+        ".DollarNames",
+        ".AtNames",
+    ];
+    for method in parsed_impl.instance_methods() {
+        let attrs = &method.method_attrs;
+        let generic = match (&attrs.as_coercion, &attrs.generic) {
+            (Some(target), _) => target.generic.to_string(),
+            (None, Some(generic)) => generic.clone(),
+            (None, None) => method.r_method_name(),
+        };
+        // `other::names` is another generic.
+        let bare = generic
+            .strip_prefix("base::")
+            .or_else(|| generic.strip_prefix("utils::"))
+            .unwrap_or(&generic);
+        let property = attrs.s7.getter || attrs.s7.setter;
+        if !property && GENERATED.contains(&bare) {
+            return Err(syn::Error::new_spanned(
+                &method.ident,
+                format!(
+                    "`{}` defines the `{bare}` method of `{}`, which `s7(field_syntax)` generates \
+                     for the properties. Remove the method or the option.",
+                    method.ident,
+                    parsed_impl.class_name()
+                ),
+            ));
+        }
     }
     Ok(())
 }

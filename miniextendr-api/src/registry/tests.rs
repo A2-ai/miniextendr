@@ -490,6 +490,18 @@ fn s3_methods_of_s7_classes_get_the_qualified_name() {
     }
 }
 
+/// `s7(unqualified_class)`: the class attribute is the short name already.
+#[test]
+fn a_class_without_a_package_needs_one_registration() {
+    let method = "#' @method format Shape\n#' @export\nf <- function(x, ...) 1\n";
+    let class = |option: &str| {
+        format!("Shape <- S7::new_class(\"Shape\",\n{option}  properties = list(\n{method}")
+    };
+    let bare = class("  package = NULL,\n");
+    assert_eq!(with_s7_methods(&bare, &[]), bare);
+    assert!(with_s7_methods(&class(""), &[]).contains("@evalNamespace"));
+}
+
 /// An author who registers the method under the full name keeps that entry
 /// alone, wherever it is.
 #[test]

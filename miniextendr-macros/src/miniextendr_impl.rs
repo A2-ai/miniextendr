@@ -984,6 +984,12 @@ pub struct ParsedImpl {
     /// When true, marks this as an abstract S7 class that cannot be instantiated.
     /// Propagated from [`ImplAttrs::s7_abstract`].
     pub s7_abstract: bool,
+    /// `s7(unqualified_class)`: `new_class(package = NULL)`, so the class attribute
+    /// is the short name.
+    pub s7_unqualified_class: bool,
+    /// `s7(field_syntax)`: `$`, `[[`, `names()` and `as.list()` over the
+    /// S7 properties.
+    pub s7_field_syntax: bool,
     /// The class-level form of the sidecar `#[r_data]` fields
     /// (`r_data_accessors`, see [`RDataAccessors`]).
     /// For R6: active bindings are added via `$set("active", ...)` after class creation.
@@ -1068,6 +1074,12 @@ pub struct ImplAttrs {
     pub s7_parent_args: Option<syn::LitStr>,
     /// S7 abstract class flag. Abstract classes cannot be instantiated.
     pub s7_abstract: bool,
+    /// `s7(unqualified_class)`: `new_class(package = NULL)`, so the class attribute
+    /// is the short name.
+    pub s7_unqualified_class: bool,
+    /// `s7(field_syntax)`: `$`, `[[`, `names()` and `as.list()` over the
+    /// S7 properties.
+    pub s7_field_syntax: bool,
     // endregion
     // region: Sidecar integration
     /// The class-level form of the `#[r_data]` field accessors
@@ -1160,6 +1172,8 @@ impl syn::parse::Parse for ImplAttrs {
         let mut s7_parent = None;
         let mut s7_parent_args = None;
         let mut s7_abstract = false;
+        let mut s7_unqualified_class = false;
+        let mut s7_field_syntax = false;
         let mut r_data_accessors = RDataAccessors::Off;
         let mut field_lookup: Option<(FieldLookup, proc_macro2::Span)> = None;
         let mut list_methods: Option<proc_macro2::Span> = None;
@@ -1438,14 +1452,18 @@ impl syn::parse::Parse for ImplAttrs {
                                 }
                                 s7_parent_args = Some(value);
                             }
-                            "abstract" => {
-                                if content.peek(syn::Token![=]) {
+                            "abstract" | "unqualified_class" | "field_syntax" => {
+                                let flag = match key_str.as_str() {
+                                    "abstract" => &mut s7_abstract,
+                                    "unqualified_class" => &mut s7_unqualified_class,
+                                    _ => &mut s7_field_syntax,
+                                };
+                                *flag = if content.peek(syn::Token![=]) {
                                     let _: syn::Token![=] = content.parse()?;
-                                    let value: syn::LitBool = content.parse()?;
-                                    s7_abstract = value.value();
+                                    content.parse::<syn::LitBool>()?.value()
                                 } else {
-                                    s7_abstract = true;
-                                }
+                                    true
+                                };
                             }
                             "r_data_accessors" => {
                                 r_data_accessors =
@@ -1458,7 +1476,7 @@ impl syn::parse::Parse for ImplAttrs {
                                 return Err(syn::Error::new(
                                     key.span(),
                                     format!(
-                                        "unknown s7 option: {} (expected parent, parent_args, abstract, r_data_accessors)",
+                                        "unknown s7 option: {} (expected parent, parent_args, abstract, unqualified_class, field_syntax, r_data_accessors)",
                                         key_str
                                     ),
                                 ));
@@ -1681,6 +1699,8 @@ impl syn::parse::Parse for ImplAttrs {
             s7_parent,
             s7_parent_args,
             s7_abstract,
+            s7_unqualified_class,
+            s7_field_syntax,
             r_data_accessors,
             field_lookup: field_lookup.map(|(lookup, _)| lookup).unwrap_or_default(),
             list_methods: list_methods.is_some(),
@@ -3436,6 +3456,8 @@ impl ParsedImpl {
             s7_parent: attrs.s7_parent,
             s7_parent_args: attrs.s7_parent_args,
             s7_abstract: attrs.s7_abstract,
+            s7_unqualified_class: attrs.s7_unqualified_class,
+            s7_field_syntax: attrs.s7_field_syntax,
             r_data_accessors: attrs.r_data_accessors,
             field_lookup: attrs.field_lookup,
             list_methods: attrs.list_methods,
@@ -3595,8 +3617,14 @@ impl ParsedImpl {
                 if let Some(args) = &self.s7_parent_args {
                     options.push(format!("parent_args = {:?}", args.value()));
                 }
-                if self.s7_abstract {
-                    options.push("abstract".to_string());
+                for (name, set) in [
+                    ("abstract", self.s7_abstract),
+                    ("unqualified_class", self.s7_unqualified_class),
+                    ("field_syntax", self.s7_field_syntax),
+                ] {
+                    if set {
+                        options.push(name.to_string());
+                    }
                 }
             }
             ClassSystem::Env | ClassSystem::S3 | ClassSystem::S4 => {}

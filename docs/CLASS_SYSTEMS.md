@@ -1137,6 +1137,31 @@ r@length         # 10 (length preserved)
 - A getter's, setter's or validator's `Err` (or panic) is raised as an R
   error with no call (S7 calls these from its own frames).
 
+#### Class Options
+
+| Option | Effect |
+|--------|--------|
+| `s7(field_syntax)` | The properties can also be read and written as `x$name` and `x[["name"]]`, by position (`x[[1]]`), and listed with `names(x)` and `as.list(x)`. |
+| `s7(unqualified_class)` | Defines the class with `package = NULL`: `class(x)` starts with `"Point"` instead of `"mypkg::Point"`. |
+
+`field_syntax` goes through the properties, so getters, setters, validators,
+`s7(r_data_accessors)` fields and the properties of a subclass written in R all
+take part. That is why S7 has its own switch, where S3, S4 and env classes get
+their field syntax from `r_data_accessors`. `.ptr` stays hidden, from `x@`
+completion too. A name that is no property raises a `miniextendr_no_field`
+error that lists the properties. Names match exactly.
+
+Properties stand in the order the impl block declares them, followed by the
+`#[r_data]` fields, so a new one in the middle shifts the positions after it. `length(x)` is 1, as for every S7
+object: use `length(names(x))`, or `as.list(x)` for functions such as
+`mapply()`. The methods are registered for a `noexport` class too. Defining
+one of them yourself, `names` for example, is a compile error.
+
+With `unqualified_class`, `inherits(x, "Point")` is `TRUE`, and S3 methods written
+for `Point` in other packages or scripts are found. S7 puts the package in the
+name to keep classes of different packages apart, so use it only when code
+relies on the short name.
+
 ---
 
 ## Feature Comparison Matrix

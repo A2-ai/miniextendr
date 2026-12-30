@@ -16,6 +16,8 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         s7_parent: None,
         s7_parent_args: None,
         s7_abstract: false,
+        s7_unqualified_class: false,
+        s7_field_syntax: false,
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
         list_methods: false,
@@ -5634,6 +5636,97 @@ fn s7_setter_return_type_decides_where_the_value_goes() {
     ] {
         class("r6", sig).expect(sig);
     }
+}
+
+#[test]
+fn s7_field_syntax_and_unqualified_class_are_opt_in() {
+    let class = |attr: &str| {
+        let parsed = ParsedImpl::parse(
+            syn::parse_str(attr).unwrap(),
+            syn::parse_quote! {
+                impl Score { pub fn new() -> Self { unimplemented!() } }
+            },
+        )
+        .unwrap();
+        (generate_s7_r_wrapper(&parsed), parsed.class_settings())
+    };
+    let (plain, settings) = class("s7");
+    assert!(!plain.contains("package = NULL") && !plain.contains("miniextendr_s7_field"));
+    assert!(!settings.contains("unqualified_class"), "{settings}");
+
+    let (wrapper, settings) = class("s7(unqualified_class, field_syntax)");
+    assert!(settings.contains("unqualified_class") && settings.contains("field_syntax"));
+    for expected in [
+        "Score <- S7::new_class(\"Score\",\n  package = NULL,\n",
+        "#' @method $ Score\n#' @export\n`$.Score` <- function(x, name) {\n",
+        "#' @exportS3Method utils::.DollarNames Score\n.DollarNames.Score <- ",
+        "  S7::prop(x, .miniextendr_s7_field(x, i, environment())) <- value\n  x\n}",
+    ] {
+        assert!(wrapper.contains(expected), "{expected}: {wrapper}");
+    }
+    // Unregistered, R would find them nowhere.
+    let (hidden, _) = class("s7(field_syntax), noexport");
+    assert!(hidden.contains("#' @noRd\n#' @method $ Score\n#' @export\n"));
+    assert_eq!(
+        class("s7(unqualified_class = true, field_syntax = false)").1,
+        class("s7(unqualified_class)").1
+    );
+}
+
+#[test]
+fn s7_field_syntax_refuses_a_second_method() {
+    ParsedImpl::parse(
+        syn::parse_quote!(s7(field_syntax)),
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s7(generic = "other::names"))]
+                pub fn read(&self) -> i32 { 1 }
+            }
+        },
+    )
+    .expect("another package's generic");
+    for attr in [
+        "r_name = \"$\"",
+        "s7(generic = \"names\")",
+        "s7(generic = \"utils::.DollarNames\")",
+        "as = \"list\"",
+    ] {
+        let parse = |class: &str| {
+            ParsedImpl::parse(
+                syn::parse_str(class).unwrap(),
+                syn::parse_str(&format!(
+                    "impl Score {{ #[miniextendr({attr})] pub fn read(&self) -> Vec<i32> {{ vec![] }} }}"
+                ))
+                .unwrap(),
+            )
+        };
+        parse("s7").expect(attr);
+        let err = parse("s7(field_syntax)").expect_err(attr).to_string();
+        assert!(
+            err.contains("`s7(field_syntax)` generates"),
+            "{attr}: {err}"
+        );
+    }
+}
+
+#[test]
+fn s7_properties_keep_the_declaration_order() {
+    let parsed = parse_impl(
+        ClassSystem::S7,
+        syn::parse_quote! {
+            impl Score {
+                #[miniextendr(s7(getter))]
+                pub fn steps(&self) -> i32 { 1 }
+                #[miniextendr(s7(getter))]
+                pub fn area(&self) -> i32 { 1 }
+                #[miniextendr(s7(setter, prop = "steps"))]
+                pub fn set_steps(&mut self, value: i32) {}
+            }
+        },
+    );
+    let wrapper = generate_s7_r_wrapper(&parsed);
+    let at = |name: &str| wrapper.find(name).expect(name);
+    assert!(at("    steps = S7::new_property(") < at("    area = S7::new_property("));
 }
 
 #[test]
