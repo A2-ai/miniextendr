@@ -4,7 +4,7 @@
 //! into the *consumer* crate. A `cfg` inside a derive is evaluated against the
 //! destination crate, and a consumer that doesn't declare a `rayon` feature of
 //! its own would then trip the `unexpected_cfgs` lint on every derive. The
-//! parallel `*_par` methods are instead gated on `miniextendr-api`'s own
+//! parallel methods and reader branches are gated on `miniextendr-api`'s own
 //! `rayon` feature through the `__dataframe_row_when_rayon!` shim (see
 //! `miniextendr-api/src/dataframe.rs`).
 //!
@@ -19,7 +19,7 @@
 use miniextendr_macros::DataFrameRow;
 
 /// Scalar struct — emits `From<Vec<Point>>`/`from_rows_par` (builder) and
-/// `rows_from_dataframe`/`rows_from_dataframe_par` (reader). No `IntoList`:
+/// both `rows_from_dataframe` assembly paths (reader). No `IntoList`:
 /// nothing the derive generates converts a row to a list.
 #[derive(DataFrameRow)]
 pub struct Point {

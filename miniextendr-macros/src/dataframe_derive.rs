@@ -878,8 +878,7 @@ pub(super) fn classify_field_type(ty: &syn::Type) -> syn::Result<FieldTypeKind<'
 }
 
 /// Scalar element types whose `Vec<T>` (and `Vec<Option<T>>`) round-trips through
-/// `TryFromSexp` — the supported field types for the parallel from-R reader
-/// (`rows_from_dataframe_par`). This is intentionally narrower than
+/// `TryFromSexp` for parallel row assembly. This is intentionally narrower than
 /// `FieldTypeKind::Scalar`: set/opaque collection types (`HashSet<…>`,
 /// `BTreeSet<…>`) also classify as `Scalar` but do NOT implement `Vec<_>:
 /// TryFromSexp`, so they must be excluded from the reader path.
@@ -3697,7 +3696,7 @@ fn derive_struct_dataframe(
     // The companion→rows path (`from_dataframe`) is not an inherent method: it is the
     // companion's `IntoIterator` impl (row-iterable companions only).
 
-    // region: from-R readers (rows_from_dataframe / rows_from_dataframe_par, #738/#782)
+    // region: from-R readers (rows_from_dataframe, #738/#782)
     //
     // Read a borrowed `DataFrame` directly into `Vec<Self>` without first
     // materialising a companion `#df_name`. A reader is generated for every
@@ -3925,7 +3924,11 @@ fn derive_struct_dataframe(
                     } else {
                         (
                             NestedReader::Required,
-                            quote! { <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(&__sub) },
+                            quote! {
+                                <#inner_ty as ::miniextendr_api::dataframe::DataFrameRow>::rows_from_dataframe(
+                                    &__sub, ::miniextendr_api::dataframe::RowRead::Sequential,
+                                )
+                            },
                         )
                     };
                     let frame = nested_frame(base, inner_ty, data.bare, mode);
@@ -4676,8 +4679,8 @@ fn map_reader(var: &syn::Ident, name: &str, ty: &syn::Type, optional: bool) -> T
     }
 }
 
-/// Override only the row readers this shape supports. Without a parallel
-/// body the trait default moves values through the sequential reader.
+/// Emit column decoding once. The API crate gates just the parallel assembly
+/// branch; a shape without that branch always uses the sequential loop.
 fn row_readers<'a>(
     seq: TokenStream,
     par: Option<TokenStream>,
@@ -4706,25 +4709,22 @@ fn row_readers<'a>(
     let parallel = par.map(|body| {
         quote! {
             ::miniextendr_api::__dataframe_row_when_rayon! {
-                #[allow(unused_mut)]
-                fn rows_from_dataframe_par(__view: &::miniextendr_api::DataFrame)
-                    -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
-                {
-                    #setup
-                    #body
+                if let ::miniextendr_api::dataframe::RowRead::Parallel = __mode {
+                    return { #body };
                 }
             }
         }
     });
     quote! {
         #[allow(unused_mut)]
-        fn rows_from_dataframe(__view: &::miniextendr_api::DataFrame)
-            -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String>
-        {
+        fn rows_from_dataframe(
+            __view: &::miniextendr_api::DataFrame,
+            __mode: ::miniextendr_api::dataframe::RowRead,
+        ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
             #setup
+            #parallel
             #seq
         }
-        #parallel
     }
 }
 
