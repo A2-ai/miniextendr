@@ -21,6 +21,32 @@ test_that("re_scalar: scalar tagged-union enum round-trips via reader", {
   expect_equal(rt, ref_df)
 })
 
+test_that("re_scalar: invalid tags are grouped by reason before reading payloads", {
+  df <- re_scalar_align()[c(1:4, 1:2), "_type", drop = FALSE]
+  df[["_type"]] <- c("Bogus", NA_character_, "Tick", "Missing", "Bogus", NA_character_)
+  readers <- list(re_scalar_roundtrip)
+  if (exists("re_scalar_roundtrip_par", mode = "function")) {
+    readers <- c(readers, list(re_scalar_roundtrip_par))
+  }
+  for (read in readers) {
+    expect_error(read(df), paste0(
+      "unknown variant tag .*Bogus.*[(]rows 1, 5[)]; ",
+      "variant tag is NA [(]rows 2, 6[)]; ",
+      "unknown variant tag .*Missing.*[(]row 4[)]"
+    ))
+  }
+})
+
+test_that("re_scalar: missing payloads use one-based row numbers", {
+  df <- re_scalar_align()
+  df$name[2] <- NA_character_
+  message <- "variant `Key` row 2: column `name` is NA but field is required"
+  expect_error(re_scalar_roundtrip(df), message, fixed = TRUE)
+  if (exists("re_scalar_roundtrip_par", mode = "function")) {
+    expect_error(re_scalar_roundtrip_par(df), message, fixed = TRUE)
+  }
+})
+
 test_that("re_scalar: zero-row frame round-trips", {
   # Build a zero-row frame by subsetting the reference.
   ref_df <- re_scalar_align()

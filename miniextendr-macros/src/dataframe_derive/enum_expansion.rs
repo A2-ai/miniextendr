@@ -836,6 +836,18 @@ pub(super) fn derive_enum_dataframe(
                 .map(|name| (name.as_str(), names.ident(name))),
         ),
         quote! { 0usize },
+        has_tag.then(|| {
+            let known = known_variant(&variant_infos);
+            quote! {
+                ::miniextendr_api::dataframe::check_variant_tags(
+                    ::core::iter::Iterator::map(
+                        ::core::iter::IntoIterator::into_iter(&self._tag),
+                        |&__tag| ::core::option::Option::Some(__tag),
+                    ),
+                    #known,
+                ).map_err(::miniextendr_api::DataFrameError::Conversion)?;
+            }
+        }),
         enum_maps(&variant_infos).map(|data| {
             let base = &data.base_name;
             let keys = names.suffixed(base, "keys");
@@ -2737,7 +2749,7 @@ fn enum_reader_field_value(
         let cell = cell(col_var);
         let msg = format!("variant `{{}}` row {{}}: {what} `{{}}` is NA but field is required");
         quote! {
-            #cell.ok_or_else(|| ::std::format!(#msg, #variant_name_str, __i, #col_name_str))?
+            #cell.ok_or_else(|| ::std::format!(#msg, #variant_name_str, __i + 1, #col_name_str))?
         }
     };
     match erf {
@@ -2833,7 +2845,7 @@ fn enum_reader_field_value(
             quote_spanned! {field_ty.span()=>
                 <#field_ty as ::miniextendr_api::dataframe::SameColumn<#col_ty>>::from_column(#cell.ok_or_else(|| ::std::format!(
                     "variant `{}` row {}: struct field `{}` is absent for this variant",
-                    #variant_name_str, __i, #base
+                    #variant_name_str, __i + 1, #base
                 ))?)
             }
         }
@@ -2846,6 +2858,12 @@ struct EnumAutoExpandCol {
     container_ty: syn::Type,
     string_coerced: bool,
     first_variant: syn::Ident,
+}
+
+/// Both directions use the same Rust variant names as the generated tag column.
+fn known_variant(variants: &[VariantInfo]) -> TokenStream {
+    let names = variants.iter().map(|vi| vi.name.to_string());
+    quote! { |__tag| ::core::matches!(__tag, #(#names)|*) }
 }
 
 /// Build the `DataFrameRow` reader overrides for a tagged enum.
@@ -2899,13 +2917,10 @@ fn build_enum_reader(
     // because absent variants push None).
     let mut extracts: Vec<TokenStream> = Vec::new();
 
-    // Tag column: pull as Vec<String>.
     let tag_var = format_ident!("__tag");
+    let known = known_variant(variant_infos);
     extracts.push(quote! {
-        let #tag_var = __mx_reader.read(#tag_col_name, "tag column", |__tag_sexp| {
-            <::std::vec::Vec<::std::string::String> as ::miniextendr_api::from_r::TryFromSexp>::try_from_sexp(__tag_sexp)
-                .map_err(|e| ::std::format!("tag column `{}` could not be read as strings: {}", #tag_col_name, e))
-        })?;
+        let #tag_var = __mx_reader.tags(#tag_col_name, #known)?;
     });
 
     // For each static schema column, pull as Vec<Option<ty>>.
@@ -3096,12 +3111,7 @@ fn build_enum_reader(
         for __i in 0..__nrow {
             match #tag_var[__i].as_str() {
                 #(#match_arms)*
-                __unknown => {
-                    return ::core::result::Result::Err(::std::format!(
-                        "unknown variant tag {:?} at row {}",
-                        __unknown, __i
-                    ));
-                }
+                _ => ::core::unreachable!("validated enum tag"),
             }
         }
         ::core::result::Result::Ok(__rows)
@@ -3120,12 +3130,7 @@ fn build_enum_reader(
             let __mx_rows = __mx_rayon::ParallelIterator::map(__mx_indices, |__i| -> ::core::result::Result<Self, ::std::string::String> {
                 match #tag_var[__i].as_str() {
                     #(#par_match_arms)*
-                    __unknown => {
-                        ::core::result::Result::Err(::std::format!(
-                            "unknown variant tag {:?} at row {}",
-                            __unknown, __i
-                        ))
-                    }
+                    _ => ::core::unreachable!("validated enum tag"),
                 }
             });
             __mx_rayon::ParallelIterator::collect(__mx_rows)
