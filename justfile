@@ -1841,7 +1841,7 @@ vendor-sync-check:
 lint-sync-check:
     cargo check --manifest-path=miniextendr-lint/Cargo.toml
 
-# List authored doc tags missing from the wrappers or help; optionally save every tag.
+# List help written in Rust that is missing from the generated wrappers; optionally save the report.
 roxygen-inventory report="":
     Rscript --vanilla scripts/test-roxygen-inventory.R
     Rscript --vanilla scripts/roxygen-inventory.R {{if report == "" { "" } else { quote(report) }}}

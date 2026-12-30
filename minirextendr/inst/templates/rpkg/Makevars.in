@@ -93,10 +93,10 @@ FORCE_CARGO:
 # compare contents to keep no-op installs from relinking (A2-ai/miniextendr#1498).
 $(SHLIB): $(OBJECTS) $(CARGO_AR) $(CARGO_LINK_CONFIG) $(NATIVE_LINK_DEP) @RUST_LINK_DEP@
 
-# Only a native Darwin link depends on this response. Cargo and the config
-# stamp both keep their mtimes on an unchanged install.
+# Only selected native links need this response. Cargo and the config stamp
+# both keep their mtimes on an unchanged install.
 ../rust-target/rust-link.rsp: $(CARGO_AR) $(CARGO_LINK_CONFIG) ../tools/link-rust.R
-	"$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@"
+	"$(R_HOME)/bin$(R_ARCH)/Rscript" --vanilla ../tools/link-rust.R "$(CARGO_AR)" "$@" "@RUST_LINK_FORMAT@"
 
 # Written by the Cargo recipe, including on a warm cache hit.
 ../rust-target/native-libs.rsp: $(CARGO_AR)

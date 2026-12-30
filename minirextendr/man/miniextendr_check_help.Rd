@@ -46,9 +46,11 @@ marked \verb{@noRd} by the generator do not contribute expectations.
 Examples are compared as consecutive nonblank lines, ignoring outer
 indentation. Prose checks are for literal text, not general Markdown,
 templates, inherited tags or evaluated expressions. They ignore wrapping
-and common inline markup such as links and emphasis. Tables, code fences,
-renamed trait parameters and repeated arguments on shared pages may differ
-from their literal source. Check the rendered page before changing it.
+and common inline markup such as links and emphasis. For pipe tables
+with outer pipes, the checker compares cells in order, not alignment.
+For triple-backtick fences it checks the code, not the language label.
+Renamed trait parameters and repeated arguments on shared pages may
+differ from their literal source. Check the rendered page before changing it.
 }
 \examples{
 \dontshow{if (file.exists("src/rust/lib.rs") && length(Sys.glob("R/*-wrappers.R")) > 0L) withAutoprint(\{ # examplesIf}
