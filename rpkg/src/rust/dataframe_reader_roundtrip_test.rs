@@ -471,6 +471,35 @@ pub fn gc_stress_reader_struct_flatten() {
     assert_reader_roundtrip(rows);
 }
 
+/// Keep sibling name discovery live across allocations in the first child.
+#[miniextendr(noexport)]
+pub fn gc_stress_reader_nested_siblings() {
+    #[derive(Clone, Debug, PartialEq, DataFrameRow)]
+    struct Trip {
+        origin: RInner,
+        destination: Option<RInner>,
+        owner: RNamed,
+    }
+    assert_reader_roundtrip(
+        (0..8)
+            .map(|i| Trip {
+                origin: RInner {
+                    x: f64::from(i),
+                    y: 1.0,
+                },
+                destination: (i % 2 == 0).then_some(RInner {
+                    x: -1.0,
+                    y: f64::from(i),
+                }),
+                owner: RNamed {
+                    label: format!("person_{i}"),
+                    age: 20 + i,
+                },
+            })
+            .collect(),
+    );
+}
+
 /// Drives the recursive (three-level) struct-flatten reader under gctorture.
 #[miniextendr(noexport)]
 pub fn gc_stress_reader_nested_flatten() {

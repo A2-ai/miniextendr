@@ -871,7 +871,9 @@ struct Segment {
 ```
 
 The columns are `id`, `x`, `y`, `end_x` and `end_y`. The reader uses the
-same names to reconstruct each point. A rename inside `Point` changes the
+same names to reconstruct each point. Sibling fields share one scan of the
+parent names, starting when the reader first needs a nested field. Each field
+keeps its own column order and schema. A rename inside `Point` changes the
 corresponding column in both points. Deeper fields keep their own prefix
 rules. The attribute also works on tuple fields and enum payloads, including
 the per-variant frames returned by `into_dataframe_split()`.

@@ -164,6 +164,53 @@ fn nested_rows_build_renamed_companions() {
     });
 }
 
+#[test]
+fn nested_siblings_share_discovery_but_not_schemas() {
+    use miniextendr_api::{FromDataFrame, TryFromSexp, r_str};
+
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct X {
+        x: i32,
+    }
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Y {
+        y: i32,
+    }
+    #[derive(Debug, PartialEq, DataFrameRow)]
+    struct Mixed {
+        #[dataframe(flatten)]
+        first: X,
+        #[dataframe(flatten)]
+        second: Y,
+        point: Option<X>,
+        point_end: Y,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        let raw =
+            r_str!("data.frame(point_end_y = 1:2, y = 3:4, point_x = c(NA_integer_, 7L), x = 5:6)")
+                .unwrap();
+        let frame = DataFrame::try_from_sexp(raw).unwrap();
+        let expected = [
+            Mixed {
+                first: X { x: 5 },
+                second: Y { y: 3 },
+                point: None,
+                point_end: Y { y: 1 },
+            },
+            Mixed {
+                first: X { x: 6 },
+                second: Y { y: 4 },
+                point: Some(X { x: 7 }),
+                point_end: Y { y: 2 },
+            },
+        ];
+        assert_eq!(Vec::<Mixed>::from_dataframe(&frame).unwrap(), expected);
+        #[cfg(feature = "rayon")]
+        assert_eq!(Vec::<Mixed>::from_dataframe_par(&frame).unwrap(), expected);
+    });
+}
+
 /// The child's columns come from its companion even when no row has a child.
 #[test]
 fn absent_nested_rows_keep_their_columns() {

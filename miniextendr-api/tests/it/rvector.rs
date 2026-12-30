@@ -4303,17 +4303,31 @@ fn derived_reader_stops_on_conversion_failure_and_keeps_first_match() {
 fn nested_projection_keeps_lazy_suffixes_and_first_matches_after_gc() {
     r_test_utils::with_r_thread(|| {
         let frame = DataFrame::try_from_sexp(r("data.frame(a=1L,b=2L,c=3L,d=4L)").get()).unwrap();
-        let names = RVector::indexed_fn(4, |i| {
-            ["part_café", "spare", "part_café", "part_value"][i].to_owned()
+        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let calls = reads.clone();
+        let names = RVector::indexed_fn(4, move |i| {
+            calls.set(calls.get() + 1);
+            ["part_café", "part_way_x", "part_café", "part_value"][i].to_owned()
         })
         .unwrap();
         frame.as_sexp().set_names(names.as_sexp());
         drop(names);
-        let child = frame.nested_frame("part_", None).unwrap();
+        let child = {
+            let project = frame.nested_frames([("part_way_", None), ("part_", None)]);
+            assert_eq!(reads.get(), 0);
+            let narrow = project(0).unwrap();
+            assert_eq!(narrow.names().unwrap(), ["x"]);
+            assert_eq!(narrow.column::<i32>("x").unwrap(), Some(2));
+            assert_eq!(reads.get(), 4);
+            unsafe { sys::R_gc() };
+            let wide = project(1).unwrap();
+            assert_eq!(reads.get(), 4);
+            wide
+        };
         drop(frame);
         unsafe { sys::R_gc() };
-        assert_eq!(child.names().unwrap(), ["café", "café", "value"]);
-        for (i, expected) in [1, 1, 4].into_iter().enumerate() {
+        assert_eq!(child.names().unwrap(), ["café", "way_x", "café", "value"]);
+        for (i, expected) in [1, 2, 1, 4].into_iter().enumerate() {
             assert_eq!(child.column_index::<i32>(i).unwrap(), Some(expected));
         }
     });
