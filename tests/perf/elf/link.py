@@ -10,7 +10,7 @@ import subprocess as sp
 import sys
 import time
 
-HERE = Path(__file__).resolve().parent
+HELPER = Path(os.environ['MX_ELF_HELPER'])
 
 
 def digest(file):
@@ -61,18 +61,30 @@ def measure(archive, cmd):
     times = []
     for _ in range(3):
         start = time.monotonic()
-        sp.run(['Rscript', '--vanilla', HERE / 'link.R', archive, response], check=True)
+        sp.run(['Rscript', '--vanilla', HELPER, archive, response, 'elf'], check=True)
         times.append(time.monotonic() - start)
     map_time = median(times)
     if not response.stat().st_size:
         raise RuntimeError('No Rust symbols classified on the test runner')
+    # Use the actual installed package's response in its original position.
+    # The standalone trait packages intentionally have no production hook.
+    original = list(cmd)
+    if dll.stem in ('miniextendr', 'pigworld'):
+        generated = Path('../rust-target/rust-link.rsp')
+        if generated.with_suffix('.rsp.symbols').read_bytes() != response.with_suffix('.rsp.symbols').read_bytes():
+            raise RuntimeError('package and candidate maps differ')
+        if generated.read_text().strip() != '-Wl,--gc-sections,--version-script=' + str(generated) + '.symbols':
+            raise RuntimeError('package did not enable the native helper')
+        original.remove('@' + str(generated))
+        print('ELF verified production response for', dll.stem, flush=True)
+    else:
+        cmd = [*cmd, '@' + str(response)]
     # Missing tools must invalidate an old successful response, not reuse it.
     fallback = work / 'fallback.rsp'
     shutil.copyfile(response, fallback)
     sp.run(['Rscript', '--vanilla', '-e',
-            'a <- commandArgs(TRUE); source(a[1]); '
-            'withr::with_envvar(c(PATH=tempdir()), elf_response(a[2], a[3]))',
-            HERE / 'link.R', archive, fallback], check=True)
+            'withr::with_envvar(c(PATH=tempdir()), source(Sys.getenv("MX_ELF_HELPER")))',
+            archive, fallback, 'elf'], check=True)
     if fallback.stat().st_size:
         raise RuntimeError('stale flags on missing-tool path')
     for ld in ('bfd', 'lld'):
@@ -82,13 +94,13 @@ def measure(archive, cmd):
         # No flags are inferred from the ordinary link. Alternate build order
         # so the first invocation cannot dominate the timing comparison.
         samples = {localized: [], ordinary: []}
-        configs = [(localized, ['@' + str(response)]), (ordinary, [])]
+        configs = [(localized, cmd), (ordinary, original)]
         for _ in range(4):
-            for path, flags in configs:
-                samples[path].append(link(cmd, ld, path, *flags))
+            for path, args in configs:
+                samples[path].append(link(args, ld, path))
             configs.reverse()
         new_time, old_time = median(samples[localized]), median(samples[ordinary])
-        link(cmd, ld, missing, '@' + str(fallback))
+        link(original, ld, missing, '@' + str(fallback))
         if digest(ordinary) != digest(missing):
             raise RuntimeError(f'{ld}: missing-tool fallback changed the library')
         public = exports(ordinary)

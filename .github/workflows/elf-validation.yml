@@ -21,6 +21,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
+      - name: Save the validation harness outside the candidate checkout
+        run: cp -R tests/perf/elf "$RUNNER_TEMP/elf"
+      - uses: actions/checkout@v7
+        with:
+          ref: 7ec645d400c6a48bf30d59fc5c31d8fd1c4a597f
           lfs: true
       - uses: taiki-e/install-action@just
       - uses: r-lib/actions/setup-r@v2
@@ -44,4 +50,7 @@ jobs:
           ld.bfd --version
           ld.lld --version
       - name: Compare release links and run package tests
-        run: python3 tests/perf/elf/matrix.py ${{ matrix.suite }}
+        run: python3 "$RUNNER_TEMP/elf/matrix.py" ${{ matrix.suite }}
+      - name: Check scaffold opt-out against the real default
+        if: matrix.suite == 'cross'
+        run: just bench-exports --elf

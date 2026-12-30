@@ -67,6 +67,7 @@ def install(root, lib, name, source, target):
     start = time.monotonic()
     run('R', 'CMD', 'INSTALL', '--library=' + str(lib), target,
         R_MAKEVARS_USER=str(HERE / 'Makevars'), MX_ELF_PROBE=str(HERE),
+        MX_ELF_HELPER=str(Path('rpkg/tools/link-rust.R').resolve()),
         MX_ELF_RESULTS=str(root), R_LIBS=str(lib))
     print(f'ELF install {name}: {time.monotonic()-start:.1f}s (includes all comparison links)',
           flush=True)
@@ -77,7 +78,7 @@ def install(root, lib, name, source, target):
 def matrix(suite, root):
     lib = root / 'installed'
     lib.mkdir()
-    r(HERE / 'test-tools.R')
+    r('-e', 'testthat::test_local("minirextendr", filter="^link-rust$", stop_on_failure=TRUE)')
     if suite == 'full':
         run('just', 'configure')
         install(root, lib, 'miniextendr', Path('rpkg'), 'rpkg')
