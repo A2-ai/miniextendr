@@ -836,6 +836,19 @@ pub(super) fn derive_enum_dataframe(
                 .map(|name| (name.as_str(), names.ident(name))),
         ),
         quote! { 0usize },
+        enum_maps(&variant_infos).map(|data| {
+            let base = &data.base_name;
+            let keys = names.suffixed(base, "keys");
+            let values = names.suffixed(base, "values");
+            let active = if has_tag {
+                let variants = map_variants(&variant_infos, base);
+                quote! { |__i| [#(#variants),*].contains(&self._tag[__i]) }
+            } else {
+                quote! { |__i| self.#keys[__i].is_some() || self.#values[__i].is_some() }
+            };
+            let unique = super::unique_map_keys(&data.map_ty);
+            quote! { __mx_maps.optional(#base, &self.#keys, &self.#values, #active, #unique); }
+        }),
     );
 
     // Build the set of column names that are struct-col placeholders (to skip in normal push).
@@ -2633,6 +2646,35 @@ fn split_body(
 
 // region: enum reader (#807)
 
+// A shared map has one pair of columns and one diagnostic per bad row.
+fn enum_maps(variants: &[VariantInfo]) -> impl Iterator<Item = &EnumMapFieldData> {
+    let mut seen = std::collections::HashSet::new();
+    variants
+        .iter()
+        .flat_map(|v| &v.fields)
+        .filter_map(move |field| {
+            if let EnumResolvedField::Map(map) = field
+                && seen.insert(&map.base_name)
+            {
+                Some(map.as_ref())
+            } else {
+                None
+            }
+        })
+}
+
+fn map_variants(variants: &[VariantInfo], base: &str) -> Vec<String> {
+    variants
+        .iter()
+        .filter(|v| {
+            v.fields
+                .iter()
+                .any(|field| matches!(field, EnumResolvedField::Map(d) if d.base_name == base))
+        })
+        .map(|v| v.name.to_string())
+        .collect()
+}
+
 /// Check whether an enum field is reader-capable.
 ///
 /// Mirrors `field_reader_capable` from `dataframe_derive.rs` but for `EnumResolvedField`.
@@ -2984,37 +3026,29 @@ fn build_enum_reader(
     // variant rows are NULL and present rows are typed vectors), so the reader
     // walks the VECSXP: NULL → `None`, typed vector → `Some(Vec<elem>)`. The
     // per-row dispatch zips `keys[i]` and `values[i]` back into the map type.
-    let mut seen_map: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for vi in variant_infos {
-        for erf in &vi.fields {
-            if let EnumResolvedField::Map(data) = erf
-                && seen_map.insert(data.base_name.clone())
-            {
-                let keys_name = format!("{}_keys", data.base_name);
-                let vals_name = format!("{}_values", data.base_name);
-                let keys_var =
-                    format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "keys"));
-                let vals_var =
-                    format_ident!("__mapcol_{}", names.suffixed(&data.base_name, "values"));
-                extracts.push(super::map_reader(&keys_var, &keys_name, &data.key_ty, true));
-                extracts.push(super::map_reader(&vals_var, &vals_name, &data.val_ty, true));
-                let base = &data.base_name;
-                let variants = contributors(
-                    &|field| matches!(field, EnumResolvedField::Map(d) if d.base_name == *base),
-                );
-                let unique = super::unique_map_keys(&data.map_ty);
-                extracts.push(quote! {
-                    __mx_reader.check_map(#base, |__i| {
-                        if ![#(#variants),*].contains(&#tag_var[__i].as_str()) {
-                            return ::core::option::Option::None;
-                        }
-                        ::core::option::Option::Some((
-                            #keys_var[__i].as_deref()?, #vals_var[__i].as_ref()?.len(),
-                        ))
-                    }, #unique);
-                });
-            }
-        }
+    for data in enum_maps(variant_infos) {
+        let base = &data.base_name;
+        let keys = format_ident!("__mapcol_{}", names.suffixed(base, "keys"));
+        let values = format_ident!("__mapcol_{}", names.suffixed(base, "values"));
+        extracts.push(super::map_reader(
+            &keys,
+            &format!("{base}_keys"),
+            &data.key_ty,
+            true,
+        ));
+        extracts.push(super::map_reader(
+            &values,
+            &format!("{base}_values"),
+            &data.val_ty,
+            true,
+        ));
+        let variants = map_variants(variant_infos, base);
+        let unique = super::unique_map_keys(&data.map_ty);
+        extracts.push(quote! {
+            __mx_reader.maps.optional(#base, &#keys, &#values, |__i| {
+                [#(#variants),*].contains(&#tag_var[__i].as_str())
+            }, #unique);
+        });
     }
     // endregion
 

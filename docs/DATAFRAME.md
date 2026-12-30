@@ -1673,6 +1673,14 @@ length. This includes nested fields and `expand` fields, even if they produce
 no R columns. Individual rows of an `expand` field can still have different
 widths.
 
+For paired map columns, keep the same number of keys and values in each row
+and do not repeat a key within a row. After the outer lengths agree, both
+conversions check all map fields before building the R frame. They report the
+same field names and one-based row numbers as the reader. A tagged enum only
+checks maps belonging to that row's variant. Store an empty map as two empty
+vectors, not as absent cells. Without a tag, two absent cells are allowed,
+but a single absent cell is an error.
+
 ## Feature flags
 
 - **Base functionality**: no features required.

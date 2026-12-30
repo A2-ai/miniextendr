@@ -1,8 +1,8 @@
 //! Column discovery for a derived frame reader. Only positions survive a lookup:
 //! neither a translated name nor a child of an ALTREP list is cached.
 
-use super::DataFrame;
-use crate::from_r::{BatchedErrors, TryFromSexp};
+use super::{DataFrame, MapChecks};
+use crate::from_r::TryFromSexp;
 use crate::{OwnedProtect, SEXP, SexpExt};
 
 #[doc(hidden)]
@@ -13,7 +13,7 @@ pub struct ColumnReader<'a, I, const N: usize, const E: usize> {
     positions: [isize; N],
     expanded: &'static [&'static str; E],
     suffixes: [Vec<(usize, usize)>; E],
-    map_errors: BatchedErrors,
+    pub maps: MapChecks,
     pub nrow: usize,
 }
 
@@ -32,7 +32,7 @@ impl DataFrame {
             positions: [-1; N],
             expanded,
             suffixes: std::array::from_fn(|_| Vec::new()),
-            map_errors: BatchedErrors::default(),
+            maps: MapChecks::default(),
             nrow: self.nrow(),
         }
     }
@@ -181,48 +181,9 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
         Ok(values)
     }
 
-    /// Check every present pair before zipping cells into maps. None means
-    /// this variant does not supply a pair; required cells are checked by
-    /// the variant reader. Accumulate across fields in declaration order.
-    pub fn check_map<'k, K: 'k + PartialEq>(
-        &mut self,
-        name: &str,
-        pair: impl Fn(usize) -> Option<(&'k [K], usize)>,
-        unique: impl Fn(&[K]) -> bool,
-    ) {
-        for row in 0..self.nrow {
-            let Some((keys, values)) = pair(row) else {
-                continue;
-            };
-            if keys.len() != values {
-                self.map_errors.push(row, || {
-                    format!(
-                        "map column `{name}`: key count {}, value count {values}",
-                        keys.len()
-                    )
-                });
-            }
-            // Avoid a second collection for small cells. For larger cells the
-            // derive supplies the set corresponding to the destination map.
-            let distinct = if keys.len() <= 8 {
-                keys.iter().enumerate().all(|(i, k)| !keys[..i].contains(k))
-            } else {
-                unique(keys)
-            };
-            if !distinct {
-                self.map_errors
-                    .push(row, || format!("map column `{name}`: duplicate keys"));
-            }
-        }
-    }
-
-    /// Report map shape errors before sequential or Rayon row assembly.
+    /// Report map errors before sequential or Rayon row assembly.
     pub fn finish(self) -> Result<(), String> {
-        if self.map_errors.is_empty() {
-            Ok(())
-        } else {
-            Err(self.map_errors.position_message("row"))
-        }
+        self.maps.finish()
     }
 
     /// None denotes a non-list column, not a NULL cell in a list. The derive
