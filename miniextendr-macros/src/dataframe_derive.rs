@@ -2540,13 +2540,26 @@ fn list_column(access: &TokenStream, ty: &syn::Type, optional: bool) -> TokenStr
 fn companion_rows<'a>(
     mut columns: impl Iterator<Item = (&'a str, &'a syn::Ident)>,
     empty: TokenStream,
+    maps: impl Iterator<Item = TokenStream>,
 ) -> TokenStream {
     let expected = match columns.next() {
         Some((_, field)) => quote! { self.#field.len() },
         None => empty,
     };
     let lengths = columns.map(|(label, field)| quote! { (#label, self.#field.len()) });
-    quote! { ::miniextendr_api::dataframe::companion_rows(#expected, &[#(#lengths),*]) }
+    let shape =
+        quote! { ::miniextendr_api::dataframe::companion_rows(#expected, &[#(#lengths),*]) };
+    let maps: Vec<_> = maps.collect();
+    if maps.is_empty() {
+        return shape;
+    }
+    quote! {
+        let __mx_rows = #shape?;
+        let mut __mx_maps = ::miniextendr_api::dataframe::MapChecks::default();
+        #(#maps)*
+        __mx_maps.finish().map_err(::miniextendr_api::DataFrameError::Conversion)?;
+        ::core::result::Result::Ok(__mx_rows)
+    }
 }
 
 /// Generate `DataFrameRow` expansion for struct types.
@@ -2853,6 +2866,16 @@ fn derive_struct_dataframe(
             .chain(struct_cols.iter().map(|c| &c.col_name_str))
             .map(|name| (name.as_str(), names.ident(name))),
         quote! { self._len },
+        resolved.iter().filter_map(|field| {
+            let ResolvedField::Map(data) = field else {
+                return None;
+            };
+            let base = &data.base_name;
+            let keys = names.suffixed(base, "keys");
+            let values = names.suffixed(base, "values");
+            let unique = unique_map_keys(&data.map_ty);
+            Some(quote! { __mx_maps.check(#base, &self.#keys, &self.#values, #unique); })
+        }),
     );
 
     // `col` reads column `name`. With `borrowed_rows`, an auto-expand column
@@ -3967,9 +3990,7 @@ fn derive_struct_dataframe(
                     extracts.push(map_reader(&vals_var, &vals_col_name, val_ty, false));
                     let unique = unique_map_keys(map_ty);
                     extracts.push(quote! {
-                        __mx_reader.check_map(#base, |__i| {
-                            ::core::option::Option::Some((#keys_var[__i].as_slice(), #vals_var[__i].len()))
-                        }, #unique);
+                        __mx_reader.maps.check(#base, &#keys_var, &#vals_var, #unique);
                     });
 
                     seq_expanded.push(quote! {

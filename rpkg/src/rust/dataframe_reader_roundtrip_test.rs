@@ -106,6 +106,16 @@ pub struct WithIntMap {
     pub tally: std::collections::BTreeMap<i32, f64>,
 }
 
+// A returned companion must report edited map cells before building the R list.
+#[miniextendr(noexport)]
+pub fn edited_map_companion() -> WithIntMapDataFrame {
+    WithIntMapDataFrame {
+        id: vec![1, 2, 3],
+        tally_keys: vec![vec![1, 2], vec![7, 7], vec![3, 4]],
+        tally_values: vec![vec![10.0], vec![20.0, 30.0], vec![40.0]],
+    }
+}
+
 impl ::miniextendr_api::list::IntoList for WithIntMap {
     fn into_list(self) -> ::miniextendr_api::List {
         use ::miniextendr_api::IntoR;

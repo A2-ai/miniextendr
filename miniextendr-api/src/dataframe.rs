@@ -1542,6 +1542,87 @@ pub trait ColumnSource {
     fn into_column_list(self) -> Result<List, DataFrameError>;
 }
 
+/// Validate paired map columns after checking their outer lengths. Both
+/// readers and editable companions report all bad cells in field order.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct MapChecks(crate::from_r::BatchedErrors);
+
+impl MapChecks {
+    pub fn check<K: PartialEq, V>(
+        &mut self,
+        name: &str,
+        keys: &[Vec<K>],
+        values: &[Vec<V>],
+        unique: impl Fn(&[K]) -> bool,
+    ) {
+        for (row, (keys, values)) in keys.iter().zip(values).enumerate() {
+            self.cell(name, row, keys, values.len(), &unique);
+        }
+    }
+
+    /// In aligned enums NULL denotes absence, not an empty map. A variant
+    /// without this field contributes nothing, even on a populated input.
+    pub fn optional<K: PartialEq, V>(
+        &mut self,
+        name: &str,
+        keys: &[Option<Vec<K>>],
+        values: &[Option<Vec<V>>],
+        active: impl Fn(usize) -> bool,
+        unique: impl Fn(&[K]) -> bool,
+    ) {
+        for (row, (keys, values)) in keys.iter().zip(values).enumerate() {
+            if !active(row) {
+                continue;
+            }
+            if let (Some(keys), Some(values)) = (keys, values) {
+                self.cell(name, row, keys, values.len(), &unique);
+            } else {
+                self.0.push(row, || {
+                    format!("map column `{name}` is NA but field is required")
+                });
+            }
+        }
+    }
+
+    fn cell<K: PartialEq>(
+        &mut self,
+        name: &str,
+        row: usize,
+        keys: &[K],
+        values: usize,
+        unique: &impl Fn(&[K]) -> bool,
+    ) {
+        if keys.len() != values {
+            self.0.push(row, || {
+                format!(
+                    "map column `{name}`: key count {}, value count {values}",
+                    keys.len()
+                )
+            });
+        }
+        // Avoid a second collection for small cells. For larger cells the
+        // derive supplies the set corresponding to the destination map.
+        let distinct = if keys.len() <= 8 {
+            keys.iter().enumerate().all(|(i, k)| !keys[..i].contains(k))
+        } else {
+            unique(keys)
+        };
+        if !distinct {
+            self.0
+                .push(row, || format!("map column `{name}`: duplicate keys"));
+        }
+    }
+
+    pub fn finish(self) -> Result<(), String> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(self.0.position_message("row"))
+        }
+    }
+}
+
 /// Check the editable Rust columns before expanding them or allocating in R.
 /// An expansion may contribute no R columns, but still carries a row count.
 #[doc(hidden)]

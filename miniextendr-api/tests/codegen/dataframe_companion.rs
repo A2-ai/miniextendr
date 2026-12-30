@@ -352,3 +352,124 @@ fn companion_iterators_have_the_exact_remaining_length() {
         check(samples(n).into_iter(), n);
     }
 }
+
+#[derive(Clone, DataFrameRow)]
+struct Ledger {
+    tally: std::collections::BTreeMap<i32, i32>,
+    cost: std::collections::HashMap<i32, i32>,
+}
+
+fn edited_ledger() -> LedgerDataFrame {
+    let mut columns = LedgerDataFrame::from(vec![
+        Ledger {
+            tally: [(1, 10), (2, 20)].into(),
+            cost: [(1, 10), (2, 20)].into(),
+        };
+        3
+    ]);
+    columns.tally_keys[0].push(3);
+    columns.cost_keys[1] = vec![7, 7];
+    columns.tally_keys[2].push(3);
+    columns
+}
+
+#[test]
+fn edited_maps_are_checked_before_writing() {
+    let expected = "map column `tally`: key count 3, value count 2 (rows 1, 3); map column `cost`: duplicate keys (row 2)";
+    for err in [
+        edited_ledger().into_dataframe().unwrap_err(),
+        edited_ledger().try_into_sexp().unwrap_err(),
+    ] {
+        assert_eq!(err.to_string(), expected);
+    }
+}
+
+#[test]
+fn edited_maps_validate_shape_before_cells() {
+    let mut columns = edited_ledger();
+    columns.cost_values.pop();
+    let err = columns.try_into_sexp().unwrap_err();
+    assert!(matches!(err, DataFrameError::UnequalLengths { .. }));
+    assert_eq!(
+        err.to_string(),
+        r#"column "cost_values" has length 2 (expected 3)"#
+    );
+}
+
+#[test]
+fn shared_map_cells_follow_the_variant_tag() {
+    use std::collections::BTreeMap;
+    #[derive(Clone, DataFrameRow)]
+    #[dataframe(tag = "which")]
+    enum Shared {
+        First { items: BTreeMap<String, i32> },
+        Absent,
+        Last { items: BTreeMap<String, i32> },
+    }
+    let mut columns = SharedDataFrame::from(vec![
+        Shared::First {
+            items: BTreeMap::new(),
+        },
+        Shared::Absent,
+        Shared::Last {
+            items: BTreeMap::new(),
+        },
+    ]);
+    // Typed empty cells are valid, and inactive cells do not supply a map.
+    columns.items_keys[1] = Some(vec!["ignored".into()]);
+    assert_eq!(
+        miniextendr_api::dataframe::ColumnSource::checked_nrow(&columns).unwrap(),
+        3
+    );
+    for i in [0, 2] {
+        let mut keys: Vec<String> = (0..10).map(|key| key.to_string()).collect();
+        keys.push("0".into());
+        columns.items_keys[i] = Some(keys);
+        columns.items_values[i] = Some(vec![0; 10]);
+    }
+    let msg = "map column `items`: key count 11, value count 10 (rows 1, 3); map column `items`: duplicate keys (rows 1, 3)";
+    assert_eq!(
+        columns.clone().into_dataframe().unwrap_err().to_string(),
+        msg
+    );
+    assert_eq!(columns.try_into_sexp().unwrap_err().to_string(), msg);
+}
+
+#[test]
+fn missing_map_cells_are_not_empty_maps() {
+    use std::collections::BTreeMap;
+    #[derive(DataFrameRow)]
+    #[dataframe(tag = "kind")]
+    enum Tagged {
+        Present { entries: BTreeMap<i32, i32> },
+        Absent,
+    }
+    let mut columns = TaggedDataFrame::from(vec![
+        Tagged::Present {
+            entries: BTreeMap::new(),
+        },
+        Tagged::Absent,
+    ]);
+    columns.entries_keys[0] = None;
+    columns.entries_values[0] = None;
+    let msg = "map column `entries` is NA but field is required (row 1)";
+    assert_eq!(columns.try_into_sexp().unwrap_err().to_string(), msg);
+
+    #[derive(DataFrameRow)]
+    enum Untagged {
+        Present { entries: BTreeMap<i32, i32> },
+        Absent,
+    }
+    let mut columns = UntaggedDataFrame::from(vec![
+        Untagged::Present {
+            entries: BTreeMap::new(),
+        },
+        Untagged::Absent,
+    ]);
+    assert_eq!(
+        miniextendr_api::dataframe::ColumnSource::checked_nrow(&columns).unwrap(),
+        2
+    );
+    columns.entries_values[0] = None;
+    assert_eq!(columns.into_dataframe().unwrap_err().to_string(), msg);
+}

@@ -330,6 +330,20 @@ test_that("BTreeMap<i32, f64> parallel list-columns round-trip (parallel)", {
   expect_equal(unclass(out_par$tally_values), unclass(out_seq$tally_values))
 })
 
+test_that("edited companion maps report the same failures as the reader", {
+  err <- tryCatch(miniextendr:::edited_map_companion(), error = identity)
+  expect_identical(err$kind, "result_err")
+  msg <- paste0(
+    "map column `tally`: key count 2, value count 1 (rows 1, 3); ",
+    "map column `tally`: duplicate keys (row 2)"
+  )
+  expect_match(conditionMessage(err), msg, fixed = TRUE)
+  df <- data.frame(id = 1:3)
+  df$tally_keys <- I(list(1:2, c(7L, 7L), 3:4))
+  df$tally_values <- I(list(10, c(20, 30), 40))
+  expect_error(with_int_map_roundtrip(df), msg, fixed = TRUE)
+})
+
 test_that("paired map columns reject unequal lengths instead of dropping entries", {
   df <- data.frame(id = 1:5)
   df$tally_keys <- I(list(1:2, 3L, integer(), 5:6, 7:8))
