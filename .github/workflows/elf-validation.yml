@@ -1,0 +1,47 @@
+name: Validate native ELF links
+on:
+  push:
+    branches: [test/elf-package-matrix]
+permissions:
+  contents: read
+concurrency:
+  group: elf-validation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cross, vendor, full]
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      CARGO_INCREMENTAL: '0'
+      PKG_INCLUDE_LINKINGTO: 'TRUE'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: taiki-e/install-action@just
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          working-directory: rpkg
+          extra-packages: any::devtools, any::withr, any::usethis, any::roxygen2
+          needs: check
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-vendor
+        if: matrix.suite == 'vendor'
+        with:
+          configure-and-vendor: 'false'
+      - name: Confirm both linkers
+        run: |
+          command -v ld.lld || { sudo apt-get update && sudo apt-get install -y lld; }
+          ld.bfd --version
+          ld.lld --version
+      - name: Compare release links and run package tests
+        run: python3 tests/perf/elf/matrix.py ${{ matrix.suite }}
