@@ -387,6 +387,7 @@ jobs:
               - 'examples/pigworld/**'
               - 'tests/perf/bench-exports.py'
               - 'tests/perf/check-exports.R'
+              - 'tests/perf/pigworld.R'
             docs:
               - 'rpkg/man/**'
               - '**/*.rs'
@@ -1625,7 +1626,7 @@ jobs:
     name: Compare weekly measurements
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [r-tests, minirextendr]
+    needs: [r-tests, minirextendr, cross-package-tests]
     permissions:
       actions: read
       contents: read
@@ -2168,6 +2169,18 @@ jobs:
           just showcase-build
           git diff --exit-code -- \
             examples/pigworld/NAMESPACE examples/pigworld/R examples/pigworld/man || stale showcase-build
+
+      - name: Measure the installed showcase and check simulation parity
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.showcase == 'true'
+        run: just bench-pigworld > "$RUNNER_TEMP/pigworld.csv"
+
+      - name: Save showcase measurements
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pigworld-metrics
+          path: ${{ runner.temp }}/pigworld.csv
+          if-no-files-found: error
 
       # Runs its tests as well.
       - name: R CMD check the showcase package
