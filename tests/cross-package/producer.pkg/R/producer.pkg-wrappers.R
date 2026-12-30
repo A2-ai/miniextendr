@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 6ce2281a58ced328
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: c24c82227db671be
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -824,6 +824,7 @@ methods::setMethod("s4_add", "S4Point", function(x, dx, dy, ...) {
 })
 
 # Generated from Rust impl `S7Point` (lib.rs:255:6)
+# S7Point::new (lib.rs:257:12)
 #' @rdname S7Point
 #' @title S7Point (S7-style)
 #' @name S7Point

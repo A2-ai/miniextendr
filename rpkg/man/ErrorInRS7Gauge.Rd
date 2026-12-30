@@ -27,7 +27,7 @@ ErrorInRS7Gauge_panic_method(.mx_self, ...)
 ErrorInRS7Gauge_failing_result(.mx_self, ...)
 }
 \arguments{
-\item{level}{(undocumented)}
+\item{level}{Numeric gauge level.}
 
 \item{.ptr}{Internal pointer (used by static methods, not for direct use).}
 
