@@ -7829,6 +7829,14 @@ pub fn gc_stress_rvector_zip() {
             },
         )
         .unwrap();
+    let dot = sum
+        .values()
+        .try_zip_fold(y.values(), 0.0, |acc, a, b| {
+            unsafe { miniextendr_api::sys::R_gc() };
+            Ok(acc + a * b)
+        })
+        .unwrap();
+    assert_eq!(dot, 7.0);
     let joined = sum.values().chain(&y.values().map(|v| v + 1.0)).unwrap();
     let result = sum.map(|v| 2.0 * v);
     drop((x, y, sum));
