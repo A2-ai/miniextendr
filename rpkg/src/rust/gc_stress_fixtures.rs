@@ -2583,6 +2583,44 @@ pub fn gc_stress_dataframe_to_vec_nested() -> i32 {
     back.len() as i32
 }
 
+/// Sibling maps share field names but must keep their own columns and cursors.
+#[cfg(feature = "serde")]
+#[miniextendr(noexport)]
+pub fn gc_stress_serde_frame_keys() -> bool {
+    use crate::serde::{Deserialize, Serialize};
+    use miniextendr_api::serde::{dataframe_to_vec, vec_to_dataframe};
+
+    #[derive(Serialize, Deserialize, PartialEq)]
+    #[serde(crate = "crate::serde")]
+    struct Site {
+        name: String,
+        code: i32,
+    }
+
+    #[derive(Serialize, Deserialize, PartialEq)]
+    #[serde(crate = "crate::serde")]
+    struct Route {
+        origin: Site,
+        destination: Site,
+    }
+
+    let rows: Vec<_> = (0..8)
+        .map(|i| Route {
+            origin: Site {
+                name: format!("from{i}"),
+                code: i,
+            },
+            destination: Site {
+                name: format!("to{i}"),
+                code: i + 8,
+            },
+        })
+        .collect();
+    let frame = vec_to_dataframe(&rows).expect("serialize routes");
+    let decoded = dataframe_to_vec::<Route>(frame.as_sexp()).expect("deserialize routes");
+    decoded == rows
+}
+
 // endregion
 
 // region: Streaming serialize GC stress
