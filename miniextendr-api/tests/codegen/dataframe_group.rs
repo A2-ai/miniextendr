@@ -146,7 +146,7 @@ fn nested_projection_cannot_restore_a_dropped_grouping_key_by_renaming_an_alias(
             let guard = unsafe { OwnedProtect::new(raw) };
             let frame = DataFrame::from_sexp(*guard).unwrap();
             assert_eq!(frame.column_raw("id"), frame.column_raw("child_id"));
-            let child = frame.nested_frame("child_", None).unwrap();
+            let child = frame.nested_frames([("child_", None)])(0).unwrap();
             assert_eq!(child.column_raw("id"), frame.column_raw("id"));
             assert!(child.group_declaration().unwrap().is_none());
             assert!(frame.group_declaration().unwrap().is_some());

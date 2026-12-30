@@ -3009,6 +3009,7 @@ fn build_enum_reader(
     };
 
     // A shared struct field is present on every variant that contributes it.
+    let mut nested = Vec::new();
     let mut seen_struct: std::collections::HashSet<String> = std::collections::HashSet::new();
     for vi in variant_infos {
         for erf in &vi.fields {
@@ -3017,8 +3018,13 @@ fn build_enum_reader(
             {
                 let inner_ty = &data.inner_ty;
                 let base = &data.base_name;
-                let frame =
-                    super::nested_frame(base, inner_ty, data.bare, super::NestedReader::Variant);
+                let frame = super::nested_frame(
+                    &mut nested,
+                    base,
+                    inner_ty,
+                    data.bare,
+                    super::NestedReader::Variant,
+                );
                 let vec_var = format_ident!("__sf_{}", names.ident(&data.base_name));
 
                 let contributing_variant_names = contributors(
@@ -3146,6 +3152,7 @@ fn build_enum_reader(
         seq_body,
         par_body,
         &extracts,
+        &nested,
         std::iter::once(tag_col_name).chain(fixed),
         expanded.iter().map(|column| column.base_name.as_str()),
     ))

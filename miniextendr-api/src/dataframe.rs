@@ -465,65 +465,6 @@ impl DataFrame {
         Ok(names.into_iter().map(Option::unwrap_or_default).collect())
     }
 
-    /// Project the child of a derived frame. Bare and optional children use
-    /// their schema to exclude siblings that happen to share the prefix.
-    #[doc(hidden)]
-    pub fn nested_frame(
-        &self,
-        prefix: &str,
-        schema: Option<&[crate::markers::FrameColumn<'_>]>,
-    ) -> Result<Self, String> {
-        let names = self.as_sexp().get_names();
-        let lazy = names.is_altrep();
-        let mut count = 0;
-        // Validate even unselected names, reporting all bad positions as
-        // `names()` does. Keep the decoded suffix only for selected columns.
-        let labels = crate::from_r::map_strsxp_with(names, |label, _| {
-            if label == SEXP::na_string() {
-                return Ok(None);
-            }
-            // SAFETY: the name walk roots the current CHARSXP. Ordinary names
-            // stay rooted by this frame. Copy any transient ALTREP text.
-            let name = unsafe { crate::from_r::try_charsxp_to_str(label) }?;
-            let Some(inner) = name.strip_prefix(prefix) else {
-                return Ok(None);
-            };
-            if schema.is_some_and(|fields| !crate::markers::is_frame_column(fields, inner)) {
-                return Ok(None);
-            }
-            count += 1;
-            Ok(Some(if lazy {
-                std::borrow::Cow::Owned(inner.to_owned())
-            } else {
-                std::borrow::Cow::Borrowed(inner)
-            }))
-        })
-        .map_err(|e| format!("the data.frame's column names: {e}"))?;
-
-        // `select` repeats the first match for duplicate names.
-        let mut first = std::collections::HashMap::with_capacity(count);
-        let mut indices = Vec::with_capacity(count);
-        for (i, label) in labels.iter().enumerate() {
-            if let Some(name) = label.as_deref() {
-                let index = isize::try_from(i).expect("index below XLENGTH");
-                indices.push(*first.entry(name).or_insert(index));
-            }
-        }
-        if prefix.is_empty() {
-            return Ok(self.project_columns(indices.into_iter(), |_| None));
-        }
-        // A rename must not restore a grouping key lost by the selection,
-        // even if both names refer to the same column object.
-        if is_grouped_frame(self.as_sexp()) {
-            return Ok(self
-                .project_columns(indices.into_iter(), |_| None)
-                .strip_prefix(prefix));
-        }
-        Ok(self.project_columns(indices.into_iter(), |from| {
-            labels[from.unsigned_abs()].as_deref()
-        }))
-    }
-
     /// Check whether a column name exists.
     #[inline]
     pub fn contains_column(&self, name: &str) -> bool {
@@ -694,7 +635,7 @@ impl DataFrame {
     fn project_columns<'a>(
         &self,
         indices: impl ExactSizeIterator<Item = isize>,
-        rename: impl Fn(isize) -> Option<&'a str>,
+        rename: impl Fn(usize) -> Option<&'a str>,
     ) -> Self {
         let n = isize::try_from(indices.len()).expect("ncol overflow");
         // SAFETY: the source frame is rooted, the positions are in bounds,
@@ -705,7 +646,7 @@ impl DataFrame {
             let labels = crate::OwnedProtect::new(SEXP::alloc_strsxp(n));
             for (to, from) in (0..n).zip(indices) {
                 out.set_vector_elt(to, self.as_sexp().vector_elt(from));
-                let label = match rename(from) {
+                let label = match rename(to.unsigned_abs()) {
                     Some(name) => SEXP::charsxp(name),
                     None => names.string_elt(from),
                 };

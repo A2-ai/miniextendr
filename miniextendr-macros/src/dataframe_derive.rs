@@ -491,22 +491,29 @@ enum NestedReader {
 
 /// Pick the inner columns before reading rows. Bare fields and optional
 /// fields must exclude siblings, even when they share the same prefix.
-fn nested_frame(base: &str, ty: &syn::Type, bare: bool, mode: NestedReader) -> TokenStream {
+fn nested_frame(
+    nested: &mut Vec<TokenStream>,
+    base: &str,
+    ty: &syn::Type,
+    bare: bool,
+    mode: NestedReader,
+) -> TokenStream {
     let prefix = nested_prefix(base, bare);
+    let slot = nested.len();
     if bare || matches!(mode, NestedReader::Optional) {
-        return quote! {
-            __view.nested_frame(#prefix, ::core::option::Option::Some(
-                <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS
-            ))
-        };
+        nested.push(quote! { (#prefix, ::core::option::Option::Some(
+            <#ty as ::miniextendr_api::dataframe::DataFrameRow>::COLUMNS
+        )) });
+        return quote! { __mx_nested(#slot) };
     }
+    nested.push(quote! { (#prefix, ::core::option::Option::None) });
     let suffix = if matches!(mode, NestedReader::Variant) {
         ""
     } else {
         " in the data.frame"
     };
     quote! {
-        __view.nested_frame(#prefix, ::core::option::Option::None).and_then(|__sub| {
+        __mx_nested(#slot).and_then(|__sub| {
             if __sub.ncol() == 0 {
                 ::core::result::Result::Err(::std::format!(
                     "no columns with prefix `{}` found{}", #prefix, #suffix
@@ -3775,6 +3782,7 @@ fn derive_struct_dataframe(
 
     let reader_overrides = if struct_reader {
         let mut extracts: Vec<TokenStream> = Vec::new();
+        let mut nested = Vec::new();
         // `columns` move into the rows in either mode. A map is built from its
         // cells: the workers read those from the shared `map_columns`, since
         // freeing the main thread's buffers there costs more than the copies.
@@ -3970,7 +3978,7 @@ fn derive_struct_dataframe(
                             },
                         )
                     };
-                    let frame = nested_frame(base, inner_ty, data.bare, mode);
+                    let frame = nested_frame(&mut nested, base, inner_ty, data.bare, mode);
                     extracts.push(quote! {
                         let #vec_var: ::std::vec::Vec<#ty> = {
                             let __sub = (#frame)
@@ -4061,6 +4069,7 @@ fn derive_struct_dataframe(
             seq_body,
             par_body,
             &extracts,
+            &nested,
             flat_cols.iter().map(|col| col.col_name_str.as_str()),
             auto_expand_cols.iter().map(|col| col.col_name_str.as_str()),
         )
@@ -4722,6 +4731,7 @@ fn row_readers<'a>(
     seq: TokenStream,
     par: Option<TokenStream>,
     extracts: &[TokenStream],
+    nested: &[TokenStream],
     names: impl Iterator<Item = &'a str>,
     expanded: impl Iterator<Item = &'a str>,
 ) -> TokenStream {
@@ -4730,6 +4740,11 @@ fn row_readers<'a>(
     let mut names: Vec<_> = names.collect();
     names.sort_unstable();
     names.dedup();
+    let projections = (!nested.is_empty()).then(|| {
+        quote! {
+            let __mx_nested = __view.nested_frames([#(#nested),*]);
+        }
+    });
     let setup = if names.is_empty() && expanded.is_empty() {
         quote! {
             let __nrow = __view.nrow();
@@ -4758,6 +4773,7 @@ fn row_readers<'a>(
             __view: &::miniextendr_api::DataFrame,
             __mode: ::miniextendr_api::dataframe::RowRead,
         ) -> ::core::result::Result<::std::vec::Vec<Self>, ::std::string::String> {
+            #projections
             #setup
             #parallel
             #seq

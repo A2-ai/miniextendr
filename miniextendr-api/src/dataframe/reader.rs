@@ -1,5 +1,5 @@
-//! Column discovery for a derived frame reader. Only positions survive a lookup:
-//! neither a translated name nor a child of an ALTREP list is cached.
+//! Column discovery for a derived frame reader. Only positions and Rust-owned
+//! labels survive a lookup, never transient children of an ALTREP list.
 
 use super::{DataFrame, MapChecks};
 use crate::from_r::TryFromSexp;
@@ -237,6 +237,168 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
                 })
                 .collect()
         })
+    }
+}
+
+type NestedField = (
+    &'static str,
+    Option<&'static [crate::markers::FrameColumn<'static>]>,
+);
+
+/// One string buffer per child, rather than one allocation per matching name.
+#[derive(Default)]
+struct NestedColumns {
+    labels: String,
+    entries: Vec<(isize, std::ops::Range<usize>)>,
+}
+
+impl DataFrame {
+    /// Discover all nested fields on the first projection. A variant with no
+    /// contributing rows need not read (or even have) any of its columns.
+    #[doc(hidden)]
+    pub fn nested_frames<const N: usize>(
+        &self,
+        fields: [NestedField; N],
+    ) -> impl Fn(usize) -> Result<Self, String> + '_ {
+        let groups = std::cell::OnceCell::new();
+        move |slot| {
+            // A single field needs no cache across calls. Borrow ordinary
+            // labels and allocate exact-sized storage for dense projections.
+            if let [(prefix, schema)] = fields.as_slice() {
+                return self.nested_frame(prefix, *schema);
+            }
+            let groups = groups
+                .get_or_init(|| self.nested_columns(&fields))
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let columns = &groups[slot];
+            Ok(
+                self.project_nested(fields[slot].0, columns.entries.len(), |to| {
+                    let (i, range) = &columns.entries[to];
+                    (*i, &columns.labels[range.clone()])
+                }),
+            )
+        }
+    }
+
+    fn nested_frame(
+        &self,
+        prefix: &str,
+        schema: Option<&[crate::markers::FrameColumn<'_>]>,
+    ) -> Result<Self, String> {
+        let names = self.as_sexp().get_names();
+        let lazy = names.is_altrep();
+        let mut count = 0;
+        // Validate even unselected names, reporting all bad positions as
+        // `names()` does. Keep the decoded suffix only for selected columns.
+        let labels = crate::from_r::map_strsxp_with(names, |label, _| {
+            if label == SEXP::na_string() {
+                return Ok(None);
+            }
+            // SAFETY: the name walk roots the current CHARSXP. Ordinary names
+            // stay rooted by this frame. Copy any transient ALTREP text.
+            let name = unsafe { crate::from_r::try_charsxp_to_str(label) }?;
+            let Some(inner) = name.strip_prefix(prefix) else {
+                return Ok(None);
+            };
+            if schema.is_some_and(|fields| !crate::markers::is_frame_column(fields, inner)) {
+                return Ok(None);
+            }
+            count += 1;
+            Ok(Some(if lazy {
+                std::borrow::Cow::Owned(inner.to_owned())
+            } else {
+                std::borrow::Cow::Borrowed(inner)
+            }))
+        })
+        .map_err(|e| format!("the data.frame's column names: {e}"))?;
+
+        let mut selected = Vec::with_capacity(count);
+        selected.extend(
+            labels
+                .iter()
+                .enumerate()
+                .filter_map(|(i, label)| label.as_ref().map(|_| i)),
+        );
+        Ok(self.project_nested(prefix, count, |to| {
+            let i = selected[to];
+            (
+                isize::try_from(i).expect("index below XLENGTH"),
+                labels[i].as_deref().expect("selected name"),
+            )
+        }))
+    }
+
+    fn project_nested<'a>(
+        &self,
+        prefix: &str,
+        count: usize,
+        column: impl Fn(usize) -> (isize, &'a str),
+    ) -> Self {
+        // Like `select`, repeat the first match for duplicate names.
+        let mut first = std::collections::HashMap::with_capacity(count);
+        let indices = (0..count).map(|to| {
+            let (i, label) = column(to);
+            *first.entry(label).or_insert(i)
+        });
+        if prefix.is_empty() {
+            return self.project_columns(indices, |_| None);
+        }
+        // A rename must not restore a grouping key lost by selection.
+        if super::is_grouped_frame(self.as_sexp()) {
+            return self.project_columns(indices, |_| None).strip_prefix(prefix);
+        }
+        self.project_columns(indices, |to| Some(column(to).1))
+    }
+
+    fn nested_columns<const N: usize>(
+        &self,
+        fields: &[NestedField; N],
+    ) -> Result<[NestedColumns; N], String> {
+        let names = self.as_sexp().get_names();
+        let mut groups = std::array::from_fn(|_| NestedColumns::default());
+        let mut order: [usize; N] = std::array::from_fn(|i| i);
+        order.sort_unstable_by_key(|&i| fields[i].0);
+        // Validate even unselected names, reporting all bad positions as
+        // `names()` does. Keep only the suffixes selected by a child.
+        crate::from_r::map_strsxp_with(names, |label, i| {
+            if label == SEXP::na_string() {
+                return Ok(());
+            }
+            // SAFETY: the walk roots this CHARSXP. Copy selected text before
+            // advancing, including translated names and transient ALTREP cells.
+            let name = unsafe { crate::from_r::try_charsxp_to_str(label) }?;
+            let mut record = |slot: usize, inner: &str| {
+                if fields[slot]
+                    .1
+                    .is_some_and(|schema| !crate::markers::is_frame_column(schema, inner))
+                {
+                    return;
+                }
+                let columns = &mut groups[slot];
+                let start = columns.labels.len();
+                columns.labels.push_str(inner);
+                columns.entries.push((
+                    isize::try_from(i).expect("index below XLENGTH"),
+                    start..columns.labels.len(),
+                ));
+            };
+            // Bare fields share the empty prefix. A name like `a_b_x` can
+            // belong to both `a_` and `a_b_`, not just the longest match.
+            for end in std::iter::once(0).chain(name.match_indices('_').map(|(i, _)| i + 1)) {
+                let (prefix, inner) = name.split_at(end);
+                let start = order.partition_point(|&slot| fields[slot].0 < prefix);
+                for &slot in &order[start..] {
+                    if fields[slot].0 != prefix {
+                        break;
+                    }
+                    record(slot, inner);
+                }
+            }
+            Ok(())
+        })
+        .map_err(|e| format!("the data.frame's column names: {e}"))?;
+        Ok(groups)
     }
 }
 
