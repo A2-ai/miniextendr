@@ -61,7 +61,7 @@ test_that("the ELF linker localizes exact names and clears stale flags on fallba
     expect_equal(status, 0L)
     readLines("link.rsp")
   }
-  expect_identical(link("ok"), "-Wl,--gc-sections,--version-script=link.rsp.symbols")
+  expect_identical(link("ok"), "-Wl,--gc-sections,-z,nostart-stop-gc,--version-script=link.rsp.symbols")
   expect_identical(readLines("link.rsp.symbols"), c("{ local:", "  _Rdemo;", "};"))
   expect_identical(link("failed"), character())
   expect_identical(link("truncated"), character())

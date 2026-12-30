@@ -49,7 +49,9 @@ if (length(private)) {
     flags <- paste0("-Wl,-dead_strip,-unexported_symbols_list,", listing)
   } else {
     writeLines(c("{ local:", paste0("  ", private, ";"), "};"), listing)
-    flags <- paste0("-Wl,--gc-sections,--version-script=", listing)
+    # lld drops linkme's registration tables otherwise: before SHF_GNU_RETAIN
+    # (Rust 1.88, for one) only their __start_ symbols refer to them.
+    flags <- paste0("-Wl,--gc-sections,-z,nostart-stop-gc,--version-script=", listing)
   }
 }
 writeLines(flags, response)
