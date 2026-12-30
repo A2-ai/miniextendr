@@ -1,0 +1,64 @@
+name: Measure older BFD and debug sections
+on:
+  push:
+    branches: [test/elf-retention-census]
+    paths: [.github/workflows/elf-compat.yml]
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../bench
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run release scaffold
+        run: python3 tests/perf/bench-exports.py --footprint
+      - name: Compare disposable stripped copies and check all R calls
+        run: |
+          cd "$CARGO_TARGET_DIR"/mx-exports-*/rpkg
+          nm -D --defined-only -j src/mxbench.so | sort > expected
+          for mode in strip-debug strip-unneeded; do
+            mkdir -p "$mode/src"
+            ln -s ../R "$mode/R"
+            strip --"$mode" -o "$mode/src/mxbench.so" src/mxbench.so
+            stat -c '%n %s' "$mode/src/mxbench.so"
+            nm -D --defined-only -j "$mode/src/mxbench.so" | sort | diff expected -
+            (cd "$mode" && Rscript --vanilla "$GITHUB_WORKSPACE/tests/perf/check-exports.R" 2 0)
+          done
+      - name: Extract binutils 2.34 from the signed Ubuntu focal archive without installing
+        run: |
+          cd "$RUNNER_TEMP"
+          echo 'deb https://archive.ubuntu.com/ubuntu focal main' > focal.list
+          mkdir -p lists/partial
+          opts=(-o Dir::Etc::sourcelist="$PWD/focal.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$PWD/lists" -o APT::Get::List-Cleanup=0)
+          apt-get "${opts[@]}" update
+          apt-get "${opts[@]}" download binutils-x86-64-linux-gnu/focal libbinutils/focal libctf0/focal libctf-nobfd0/focal
+          for f in *.deb; do dpkg-deb -x "$f" old; done
+      - name: Link the same objects with older BFD and exercise both wrappers
+        run: |
+          cd "$CARGO_TARGET_DIR"/mx-exports-*/rpkg
+          mkdir -p old/src
+          ln -s ../R old/R
+          bfd() {
+            LD_LIBRARY_PATH="$RUNNER_TEMP/old/usr/lib/x86_64-linux-gnu" "$RUNNER_TEMP/old/usr/bin/x86_64-linux-gnu-ld.bfd" "$@"
+          }
+          bfd --version
+          cd src
+          flags=$(cat ../rust-target/rust-link.rsp)
+          [[ "$flags" == *nostart-stop-gc* ]]
+          IFS=, read -ra args <<< "${flags#-Wl,}"
+          # R provides the dynamic dependencies. Do not feed focal's ld the
+          # host's newer system DSOs with relocation formats it predates.
+          bfd -shared -o ../old/src/mxbench.so "${args[@]}" stub.o probe.o ../rust-target/release/libmxbench.a
+          cd ../old
+          stat -c '%n %s' src/mxbench.so
+          Rscript --vanilla "$GITHUB_WORKSPACE/tests/perf/check-exports.R" 2 0

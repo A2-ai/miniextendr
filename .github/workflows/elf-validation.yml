@@ -2,6 +2,7 @@ name: Validate ELF registration and footprint
 on:
   push:
     branches: [test/elf-retention-census]
+    paths-ignore: [.github/workflows/elf-validation.yml, .github/workflows/elf-compat.yml]
 permissions:
   contents: read
 concurrency:
