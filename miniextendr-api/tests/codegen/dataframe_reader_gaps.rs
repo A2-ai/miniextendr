@@ -151,3 +151,88 @@ fn enum_tags_cannot_pick_an_arbitrary_column_even_when_the_first_is_na() {
         );
     });
 }
+
+#[test]
+fn nested_keys_follow_each_frames_column_order_on_every_row() {
+    #[derive(Debug, PartialEq)]
+    struct Ordered(Vec<(String, i32)>);
+
+    impl<'de> Deserialize<'de> for Ordered {
+        fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+            struct Fields;
+            impl<'de> serde::de::Visitor<'de> for Fields {
+                type Value = Ordered;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("ordered fields")
+                }
+
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Ordered, A::Error> {
+                    let mut fields = Vec::new();
+                    while let Some(field) = map.next_entry()? {
+                        fields.push(field);
+                    }
+                    Ok(Ordered(fields))
+                }
+            }
+            de.deserialize_map(Fields)
+        }
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Pair {
+        #[serde(rename = "é")]
+        left: Ordered,
+        right: Ordered,
+    }
+
+    r_test_utils::with_r_thread(|| {
+        // Siblings with the same heads but different order, interleaved with
+        // each other. The ignored bare names repeat without consuming a cell.
+        for (columns, reversed) in [
+            ("é_z=1:3,right_a=4:6,é_a=7:9,right_z=10:12", false),
+            ("right_z=10:12,é_a=7:9,right_a=4:6,é_z=1:3", true),
+        ] {
+            let input = frame(&format!(
+                "data.frame({columns},unused=1,unused=2,check.names=FALSE)"
+            ));
+            let rows = dataframe_to_vec::<Pair>(*input).unwrap();
+            assert_eq!(rows.len(), 3);
+            for (row, i) in rows.iter().zip(1..=3) {
+                let mut left = vec![("z".to_owned(), i), ("a".to_owned(), i + 6)];
+                let mut right = vec![("a".to_owned(), i + 3), ("z".to_owned(), i + 9)];
+                if reversed {
+                    left.reverse();
+                    right.reverse();
+                }
+                assert_eq!(row.left.0, left);
+                assert_eq!(row.right.0, right);
+            }
+        }
+    });
+}
+
+#[test]
+fn enum_rows_only_check_duplicates_when_the_variant_reads_the_field() {
+    #[derive(Debug, Deserialize)]
+    enum Event {
+        Empty,
+        Value {
+            #[serde(rename = "n")]
+            _n: i32,
+        },
+    }
+    r_test_utils::with_r_thread(|| {
+        let input = frame(
+            "data.frame(kind=c('Empty','Value','Empty','Value'),n=1:4,n=5:8,check.names=FALSE)",
+        );
+        let error = dataframe_to_vec_collated::<Event>(*input, "kind").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            r#"row 2: duplicate column name "n"; row 4: duplicate column name "n""#
+        );
+    });
+}

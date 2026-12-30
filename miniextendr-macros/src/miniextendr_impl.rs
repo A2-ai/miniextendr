@@ -3709,42 +3709,71 @@ impl ParsedImpl {
         definitions
     }
 
-    /// Refuse property methods whose result the generated R code would drop.
+    /// Refuse S7 property methods that the generated R code can't call, or
+    /// whose result it would drop. An R6 setter may return anything: it is a
+    /// public method too, and `x$set_count(5)` gives its value.
     fn check_property_methods(&self) -> syn::Result<()> {
-        let s7 = self.class_system == ClassSystem::S7;
-        if !s7 && self.class_system != ClassSystem::R6 {
+        if self.class_system != ClassSystem::S7 {
             return Ok(());
         }
         let property = |m: &ParsedMethod| {
             let prop = m.method_attrs.s7.prop.clone();
             prop.unwrap_or_else(|| crate::naming::ident_name(&m.ident))
         };
+        let error =
+            |m: &ParsedMethod, message: String| Err(syn::Error::new_spanned(&m.sig, message));
+        // The receiver is `self`, however its type is spelled.
+        let takes_one_value = |m: &ParsedMethod| {
+            let values = m.sig.inputs.iter().filter(|arg| {
+                matches!(arg, syn::FnArg::Typed(arg)
+                    if !matches!(&*arg.pat, syn::Pat::Ident(p) if p.ident == "self"))
+            });
+            values.count() == 1
+        };
+        let mut validated = std::collections::HashSet::new();
         for method in self.included_methods() {
-            // The option parser sets this flag for `r6(setter)` too.
-            if method.method_attrs.s7.setter {
-                let effect = method.setter_effect(&self.type_ident);
-                if effect.is_none() || (!s7 && effect == Some(SetterEffect::Replace)) {
-                    let (or_self, fix) = if s7 {
-                        (", or `Self` / `Result<Self, E>` for a new object", "")
-                    } else {
-                        ("", " An R6 object is changed in place: take `&mut self`.")
-                    };
-                    return Err(syn::Error::new_spanned(
-                        &method.sig,
-                        format!(
-                            "the value this property setter returns would be dropped. Return \
-                             nothing or `Result<(), E>`{or_self}.{fix}"
-                        ),
-                    ));
+            let attrs = &method.method_attrs.s7;
+            if attrs.setter {
+                if !method.env.is_instance() || !takes_one_value(method) {
+                    return error(
+                        method,
+                        "a property setter takes the object and the new value: \
+                         `fn(&mut self, value: T)`"
+                            .to_string(),
+                    );
+                }
+                if method.setter_effect(&self.type_ident).is_none() {
+                    return error(
+                        method,
+                        "the value this property setter returns would be dropped. Return nothing \
+                         or `Result<(), E>`, or `Self` / `Result<Self, E>` for a new object. \
+                         Spell `Result` out instead of using a type alias, and don't combine it \
+                         with `unwrap_in_r`."
+                            .to_string(),
+                    );
                 }
             }
-            if !s7 || !method.method_attrs.s7.validate {
+            if !attrs.validate {
                 continue;
+            }
+            let name = property(method);
+            if method.env.is_instance() || !takes_one_value(method) {
+                return error(
+                    method,
+                    "a property validator takes only the new value: \
+                     `fn(value: T) -> Result<(), E>`"
+                        .to_string(),
+                );
+            }
+            if !validated.insert(name.clone()) {
+                return error(
+                    method,
+                    format!("the property `{name}` has two validators; merge them into one"),
+                );
             }
             // S7 validates stored properties only. The value of a property
             // with a getter lives in Rust, so its setter and the constructor
             // run the validator.
-            let name = property(method);
             let has = |role: fn(&S7MethodAttrs) -> bool| {
                 self.included_methods()
                     .any(|m| role(&m.method_attrs.s7) && property(m) == name)
@@ -3753,20 +3782,23 @@ impl ParsedImpl {
                 continue;
             }
             if !has(|s7| s7.setter) && self.constructor().is_none() {
-                return Err(syn::Error::new_spanned(
-                    &method.sig,
+                return error(
+                    method,
                     format!(
                         "this validator would never run: the property `{name}` has a getter but \
-                         no setter, and the class has no constructor"
+                         no setter, and the class has no constructor. Add one of them, or remove \
+                         the validator."
                     ),
-                ));
+                );
             }
             if !method.returns_only_errors() {
-                return Err(syn::Error::new_spanned(
-                    &method.sig,
+                return error(
+                    method,
                     "a property validator returns `Result<(), E>`: an `Err` refuses the value, \
-                     any other result would be dropped",
-                ));
+                     any other result would be dropped. Spell `Result` out instead of using a \
+                     type alias, and don't combine it with `unwrap_in_r`."
+                        .to_string(),
+                );
             }
         }
         Ok(())

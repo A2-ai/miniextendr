@@ -134,6 +134,13 @@ test_that("generated env methods close over the namespace and bind only .mx_self
   expect_identical(environment(bound)$.mx_self, a)
   expect_identical(parent.env(environment(bound)), asNamespace("miniextendr"))
   expect_identical(bound(), 10L)
+
+  # Two extractions from the same object must not share a writable frame.
+  other <- a[["get_value"]]
+  environment(bound)$.mx_self <- SimpleCounter$new_counter(20L)
+  expect_identical(bound(), 20L)
+  expect_identical(other(), 10L)
+  expect_identical(a$get_value(), 10L)
 })
 
 # Fixture: src/rust/env_method_lookup_tests.rs. LookupLeft and LookupRight

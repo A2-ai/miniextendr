@@ -353,6 +353,43 @@ fn companion_iterators_have_the_exact_remaining_length() {
     }
 }
 
+#[test]
+fn companion_iterators_share_one_range_from_both_ends() {
+    for n in [0, 1, 2, 257] {
+        let mut rows = SamplesIterator::try_from(samples(n)).unwrap();
+        let mut ids = 0..n;
+        while !ids.is_empty() {
+            let (row, id) = if ids.len().is_multiple_of(2) {
+                (rows.next(), ids.next())
+            } else {
+                (rows.next_back(), ids.next_back())
+            };
+            let id = id.unwrap();
+            assert_eq!(
+                row,
+                Some(Sample {
+                    id,
+                    label: id.to_string(),
+                    value: id * 2,
+                    cached: false,
+                })
+            );
+            assert_eq!(rows.len(), ids.len());
+            assert_eq!(rows.size_hint(), ids.size_hint());
+        }
+        assert_eq!(rows.next_back(), None);
+        assert_eq!(rows.next(), None);
+        assert_eq!(rows.next_back(), None);
+        assert!(
+            samples(n)
+                .into_iter()
+                .rev()
+                .map(|row| row.id)
+                .eq((0..n).rev())
+        );
+    }
+}
+
 #[derive(Clone, DataFrameRow)]
 struct Ledger {
     tally: std::collections::BTreeMap<i32, i32>,
