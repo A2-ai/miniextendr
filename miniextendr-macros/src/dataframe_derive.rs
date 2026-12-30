@@ -3642,21 +3642,29 @@ fn derive_struct_dataframe(
             let name = names.ident(&fc.col_name_str);
             quote! { #name: ::core::iter::IntoIterator::into_iter(__mx_columns.#name) }
         });
-        let next_fields = resolved.iter().filter_map(|field| {
-            let ResolvedField::Single(data) = field else {
-                return None;
-            };
-            let field = &data.rust_name;
-            let column = names.ident(&data.col_name_str);
-            Some(quote! { #field: ::core::iter::Iterator::next(&mut self.#column)? })
-        });
-
-        // Skipped fields are reconstructed via `Default::default()` each time
-        // `next()` yields a row, so the companion iterates rows only where every
-        // `#[dataframe(skip)]` field type implements `Default`.
-        let skip_defaults = skipped_fields
-            .iter()
-            .map(|(name, _)| quote! { #name: ::core::default::Default::default() });
+        // Both directions advance the same column iterators. Construct skipped
+        // fields only after every column has yielded a cell.
+        let take_row = |advance: TokenStream| {
+            let cells = resolved.iter().filter_map(|field| {
+                let ResolvedField::Single(data) = field else {
+                    return None;
+                };
+                let field = &data.rust_name;
+                let column = names.ident(&data.col_name_str);
+                Some(quote! { #field: #advance(&mut self.#column)? })
+            });
+            let defaults = skipped_fields
+                .iter()
+                .map(|(name, _)| quote! { #name: ::core::default::Default::default() });
+            quote! {
+                ::core::option::Option::Some(#row_name {
+                    #(#cells,)*
+                    #(#defaults,)*
+                })
+            }
+        };
+        let next = take_row(quote! { ::core::iter::Iterator::next });
+        let next_back = take_row(quote! { ::core::iter::DoubleEndedIterator::next_back });
         let skip_bounds: Vec<(TokenStream, TokenStream)> = skipped_fields
             .iter()
             .map(|(_, ty)| (quote! { #ty }, quote! { ::core::default::Default }))
@@ -3700,15 +3708,19 @@ fn derive_struct_dataframe(
                 type Item = #row_name #ty_generics;
 
                 fn next(&mut self) -> ::core::option::Option<Self::Item> {
-                    ::core::option::Option::Some(#row_name {
-                        #(#next_fields,)*
-                        #(#skip_defaults,)*
-                    })
+                    #next
                 }
 
                 fn size_hint(&self) -> (::core::primitive::usize, ::core::option::Option<::core::primitive::usize>) {
                     // All columns started equal and advance together.
                     ::core::iter::Iterator::size_hint(&self.#first)
+                }
+            }
+
+            #[allow(unused_lifetimes)]
+            impl #impl_generics ::core::iter::DoubleEndedIterator for #iterator_name #ty_generics #iter_where {
+                fn next_back(&mut self) -> ::core::option::Option<Self::Item> {
+                    #next_back
                 }
             }
 
