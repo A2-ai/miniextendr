@@ -1,0 +1,153 @@
+//! Integer cells and ambiguous names in serde data frames (#2966).
+#![cfg(feature = "serde")]
+
+use crate::r_test_utils;
+use miniextendr_api::serde::{
+    SerdeRows, SplitShape, dataframe_to_vec, dataframe_to_vec_collated, dataframe_to_vec_split,
+    dataframe_to_vec_with_enum_tags,
+};
+use miniextendr_api::{DataFrame, FromDataFrame, OwnedProtect, expression::r_eval_str_global};
+use serde::{Deserialize, de::DeserializeOwned};
+
+#[derive(Deserialize, Debug, PartialEq)]
+struct Row<T> {
+    n: T,
+}
+
+fn frame(src: &str) -> OwnedProtect {
+    // SAFETY: root the evaluated frame immediately on the R thread.
+    unsafe { OwnedProtect::new(r_eval_str_global(src).unwrap()) }
+}
+
+fn read<T: DeserializeOwned>(src: &str) -> Result<Vec<Row<T>>, String> {
+    dataframe_to_vec(*frame(src)).map_err(|e| e.to_string())
+}
+
+#[test]
+fn whole_doubles_and_integer_cells_share_the_same_bounds() {
+    r_test_utils::with_r_thread(|| {
+        for input in ["data.frame(n=c(1,2))", "data.frame(n=1:2)"] {
+            assert_eq!(read::<u8>(input).unwrap(), [Row { n: 1 }, Row { n: 2 }]);
+            assert_eq!(read::<i8>(input).unwrap(), [Row { n: 1 }, Row { n: 2 }]);
+            assert_eq!(read::<u16>(input).unwrap(), [Row { n: 1 }, Row { n: 2 }]);
+            assert_eq!(read::<i16>(input).unwrap(), [Row { n: 1 }, Row { n: 2 }]);
+        }
+        assert_eq!(
+            read::<Option<u8>>("data.frame(n=c(255,NA))").unwrap(),
+            [Row { n: Some(255) }, Row { n: None }]
+        );
+        assert_eq!(
+            read::<i32>("data.frame(n=-2^31)").unwrap(),
+            [Row { n: i32::MIN }]
+        );
+        assert_eq!(
+            read::<u8>("data.frame(n=factor('a'))").unwrap(),
+            [Row { n: 1 }]
+        );
+        assert_eq!(
+            read::<u8>("data.frame(n=c(1,300,2.5))").unwrap_err(),
+            r#"row 2: column "n": 300 is out of range for u8; row 3: column "n": 2.5 is not a whole number"#
+        );
+        assert_eq!(
+            read::<u16>("data.frame(n=-1L)").unwrap_err(),
+            r#"column "n": -1 is out of range for u16"#
+        );
+        assert_eq!(
+            read::<i8>("data.frame(n=128)").unwrap_err(),
+            r#"column "n": 128 is out of range for i8"#
+        );
+        assert_eq!(
+            read::<i16>("data.frame(n=-32769)").unwrap_err(),
+            r#"column "n": -32769 is out of range for i16"#
+        );
+        assert!(
+            read::<u8>("data.frame(n=as.raw(1))")
+                .unwrap_err()
+                .contains("expected integer or numeric")
+        );
+    });
+}
+
+#[test]
+fn only_a_consumed_full_name_must_be_unique() {
+    #[derive(Deserialize, Debug, PartialEq)]
+    struct Address {
+        city: String,
+        zip: u16,
+    }
+    r_test_utils::with_r_thread(|| {
+        let input = frame("data.frame(n=1,n=2,check.names=FALSE)");
+        let message = r#"duplicate column name "n""#;
+        assert_eq!(
+            dataframe_to_vec::<Row<f64>>(*input)
+                .unwrap_err()
+                .to_string(),
+            message
+        );
+        let df = DataFrame::from_sexp(*input).unwrap();
+        assert!(
+            SerdeRows::<Row<u8>>::from_dataframe(&df)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains(message)
+        );
+        assert_eq!(
+            read::<Option<i8>>("data.frame(n=NA_integer_,n=2,n=3,check.names=FALSE)").unwrap_err(),
+            message
+        );
+        assert_eq!(
+            read::<u8>("data.frame(n=7,x=1,x=2,check.names=FALSE)").unwrap(),
+            [Row { n: 7 }]
+        );
+        assert_eq!(
+            read::<Address>("data.frame(n_city='Oslo',n_zip=1234)").unwrap(),
+            [Row {
+                n: Address {
+                    city: "Oslo".into(),
+                    zip: 1234
+                }
+            }]
+        );
+        assert_eq!(
+            read::<Address>("data.frame(n_city='Oslo',n_zip=1,n_zip=2,check.names=FALSE)")
+                .unwrap_err(),
+            r#"duplicate column name "n_zip""#
+        );
+    });
+}
+
+#[test]
+fn enum_tags_cannot_pick_an_arbitrary_column_even_when_the_first_is_na() {
+    #[derive(Deserialize, Debug)]
+    enum Event {
+        A,
+        B,
+    }
+    r_test_utils::with_r_thread(|| {
+        let input = frame("data.frame(kind='A',kind='B',check.names=FALSE)");
+        let message = r#"duplicate column name "kind""#;
+        assert_eq!(
+            dataframe_to_vec_collated::<Event>(*input, "kind")
+                .unwrap_err()
+                .to_string(),
+            message
+        );
+        let shape = SplitShape::PerVariantListWithTag {
+            column: "kind".into(),
+        };
+        assert!(
+            dataframe_to_vec_split::<Event>(*input, shape, None)
+                .unwrap_err()
+                .to_string()
+                .contains(message)
+        );
+        let input = frame("data.frame(n_kind=NA_character_,n_kind='B',check.names=FALSE)");
+        assert_eq!(
+            dataframe_to_vec_with_enum_tags::<Row<Option<Event>>>(*input, &[("n", "n_kind")])
+                .unwrap_err()
+                .to_string(),
+            r#"duplicate column name "n_kind""#
+        );
+    });
+}

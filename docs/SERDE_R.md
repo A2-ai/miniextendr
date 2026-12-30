@@ -786,6 +786,15 @@ appended as the last column and a new nested field joins its parent's columns.
 
 ### Rows and the frame they come from
 
+An integer field accepts an R integer or a whole double in range, including
+for `i8`, `i16`, `u8` and `u16`. For example, `data.frame(n = c(1, 2))`
+can fill a `u8` field. A fraction or out-of-range value is an error, not a
+truncation. In a multi-row frame the error names the row and column.
+
+A field or enum tag must identify a unique column. Repeated names among
+ignored columns are harmless. Nested names such as `address_city` and
+`address_zip` share a prefix but identify distinct columns.
+
 Rows own their data: a `String` field copies its cell. `dataframe_to_vec(df)`
 returns the rows, `with_dataframe_rows(df, |rows| ...)` lends them to a closure,
 and `dataframe_to_vec_borrowed(df)` returns them as `BorrowedRows<'_, Row>`, a

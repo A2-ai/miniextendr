@@ -64,6 +64,18 @@ test_that("a frame deserializes into readings in the supplied order", {
   expect_error(satellite_reading_rows(df), class = "miniextendr_serde_error")
 })
 
+test_that("serde readers reject only repeated columns they consume", {
+  df <- satellite_readings_df()[1L, ]
+  extra <- data.frame(df, spare = 1, spare = 2, check.names = FALSE)
+  expect_identical(satellite_reading_rows(extra), satellite_reading_rows(df))
+  expect_identical(satellite_reading_results(extra, "auto"), df)
+
+  ambiguous <- data.frame(df, value = 99, check.names = FALSE)
+  msg <- 'duplicate column name "value"'
+  expect_error(satellite_reading_rows(ambiguous), msg, class = "miniextendr_serde_error")
+  expect_error(satellite_reading_results(ambiguous, "auto"), msg)
+})
+
 test_that("result shapes keep failed readings available for inspection", {
   df <- satellite_readings_df()
   good <- df[1:2, ]
