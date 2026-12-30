@@ -825,6 +825,9 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         ));
     }
 
+    if parsed_impl.s7_no_package {
+        lines.push("  package = NULL,".to_string());
+    }
     if parsed_impl.s7_abstract {
         lines.push("  abstract = TRUE,".to_string());
     }
@@ -1099,6 +1102,13 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
     lines.push(")".to_string());
     lines.push(String::new());
+    if parsed_impl.s7_field_syntax {
+        lines.extend(super::field_syntax::s7_field_methods(
+            parsed_impl,
+            !class_has_no_rd,
+            !parsed_impl.noexport,
+        ));
+    }
     w.head = std::mem::take(&mut lines);
 
     // Instance methods as S7 generics + methods

@@ -89,6 +89,66 @@ impl S7Steps {
     }
 }
 
+/// The value behind both S7 classes with field syntax.
+#[derive(ExternalPtr)]
+pub struct S7Fields {
+    label: String,
+    size: i32,
+}
+
+/// @title S7 class read with `$`
+/// @description A label and a size, read as properties or as list fields.
+#[miniextendr(s7(field_syntax), internal)]
+impl S7Fields {
+    /// @param label A label.
+    /// @param size A size.
+    pub fn new(label: String, size: i32) -> Self {
+        Self { label, size }
+    }
+
+    /// The label.
+    #[miniextendr(s7(getter))]
+    pub fn label(&self) -> String {
+        self.label.clone()
+    }
+
+    #[miniextendr(s7(setter, prop = "label"))]
+    pub fn with_label(&self, value: String) -> Self {
+        Self {
+            label: value,
+            size: self.size,
+        }
+    }
+
+    /// The size, read-only.
+    #[miniextendr(s7(getter))]
+    pub fn size(&self) -> i32 {
+        self.size
+    }
+}
+
+/// The value behind an S7 class without a package in its class attribute.
+#[derive(ExternalPtr)]
+pub struct S7Unqualified {
+    x: f64,
+}
+
+/// @title S7 class with a short class attribute
+/// @description A point that `inherits()` knows by its short name.
+#[miniextendr(s7(no_package, field_syntax), internal)]
+impl S7Unqualified {
+    /// @param x The coordinate.
+    pub fn new(x: f64) -> Self {
+        Self { x }
+    }
+
+    /// The coordinate.
+    #[miniextendr(s7(getter))]
+    pub fn x(&self) -> f64 {
+        self.x
+    }
+}
+
 /// An R6 class whose deep-clone handler refuses a negative value.
 #[derive(ExternalPtr)]
 pub struct R6CloneRefusal {

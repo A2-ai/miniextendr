@@ -16,6 +16,8 @@ fn default_impl_attrs(class_system: ClassSystem) -> ImplAttrs {
         s7_parent: None,
         s7_parent_args: None,
         s7_abstract: false,
+        s7_no_package: false,
+        s7_field_syntax: false,
         r_data_accessors: RDataAccessors::Off,
         field_lookup: FieldLookup::default(),
         list_methods: false,
@@ -5618,6 +5620,37 @@ fn s7_setter_return_type_decides_where_the_value_goes() {
         let err = class(attr, sig).expect_err(sig).to_string();
         assert!(err.contains("would be dropped"), "{sig}: {err}");
     }
+}
+
+#[test]
+fn s7_field_syntax_and_no_package_are_opt_in() {
+    let class = |attr: &str| {
+        let parsed = ParsedImpl::parse(
+            syn::parse_str(attr).unwrap(),
+            syn::parse_quote! {
+                impl Score { pub fn new() -> Self { unimplemented!() } }
+            },
+        )
+        .unwrap();
+        (generate_s7_r_wrapper(&parsed), parsed.class_settings())
+    };
+    let (plain, settings) = class("s7");
+    assert!(!plain.contains("package = NULL") && !plain.contains("miniextendr_s7_field"));
+    assert!(!settings.contains("no_package"), "{settings}");
+
+    let (wrapper, settings) = class("s7(no_package, field_syntax)");
+    assert!(settings.contains("no_package") && settings.contains("field_syntax"));
+    for expected in [
+        "Score <- S7::new_class(\"Score\",\n  package = NULL,\n",
+        "#' @method $ Score\n#' @export\n`$.Score` <- function(x, name) {\n",
+        "#' @exportS3Method utils::.DollarNames Score\n.DollarNames.Score <- ",
+        "  S7::prop(x, .miniextendr_s7_field(x, i, environment())) <- value\n  x\n}",
+    ] {
+        assert!(wrapper.contains(expected), "{expected}: {wrapper}");
+    }
+    // Unregistered like every other method of the class.
+    let (hidden, _) = class("s7(field_syntax), noexport");
+    assert!(!hidden.contains("@exportS3Method") && hidden.contains("`$.Score`"));
 }
 
 #[test]

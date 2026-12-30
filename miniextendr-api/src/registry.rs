@@ -3798,6 +3798,20 @@ fn register_s3_methods_of_s7_classes(
         return content.to_owned();
     }
 
+    // The class attribute of an `s7(no_package)` class is the short name, so
+    // the first entry is the only one it needs.
+    let unqualified: HashSet<&str> = s7_classes
+        .iter()
+        .copied()
+        .filter(|class| {
+            let head = format!("{class} <- S7::new_class(\"{class}\",");
+            content
+                .lines()
+                .zip(content.lines().skip(1))
+                .any(|(line, next)| line.starts_with(&head) && next == "  package = NULL,")
+        })
+        .collect();
+
     // `S3method(<generic>, "<pkg>::<class>", ...)` directives in the author's
     // own namespace tags, as generic (without its package) and class.
     let mut by_hand: HashSet<(String, String)> = HashSet::new();
@@ -3850,6 +3864,7 @@ fn register_s3_methods_of_s7_classes(
             (method, exported) = (None, false);
             if let Some((generic, class)) = registered
                 && s7_classes.contains(class)
+                && !unqualified.contains(class)
             {
                 let (package, name) = match generic.split_once("::") {
                     Some((package, name)) => (format!("{package}::"), name),
@@ -4470,6 +4485,24 @@ const VALUE_HELPER: &str = r#".miniextendr_value <- function(.val, .call_default
 }
 "#;
 
+/// The property names of an object with `s7(field_syntax)`, and the check of
+/// one index against them.
+#[cfg(not(target_arch = "wasm32"))]
+const S7_FIELD_HELPERS: &str = r#".miniextendr_s7_fields <- function(x) setdiff(S7::prop_names(x), ".ptr")
+.miniextendr_s7_field <- function(x, i, env) {
+  fields <- .miniextendr_s7_fields(x)
+  if (length(i) == 1L && !is.na(i)) {
+    if (is.character(i) && i %in% fields) return(i)
+    if (is.numeric(i) && i %in% seq_along(fields)) return(fields[[i]])
+  }
+  shown <- if (is.character(i) && length(i) == 1L) i else deparse1(i)
+  stop(errorCondition(
+    sprintf("`%s` is not a field of `%s`; its fields are %s", shown, S7::S7_class(x)@name,
+      paste0("`", fields, "`", collapse = ", ")),
+    class = "miniextendr_no_field", call = .miniextendr_frame_call(env)))
+}
+"#;
+
 /// Shared method lookup for environment classes. Each returned closure gets
 /// its own receiver-binding frame. An inherent method keeps its original
 /// enclosure behind that frame, so native symbols and author-supplied R code
@@ -4601,6 +4634,7 @@ fn append_used_wrapper_helpers(content: &mut String, fragments: &[std::borrow::C
         (caller, CALLER_CALL_HELPER),
         (fields, FIELD_READ_HELPERS),
         (uses(".miniextendr_env_method"), ENV_METHOD_HELPER),
+        (uses(".miniextendr_s7_fields"), S7_FIELD_HELPERS),
         (uses(".miniextendr_check_dots("), DOTS_CHECK_HELPER),
         (
             caller || scalar || several || uses(".miniextendr_arg_error"),

@@ -1084,6 +1084,119 @@ pub(super) fn s4_field_methods(
     lines
 }
 
+/// `$`, `[[`, `names()`, `as.list()`, completion and the two replacements for
+/// an S7 class with `s7(field_syntax)`. They read and write the object's S7
+/// properties, so getters, setters, validators, `#[r_data]` fields and the
+/// properties of a subclass all take part; only `.ptr` stays hidden. The S7
+/// setter decides whether a property can be assigned.
+///
+/// S3 methods, which come before S7's own refusals (`$.S7_object`). The
+/// wrapper writer also registers them for `pkg::Class`, the class attribute.
+pub(super) fn s7_field_methods(
+    parsed_impl: &ParsedImpl,
+    on_page: bool,
+    register: bool,
+) -> Vec<String> {
+    const FIELD: &str = ".miniextendr_s7_field";
+    let class_name = parsed_impl.class_name();
+    let x = ("x", "An object.");
+    let name = ("name", "A property name, exactly.");
+    let i = (
+        "i",
+        "A property name, exactly, or its position in `names(x)`.",
+    );
+    let dots = ("...", "Unused.");
+    let exact = ("exact", "Ignored: names always match exactly.");
+    let value = ("value", "The new value, which the property's setter takes.");
+    let pattern = (
+        "pattern",
+        "A regular expression; the names matching it are the completions.",
+    );
+    let mut lines = vec![format!(
+        "# Field syntax for the S7 properties of {class_name} (`s7(field_syntax)`)."
+    )];
+    // Generic, formals, their descriptions, and the body.
+    type Method<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)], &'a str);
+    let methods: [Method<'_>; 8] = [
+        ("names", "x", &[x], ".miniextendr_s7_fields(x)"),
+        (
+            "$",
+            "x, name",
+            &[x, name],
+            "S7::prop(x, {FIELD}(x, name, environment()))",
+        ),
+        (
+            "[[",
+            SUBSET_FORMALS,
+            &[x, i, dots, exact],
+            "S7::prop(x, {FIELD}(x, i, environment()))",
+        ),
+        (
+            "as.list",
+            AS_LIST_FORMALS,
+            &[x, dots],
+            "S7::props(x, .miniextendr_s7_fields(x))",
+        ),
+        (
+            "$<-",
+            "x, name, value",
+            &[x, name, value],
+            "S7::prop(x, {FIELD}(x, name, environment())) <- value\nx",
+        ),
+        (
+            "[[<-",
+            SUBSET_ASSIGN_FORMALS,
+            &[x, i, dots, value],
+            "S7::prop(x, {FIELD}(x, i, environment())) <- value\nx",
+        ),
+        (
+            "utils::.DollarNames",
+            "x, pattern = \"\"",
+            &[x, pattern],
+            "grep(pattern, .miniextendr_s7_fields(x), value = TRUE)",
+        ),
+        (
+            "utils::.AtNames",
+            "x, pattern = \"\"",
+            &[x, pattern],
+            "grep(pattern, .miniextendr_s7_fields(x), value = TRUE)",
+        ),
+    ];
+    for (generic, formals, params, body) in methods {
+        let bare = match generic.split_once("::") {
+            // `@method` + `@export` would write an unqualified generic.
+            Some((_, bare)) => {
+                if on_page {
+                    lines.extend(page_lines(parsed_impl, params));
+                } else {
+                    lines.push("#' @noRd".to_string());
+                }
+                if register {
+                    lines.push(format!("#' @exportS3Method {generic} {class_name}"));
+                }
+                bare
+            }
+            None => {
+                s3_method_doc(&mut lines, parsed_impl, generic, on_page, register, params);
+                generic
+            }
+        };
+        lines.push(format!(
+            "{} <- function({formals}) {{",
+            crate::naming::r_def_name(&format!("{bare}.{class_name}"))
+        ));
+        if generic.starts_with("[[") {
+            lines.push(dots_check(formals, None, "  "));
+        }
+        for line in body.lines() {
+            lines.push(format!("  {}", line.replace("{FIELD}", FIELD)));
+        }
+        lines.push("}".to_string());
+        lines.push(String::new());
+    }
+    lines
+}
+
 /// The field branch at the top of an env class's `$.Class` (and its
 /// `[[.Class` alias), ahead of the method lookup: a field wins over a method
 /// of the same name, as R6's active bindings do, and a field read doesn't
