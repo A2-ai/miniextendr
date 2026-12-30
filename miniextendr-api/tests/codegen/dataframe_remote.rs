@@ -34,6 +34,36 @@ fn local_and_remote_iterators_fill_the_same_companion_without_r() {
 }
 
 #[test]
+fn borrowed_writers_share_the_schema_but_not_writable_names() {
+    use miniextendr_api::{SEXP, SexpExt};
+
+    r_test_utils::with_r_thread(|| {
+        let local = [LabelRange {
+            start: "local",
+            end: "end",
+        }];
+        let remote = LabelRange::from_remote_ref(&["remote".."end"]).unwrap();
+        let sequential = local.as_slice().into_dataframe().unwrap();
+        let names = remote.as_sexp().get_names();
+        assert_ne!(names, sequential.as_sexp().get_names());
+        names.set_string_elt(0, SEXP::charsxp("edited"));
+        #[cfg(feature = "rayon")]
+        let parallel = local.as_slice().into_dataframe_par().unwrap();
+        assert_eq!(remote.names().unwrap(), ["edited", "end"]);
+        let check = |frame: miniextendr_api::DataFrame| {
+            assert_eq!(frame.names().unwrap(), ["first.label", "end"]);
+            assert_eq!(
+                frame.column::<String>("first.label").unwrap().unwrap(),
+                "local"
+            );
+        };
+        check(sequential);
+        #[cfg(feature = "rayon")]
+        check(parallel);
+    });
+}
+
+#[test]
 fn remote_frames_outlive_the_input_and_keep_the_local_schema() {
     r_test_utils::with_r_thread(|| {
         let frames = {

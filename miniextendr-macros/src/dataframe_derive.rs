@@ -2370,6 +2370,39 @@ impl BorrowedFill {
                 #(let #locals = &mut #locals;)*
             }
         });
+        // The borrowed fills differ in how they populate the same column
+        // types. Share one finalizer (and one cache of static R names). The
+        // row marker carries generics that no stored column mentions.
+        let types = self.columns.iter().map(|(_, ty)| ty);
+        let assembler = quote! {
+            #[allow(unused_lifetimes)]
+            fn __mx_assemble #impl_generics (
+                _: ::core::marker::PhantomData<#row #ty_generics>,
+                __mx_len: ::core::primitive::usize,
+                (#(#locals,)*): (#(::std::vec::Vec<#types>,)*),
+            ) -> ::miniextendr_api::List #borrow_where {
+                #assemble
+            }
+        };
+        let finish = quote! {
+            __mx_assemble(::core::marker::PhantomData::<Self>, __mx_len, (#(#locals,)*))
+        };
+        // A local, sequential-only row has just one caller. Keep the assembly
+        // inline there; the API crate, not the consumer, selects the feature.
+        let (assembler, local_finish) = if remote.is_some() {
+            (assembler, finish.clone())
+        } else if locals.is_empty() {
+            (TokenStream::new(), assemble)
+        } else {
+            (
+                quote! { ::miniextendr_api::__dataframe_row_when_rayon! { #assembler } },
+                quote! {
+                    ::miniextendr_api::__dataframe_row_when_rayon! {
+                        @choose { #finish } else { { #assemble } }
+                    }
+                },
+            )
+        };
         let remote_impl = remote.map(|path| {
             let push_row = push_row(&quote! { #path });
             quote! {
@@ -2386,7 +2419,7 @@ impl BorrowedFill {
                             #sequential
                             #push_row
                         }
-                        ::miniextendr_api::dataframe::adopt_column_list({ #assemble })
+                        ::miniextendr_api::dataframe::adopt_column_list(#finish)
                     }
                 }
             }
@@ -2449,33 +2482,36 @@ impl BorrowedFill {
                                     #push_row
                                 });
                             }
-                            #assemble
+                            #finish
                         }
                     }
                 }
             };
         }
         quote! {
-            #[automatically_derived]
-            #[allow(unused_lifetimes)]
-            impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
-                for #row #ty_generics #borrow_where
-            {
-                fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
-                    let __mx_len = <[_]>::len(rows);
-                    #(#inits)*
-                    for __mx_row in rows {
-                        let __mx_row = ::core::borrow::Borrow::<Self>::borrow(__mx_row);
-                        #sequential
-                        #push_row
+            const _: () = {
+                #assembler
+                #[automatically_derived]
+                #[allow(unused_lifetimes)]
+                impl #impl_generics ::miniextendr_api::dataframe::DataFrameRowBorrow
+                    for #row #ty_generics #borrow_where
+                {
+                    fn rows_ref_into_column_list(rows: &[impl ::core::borrow::Borrow<Self>]) -> ::miniextendr_api::List {
+                        let __mx_len = <[_]>::len(rows);
+                        #(#inits)*
+                        for __mx_row in rows {
+                            let __mx_row = ::core::borrow::Borrow::<Self>::borrow(__mx_row);
+                            #sequential
+                            #push_row
+                        }
+                        #local_finish
                     }
-                    #assemble
-                }
 
-                #select
-            }
-            #remote_impl
-            #parallel
+                    #select
+                }
+                #remote_impl
+                #parallel
+            };
         }
     }
 }
