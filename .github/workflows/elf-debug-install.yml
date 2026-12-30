@@ -1,0 +1,36 @@
+name: Measure installed Linux debug sections
+on:
+  push:
+    branches: [test/elf-debug-install]
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        rust: [stable, '1.88.0']
+    env:
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+      CARGO_INCREMENTAL: '0'
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+      - name: Trace source lines and exercise R calls from each installed DLL
+        run: |
+          command -v ld.lld || { sudo apt-get update && sudo apt-get install -y lld; }
+          rustc -Vv
+          ld.bfd --version
+          ld.lld --version
+          Rscript --vanilla -e 'print(R.version.string)'
+          python3 -u tests/perf/elf-debug-install.py "$RUNNER_TEMP/elf-install"
