@@ -7,6 +7,7 @@
 \alias{help_tags}
 \alias{help_source}
 \alias{help_code}
+\alias{help_markdown}
 \alias{help_prose}
 \alias{help_page}
 \title{Read literal documentation tags from Rust and generated R}
@@ -20,6 +21,8 @@ help_tags(lines)
 help_source(rust, file, line, kind, name = NULL, block = NULL)
 
 help_code(text)
+
+help_markdown(text)
 
 help_prose(row, fields)
 

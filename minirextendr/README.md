@@ -144,8 +144,9 @@ subset(report, !wrapper | !rd)
 ```
 
 A shared topic can document the same argument once for several methods.
-Check the reported lines against the rendered page, especially for tables,
-code fences and renamed arguments.
+The checker compares the contents of pipe tables and fenced code without
+rendering Markdown or running inline R. Check reported differences against
+the rendered page, especially for renamed arguments and shared topics.
 
 ## Vendoring
 
