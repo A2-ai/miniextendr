@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: c24c82227db671be
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: c7c3a92a9405cada
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -1607,6 +1607,7 @@ weight_value <- function(weight) {
 
 SimpleCounter$Counter <- new.env(parent = emptyenv())
 
+# <SimpleCounter as Counter>::value (lib.rs:310:8)
 #' @description \code{SimpleCounter$Counter$value()}: Get the current counter value.
 #' @name SimpleCounter$Counter$value
 #' @rdname SimpleCounter
@@ -1616,6 +1617,7 @@ SimpleCounter$Counter$value <- function(.mx_self) {
 }
 attr(SimpleCounter$Counter$value, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::increment (lib.rs:314:8)
 #' @description \code{SimpleCounter$Counter$increment()}: Increment the counter by its default step.
 #' @name SimpleCounter$Counter$increment
 #' @rdname SimpleCounter
@@ -1626,6 +1628,7 @@ SimpleCounter$Counter$increment <- function(.mx_self) {
 }
 attr(SimpleCounter$Counter$increment, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::add (lib.rs:318:8)
 #' @description \code{SimpleCounter$Counter$add()}: Add a specific value to the counter.
 #' @name SimpleCounter$Counter$add
 #' @rdname SimpleCounter
@@ -1636,6 +1639,7 @@ SimpleCounter$Counter$add <- function(.mx_self, n) {
 }
 attr(SimpleCounter$Counter$add, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::panic_plain (lib.rs:323:8)
 #' @description \code{SimpleCounter$Counter$panic_plain()}: Panic with a plain message so the consumer can test rust_error class layering.
 #' @name SimpleCounter$Counter$panic_plain
 #' @rdname SimpleCounter
@@ -1646,6 +1650,7 @@ SimpleCounter$Counter$panic_plain <- function(.mx_self) {
 }
 attr(SimpleCounter$Counter$panic_plain, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::error_with_class (lib.rs:331:8)
 #' @description \code{SimpleCounter$Counter$error_with_class()}: Use error!() with a custom class so the consumer can test user-class layering.
 #' @name SimpleCounter$Counter$error_with_class
 #' @rdname SimpleCounter
@@ -1656,6 +1661,7 @@ SimpleCounter$Counter$error_with_class <- function(.mx_self, class_name) {
 }
 attr(SimpleCounter$Counter$error_with_class, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_error (lib.rs:340:8)
 #' @description \code{SimpleCounter$Counter$raise_error()}: Bare error!() — no user class, so the consumer verifies plain rust_error.
 #' @name SimpleCounter$Counter$raise_error
 #' @rdname SimpleCounter
@@ -1666,6 +1672,7 @@ SimpleCounter$Counter$raise_error <- function(.mx_self, msg) {
 }
 attr(SimpleCounter$Counter$raise_error, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_warning (lib.rs:345:8)
 #' @description \code{SimpleCounter$Counter$raise_warning()}: warning!() — consumer verifies rust_warning + e$kind round-trip.
 #' @name SimpleCounter$Counter$raise_warning
 #' @rdname SimpleCounter
@@ -1676,6 +1683,7 @@ SimpleCounter$Counter$raise_warning <- function(.mx_self, msg) {
 }
 attr(SimpleCounter$Counter$raise_warning, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_warning_without_call (lib.rs:349:8)
 #' @description \code{SimpleCounter$Counter$raise_warning_without_call()}: Raise a `warning!(call = none, ...)` — verifies that the "no call"
 #' marker survives the trait-ABI re-panic, so the consumer's warning has
 #' `conditionCall() = NULL` (#1725).
@@ -1688,6 +1696,7 @@ SimpleCounter$Counter$raise_warning_without_call <- function(.mx_self, msg) {
 }
 attr(SimpleCounter$Counter$raise_warning_without_call, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_warning_with_call (lib.rs:353:8)
 #' @description \code{SimpleCounter$Counter$raise_warning_with_call()}: Raise a `warning!(call = <expr>, ...)` with the call
 #' `x$table <- value` — verifies that a given call survives the
 #' trait-ABI re-panic, so the consumer's warning reports it instead of
@@ -1701,6 +1710,7 @@ SimpleCounter$Counter$raise_warning_with_call <- function(.mx_self, msg) {
 }
 attr(SimpleCounter$Counter$raise_warning_with_call, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_message (lib.rs:366:8)
 #' @description \code{SimpleCounter$Counter$raise_message()}: message!() — consumer verifies rust_message + e$kind round-trip.
 #' @name SimpleCounter$Counter$raise_message
 #' @rdname SimpleCounter
@@ -1711,6 +1721,7 @@ SimpleCounter$Counter$raise_message <- function(.mx_self, msg) {
 }
 attr(SimpleCounter$Counter$raise_message, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_condition_classed (lib.rs:371:8)
 #' @description \code{SimpleCounter$Counter$raise_condition_classed()}: condition!() with a custom class — consumer verifies catchability + kind.
 #' @name SimpleCounter$Counter$raise_condition_classed
 #' @rdname SimpleCounter
@@ -1721,6 +1732,7 @@ SimpleCounter$Counter$raise_condition_classed <- function(.mx_self, class_name, 
 }
 attr(SimpleCounter$Counter$raise_condition_classed, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_error_with_data (lib.rs:377:8)
 #' @description \code{SimpleCounter$Counter$raise_error_with_data()}: Raise an error with structured data fields — tests ConditionData
 #' round-trip through from_tagged_sexp slot \[4\] (issue #996 path-1).
 #' @name SimpleCounter$Counter$raise_error_with_data
@@ -1732,6 +1744,7 @@ SimpleCounter$Counter$raise_error_with_data <- function(.mx_self) {
 }
 attr(SimpleCounter$Counter$raise_error_with_data, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_arg_error (lib.rs:392:8)
 #' @description \code{SimpleCounter$Counter$raise_arg_error()}: arg_error!() — consumer verifies kind, param and its own crate classes.
 #' @name SimpleCounter$Counter$raise_arg_error
 #' @rdname SimpleCounter
@@ -1742,6 +1755,7 @@ SimpleCounter$Counter$raise_arg_error <- function(.mx_self, mode) {
 }
 attr(SimpleCounter$Counter$raise_arg_error, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Counter>::raise_error_with_parents (external declaration)
 #' @description \code{SimpleCounter$Counter$raise_error_with_parents()}: Raise an error whose cause is a Rust condition with its own call,
 #' whose own cause is the condition R raised: verifies that both kinds of
 #' cause (`e$parent`, #1874) survive the trait-ABI re-panic, the given
@@ -1761,6 +1775,7 @@ attr(SimpleCounter$Counter$raise_error_with_parents, ".__mx_instance__") <- TRUE
 
 SimpleCounter$CallsBack <- new.env(parent = emptyenv())
 
+# <SimpleCounter as CallsBack>::add_around (lib.rs:399:8)
 #' @description \code{SimpleCounter$CallsBack$add_around()}: Call the R function `f` with no arguments while holding the object
 #' mutably, then add 1 to it and return the new value.
 #' @name SimpleCounter$CallsBack$add_around
@@ -1771,6 +1786,7 @@ SimpleCounter$CallsBack$add_around <- function(.mx_self, f) {
 }
 attr(SimpleCounter$CallsBack$add_around, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as CallsBack>::warn_and_add (lib.rs:407:8)
 #' @description \code{SimpleCounter$CallsBack$warn_and_add()}: Queue a warning, then add 1 to the object and return the new value.
 #' The implementing package's shim signals the warning as it returns.
 #' @name SimpleCounter$CallsBack$warn_and_add
@@ -1787,6 +1803,7 @@ attr(SimpleCounter$CallsBack$warn_and_add, ".__mx_instance__") <- TRUE
 
 SimpleCounter$Resettable <- new.env(parent = emptyenv())
 
+# <SimpleCounter as Resettable>::reset (lib.rs:416:8)
 #' @description \code{SimpleCounter$Resettable$reset()}: Reset to the default state.
 #' @name SimpleCounter$Resettable$reset
 #' @rdname SimpleCounter
@@ -1797,6 +1814,7 @@ SimpleCounter$Resettable$reset <- function(.mx_self) {
 }
 attr(SimpleCounter$Resettable$reset, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Resettable>::is_default (lib.rs:420:8)
 #' @description \code{SimpleCounter$Resettable$is_default()}: Check if the object is in its default state.
 #' @name SimpleCounter$Resettable$is_default
 #' @rdname SimpleCounter
@@ -1812,6 +1830,7 @@ attr(SimpleCounter$Resettable$is_default, ".__mx_instance__") <- TRUE
 
 StatefulCounter$Counter <- new.env(parent = emptyenv())
 
+# <StatefulCounter as Counter>::value (lib.rs:462:8)
 #' @description \code{StatefulCounter$Counter$value()}: Get the current counter value.
 #' @name StatefulCounter$Counter$value
 #' @rdname StatefulCounter
@@ -1821,6 +1840,7 @@ StatefulCounter$Counter$value <- function(.mx_self) {
 }
 attr(StatefulCounter$Counter$value, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::increment (lib.rs:466:8)
 #' @description \code{StatefulCounter$Counter$increment()}: Increment the counter by its default step.
 #' @name StatefulCounter$Counter$increment
 #' @rdname StatefulCounter
@@ -1831,6 +1851,7 @@ StatefulCounter$Counter$increment <- function(.mx_self) {
 }
 attr(StatefulCounter$Counter$increment, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::add (lib.rs:471:8)
 #' @description \code{StatefulCounter$Counter$add()}: Add a specific value to the counter.
 #' @name StatefulCounter$Counter$add
 #' @rdname StatefulCounter
@@ -1841,6 +1862,7 @@ StatefulCounter$Counter$add <- function(.mx_self, n) {
 }
 attr(StatefulCounter$Counter$add, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::panic_plain (lib.rs:476:8)
 #' @description \code{StatefulCounter$Counter$panic_plain()}: Panic with a plain message — used by spike tests to verify rust_error class.
 #' @name StatefulCounter$Counter$panic_plain
 #' @rdname StatefulCounter
@@ -1851,6 +1873,7 @@ StatefulCounter$Counter$panic_plain <- function(.mx_self) {
 }
 attr(StatefulCounter$Counter$panic_plain, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::error_with_class (lib.rs:483:8)
 #' @description \code{StatefulCounter$Counter$error_with_class()}: Panic with a custom class via error!() — used to verify user-class layering.
 #' @name StatefulCounter$Counter$error_with_class
 #' @rdname StatefulCounter
@@ -1861,6 +1884,7 @@ StatefulCounter$Counter$error_with_class <- function(.mx_self, class_name) {
 }
 attr(StatefulCounter$Counter$error_with_class, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_error (lib.rs:491:8)
 #' @description \code{StatefulCounter$Counter$raise_error()}: Raise a bare `error!()` (no user class) — verifies `rust_error` layering
 #' and `e$kind == "error"` across the trait-ABI boundary.
 #' @name StatefulCounter$Counter$raise_error
@@ -1872,6 +1896,7 @@ StatefulCounter$Counter$raise_error <- function(.mx_self, msg) {
 }
 attr(StatefulCounter$Counter$raise_error, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_warning (lib.rs:495:8)
 #' @description \code{StatefulCounter$Counter$raise_warning()}: Raise a `warning!()` — verifies `rust_warning` layering and
 #' `e$kind == "warning"` across the trait-ABI boundary.
 #' @name StatefulCounter$Counter$raise_warning
@@ -1883,6 +1908,7 @@ StatefulCounter$Counter$raise_warning <- function(.mx_self, msg) {
 }
 attr(StatefulCounter$Counter$raise_warning, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_warning_without_call (lib.rs:499:8)
 #' @description \code{StatefulCounter$Counter$raise_warning_without_call()}: Raise a `warning!(call = none, ...)` — verifies that the "no call"
 #' marker survives the trait-ABI re-panic, so the consumer's warning has
 #' `conditionCall() = NULL` (#1725).
@@ -1895,6 +1921,7 @@ StatefulCounter$Counter$raise_warning_without_call <- function(.mx_self, msg) {
 }
 attr(StatefulCounter$Counter$raise_warning_without_call, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_warning_with_call (lib.rs:503:8)
 #' @description \code{StatefulCounter$Counter$raise_warning_with_call()}: Raise a `warning!(call = <expr>, ...)` with the call
 #' `x$table <- value` — verifies that a given call survives the
 #' trait-ABI re-panic, so the consumer's warning reports it instead of
@@ -1908,6 +1935,7 @@ StatefulCounter$Counter$raise_warning_with_call <- function(.mx_self, msg) {
 }
 attr(StatefulCounter$Counter$raise_warning_with_call, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_message (lib.rs:515:8)
 #' @description \code{StatefulCounter$Counter$raise_message()}: Raise a `message!()` — verifies `rust_message` layering and
 #' `e$kind == "message"` across the trait-ABI boundary.
 #' @name StatefulCounter$Counter$raise_message
@@ -1919,6 +1947,7 @@ StatefulCounter$Counter$raise_message <- function(.mx_self, msg) {
 }
 attr(StatefulCounter$Counter$raise_message, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_condition_classed (lib.rs:519:8)
 #' @description \code{StatefulCounter$Counter$raise_condition_classed()}: Raise a classed `condition!()` — verifies the custom class is catchable
 #' and `e$kind == "condition"` across the trait-ABI boundary.
 #' @name StatefulCounter$Counter$raise_condition_classed
@@ -1930,6 +1959,7 @@ StatefulCounter$Counter$raise_condition_classed <- function(.mx_self, class_name
 }
 attr(StatefulCounter$Counter$raise_condition_classed, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_error_with_data (lib.rs:523:8)
 #' @description \code{StatefulCounter$Counter$raise_error_with_data()}: Raise an `error!()` with structured `data =` fields — verifies that
 #' `ConditionData` survives the trait-ABI vtable re-panic path
 #' (`from_tagged_sexp` slot 4 round-trip, issue #996 path-1).
@@ -1942,6 +1972,7 @@ StatefulCounter$Counter$raise_error_with_data <- function(.mx_self) {
 }
 attr(StatefulCounter$Counter$raise_error_with_data, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_arg_error (lib.rs:537:8)
 #' @description \code{StatefulCounter$Counter$raise_arg_error()}: Raise an `arg_error!()` for argument `mode` — verifies that the
 #' argument error keeps `e$kind == "conversion"` and `e$param` across the
 #' trait-ABI boundary and takes the implementing package's
@@ -1955,6 +1986,7 @@ StatefulCounter$Counter$raise_arg_error <- function(.mx_self, mode) {
 }
 attr(StatefulCounter$Counter$raise_arg_error, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Counter>::raise_error_with_parents (external declaration)
 #' @description \code{StatefulCounter$Counter$raise_error_with_parents()}: Raise an error whose cause is a Rust condition with its own call,
 #' whose own cause is the condition R raised: verifies that both kinds of
 #' cause (`e$parent`, #1874) survive the trait-ABI re-panic, the given
@@ -1974,6 +2006,7 @@ attr(StatefulCounter$Counter$raise_error_with_parents, ".__mx_instance__") <- TR
 
 StatefulCounter$Resettable <- new.env(parent = emptyenv())
 
+# <StatefulCounter as Resettable>::reset (lib.rs:544:8)
 #' @description \code{StatefulCounter$Resettable$reset()}: Reset to the default state.
 #' @name StatefulCounter$Resettable$reset
 #' @rdname StatefulCounter
@@ -1984,6 +2017,7 @@ StatefulCounter$Resettable$reset <- function(.mx_self) {
 }
 attr(StatefulCounter$Resettable$reset, ".__mx_instance__") <- TRUE
 
+# <StatefulCounter as Resettable>::is_default (lib.rs:550:8)
 #' @description \code{StatefulCounter$Resettable$is_default()}: Check if the object is in its default state.
 #' @name StatefulCounter$Resettable$is_default
 #' @rdname StatefulCounter
@@ -1999,6 +2033,7 @@ attr(StatefulCounter$Resettable$is_default, ".__mx_instance__") <- TRUE
 
 LabelledValue$Tagged <- new.env(parent = emptyenv())
 
+# <LabelledValue as Tagged>::labels (lib.rs:617:8)
 #' @description \code{LabelledValue$Tagged$labels()}: The labels kept in the implementor's sidecar.
 #' @name LabelledValue$Tagged$labels
 #' @rdname LabelledValue
@@ -2008,6 +2043,7 @@ LabelledValue$Tagged$labels <- function(.mx_self) {
 }
 attr(LabelledValue$Tagged$labels, ".__mx_instance__") <- TRUE
 
+# <LabelledValue as Tagged>::add_label (lib.rs:622:8)
 #' @description Arguments of \code{LabelledValue$Tagged$add_label()}:
 #'
 #' \describe{
@@ -2028,6 +2064,7 @@ attr(LabelledValue$Tagged$add_label, ".__mx_instance__") <- TRUE
 
 SimpleCounter$AliasedValues <- new.env(parent = emptyenv())
 
+# <SimpleCounter as AliasedValues>::count (lib.rs:1042:8)
 #' @name SimpleCounter$AliasedValues$count
 #' @rdname SimpleCounter
 SimpleCounter$AliasedValues$count <- function(.mx_self) {
@@ -2036,6 +2073,7 @@ SimpleCounter$AliasedValues$count <- function(.mx_self) {
 }
 attr(SimpleCounter$AliasedValues$count, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as AliasedValues>::echo (external declaration)
 #' @description \code{SimpleCounter$AliasedValues$echo()}: Return the supplied values unchanged.
 #' @name SimpleCounter$AliasedValues$echo
 #' @rdname SimpleCounter
@@ -2051,6 +2089,7 @@ attr(SimpleCounter$AliasedValues$echo, ".__mx_instance__") <- TRUE
 
 SimpleCounter$Weighs <- new.env(parent = emptyenv())
 
+# <SimpleCounter as Weighs>::weigh (lib.rs:1060:8)
 #' @description \code{SimpleCounter$Weighs$weigh()}: The implementor's value plus the weight's.
 #' @name SimpleCounter$Weighs$weigh
 #' @rdname SimpleCounter
@@ -2060,6 +2099,7 @@ SimpleCounter$Weighs$weigh <- function(.mx_self, weight) {
 }
 attr(SimpleCounter$Weighs$weigh, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Weighs>::load (lib.rs:1064:8)
 #' @description \code{SimpleCounter$Weighs$load()}: Add the implementor's value to the weight, held mutably for the call.
 #' @name SimpleCounter$Weighs$load
 #' @rdname SimpleCounter
@@ -2070,6 +2110,7 @@ SimpleCounter$Weighs$load <- function(.mx_self, weight) {
 }
 attr(SimpleCounter$Weighs$load, ".__mx_instance__") <- TRUE
 
+# <SimpleCounter as Weighs>::count_dots (lib.rs:1071:8)
 #' @description \code{SimpleCounter$Weighs$count_dots()}: How many arguments the dots hold.
 #' @name SimpleCounter$Weighs$count_dots
 #' @rdname SimpleCounter
@@ -2086,6 +2127,7 @@ attr(SimpleCounter$Weighs$count_dots, ".__mx_instance__") <- TRUE
 
 SimpleCounter$Captures <- new.env(parent = emptyenv())
 
+# <SimpleCounter as Captures>::capture [noRd] (lib.rs:1099:8)
 SimpleCounter$Captures$capture <- function(.mx_self, cond, tidy, environment) {
   .val <- .Call(C_producer_pkg_SimpleCounter__Captures__capture, .call = sys.call(), .mx_self, if (missing(cond)) quote(expr=) else list(substitute(cond), if ((base::identical(base::sys.call()[[1L]], quote(.local)) && base::inherits(base::sys.function(base::sys.parent()), "MethodDefinition")) || (base::inherits(base::sys.function(), "S7_method") && base::inherits(base::sys.function(base::sys.parent()), "S7_generic"))) parent.frame(2L) else parent.frame()), if (missing(tidy)) quote(expr=) else rlang::enquo(tidy), environment)
   if (inherits(.val, "rust_condition_value")) .miniextendr_value(.val, sys.call()) else .val
