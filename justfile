@@ -22,6 +22,7 @@
 #     just devtools-document  - Run roxygen2 (NAMESPACE + man pages)
 #     just gen-wrappers       - Refresh source wrappers in a temporary library
 #     just build-rpkg         - Refresh wrappers and docs, then install
+#     just build-rpkg-fast    - Same local build, skip R byte compilation
 #     just rcmdinstall        - Install when NAMESPACE is current
 #
 #   minirextendr (helper R package):
@@ -1204,6 +1205,11 @@ gen-wrappers: _assert-no-vendor-leak
 # Update exports before R CMD INSTALL test-loads the package.
 [doc("Regenerate rpkg wrappers, document, then install with the updated NAMESPACE")]
 build-rpkg: gen-wrappers devtools-document r-cmd-install
+
+# Keep wrapper generation, documentation and load checks. Uncompiled R calls
+# can be slower, so reinstall with build-rpkg before benchmarking.
+[doc("Install rpkg for local testing without byte-compiling its R code")]
+build-rpkg-fast: gen-wrappers devtools-document (r-cmd-install "--no-byte-compile")
 
 # Regenerate rpkg's NAMESPACE + man/ with roxygen2 (after gen-wrappers for Rust changes)
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
