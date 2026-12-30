@@ -4522,7 +4522,9 @@ const ENV_METHOD_HELPER: &str = r#"# Internal helper for binding a method to its
       m
     }
   } else {
-    environment(obj) <- list2env(list(.mx_self = self), parent = environment(obj))
+    receiver <- new.env(hash = FALSE, parent = environment(obj))
+    receiver$.mx_self <- self
+    environment(obj) <- receiver
     obj
   }
 }

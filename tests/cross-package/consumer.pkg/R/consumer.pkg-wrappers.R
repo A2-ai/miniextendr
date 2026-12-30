@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: db927b69b53b0100
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 760b6b30cb40c289
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -165,7 +165,9 @@
       m
     }
   } else {
-    base::environment(obj) <- list2env(list(.mx_self = self), parent = base::environment(obj))
+    receiver <- new.env(hash = FALSE, parent = base::environment(obj))
+    receiver$.mx_self <- self
+    base::environment(obj) <- receiver
     obj
   }
 }
