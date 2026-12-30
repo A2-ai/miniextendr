@@ -5,13 +5,13 @@
 # reads it to write NAMESPACE and man/, and the install ships all three. So
 # the steps run in dependency order: compile + regenerate wrappers in the
 # source tree (pkgbuild::compile_dll, which never loads the namespace) ->
-# devtools::document() -> one R CMD INSTALL. Earlier versions installed
+# roxygen2::roxygenise() -> one R CMD INSTALL. Earlier versions installed
 # first and papered over the resulting one-build lag with a conditional
 # reinstall (#860) and a deferred install failure (#1288); an edited doc
 # comment still never reached the installed help (#1549).
 #
 # These tests are behavioural-through-mocks (pkgbuild::compile_dll,
-# devtools::document, callr::rcmd + the internal autoconf/configure helpers), NOT
+# roxygen2::roxygenise, callr::rcmd + the internal autoconf/configure helpers), NOT
 # deparse(body) greps -- see minirextendr/CLAUDE.md's brittle-test gotcha.
 # The real compile/roxygen/install round-trip is covered by the gated e2e
 # tests in test-templates.R.
@@ -68,7 +68,18 @@ mock_build_steps <- function(state,
     .env = parent.frame()
   )
   testthat::local_mocked_bindings(
-    document = record("document", document),
+    roxygenise = function(package.dir, load_code, ...) {
+      state$calls <- c(state$calls, "document")
+      state$env <- load_code(package.dir)
+      document()
+    },
+    roxy_meta_get = function(key, default) state$loader,
+    load_source = record("source", function() state),
+    load_installed = record("installed", function() state),
+    .package = "roxygen2",
+    .env = parent.frame()
+  )
+  testthat::local_mocked_bindings(
     install = record("devtools::install", function() invisible(NULL)),
     .package = "devtools",
     .env = parent.frame()
@@ -76,6 +87,11 @@ mock_build_steps <- function(state,
   # document() leaves the package's development namespace loaded; the
   # workflow unloads it. `state$dev_loaded` models whether one is registered.
   testthat::local_mocked_bindings(
+    load_all = function(path, helpers, attach_testthat, compile) {
+      state$load <- list(helpers = helpers, attach_testthat = attach_testthat, compile = compile)
+      list(env = state, dll = state$dll)
+    },
+    dev_topic_index_reset = function(pkg_name) state$reset <- pkg_name,
     is_dev_package = function(name) isTRUE(state$dev_loaded),
     unload = function(package = NULL, quiet = FALSE) {
       state$calls <- c(state$calls, "unload")
@@ -97,6 +113,8 @@ mock_build_steps <- function(state,
 new_state <- function(dev_loaded = TRUE) {
   state <- new.env(parent = emptyenv())
   state$calls <- character()
+  state$loader <- "pkgload"
+  state$dll <- list(testpkg = TRUE)
   state$dev_loaded <- dev_loaded
   state$unloaded <- NULL
   state
@@ -125,8 +143,38 @@ test_that("miniextendr_build(): compiles + regenerates wrappers, documents, then
 
   expect_true(miniextendr_build(tmp, install = TRUE))
   expect_equal(state$calls, c("compile_dll", "document", "unload", "install"))
-  # The namespace document()'s load_all() registered is unloaded by name.
+  expect_identical(state$load, list(helpers = FALSE, attach_testthat = FALSE, compile = FALSE))
+  expect_identical(state$env, state)
+  expect_identical(state$reset, "testpkg")
   expect_equal(state$unloaded, "testpkg")
+})
+
+test_that("documentation respects explicit roxygen2 loaders", {
+  skip_if_not_installed("devtools")
+  tmp <- make_build_pkg_root()
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  state <- mock_build_steps(new_state(dev_loaded = FALSE))
+  for (loader in c("source", "installed")) {
+    state$loader <- loader
+    state$calls <- character()
+    expect_true(miniextendr_build(tmp, install = FALSE))
+    expect_equal(state$calls, c("compile_dll", "document", loader))
+    expect_identical(state$env, state)
+    expect_null(state$load)
+  }
+  state$loader <- "typo"
+  expect_error(miniextendr_build(tmp), "Unknown roxygen2 load option")
+})
+
+test_that("a failed DLL load stops documentation before install and unloads the dev namespace", {
+  skip_if_not_installed("devtools")
+  tmp <- make_build_pkg_root()
+  on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+  state <- mock_build_steps(new_state())
+  state$dll <- list()
+  expect_error(miniextendr_build(tmp), "Failed to load the compiled DLL")
+  expect_equal(state$calls, c("compile_dll", "document", "unload"))
+  expect_null(state$reset)
 })
 
 test_that("miniextendr_build(): installs with R CMD INSTALL in place, resolving no dependencies (#2230)", {

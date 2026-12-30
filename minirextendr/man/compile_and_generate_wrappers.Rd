@@ -23,7 +23,7 @@ source-vs-DLL mtime check; cargo decides what to rebuild, and make
 regenerates the wrappers whenever the library was relinked or the wrappers
 file is missing. Nothing here loads the package namespace, so a NAMESPACE
 that still exports a removed or renamed function cannot fail it (#1288);
-\code{document()} reconciles NAMESPACE next. On a brand-new package this is
+roxygen2 reconciles NAMESPACE next. On a brand-new package this is
 also what writes the first wrappers file (#822).
 }
 \keyword{internal}
