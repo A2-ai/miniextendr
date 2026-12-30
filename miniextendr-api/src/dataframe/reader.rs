@@ -55,6 +55,28 @@ fn expansion(bases: &[&str], label: &str) -> Option<(usize, usize)> {
     Some((slot, suffix.parse().ok()?))
 }
 
+/// The present cells of an expanded field, gathered into the container each
+/// row keeps. The parallel struct reader does this for strings on R's thread:
+/// the workers then neither clone them nor free the columns' buffers.
+#[doc(hidden)]
+pub fn gather_rows<T, C: From<Vec<T>>>(columns: Vec<Vec<Option<T>>>, nrow: usize) -> Vec<C> {
+    let width = columns.len();
+    let mut rows = Vec::new();
+    rows.resize_with(nrow, Vec::new);
+    for column in columns {
+        for (row, value) in rows.iter_mut().zip(column) {
+            if let Some(value) = value {
+                // One wide row must not set every row's capacity.
+                if width < 4 && row.is_empty() {
+                    row.reserve_exact(width);
+                }
+                row.push(value);
+            }
+        }
+    }
+    rows.into_iter().map(C::from).collect()
+}
+
 impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
     ColumnReader<'_, I, N, E>
 {
@@ -94,14 +116,13 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
         (self.positions[slot] >= 0).then_some(self.positions[slot])
     }
 
-    /// Decode one expansion in numeric order, stopping at the first gap. The
-    /// enum reader collects the columns for shared, indexed access; the struct
-    /// reader below consumes them as they arrive.
-    fn expansion<T>(
+    /// Each distinct expanded field is read once, in numeric order up to the
+    /// first gap. The other fields' suffixes stay available for their readers.
+    pub fn expanded_columns<T>(
         &mut self,
         base: &str,
         conversion_error: &str,
-    ) -> impl ExactSizeIterator<Item = Result<Vec<Option<T>>, String>>
+    ) -> Result<Vec<Vec<Option<T>>>, String>
     where
         Vec<Option<T>>:
             TryFromSexp<Access: crate::from_r::access::RawReadable, Error: std::fmt::Display>,
@@ -117,14 +138,13 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
         positions.sort_unstable();
         positions.dedup_by_key(|(k, _)| *k);
         let nrow = self.nrow;
-        let width = positions
-            .iter()
-            .enumerate()
-            .position(|(offset, (k, _))| *k != offset + 1)
-            .unwrap_or(positions.len());
-        let frame = self.frame;
-        positions.into_iter().take(width).map(move |(k, i)| {
-            let column = frame
+        let mut columns = Vec::with_capacity(positions.len());
+        for (k, i) in positions {
+            if k != columns.len() + 1 {
+                break;
+            }
+            let column = self
+                .frame
                 .column_index::<Vec<Option<T>>>(i)
                 .map_err(|e| format!("column `{base}_{k}` {conversion_error}: {e}"))?
                 .expect("position from this frame's names");
@@ -134,54 +154,9 @@ impl<I: Iterator<Item = (isize, &'static str)>, const N: usize, const E: usize>
                     column.len()
                 ));
             }
-            Ok(column)
-        })
-    }
-
-    /// Keep a shared, pre-sized column array for a tagged enum. Only active
-    /// variants use these cells, and the worker does not own the other buffers.
-    pub fn expanded_columns<T>(
-        &mut self,
-        base: &str,
-        conversion_error: &str,
-    ) -> Result<Vec<Vec<Option<T>>>, String>
-    where
-        Vec<Option<T>>:
-            TryFromSexp<Access: crate::from_r::access::RawReadable, Error: std::fmt::Display>,
-    {
-        let fields = self.expansion::<T>(base, conversion_error);
-        let mut columns = Vec::with_capacity(fields.len());
-        for column in fields {
-            columns.push(column?);
+            columns.push(column);
         }
         Ok(columns)
-    }
-
-    /// Finish owned containers on the R thread. Workers move the vectors or
-    /// boxed slices into rows without cloning cells or shrinking buffers.
-    pub fn expanded_rows<T, C: From<Vec<T>>>(&mut self, base: &str) -> Result<Vec<C>, String>
-    where
-        Vec<Option<T>>:
-            TryFromSexp<Access: crate::from_r::access::RawReadable, Error: std::fmt::Display>,
-    {
-        let nrow = self.nrow;
-        let columns = self.expansion::<T>(base, "could not be converted to the expected type");
-        let width = columns.len();
-        let mut rows = Vec::new();
-        rows.resize_with(nrow, Vec::new);
-        for column in columns {
-            for (row, value) in rows.iter_mut().zip(column?) {
-                if let Some(value) = value {
-                    // A single wide outlier must not determine every row's
-                    // capacity. Reserve exactly only for narrow expansions.
-                    if width < 4 && row.is_empty() {
-                        row.reserve_exact(width);
-                    }
-                    row.push(value);
-                }
-            }
-        }
-        Ok(rows.into_iter().map(C::from).collect())
     }
 
     pub fn read<T>(
