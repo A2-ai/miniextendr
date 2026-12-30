@@ -74,7 +74,7 @@ writeLines(c("\\name{links}", "\\details{See \\code{\\link[=helper]{helper()}} a
 writeLines(c("\\name{lost}", "\\details{See \\code{\\link[=helper]{helper()}} and another label.}"),
            file.path(pkg, "man/lost.Rd"))
 sidecar <- file.path(pkg, "man/sidecar.Rd")
-writeLines(c("\\name{Sidecar}", "\\description{\\describe{\\item{\\code{item}}{Actual text.}}}"), sidecar)
+writeLines(c("\\name{Sidecar}", "\\section{Active bindings}{\\describe{\\item{\\code{item}}{Actual text.}}}"), sidecar)
 class_rows <- function() {
   rows <- inventory(pkg, "classes.R")
   rows[rows$file == "classes.rs", ]
@@ -90,7 +90,7 @@ writeLines(sub("struct Sidecar", "struct Unrelated", original), path)
 stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "rendered")))
 writeLines(original, path)
 # An override must reach the right field, not just some prose on the page.
-writeLines(c("\\name{Sidecar}", "\\description{\\describe{\\item{\\code{other}}{Actual text.}}}"), sidecar)
+writeLines(c("\\name{Sidecar}", "\\section{Active bindings}{\\describe{\\item{\\code{other}}{Actual text.}}}"), sidecar)
 stopifnot(identical(tail(class_rows()$status, 2), c("review wrapper", "review Rd")))
 
 # A competing title has to come from a wrapper on this page. In particular,
@@ -301,3 +301,48 @@ stopifnot(identical(method_status("Overview.", "More information.", "A result. A
                                  "show_it(2)"), rep("rendered", 5L)),
           identical(method_status("More information.", "Overview.", "show_it(2)",
                                  "A result. Another result."), rep("review Rd", 5L)))
+
+# Keep the words but move them away from the destination that owns the tag.
+writeLines(c("/// @concept sample family", "fn sample() {}",
+             "/// @describeIn sample Double each value.", "fn twice() {}",
+             "/// @describeIn sample Print each value.", "fn display() {}",
+             "/// @field count Total entries.", "impl Tally {}"),
+           file.path(pkg, "src/rust/named.rs"))
+writeLines(c("# Generated from Rust fn `sample` (named.rs:2:4)", "#' @concept sample family",
+             "sample <- function(x) {}", "# Generated from Rust fn `twice` (named.rs:4:4)",
+             "#' @describeIn sample Double each", "#' value.", "twice <- function(x) {}",
+             "# Generated from Rust fn `display` (named.rs:6:4)",
+             "#' @method print Sample", "#' @describeIn sample Print each value.",
+             "print.Sample <- function(x) {}", "# Generated from Rust impl `Tally` (named.rs:8:6)",
+             "#' @name Tally", "#' @field count Total entries.", "Tally <- R6::R6Class('Tally')"),
+           file.path(pkg, "R/named.R"))
+named_status <- function(concept, twice, display, fields, heading = "Functions") {
+  writeLines(c("\\name{sample}", "\\description{A sample family.}", concept,
+               paste0("\\section{", heading, "}{\\itemize{"),
+               paste0("\\item \\code{twice()}: ", twice),
+               paste0("\\item \\code{print(Sample)}: ", display), "}}"),
+             file.path(pkg, "man/sample.Rd"))
+  writeLines(c("\\name{Tally}", fields), file.path(pkg, "man/Tally.Rd"))
+  x <- inventory(pkg, "named.R")
+  x$status[x$file == "named.rs"]
+}
+wrong <- named_status("\\concept{sample family extension}", "Print each value.", "Double each value.",
+                      "\\arguments{\\item{count}{Total entries.}}")
+stopifnot(identical(wrong, rep("review Rd", 4L)))
+valid <- named_status("\\concept{sample family}", "Double each\nvalue.", "Print each value.",
+                      "\\section{Public fields}{\\describe{\\item{\\code{count}}{Total entries.}}}")
+stopifnot(identical(valid, rep("rendered", 4L)))
+
+# A punctuation change creates another index key. A similarly shaped list
+# outside the generated Functions/Methods section isn't a mini-description.
+other <- named_status("\\concept{sample-family}", "Double each value.", "Print each value.",
+                      "\\section{Active bindings}{\\describe{\\item{\\code{count}}{Total entries.}}}",
+                      heading = "See also")
+stopifnot(identical(other, c(rep("review Rd", 3L), "rendered")))
+# The right label and text on a different topic must not satisfy @describeIn.
+writeLines(c("\\name{elsewhere}", "\\alias{twice}",
+             "\\section{Functions}{\\itemize{\\item \\code{twice()}: Double each value.}}"),
+           file.path(pkg, "man/elsewhere.Rd"))
+misplaced <- named_status("\\concept{sample family}", "Different text.", "Print each value.",
+                          "\\section{Active bindings}{\\describe{\\item{\\code{count}}{Total entries.}}}")
+stopifnot(identical(misplaced, c("rendered", "review Rd", "rendered", "rendered")))

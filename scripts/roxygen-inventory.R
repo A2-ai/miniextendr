@@ -37,9 +37,10 @@ source_tags <- function(path) {
   named <- tag %in% c("param", "describeIn")
   marker[named] <- sub("^\\S+\\s*", "", marker[named])
   # A named Rust dots binding is still `...` in R.
-  argument <- ifelse(tag == "param", sub("\\s.*", "", body), "")
+  argument <- ifelse(tag %in% c("param", "field", "describeIn"), sub("\\s.*", "", body), "")
+  argument[tag == "concept"] <- gsub("\\s+", " ", body[tag == "concept"])
   dots <- sub("^.*\\b(\\w+)\\s*:\\s*(\\.\\.\\.|&Dots\\b|LazyDots\\b).*", "\\1", lines[declaration])
-  argument[!is.na(dots) & argument == dots] <- "..."
+  argument[tag == "param" & !is.na(dots) & argument == dots] <- "..."
   # A struct field and the impl following it can both document the same
   # binding. Distinguish the fallback on the actual field from the impl tag.
   field_default <- logical(length(at))
@@ -108,6 +109,32 @@ system_index <- function(lines, header, origin, loc) {
   }
 }
 
+# Each @describeIn belongs to the binding immediately after its roxygen
+# block. An impl can contribute several bindings to the same help page.
+described_bindings <- function(group) {
+  starts <- grep("^#' +@describeIn +", group)
+  if (!length(starts)) return(NULL)
+  comments <- sub("^#' *", "", group)
+  boundaries <- which(!startsWith(group, "#'"))
+  lapply(starts, function(i) {
+    pos <- findInterval(i, boundaries)
+    j <- boundaries[pos + 1L]
+    if (is.na(j) || !grepl("^[^ #]+ <- ", group[j])) return(NULL)
+    first <- c(0L, boundaries)[pos + 1L] + 1L
+    method <- grep("^@method +", comments[first:(j - 1L)], value = TRUE)
+    label <- if (length(method)) {
+      sub("^@method +(\\S+) +(\\S+).*", "\\1(\\2)", method[1L])
+    } else {
+      paste0(sub(" <- .*", "", group[j]), "()")
+    }
+    # Keep continuations, but don't borrow prose from the next tag.
+    lines <- comments[i:(j - 1L)]
+    end <- match(TRUE, startsWith(lines[-1L], "@"), nomatch = length(lines))
+    list(topic = sub("^@describeIn +(\\S+).*", "\\1", lines[1L]),
+         label = gsub("`", "", label, fixed = TRUE), text = words(paste(lines[seq_len(end)], collapse = " ")))
+  })
+}
+
 wrapper_index <- function(path) {
   lines <- read_doc(path)
   header <- grepl("^# Generated from Rust ", lines)
@@ -141,6 +168,7 @@ wrapper_index <- function(path) {
       if (length(method) == 1L) formal <- sub(".*\\.mx_self, ([[:alnum:]_.]+)\\).*", "\\1", method)
     }
     list(text = words(paste(comments, collapse = " ")), formal = formal,
+         described = described_bindings(group),
          targets = unique(c(sub("^@\\w+ +([^ ]+).*", "\\1", page),
                             gsub("`", "", sub(" <- .*", "", binding)))),
          titles = words(sub("^@title +", "", grep("^@title +", comments, value = TRUE))),
@@ -221,12 +249,39 @@ rd_sections <- function(rd) {
   sections <- character()
   for (part in rd) {
     tag <- attr(part, "Rd_tag")
+    if (tagged(part, "\\concept")) {
+      # Concepts are index keys: punctuation distinguishes otherwise similar names.
+      concept <- trimws(gsub("\\s+", " ", paste(unlist(part), collapse = "")))
+      sections <- c(sections, "\\concept" = concept)
+    }
     if (tag %in% rd_destination) {
       sections <- c(sections, setNames(text(part), tag))
     }
+    if (!tagged(part, "\\section")) next
+    heading <- text(part[[1L]])
+    if (heading %in% c("Public fields", "Active bindings")) {
+      for (desc in Filter(function(x) tagged(x, "\\describe"), part[[2L]])) {
+        for (item in Filter(function(x) tagged(x, "\\item"), desc)) {
+          key <- paste0("field:", paste(unlist(item[[1L]]), collapse = ""))
+          sections <- c(sections, setNames(text(item), key))
+        }
+      }
+    }
+    if (heading %in% c("Functions", "Methods by class", "Methods by generic")) {
+      # Unlike \describe, each \item here is a delimiter with no children.
+      for (items in Filter(function(x) tagged(x, "\\itemize"), part[[2L]])) {
+        starts <- vapply(items, tagged, logical(1), tag = "\\item")
+        for (item in split(items, cumsum(starts))) {
+          label <- match(TRUE, vapply(item, tagged, logical(1), tag = "\\code"))
+          if (is.na(label)) next
+          key <- paste0("describeIn:", paste(unlist(item[[label]]), collapse = ""))
+          sections <- c(sections, setNames(text(item[-label]), key))
+        }
+      }
+    }
     # roxygen2 writes R6 method descriptions directly under the method
     # heading, followed by separate Usage, Arguments, Details, etc. blocks.
-    if (!tagged(part, "\\section") || text(part[[1L]]) != "Methods") next
+    if (heading != "Methods") next
     for (method in part[[2L]]) {
       if (!tagged(method, "\\subsection")) next
       if (!any(vapply(method[[1L]], tagged, logical(1), tag = "\\code"))) next
@@ -341,6 +396,18 @@ inventory <- function(package, wrapper) {
       if (length(keys) == 1L && length(formal) == 1L) keys <- formal
       matched_names <- names(page$arguments)[grepl(marker, page$arguments, fixed = TRUE)]
       if (all(keys %in% matched_names)) return("rendered")
+    } else if (tag == "field") {
+      field <- page$sections[names(page$sections) == paste0("field:", argument)]
+      if (any(grepl(marker, field, fixed = TRUE))) return("rendered")
+    } else if (tag == "describeIn") {
+      page <- pages(argument)
+      for (block in matched) for (entry in block$described) {
+        if (is.null(entry) || entry$topic != argument || !grepl(marker, entry$text, fixed = TRUE)) next
+        item <- page$sections[names(page$sections) == paste0("describeIn:", entry$label)]
+        if (any(grepl(marker, item, fixed = TRUE))) return("rendered")
+      }
+    } else if (tag == "concept") {
+      if (argument %in% page$sections[names(page$sections) == "\\concept"]) return("rendered")
     } else if (tag %in% names(rd_destination)) {
       section <- page$sections[names(page$sections) == rd_destination[[tag]]]
       if (any(grepl(marker, section, fixed = TRUE))) return("rendered")
