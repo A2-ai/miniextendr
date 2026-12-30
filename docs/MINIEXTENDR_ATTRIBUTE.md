@@ -2087,10 +2087,10 @@ impl MyClass {
     #[miniextendr(s7(setter, prop = "area"))]
     pub fn set_area(&mut self, value: f64) { /* ... */ }
 
-    // Property validator
-    #[miniextendr(s7(validate, prop = "width"))]
-    pub fn validate_width(value: f64) -> Result<(), String> {
-        if value < 0.0 { Err("width must be non-negative".into()) } else { Ok(()) }
+    // Property validator: runs before the setter and in the constructor
+    #[miniextendr(s7(validate, prop = "area"))]
+    pub fn validate_area(value: f64) -> Result<(), String> {
+        if value < 0.0 { Err("area must be non-negative".into()) } else { Ok(()) }
     }
 
     // Property with defaults + constraints

@@ -1107,12 +1107,25 @@ r@length         # 10 (length preserved)
 | `#[miniextendr(s7(getter))]` | Read-only computed property. Property name = method name. |
 | `#[miniextendr(s7(getter, prop = "name"))]` | Getter with custom property name. |
 | `#[miniextendr(s7(setter, prop = "name"))]` | Setter for a dynamic property. Must match a getter's `prop` name. |
+| `#[miniextendr(s7(validate, prop = "name"))]` | Checks a new value: a function of `value` that returns `Result<(), E>`. |
 
 **Rules:**
 - A getter without a setter creates a computed (read-only) property
 - A getter + setter with the same `prop` name creates a dynamic (read-write) property
 - Property methods are NOT exposed as S7 generics (accessed via `@` only)
 - Setters must take exactly one parameter (the new value)
+- A setter's return type decides which objects change. With `&mut self` it
+  changes the Rust value, which every copy of the object shares: after
+  `b <- a; b@steps <- v`, `a@steps` is `v` too. The setters of
+  `s7(r_data_accessors)` do the same. For R's usual rule, where `a` stays as
+  it was, take `&self` and return the new object as `Self` or
+  `Result<Self, E>`: `b` then gets a pointer of its own. Any other return
+  value is a compile error, since the assignment would drop it.
+- S7 validates only the properties it stores itself. The value of a property
+  with a getter lives in Rust, so the wrappers call the `s7(validate)`
+  function: the setter before it changes anything, and the constructor with
+  the getter's value of the new object. An `Err` leaves the object as it was,
+  or creates none. Objects that other Rust methods return aren't checked.
 - The getter's return type gives the property's S7 class (`i32` →
   `class_integer`, `f64` → `class_double`, ...), but S7 calls a setter with
   whatever value is assigned, without checking that class. The setter's
