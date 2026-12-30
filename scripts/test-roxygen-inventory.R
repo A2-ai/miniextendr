@@ -116,3 +116,43 @@ report <- tempfile()
 output <- capture.output(report_inventory(rows, report))
 stopifnot(startsWith(output[1L], "3 "), length(output) == 4L,
           all(output[-1L] %in% readLines(report)), length(readLines(report)) == nrow(rows))
+
+# Feature metadata describes the actual wrappers, not the current shell or
+# installed package. A disabled module is different from a lost active binding.
+writeLines(c('#[cfg(feature = "bar-probe")]', 'mod progress;',
+             '#[cfg(not(feature = "bar-probe"))]', 'mod alternative;'),
+           file.path(pkg, 'src/rust/lib.rs'))
+for (module in c("progress", "alternative")) {
+  writeLines(c("/// @param n Number of steps.", "fn tick(n: i32) {}"),
+             file.path(pkg, "src/rust", paste0(module, ".rs")))
+}
+writeLines("# no matching wrappers", file.path(pkg, "R/features.R"))
+feature_rows <- function() {
+  rows <- inventory(pkg, "features.R")
+  rows[match(c("progress.rs", "alternative.rs"), rows$file), ]
+}
+stopifnot(all(feature_rows()$status == "no origin"))
+dir.create(file.path(pkg, "tools"))
+record <- file.path(pkg, "tools/cargo-features")
+writeLines(c("# bar-probe", "bar-probe-extra,other"), record)
+inactive <- feature_rows()
+stopifnot(identical(inactive$status, c("feature disabled", "no origin")),
+          inactive$feature[1] == "bar-probe")
+invisible(capture.output(report_inventory(inactive, report)))
+stopifnot(grepl("[feature disabled: bar-probe]", readLines(report)[1], fixed = TRUE))
+writeLines("other,bar-probe", record)
+stopifnot(all(feature_rows()$status == "no origin"))
+writeLines(c("# Generated from Rust fn `tick` (progress.rs:2:4)",
+             "#' @param n Number of steps.", "tick <- function(n) {}"),
+           file.path(pkg, "R/features.R"))
+writeLines(c("\\name{tick}", "\\arguments{\\item{n}{Number of steps.}}"),
+           file.path(pkg, "man/tick.Rd"))
+stopifnot(feature_rows()$status[1] == "rendered")
+# A real wrapper wins even when the record is stale or a bundle enabled it.
+writeLines("", record)
+stopifnot(feature_rows()$status[1] == "rendered")
+# The feature list may have activated a transitive feature. Never hide a
+# possible missing wrapper just because it is not a direct selection.
+writeLines(c("[features]", 'default = ["bar-probe"]'), file.path(pkg, "src/rust/Cargo.toml"))
+writeLines("# no matching wrappers", file.path(pkg, "R/features.R"))
+stopifnot(feature_rows()$status[1] == "no origin")

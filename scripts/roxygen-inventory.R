@@ -136,6 +136,35 @@ page_index <- function(package) {
   }
 }
 
+# Only infer absence from a recorded build and a positive module gate in
+# lib.rs. Unknown predicates, missing metadata and active modules retain
+# "no origin". Never use the caller's CARGO_FEATURES or installed package.
+disabled_modules <- function(package) {
+  record <- file.path(package, "tools/cargo-features")
+  lib <- file.path(package, "src/rust/lib.rs")
+  if (!file.exists(record) || !file.exists(lib)) return(character())
+  selected <- grep("^#", read_doc(record), invert = TRUE, value = TRUE)
+  if (!length(selected)) return(character())
+  enabled <- unlist(strsplit(selected, "[,[:space:]]+"), use.names = FALSE)
+  lines <- read_doc(lib)
+  mods <- grep("^mod [[:alnum:]_]+;$", lines)
+  # The record contains requested features. A bundle (including default)
+  # can enable another local feature; don't claim it was disabled if it's
+  # named in a feature list. External dep/feature entries aren't local.
+  manifest <- file.path(package, "src/rust/Cargo.toml")
+  cargo <- if (file.exists(manifest)) read_doc(manifest) else character()
+  modules <- character()
+  for (i in mods[mods > 1L]) {
+    guard <- lines[i - 1L]
+    if (!grepl('^#\\[cfg\\(feature = "[^"]+"\\)\\]$', guard)) next
+    feature <- sub('^[^"]*"([^"]+)".*', "\\1", guard)
+    if (feature %in% enabled || any(grepl(paste0('"', feature, '"'), cargo, fixed = TRUE))) next
+    name <- sub("^mod (.*);$", "\\1.rs", lines[i])
+    modules[name] <- feature
+  }
+  modules
+}
+
 inventory <- function(package, wrapper) {
   # Only package sources. In particular never traverse Cargo's vendor tree.
   root <- file.path(package, "src/rust")
@@ -167,6 +196,8 @@ inventory <- function(package, wrapper) {
   }
   tags$status <- mapply(classify, tags$file, tags$declaration, tags$marker, tags$tag,
                         USE.NAMES = FALSE)
+  tags$feature <- unname(disabled_modules(package)[tags$file])
+  tags$status[tags$status == "no origin" & !is.na(tags$feature)] <- "feature disabled"
   # An explicit impl tag wins only if its replacement actually rendered.
   fields <- tags$tag == "field"
   keys <- paste(tags$file, tags$declaration, sub("\\s.*", "", tags$body))
@@ -181,8 +212,9 @@ inventory <- function(package, wrapper) {
 # Only compare prose with an active wrapper origin; a cfg can omit the declaration.
 report_inventory <- function(rows, report = NULL) {
   if (is.null(rows) || !nrow(rows)) stop("No authored tags found")
+  status <- ifelse(rows$status == "feature disabled", paste0(rows$status, ": ", rows$feature), rows$status)
   details <- sprintf("%s/src/rust/%s:%d [%s] @%s %s", rows$package, rows$file,
-                     rows$line, rows$status, rows$tag, rows$body)
+                     rows$line, status, rows$tag, rows$body)
   if (!is.null(report)) writeLines(details, report, useBytes = TRUE)
   missing <- rows$status %in% c("review wrapper", "review Rd", "no topic")
   cat(sum(missing), "authored roxygen tag(s) not found in the wrappers or help\n")
@@ -191,10 +223,15 @@ report_inventory <- function(rows, report = NULL) {
 
 if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
-  if (length(args) > 1L) stop("usage: Rscript scripts/roxygen-inventory.R [report.txt]")
-  rows <- rbind(inventory("rpkg", "miniextendr-wrappers.R"),
-                inventory("tests/cross-package/producer.pkg", "producer.pkg-wrappers.R"),
-                inventory("tests/cross-package/consumer.pkg", "consumer.pkg-wrappers.R"))
+  rpkg_only <- "--rpkg-only" %in% args
+  args <- args[args != "--rpkg-only"]
+  if (length(args) > 1L) stop("usage: Rscript scripts/roxygen-inventory.R [--rpkg-only] [report.txt]")
+  rows <- inventory("rpkg", "miniextendr-wrappers.R")
+  if (!rpkg_only) {
+    rows <- rbind(rows,
+                  inventory("tests/cross-package/producer.pkg", "producer.pkg-wrappers.R"),
+                  inventory("tests/cross-package/consumer.pkg", "consumer.pkg-wrappers.R"))
+  }
   if (!is.null(rows)) print(addmargins(table(rows$tag, rows$status)))
   report_inventory(rows, if (length(args)) args[[1L]])
 }
