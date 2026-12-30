@@ -550,9 +550,24 @@ pub unsafe fn __mx_call<const N: usize>(
         // the C wrapper left the protect stack as it found it.
         unsafe { sys::Rf_unprotect_unchecked(1) };
     }
+    // The test of an ordinary result stays here, on every call's path.
     if !crate::error_value::is_condition_candidate(value) {
         return value;
     }
+    // SAFETY: the frame is live and no caller holds anything to drop.
+    unsafe { finish_candidate(value, frame) }
+}
+
+/// The rest of the return for a possible tagged condition, shared by every
+/// instantiation of [`__mx_call`]: read the marker with the value protected.
+///
+/// # Safety
+///
+/// As for [`__mx_call`]. The result may be unrooted, so nothing may allocate
+/// before the candidate is protected. A lazy marker or a raise can jump out.
+#[cold]
+#[inline(never)]
+unsafe fn finish_candidate(value: SEXP, frame: SEXP) -> SEXP {
     // SAFETY: main thread. A lazy marker can allocate or jump. As with the
     // formals, use the R stack directly so a jump skips no destructor.
     unsafe { sys::Rf_protect_unchecked(value) };

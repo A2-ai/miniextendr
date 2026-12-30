@@ -235,3 +235,19 @@ test_that("frame, plain and early returns require the same exact condition marke
     }
   }
 })
+
+test_that("frame returns read ALTREP logical markers without losing the caller", {
+  payload <- function(flag) {
+    structure(list(kind = "error", error = "lazy marker"),
+              class = "rust_condition_value",
+              `__rust_condition__` = altrep_from_logicals(flag))
+  }
+  ordinary <- payload(FALSE)
+  marked <- payload(TRUE)
+  expect_true(miniextendr:::unsafe_C_altrep_sexp_is_altrep(attr(marked, "__rust_condition__")))
+  expect_identical(frame_check_integer(1L, ordinary), ordinary)
+  err <- frame_condition(frame_check_integer(1L, marked))
+  expect_s3_class(err, "rust_error")
+  expect_identical(conditionCall(err), quote(frame_check_integer(1L, marked)))
+  expect_identical(frame_check_integer(1L, ordinary), ordinary)
+})
