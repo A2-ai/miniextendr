@@ -677,6 +677,31 @@ a dotted name is a parameter of its own, with `r_name`.
 The key of a method-level `r_name(...)` entry is the Rust parameter's name, as
 in `defaults(...)`. Fix the spelling.
 
+### "the value this property setter returns would be dropped"
+
+R calls an S7 setter for `x@prop <- value` and keeps only the object. Return
+nothing or `Result<(), E>` from a setter that changes the object in place, or
+`Self` / `Result<Self, E>` from one that makes a new object. The macro reads the
+type as written, so write `Result<...>` instead of an alias of it.
+
+### "a property setter takes the object and the new value", "a property validator takes only the new value"
+
+R passes a setter the object and one value, and a validator the value alone:
+
+```rust
+#[miniextendr(s7(setter, prop = "size"))]
+pub fn set_size(&mut self, value: i32) { self.size = value; }
+
+#[miniextendr(s7(validate, prop = "size"))]
+pub fn check_size(value: i32) -> Result<(), String> { /* ... */ }
+```
+
+### "this validator would never run", "the property `size` has two validators"
+
+The setter and the constructor call the validator of a property with a getter.
+A class with neither has nothing to check: add one, or remove the validator. A
+property takes one validator, so merge several checks into one function.
+
 ### "`r_name(...)` on an S7 property getter, setter or validator"
 
 S7 calls a property's getter, setter and validator with fixed arguments

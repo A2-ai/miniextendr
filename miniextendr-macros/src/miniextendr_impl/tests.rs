@@ -5608,15 +5608,31 @@ fn s7_setter_return_type_decides_where_the_value_goes() {
             "{sig}: {wrapper}"
         );
     }
+    // S7 calls the setter with `value`, whatever Rust calls it.
+    let wrapper = generate_s7_r_wrapper(&class("s7", "&mut self, new_score: f64)").unwrap());
+    assert!(
+        wrapper.contains("Score__set, .call = NULL, self@.ptr, value)"),
+        "{wrapper}"
+    );
     for (attr, sig) in [
         ("s7", "&mut self, value: f64) -> f64"),
         ("s7", "&self, value: f64) -> Option<Self>"),
         ("s7", "&self, value: f64) -> Other"),
-        ("r6", "&self, value: f64) -> Self"),
-        ("r6", "&mut self, value: f64) -> f64"),
+        ("s7", "&mut self, value: f64) -> MyResult<()>"),
     ] {
         let err = class(attr, sig).expect_err(sig).to_string();
         assert!(err.contains("would be dropped"), "{sig}: {err}");
+    }
+    for sig in ["&mut self)", "&mut self, a: f64, b: f64)", "value: f64)"] {
+        let err = class("s7", sig).expect_err(sig).to_string();
+        assert!(err.contains("the object and the new value"), "{sig}: {err}");
+    }
+    // `x$set(5)` returns the value of an R6 setter.
+    for sig in [
+        "&self, value: f64) -> Self",
+        "&mut self, value: f64) -> f64",
+    ] {
+        class("r6", sig).expect(sig);
     }
 }
 
@@ -5639,6 +5655,24 @@ fn s7_validator_that_cannot_run_is_refused() {
     assert!(parse(setter, "Result<(), String>").is_ok());
     let err = parse("", "Result<(), String>").err().unwrap().to_string();
     assert!(err.contains("`score` has a getter but no setter"), "{err}");
+    let twice = format!(
+        "{setter} #[miniextendr(s7(validate, prop = \"score\"))] \
+         pub fn other(value: f64) -> Result<(), String> {{ Ok(()) }}"
+    );
+    let err = parse(&twice, "Result<(), String>").err().unwrap();
+    assert!(err.to_string().contains("two validators"), "{err}");
+    for inputs in ["&self, value: f64", "", "value: f64, other: f64"] {
+        let err = ParsedImpl::parse(
+            syn::parse_quote!(s7),
+            syn::parse_str(&format!(
+                "impl Score {{ #[miniextendr(s7(validate, prop = \"score\"))] \
+                 pub fn check({inputs}) -> Result<(), String> {{ Ok(()) }} }}"
+            ))
+            .unwrap(),
+        )
+        .expect_err(inputs);
+        assert!(err.to_string().contains("only the new value"), "{err}");
+    }
     let new = "pub fn new(score: f64) -> Self { unimplemented!() }";
     let wrapper = generate_s7_r_wrapper(&parse(new, "Result<(), String>").unwrap());
     let order: Vec<_> = [

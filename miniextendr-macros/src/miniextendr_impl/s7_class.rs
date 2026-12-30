@@ -927,9 +927,27 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         if let Some(ref setter_ident) = prop.setter_method_ident
             && let Some(setter_method) = find_method(setter_ident)
         {
-            // The lambda runs no prelude (`without_prelude`).
+            // The lambda runs no prelude (`without_prelude`). Its formal is
+            // `value`, whatever the Rust parameter is called.
             let ctx = MethodContext::new(setter_method, type_ident).without_prelude();
-            let setter_call = ctx.instance_lambda_call("self@.ptr");
+            let mut sig = setter_method.sig.clone();
+            for arg in &mut sig.inputs {
+                if let syn::FnArg::Typed(arg) = arg
+                    && !matches!(&*arg.pat, syn::Pat::Ident(p) if p.ident == "self")
+                {
+                    *arg.pat = syn::parse_quote!(value);
+                }
+            }
+            let args = crate::r_wrapper_builder::build_r_call_args_from_sig(
+                &sig,
+                &Default::default(),
+                Default::default(),
+            );
+            let setter_call = crate::r_wrapper_builder::DotCallBuilder::new(&ctx.c_ident)
+                .with_lambda_call_attribution(ctx.call_attribution)
+                .with_self("self@.ptr")
+                .with_args_str(&args)
+                .build();
             let mut set = format!("{validate}.val <- {setter_call}; {raise}");
             if setter_method.setter_effect(type_ident) == Some(super::SetterEffect::Replace) {
                 // Only this object gets the new value; its copies keep theirs.
