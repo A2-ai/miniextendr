@@ -74,7 +74,7 @@
 //! [issue #688]: https://github.com/A2-ai/miniextendr/issues/688
 //! [issue #689]: https://github.com/A2-ai/miniextendr/issues/689
 
-use super::de::{i32_from_real, integer_from_real};
+use super::de::{integer_at, integers};
 use super::error::RSerdeError;
 use crate::dataframe::DataFrame;
 use crate::from_r::{TryFromSexp, try_charsxp_to_str};
@@ -101,8 +101,7 @@ pub use split::{dataframe_to_results_split, dataframe_to_vec_split};
 /// | R column type | Rust field type |
 /// |---|---|
 /// | `logical` | `bool` / `Option<bool>` |
-/// | `integer` | `i32` / `Option<i32>` (also `i8`, `i16`, `i64`, `u*` via overflow check) |
-/// | `numeric` | `f64` / `Option<f64>` |
+/// | `integer` or `numeric` | floating-point fields, or signed and unsigned integers through 64 bits for whole values in range |
 /// | `character` | `String` / `Option<String>` |
 /// | `factor` | `String` / `Option<String>` (label) or `i32` / `Option<i32>` (1-based code) |
 /// | NA cell | `Option<T>` → `None`; non-optional → error |
@@ -110,7 +109,8 @@ pub use split::{dataframe_to_results_split, dataframe_to_vec_split};
 /// # Errors
 ///
 /// - `sexp` does not inherit from `"data.frame"`.
-/// - A column required by `T`'s schema is missing.
+/// - A required column is missing, or a field or enum tag reads a repeated
+///   column name. Repeated names among ignored columns are allowed.
 /// - A cell's R type does not match the Rust field type.
 /// - A non-`Option<…>` field encounters an NA cell.
 ///
@@ -153,9 +153,9 @@ where
 /// callback receives `&[T]`, the borrow is scoped to `f`, and no intermediate
 /// row-list SEXPs are allocated on the R heap.
 ///
-/// For a zero-copy variant where `T` can hold `&'a str` borrowing from the SEXP's
-/// CHARSXP cache, use the `BorrowedRows<'a, T>` RAII type from #671b (ships
-/// separately on top of [`Protected`](crate::Protected)).
+/// [`dataframe_to_vec_borrowed`] also returns owned rows. Its handle
+/// keeps the source frame rooted, but does not let a row retain `&str`
+/// references into the frame.
 ///
 /// The `DataFrame` roots its input for the duration of the call,
 /// so a Rust caller passing a freshly-built data.frame is safe under GC (a
@@ -546,9 +546,21 @@ struct Column {
     data: SEXP,
     /// The levels of a factor column (INTSXP + `class = "factor"`).
     levels: Option<SEXP>,
+    repeated: bool,
 }
 
 impl Column {
+    // Check only on consumption: serde may ignore this field or interpret it
+    // as a prefix instead of reading its bare column.
+    fn unique(self, name: &str) -> Result<Self, RSerdeError> {
+        if self.repeated {
+            return Err(RSerdeError::Message(format!(
+                "duplicate column name {name:?}"
+            )));
+        }
+        Ok(self)
+    }
+
     /// A character column or a factor, whose cells are strings.
     fn is_text(self) -> bool {
         self.levels.is_some() || self.data.type_of() == SEXPTYPE::STRSXP
@@ -564,9 +576,8 @@ struct Frame<'scope> {
     /// prefix matching needs this order, which `vec_to_dataframe`'s columnar
     /// serializer emits.
     names: Vec<String>,
-    columns: Vec<Column>,
-    /// The first column of each name that is text and not empty.
-    index: HashMap<String, usize>,
+    /// The first column for each nonempty full name, marked if ambiguous.
+    index: HashMap<String, Column>,
     nrow: usize,
     cfg: EnumReadConfig,
     _scope: &'scope ProtectScope,
@@ -590,7 +601,11 @@ impl<'scope> Frame<'scope> {
                 let levels = data
                     .is_factor()
                     .then(|| scope.protect_raw(data.get_levels()));
-                Column { data, levels }
+                Column {
+                    data,
+                    levels,
+                    repeated: false,
+                }
             })
             .collect();
         let names: Vec<String> = if names_sexp.is_nil() {
@@ -601,14 +616,16 @@ impl<'scope> Frame<'scope> {
             names.into_iter().map(Option::unwrap_or_default).collect()
         };
         let mut index = HashMap::with_capacity(columns.len());
-        for (i, name) in names.iter().enumerate().take(columns.len()) {
+        for (name, column) in names.iter().zip(columns) {
             if !name.is_empty() {
-                index.entry(name.clone()).or_insert(i);
+                index
+                    .entry(name.clone())
+                    .and_modify(|first: &mut Column| first.repeated = true)
+                    .or_insert(column);
             }
         }
         Ok(Self {
             names,
-            columns,
             index,
             nrow: view.nrow(),
             cfg,
@@ -617,7 +634,7 @@ impl<'scope> Frame<'scope> {
     }
 
     fn column(&self, name: &str) -> Option<Column> {
-        self.index.get(name).map(|&i| self.columns[i])
+        self.index.get(name).copied()
     }
 }
 
@@ -879,7 +896,8 @@ impl<'sexp> MaybeNestedDeserializer<'sexp> {
     fn cell_de<'a>(&'a self) -> Result<CellDeserializer<'sexp, 'a>, RSerdeError> {
         let col = self
             .bare_col
-            .ok_or_else(|| RSerdeError::MissingField(self.bare_name.clone()))?;
+            .ok_or_else(|| RSerdeError::MissingField(self.bare_name.clone()))?
+            .unique(&self.bare_name)?;
         Ok(CellDeserializer {
             row: self.row,
             col,
@@ -977,9 +995,10 @@ impl<'de> Deserializer<'de> for MaybeNestedDeserializer<'de> {
         if self.row.frame.cfg.is_struct_field(&self.bare_name) {
             return visitor.visit_some(self);
         }
-        if let Some(tag_col) = self.row.frame.column(&self.tag_column_name())
+        let tag_name = self.tag_column_name();
+        if let Some(tag_col) = self.row.frame.column(&tag_name)
             && tag_col.is_text()
-            && self.row.is_na(tag_col)
+            && self.row.is_na(tag_col.unique(&tag_name)?)
         {
             return visitor.visit_none();
         }
@@ -1081,6 +1100,19 @@ impl<'sexp> CellDeserializer<'sexp, '_> {
         self.row.index_isize()
     }
 
+    fn integer<T: TryFrom<i128>>(&self) -> Result<T, RSerdeError> {
+        let ty = self.sexp_type();
+        if !matches!(ty, SEXPTYPE::INTSXP | SEXPTYPE::REALSXP) {
+            return Err(self.type_mismatch("integer or numeric"));
+        }
+        integer_at(self.col.data, ty, self.row.index).map_err(|error| match error {
+            RSerdeError::NotInteger { .. } => {
+                RSerdeError::Message(format!("column {:?}: {error}", self.col_name))
+            }
+            other => other,
+        })
+    }
+
     /// The string of a character or factor cell that must not be `NA`.
     fn required_string(&self) -> Result<&'sexp str, RSerdeError> {
         if !self.col.is_text() {
@@ -1150,115 +1182,11 @@ impl<'de> Deserializer<'de> for CellDeserializer<'de, '_> {
         visitor.visit_bool(v != 0)
     }
 
-    fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let v = deserialize_integer_cell(&self)?;
-        if v < i8::MIN as i32 || v > i8::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "i8",
-            });
-        }
-        visitor.visit_i8(v as i8)
-    }
-
-    fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let v = deserialize_integer_cell(&self)?;
-        if v < i16::MIN as i32 || v > i16::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "i16",
-            });
-        }
-        visitor.visit_i16(v as i16)
-    }
-
-    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        if self.sexp_type() == SEXPTYPE::REALSXP {
-            return visitor.visit_i32(i32_from_real(self.col.data.real_elt(self.row_isize()))?);
-        }
-        visitor.visit_i32(deserialize_integer_cell(&self)?)
-    }
-
-    fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        match self.sexp_type() {
-            SEXPTYPE::INTSXP => {
-                let v = self.col.data.integer_elt(self.row_isize());
-                if v.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                visitor.visit_i64(v as i64)
-            }
-            SEXPTYPE::REALSXP => {
-                visitor.visit_i64(integer_from_real(self.col.data.real_elt(self.row_isize()))?)
-            }
-            _ => Err(self.type_mismatch("integer or numeric")),
-        }
-    }
-
-    fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let v = deserialize_integer_cell(&self)?;
-        if v < 0 || v > u8::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "u8",
-            });
-        }
-        visitor.visit_u8(v as u8)
-    }
-
-    fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        let v = deserialize_integer_cell(&self)?;
-        if v < 0 || v > u16::MAX as i32 {
-            return Err(RSerdeError::Overflow {
-                from: "i32",
-                to: "u16",
-            });
-        }
-        visitor.visit_u16(v as u16)
-    }
-
-    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        match self.sexp_type() {
-            SEXPTYPE::INTSXP => {
-                let v = self.col.data.integer_elt(self.row_isize());
-                if v.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if v < 0 {
-                    return Err(RSerdeError::Overflow {
-                        from: "i32",
-                        to: "u32",
-                    });
-                }
-                visitor.visit_u32(v as u32)
-            }
-            SEXPTYPE::REALSXP => {
-                visitor.visit_u32(integer_from_real(self.col.data.real_elt(self.row_isize()))?)
-            }
-            _ => Err(self.type_mismatch("integer or numeric")),
-        }
-    }
-
-    fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        match self.sexp_type() {
-            SEXPTYPE::INTSXP => {
-                let v = self.col.data.integer_elt(self.row_isize());
-                if v.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                if v < 0 {
-                    return Err(RSerdeError::Overflow {
-                        from: "i32",
-                        to: "u64",
-                    });
-                }
-                visitor.visit_u64(v as u64)
-            }
-            SEXPTYPE::REALSXP => {
-                visitor.visit_u64(integer_from_real(self.col.data.real_elt(self.row_isize()))?)
-            }
-            _ => Err(self.type_mismatch("integer or numeric")),
-        }
+    integers! {
+        deserialize_i8 => visit_i8, deserialize_i16 => visit_i16,
+        deserialize_i32 => visit_i32, deserialize_i64 => visit_i64,
+        deserialize_u8 => visit_u8, deserialize_u16 => visit_u16,
+        deserialize_u32 => visit_u32, deserialize_u64 => visit_u64,
     }
 
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
@@ -1335,6 +1263,7 @@ fn read_tag_variant<'a>(row: &'a Row<'_>, tag_col: &str) -> Result<&'a str, RSer
             tag_col, row.frame.names,
         ))
     })?;
+    let col = col.unique(tag_col)?;
     if !col.is_text() {
         return Err(RSerdeError::Message(format!(
             "enum reader: variant-tag column {:?} must be character (or factor), got {}",
@@ -1502,7 +1431,7 @@ where
         T::deserialize(RowDeserializer { row: &row })
     };
     if frame.nrow == 1 {
-        // A scalar failure retains its structured error (e.g. Overflow).
+        // A scalar failure retains its structured error (e.g. UnexpectedNa).
         rows.push(read(0)?);
     } else {
         split::read_rows(frame.nrow, &mut rows, read)?;
@@ -1513,18 +1442,6 @@ where
 // endregion
 
 // region: shared cell helpers
-
-/// Read an integer cell, failing on NA and type mismatch.
-fn deserialize_integer_cell(de: &CellDeserializer<'_, '_>) -> Result<i32, RSerdeError> {
-    if de.sexp_type() != SEXPTYPE::INTSXP {
-        return Err(de.type_mismatch("integer"));
-    }
-    let v = de.col.data.integer_elt(de.row_isize());
-    if v.is_na() {
-        return Err(RSerdeError::UnexpectedNa);
-    }
-    Ok(v)
-}
 
 /// Read a real cell, accepting integer columns via widening.
 fn deserialize_real_cell(de: &CellDeserializer<'_, '_>) -> Result<f64, RSerdeError> {

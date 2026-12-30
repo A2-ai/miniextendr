@@ -21,6 +21,7 @@ pub mod dataframe_de;
 pub mod dataframe_de_borrowed;
 pub mod dataframe_enum_split;
 pub mod dataframe_group;
+pub mod dataframe_reader_gaps;
 pub mod dataframe_remote;
 pub mod dataframe_static_names;
 pub mod dataframe_wide_integers;

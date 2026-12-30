@@ -12,30 +12,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-/// Decode an integral R double with the same bounds as the runtime coercions.
-pub(super) fn integer_from_real<T>(value: f64) -> Result<T, RSerdeError>
-where
-    f64: TryCoerce<T>,
-{
-    if value.is_na() {
-        return Err(RSerdeError::UnexpectedNa);
-    }
-    value.try_coerce().map_err(|_| RSerdeError::Overflow {
-        from: "f64",
-        to: std::any::type_name::<T>(),
-    })
-}
-
-/// Serde reads a Rust value. The lower bound excluded by native R integer
-/// coercion is a valid Rust i32, represented exactly by an R double (#1419).
-pub(super) fn i32_from_real(value: f64) -> Result<i32, RSerdeError> {
-    if value == f64::from(i32::MIN) {
-        Ok(i32::MIN)
-    } else {
-        integer_from_real(value)
-    }
-}
-
 /// Deserializer that converts R SEXP to Rust values.
 ///
 /// Native `IntoR` / `TryFromSexp` also support positional tuples with
@@ -129,6 +105,8 @@ macro_rules! integers {
         )*
     };
 }
+
+pub(super) use integers;
 
 impl<'de> de::Deserializer<'de> for RDeserializer {
     type Error = RSerdeError;
@@ -484,12 +462,7 @@ impl RDeserializer {
                 actual: self.type_name(),
             });
         }
-        let element = VectorElementDeserializer {
-            sexp: self.sexp,
-            sexp_type,
-            index: 0,
-        };
-        element.integer()
+        integer_at(self.sexp, sexp_type, 0)
     }
 
     fn deserialize_f64_inner(&self) -> Result<f64, RSerdeError> {
@@ -615,50 +588,73 @@ impl VectorElementDeserializer {
         }
     }
 
-    /// The element as the integer type a field asks for: an integer, a double
-    /// without a fraction or a raw element's byte, in the range of `T`.
     fn integer<T: TryFrom<i128>>(&self) -> Result<T, RSerdeError> {
-        let i = self.index as isize;
-        let (value, whole) = match self.sexp_type {
-            SEXPTYPE::INTSXP => {
-                let value = self.sexp.integer_elt(i);
-                if value.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                (f64::from(value), Some(i128::from(value)))
-            }
-            SEXPTYPE::REALSXP => {
-                let value = self.sexp.real_elt(i);
-                if value.is_na() {
-                    return Err(RSerdeError::UnexpectedNa);
-                }
-                let whole = if value < 0.0 {
-                    integer_from_real::<i64>(value).map(i128::from)
-                } else {
-                    integer_from_real::<u64>(value).map(i128::from)
-                };
-                (value, whole.ok())
-            }
-            SEXPTYPE::RAWSXP => {
-                let value = self.sexp.raw_elt(i);
-                (f64::from(value), Some(i128::from(value)))
-            }
-            _ if self.is_na() => return Err(RSerdeError::UnexpectedNa),
-            _ => {
-                return Err(RSerdeError::TypeMismatch {
-                    expected: "integer or numeric",
-                    actual: crate::typed_list::sexptype_name(self.sexp_type),
-                });
-            }
-        };
-        whole
-            .and_then(|whole| T::try_from(whole).ok())
-            .ok_or_else(|| RSerdeError::NotInteger {
-                value,
-                to: std::any::type_name::<T>(),
-                element: (self.sexp.len() > 1).then_some(self.index + 1),
-            })
+        let mut result = integer_at(self.sexp, self.sexp_type, self.index);
+        if let Err(RSerdeError::NotInteger { element, .. }) = &mut result
+            && self.sexp.len() > 1
+        {
+            *element = Some(self.index + 1);
+        }
+        result
     }
+}
+
+/// The same checked conversion for scalars, vector elements and data-frame
+/// cells. The caller supplies the location (element or column and row).
+pub(super) fn integer_at<T: TryFrom<i128>>(
+    sexp: SEXP,
+    sexp_type: SEXPTYPE,
+    index: usize,
+) -> Result<T, RSerdeError> {
+    let i = isize::try_from(index).expect("index within an R vector");
+    let (value, whole) = match sexp_type {
+        SEXPTYPE::INTSXP => {
+            let value = sexp.integer_elt(i);
+            if value.is_na() {
+                return Err(RSerdeError::UnexpectedNa);
+            }
+            (f64::from(value), Some(i128::from(value)))
+        }
+        SEXPTYPE::REALSXP => {
+            let value = sexp.real_elt(i);
+            if value.is_na() {
+                return Err(RSerdeError::UnexpectedNa);
+            }
+            // Go through the wide types: -2^31 is a valid Rust i32 even
+            // though the corresponding R integer is reserved for NA.
+            let whole = if value < 0.0 {
+                TryCoerce::<i64>::try_coerce(value).ok().map(i128::from)
+            } else {
+                TryCoerce::<u64>::try_coerce(value).ok().map(i128::from)
+            };
+            (value, whole)
+        }
+        SEXPTYPE::RAWSXP => {
+            let value = sexp.raw_elt(i);
+            (f64::from(value), Some(i128::from(value)))
+        }
+        _ => {
+            let element = VectorElementDeserializer {
+                sexp,
+                sexp_type,
+                index,
+            };
+            if element.is_na() {
+                return Err(RSerdeError::UnexpectedNa);
+            }
+            return Err(RSerdeError::TypeMismatch {
+                expected: "integer or numeric",
+                actual: crate::typed_list::sexptype_name(sexp_type),
+            });
+        }
+    };
+    whole
+        .and_then(|whole| T::try_from(whole).ok())
+        .ok_or_else(|| RSerdeError::NotInteger {
+            value,
+            to: std::any::type_name::<T>(),
+            element: None,
+        })
 }
 
 /// Generates the bare scalar `deserialize_*` methods for
