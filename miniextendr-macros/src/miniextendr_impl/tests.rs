@@ -5610,6 +5610,12 @@ fn s7_setter_return_type_decides_where_the_value_goes() {
             "{sig}: {wrapper}"
         );
     }
+    // S7 calls the setter with `value`, whatever Rust calls it.
+    let wrapper = generate_s7_r_wrapper(&class("s7", "&mut self, new_score: f64)").unwrap());
+    assert!(
+        wrapper.contains("Score__set, .call = NULL, self@.ptr, value)"),
+        "{wrapper}"
+    );
     for (attr, sig) in [
         ("s7", "&mut self, value: f64) -> f64"),
         ("s7", "&self, value: f64) -> Option<Self>"),

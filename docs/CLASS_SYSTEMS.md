@@ -1120,9 +1120,9 @@ r@length         # 10 (length preserved)
   `s7(r_data_accessors)` do the same. For R's usual rule, where `a` stays as
   it was, take `&self` and return the new object as `Self` or
   `Result<Self, E>`: `b` then gets a pointer of its own. Its
-  `Sidecar<T>` fields start empty: take `&mut self` where they have to stay.
-  Any other return value is a compile error, since the assignment would drop
-  it.
+  `Sidecar<T>` fields hold what the new struct gives them, not the old
+  object's values: take `&mut self` to keep those. Any other return value is
+  a compile error, since the assignment would drop it.
 - S7 validates only the properties it stores itself. The value of a property
   with a getter lives in Rust, so the wrappers call the `s7(validate)`
   function: the setter before it changes anything, and the constructor with

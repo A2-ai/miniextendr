@@ -82,11 +82,11 @@ impl S7Steps {
 
     /// Leaves the other copies of the object as they are.
     #[miniextendr(s7(setter, prop = "own_steps"))]
-    pub fn with_steps(&self, value: Vec<String>) -> Result<Self, String> {
-        if value.len() > 3 {
+    pub fn with_steps(&self, new_steps: Vec<String>) -> Result<Self, String> {
+        if new_steps.len() > 3 {
             return Err("at most three steps".into());
         }
-        Ok(Self { steps: value })
+        Ok(Self { steps: new_steps })
     }
 }
 
