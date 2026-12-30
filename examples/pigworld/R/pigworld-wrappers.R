@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 14cba69ac93006f1
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: 6f2f1c87b7a142c5
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -128,13 +128,13 @@
     for (method_name in names(obj)) {
       method <- obj[[method_name]]
       if (is.function(method)) {
-        if (isTRUE(attr(method, ".__mx_instance__"))) {
+        bound[[method_name]] <- if (isTRUE(attr(method, ".__mx_instance__"))) {
           local({
             m <- method
-            bound[[method_name]] <<- function(...) m(self, ...)
+            function(...) m(self, ...)
           })
         } else {
-          bound[[method_name]] <- method
+          method
         }
       }
     }
