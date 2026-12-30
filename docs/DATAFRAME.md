@@ -1205,7 +1205,9 @@ it, so it never adds a requirement:
 - A named-field struct companion without expansion iterates its rows
   (`companion.into_iter().collect::<Vec<_>>()`) when every `skip` field's type
   is `Default`: the skipped fields are rebuilt with `Default::default()`.
-  The iterator is fused and reports its exact remaining length. For edited
+  The iterator is double-ended: use `companion.into_iter().rev()` to read rows
+  in reverse, or mix `next()` and `next_back()` without buffering rows. It is
+  fused and reports the exact remaining length from either end. For edited
   columns, use `ReadingDataFrameIterator::try_from(columns)?` (`Reading` is
   the row type, and the iterator name appends `Iterator` to the companion
   name). It returns `DataFrameError::UnequalLengths` for mismatched columns.

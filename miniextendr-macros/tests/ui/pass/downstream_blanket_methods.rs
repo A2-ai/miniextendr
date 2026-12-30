@@ -35,6 +35,7 @@ trait DownstreamMethods {
     fn flatten(self) where Self: Sized {}
     fn max(self) where Self: Sized {}
     fn next(&mut self) {}
+    fn next_back(&mut self) {}
     fn zip<I>(self, _: I) where Self: Sized {}
     fn chain<I>(self, _: I) where Self: Sized {}
     fn copied(self) where Self: Sized {}
