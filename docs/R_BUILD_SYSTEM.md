@@ -93,7 +93,9 @@ the binding names as an attribute of the same character vector.
 Each writer replaces its file only when the content changes. Make records a
 successful pass in `rust-target/.miniextendr-wrappers`. Its prerequisites are
 the shared library, the wrappers file, the feature record and a list of R source
-filenames and checksums (`rust-target/.miniextendr-r-inputs`).
+filenames and checksums (`rust-target/.miniextendr-r-inputs`). The stamp holds
+the list from the last successful pass. Make compares the two even when their
+timestamps tie, so a second edit in the same second is not lost.
 
 - Adding, changing or deleting a hand-written R source reruns the writer on
   the existing library.
@@ -293,9 +295,10 @@ $(CARGO_LINK_CONFIG): FORCE_CARGO $(CARGO_AR)
 # Link first, then generate wrappers from that same shared library. The
 # writers keep unchanged files, so a stamp records the pass.
 all: $(SHLIB) $(WRAPPERS_STAMP)
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS) FORCE_CARGO
+    # Skip only when the outputs exist, no file is newer and the checksums match.
     Rscript ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)"
-    touch "$(WRAPPERS_STAMP)"
+    cp "$(WRAPPERS_INPUTS)" "$(WRAPPERS_STAMP)"
 $(WRAPPERS_R):
 ```
 
