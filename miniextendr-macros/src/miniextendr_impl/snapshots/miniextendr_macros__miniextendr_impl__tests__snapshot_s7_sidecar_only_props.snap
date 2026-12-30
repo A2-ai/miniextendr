@@ -1,8 +1,9 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7181
+assertion_line: 7242
 expression: generate_s7_r_wrapper(&parsed)
 ---
+# SidecarOnly::new (<unspecified>:1:1)
 #' @title SidecarOnly S7 Class
 #' @name SidecarOnly
 #' @rdname SidecarOnly

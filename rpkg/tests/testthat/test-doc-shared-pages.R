@@ -113,6 +113,13 @@ test_that("shared ALTREP arguments distinguish each constructor's inputs", {
   expect_match(n, "boxed_ints() and leaked_ints(), the integers run from 1 through n", fixed = TRUE)
 })
 
+test_that("S7 and R6 constructors keep their argument descriptions", {
+  expect_identical(shared_argument("ErrorInRS7Gauge", "level"), "Numeric gauge level.")
+  methods <- rd_section_text(shared_pages_rd_db[["ImplDotsR6.Rd"]], "\\section")
+  expect_match(methods, "Integer base value.", fixed = TRUE)
+  expect_match(methods, "Additional constructor arguments counted by Rust.", fixed = TRUE)
+})
+
 test_that("class arguments retain the behavior specific to each method", {
   self <- shared_argument("FormalsS7", "self")
   expect_match(self, "Amount to add in FormalsS7_formals_add_self()", fixed = TRUE)

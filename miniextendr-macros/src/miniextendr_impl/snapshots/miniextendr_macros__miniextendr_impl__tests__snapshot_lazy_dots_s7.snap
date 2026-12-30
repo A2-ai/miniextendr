@@ -1,8 +1,9 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 11443
+assertion_line: 11575
 expression: wrapper
 ---
+# Bag::new (<unspecified>:1:1)
 #' @title Bag S7 Class
 #' @name Bag
 #' @rdname Bag

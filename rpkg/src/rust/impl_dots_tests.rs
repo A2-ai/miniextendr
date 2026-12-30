@@ -5,8 +5,6 @@ use miniextendr_api::dots::Dots;
 use miniextendr_api::{miniextendr, typed_list};
 
 /// R6 class whose constructor and methods accept dots.
-/// @param seed Integer base value.
-/// @param ... Additional constructor arguments counted by Rust.
 #[derive(miniextendr_api::ExternalPtr)]
 pub struct ImplDotsR6 {
     seed: i32,
@@ -16,6 +14,8 @@ pub struct ImplDotsR6 {
 #[miniextendr(r6)]
 impl ImplDotsR6 {
     /// Create an R6 dots fixture.
+    /// @param seed Integer base value.
+    /// @param ... Additional constructor arguments counted by Rust.
     pub fn new(seed: i32, dots: ...) -> Self {
         Self {
             seed,

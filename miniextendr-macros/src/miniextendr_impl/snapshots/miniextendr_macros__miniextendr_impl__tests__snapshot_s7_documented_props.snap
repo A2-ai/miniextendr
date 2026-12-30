@@ -1,8 +1,9 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7239
+assertion_line: 7300
 expression: generate_s7_r_wrapper(&parsed)
 ---
+# Documented::new (<unspecified>:1:1)
 #' @title Documented S7 Class
 #' @name Documented
 #' @rdname Documented

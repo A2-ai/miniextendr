@@ -1,15 +1,16 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 12157
+assertion_line: 12248
 expression: "generate_s7_r_wrapper(&inferred_reading(ClassSystem::S7))"
 ---
+# Reading::from_value (<unspecified>:1:1)
 #' @title Reading S7 Class
 #' @name Reading
 #' @rdname Reading
+#' @param value The value.
 #' @importFrom S7 new_class class_any new_object S7_object new_generic method
 #' @export
 #' @details \code{Reading()}: Read a value.
-#' @param value The value.
 #' @param .ptr Internal pointer (used by static methods, not for direct use).
 Reading <- S7::new_class("Reading",
   properties = list(

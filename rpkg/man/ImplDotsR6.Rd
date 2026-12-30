@@ -29,8 +29,8 @@ ImplDotsR6 R6 Class
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{seed}}{(no documentation available)}
-      \item{\code{...}}{(no documentation available)}
+      \item{\code{seed}}{Integer base value.}
+      \item{\code{...}}{Additional constructor arguments counted by Rust.}
       \item{\code{.ptr}}{Internal pointer (used by static methods, not for direct use).}
     }
     \if{html}{\out{</div>}}
