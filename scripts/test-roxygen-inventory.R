@@ -203,3 +203,27 @@ for (entry in list(c("Env", "new.env()"), c("R6", "R6::R6Class()"), c("S7", "S7:
                paste("Probe <-", entry[2L])), file.path(pkg, "R/default.R"))
   stopifnot(identical(wrapper_index(file.path(pkg, "R/default.R"))$system("lib.rs", 2L), entry[1L]))
 }
+
+# One authored parameter can expand to several classes. A valid sibling
+# cannot cover up a missing wrapper comment, topic or rendered description.
+writeLines(c("/// @param n Number of steps.", "fn new(n: i32) {}"),
+           file.path(pkg, "src/rust/shared.rs"))
+shared <- function(type, doc = "#' @param n Number of steps.") {
+  c(sprintf("# Generated from Rust impl `%s` (shared.rs:10:6)", type),
+    sprintf("# %s::new (shared.rs:2:4)", type), paste("#' @name", type), doc,
+    paste(type, "<- new.env(parent = emptyenv())"))
+}
+shared_rows <- function(...) {
+  writeLines(c(shared("tick"), ...), file.path(pkg, "R/shared.R"))
+  x <- inventory(pkg, "shared.R")
+  x[x$file == "shared.rs", ]
+}
+writeLines(c("\\name{lost}", "\\arguments{\\item{n}{Other text.}}"), file.path(pkg, "man/lost.Rd"))
+partial <- shared_rows(shared("lost"), shared("absent"), shared("silent", "#' @noRd"),
+                       shared("blank", character()))
+stopifnot(nrow(partial) == 1L, partial$status == "review expansion")
+output <- capture.output(report_inventory(partial, report))
+stopifnot(startsWith(output[1L], "1 "), identical(output[-1L], readLines(report)),
+          grepl("lost.*review Rd", output[2L]), grepl("absent.*no topic", output[2L]),
+          grepl("blank.*review wrapper", output[2L]), !grepl("silent|tick", output[2L]))
+stopifnot(shared_rows(shared("silent", "#' @noRd"))$status == "rendered")

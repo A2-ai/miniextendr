@@ -114,7 +114,11 @@ wrapper_index <- function(path) {
   origin <- grep("^\\s*# .*\\([^()]+\\.rs:[0-9]+:[0-9]+\\)$", lines)
   loc <- sub("^.*\\(([^()]+\\.rs):([0-9]+):[0-9]+\\)$", "\\1:\\2", lines[origin])
   loc <- basename(loc)
-  by_line <- split(block[origin], loc)
+  by_line <- split(seq_along(origin), loc)
+  # Group each expansion by its generated owner, not its class system:
+  # two types can use the same system. Split impls of one type belong together.
+  owners <- sub("^# Generated from Rust (.*) \\([^()]+\\.rs:[0-9]+:[0-9]+\\)$", "\\1", lines[header])
+  owner <- c("unattributed", owners)[1L + cumsum(header)[origin]]
   groups <- split(lines, block)
   fragment <- function(group) {
     comments <- sub("^\\s*#' *", "", grep("^\\s*#'", group, value = TRUE))
@@ -144,7 +148,7 @@ wrapper_index <- function(path) {
   # Index only that header (not its methods) by each impl's own location.
   impl <- grep("^# Generated from Rust impl `[^`]+` \\(", lines[origin])
   classes <- sub("^# Generated from Rust impl `([^`]+)` .*", "\\1", lines[origin[impl]])
-  class_docs <- list()
+  class_docs <- vector("list", length(origin))
   for (indices in split(impl, classes)) {
     if (length(indices) < 2L) next
     for (index in indices) {
@@ -155,7 +159,7 @@ wrapper_index <- function(path) {
       comments <- group[seq_len(end - 1L)]
       if (!any(startsWith(comments, "#' @name "))) next
       docs <- fragment(comments)
-      for (key in loc[indices]) class_docs[[key]] <- docs
+      class_docs[indices] <- list(docs)
       break
     }
   }
@@ -163,9 +167,12 @@ wrapper_index <- function(path) {
     # Do not fall back to another function in the same source file. In
     # particular, many functions use the same short parameter description.
     key <- paste(basename(file), line, sep = ":")
-    hits <- fragments[as.character(unique(by_line[[key]]))]
-    if (!is.null(class_docs[[key]])) hits <- c(hits, list(class_docs[[key]]))
-    hits
+    indices <- by_line[[key]]
+    if (!length(indices)) return(list())
+    lapply(split(indices, owner[indices]), function(ids) {
+      hits <- fragments[as.character(unique(block[origin[ids]]))]
+      c(hits, Filter(Negate(is.null), class_docs[ids]))
+    })
   }
   list(lookup = lookup, titles = titles, system = system_index(lines, header, origin, loc))
 }
@@ -247,10 +254,7 @@ inventory <- function(package, wrapper) {
   if (is.null(tags)) return(NULL)
   blocks <- wrapper_index(file.path(package, "R", wrapper))
   pages <- page_index(package)
-  classify <- function(file, declaration, marker, tag) {
-    if (!nzchar(marker)) return("directive")
-    candidates <- blocks$lookup(file, declaration)
-    if (!length(candidates)) return("no origin")
+  classify <- function(candidates, marker, tag) {
     if (all(vapply(candidates, `[[`, logical(1), "suppressed"))) return("noRd")
     matched <- Filter(function(block) grepl(marker, block$text, fixed = TRUE), candidates)
     if (!length(matched)) return("review wrapper")
@@ -264,8 +268,27 @@ inventory <- function(package, wrapper) {
     if (!length(page$text)) return("no topic")
     "review Rd"
   }
-  tags$status <- mapply(classify, tags$file, tags$declaration, tags$marker, tags$tag,
-                        USE.NAMES = FALSE)
+  check_tag <- function(file, declaration, marker, tag) {
+    if (!nzchar(marker)) return("directive")
+    expansions <- blocks$lookup(file, declaration)
+    if (!length(expansions)) return("no origin")
+    vapply(expansions, classify, character(1), marker = marker, tag = tag)
+  }
+  checks <- Map(check_tag, tags$file, tags$declaration, tags$marker, tags$tag)
+  # Keep a single report row per source tag, listing every affected owner.
+  problems <- c("review wrapper", "review Rd", "no topic")
+  tags$detail <- vapply(checks, function(x) {
+    failures <- x[x %in% problems]
+    if (length(x) < 2L || !length(failures)) return("")
+    paste(names(failures), failures, sep = ": ", collapse = "; ")
+  }, character(1))
+  tags$status <- vapply(checks, function(x) {
+    if (length(x) == 1L) return(x)
+    if (any(x %in% problems)) return("review expansion")
+    if (all(x == "noRd")) return("noRd")
+    if (any(x == "shared title")) return("shared title")
+    "rendered"
+  }, character(1))
   tags$system <- blocks$system(tags$file, tags$declaration)
   tags$feature <- unname(disabled_modules(package)[tags$file])
   tags$status[tags$status == "no origin" & !is.na(tags$feature)] <- "feature disabled"
@@ -284,10 +307,12 @@ inventory <- function(package, wrapper) {
 report_inventory <- function(rows, report = NULL) {
   if (is.null(rows) || !nrow(rows)) stop("No authored tags found")
   status <- ifelse(rows$status == "feature disabled", paste0(rows$status, ": ", rows$feature), rows$status)
+  expanded <- nzchar(rows$detail)
+  status[expanded] <- paste(status[expanded], rows$detail[expanded], sep = ": ")
   details <- sprintf("%s/src/rust/%s:%d [%s] [%s] @%s %s", rows$package, rows$file,
                      rows$line, status, rows$system, rows$tag, rows$body)
   if (!is.null(report)) writeLines(details, report, useBytes = TRUE)
-  missing <- rows$status %in% c("review wrapper", "review Rd", "no topic")
+  missing <- rows$status %in% c("review wrapper", "review Rd", "no topic", "review expansion")
   cat(sum(missing), "authored roxygen tag(s) not found in the wrappers or help\n")
   writeLines(details[missing])
 }
