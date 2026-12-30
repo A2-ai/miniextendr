@@ -189,15 +189,18 @@ $(WRAPPERS_INPUTS): FORCE_CARGO
 # cannot dyn.load, so the build uses the files a host install generated. The
 # test is a shell `if`, not a make conditional, so this Makevars stays portable
 # POSIX make (no "SystemRequirements: GNU make").
-$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS)
-	@if [ "$(IS_WASM_INSTALL)" = "true" ]; then \
+# Make 3.81 compares whole seconds. Even when no file is newer ($? may
+# include the phony prerequisite), compare against the last successful pass.
+$(WRAPPERS_STAMP): $(SHLIB) $(WRAPPERS_R) $(FEATURES_RECORD) $(WRAPPERS_INPUTS) FORCE_CARGO
+	@case "$?" in ''|FORCE_CARGO) \
+	  if [ -f "$(WRAPPERS_R)" ] && [ -f "$(FEATURES_RECORD)" ] && cmp -s "$(WRAPPERS_INPUTS)" "$@"; then exit 0; fi ;; \
+	esac; \
+	if [ "$(IS_WASM_INSTALL)" = "true" ]; then \
 	  echo "wasm32 install: using the pre-generated R/@PACKAGE_NAME@-wrappers.R and src/rust/wasm_registry.rs"; \
 	else \
 	  echo "Generating R wrappers from $(SHLIB)"; \
 	  MINIEXTENDR_WRAPPER_GEN=1 "$(R_HOME)/bin$(R_ARCH)/Rscript" ../tools/write-wrappers.R "$(SHLIB)" "$(IS_TARBALL_INSTALL)" "$(CARGO_FEATURES_FLAG)"; \
-	fi
-	@mkdir -p "$(ABS_TOP_SRCDIR)/rust-target"
-	@touch "$(WRAPPERS_STAMP)"
+	fi && cp "$(WRAPPERS_INPUTS)" "$@"
 
 $(WRAPPERS_R):
 $(FEATURES_RECORD):
