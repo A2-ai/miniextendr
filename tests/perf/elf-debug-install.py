@@ -98,7 +98,7 @@ def main(root):
                CARGO_TARGET_DIR=str(root/'cargo'), R_PROFILE_USER='/dev/null')
     config.write_text('override SHLIB_LD := python3 '+str(Path(__file__).resolve())+
                       ' record '+str(root/'args')+' $(SHLIB_LD) -fuse-ld=bfd\n'
-                      'override CFLAGS += -g\n$(info R_STRIP_SHARED_LIB=$(R_STRIP_SHARED_LIB))\n')
+                      'override CFLAGS += -g\n$(file >'+str(root/'strip-setting')+',$(R_STRIP_SHARED_LIB))\n')
     sp.run(['bash','./configure'],cwd=pkg,env=env,check=True)
     ref = files = None
     for mode, flags, extra in [('default', [], {}), ('r-strip',['--strip'],{}),
@@ -109,6 +109,7 @@ def main(root):
         sp.run(['R','CMD','INSTALL','--no-configure','--library='+str(lib),*flags,pkg],
                env={**env,**extra},check=True)
         dll = lib/'mxbench/libs/mxbench.so'
+        print('R_STRIP_SHARED_LIB='+ (root/'strip-setting').read_text().strip(),mode)
         ref = inspect(dll, 'bfd-'+mode, ref)
         artifacts = (BENCH['archive_hash'](src),(src/'mxbench.so').read_bytes(),
                      (pkg/'R/mxbench-wrappers.R').read_bytes(), (src/'rust/wasm_registry.rs').read_bytes())
