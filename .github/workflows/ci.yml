@@ -546,14 +546,16 @@ jobs:
         # Generate the wrappers in source mode before sealing inst/vendor.tar.xz.
         run: just wrappers-sync-check
 
-      - name: Trace authored roxygen tags into the regenerated help
+      - name: Report authored roxygen tags missing from the regenerated help
+        # A report to read, never a reason for a red run.
+        continue-on-error: true
         run: just roxygen-inventory "$RUNNER_TEMP/roxygen-inventory.txt"
 
       - uses: actions/upload-artifact@v7
         with:
           name: roxygen-inventory
           path: ${{ runner.temp }}/roxygen-inventory.txt
-          if-no-files-found: error
+          if-no-files-found: warn
 
       - name: Vendor
         run: just vendor

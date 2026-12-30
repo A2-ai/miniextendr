@@ -1,8 +1,9 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7166
+assertion_line: 7227
 expression: generate_s7_r_wrapper(&parsed)
 ---
+# Range::new (<unspecified>:1:1)
 #' @title Range S7 Class
 #' @name Range
 #' @rdname Range

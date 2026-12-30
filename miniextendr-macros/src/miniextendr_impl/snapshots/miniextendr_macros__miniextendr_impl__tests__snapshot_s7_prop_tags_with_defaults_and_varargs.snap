@@ -1,15 +1,16 @@
 ---
 source: miniextendr-macros/src/miniextendr_impl/tests.rs
-assertion_line: 7219
+assertion_line: 7280
 expression: generate_s7_r_wrapper(&parsed)
 ---
+# WithDefaults::new (<unspecified>:1:1)
 #' @title WithDefaults S7 Class
 #' @name WithDefaults
 #' @rdname WithDefaults
+#' @param name Character name.
 #' @importFrom S7 new_class class_any new_object S7_object new_generic method new_property class_character
 #' @export
 #' @details \code{WithDefaults()}: Constructor with defaults.
-#' @param name Character name.
 #' @param scale (undocumented)
 #' @param mode (undocumented)
 #' @param .ptr Internal pointer (used by static methods, not for direct use).

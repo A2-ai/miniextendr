@@ -662,6 +662,13 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
 
     let imports = format!("@importFrom S7 {}", import_parts.join(" "));
 
+    // Inline constructors share the class roxygen block. Give the block
+    // both source locations, just as a standalone constructor has its own.
+    let ctor = parsed_impl.constructor_context();
+    if let Some(ctx) = &ctor {
+        lines.push(ctx.source_comment(type_ident));
+    }
+
     // Class definition with documentation
     let class_docs = ClassDocBuilder::new(&class_name, type_ident, class_doc_tags, "S7")
         .with_imports(&imports)
@@ -676,7 +683,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
     // constructor inside new_class().
     // Skip if class has @noRd
     if !class_has_no_rd {
-        if let Some(ctx) = parsed_impl.constructor_context() {
+        if let Some(ctx) = &ctor {
             // The inline constructor has no roxygen block of its own. Keep
             // the class description and page tags; describe construction in
             // Details. Parameters still follow the class-first policy below.
@@ -712,8 +719,9 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
                 // Check if documented in the constructor method's doc_tags
                 let ctor_tag = crate::roxygen::find_param_tag(&ctx.method.doc_tags, param_name);
                 if let Some(tag) = ctor_tag {
-                    // A wrapped `@param` keeps every line inside the block.
-                    crate::roxygen::push_roxygen_tags_str(&mut lines, &[tag.as_str()]);
+                    // Record authored arguments with the class docs so the
+                    // writer suppresses later member defaults on this page.
+                    crate::roxygen::push_roxygen_tags_str(&mut w.class_docs, &[tag.as_str()]);
                 } else if crate::roxygen::params_documented_elsewhere(
                     class_doc_tags,
                     Some(&class_name),
@@ -755,17 +763,16 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         // @param and must NOT also receive @prop — roxygen2 8.0.0 treats @param /
         // @prop as disjoint sets (constructor formals → @param; getter/setter-only
         // props → @prop). Collect the constructor-formal names and skip them here.
-        let constructor_param_names: std::collections::HashSet<String> =
-            if let Some(ctx) = parsed_impl.constructor_context() {
-                ctx.params
-                    .split(", ")
-                    .filter(|p| !p.is_empty())
-                    .map(|p| p.split('=').next().unwrap_or(p).trim().to_string())
-                    .filter(|n| n != ".ptr" && n != "...")
-                    .collect()
-            } else {
-                std::collections::HashSet::new()
-            };
+        let constructor_param_names: std::collections::HashSet<String> = if let Some(ctx) = &ctor {
+            ctx.params
+                .split(", ")
+                .filter(|p| !p.is_empty())
+                .map(|p| p.split('=').next().unwrap_or(p).trim().to_string())
+                .filter(|n| n != ".ptr" && n != "...")
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         for prop in properties.values() {
             if constructor_param_names.contains(&prop.name) {
                 continue; // already documented as @param above
@@ -970,7 +977,7 @@ pub fn generate_s7_class(parsed_impl: &ParsedImpl) -> super::ClassWrapper {
         }
     };
 
-    if let Some(ctx) = parsed_impl.constructor_context() {
+    if let Some(ctx) = &ctor {
         let ctor_preconditions = ctx.precondition_checks();
         let ctor_match_arg = ctx.match_arg_prelude();
         let params_with_ptr = if ctx.params.is_empty() {

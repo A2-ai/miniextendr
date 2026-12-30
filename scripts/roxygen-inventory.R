@@ -3,6 +3,9 @@
 read_doc <- function(path) readLines(path, warn = FALSE, encoding = "UTF-8")
 words <- function(x) {
   # Markdown, escapes and Rd formatting differ, but keep the words in order.
+  # Strip the wrapper around inline HTML and the destination of an Rd link.
+  x <- gsub("\\if{html}{\\out{", "", x, fixed = TRUE)
+  x <- gsub("\\\\link\\[[^]]+\\]\\{", "", x)
   x <- gsub("\\\\[a-zA-Z]+\\{", "", x)
   trimws(gsub("[^[:alnum:]]+", " ", x))
 }
@@ -27,10 +30,25 @@ source_tags <- function(path) {
   }, character(1))
   prose <- tag %in% c("param", "field", "describeIn", "title", "description", "details",
                       "return", "returns", "examples", "concept", "section")
-  marker <- body
-  named <- tag %in% c("param", "field", "describeIn")
+  # Rust-only reference and inline links keep their labels, not their paths.
+  marker <- gsub("\\[([^][]+)\\]\\[(crate|self|Self|super)::[^]]+\\]", "\\1", body)
+  marker <- gsub("\\[([^][]+)\\]\\((crate|self|Self|super)::[^()]*(\\(\\))?\\)", "\\1", marker)
+  # Include field names: both @field and the rendered item lead with the name.
+  named <- tag %in% c("param", "describeIn")
   marker[named] <- sub("^\\S+\\s*", "", marker[named])
-  data.frame(file = sub("^.*/src/rust/", "", path), line = at, declaration, tag, body,
+  # A struct field and the impl following it can both document the same
+  # binding. Distinguish the fallback on the actual field from the impl tag.
+  field_default <- logical(length(at))
+  for (i in which(tag == "field" & !is.na(declaration))) {
+    previous <- findInterval(at[i], decl)
+    if (previous == 0L) next
+    owner <- sub("^.*\\bstruct +(\\w+).*", "\\1", lines[decl[previous]])
+    if (!startsWith(trimws(lines[declaration[i]]), paste("impl", owner, "{"))) next
+    name <- sub("\\s.*", "", body[i])
+    between <- trimws(lines[seq.int(at[i] + 1L, declaration[i])])
+    field_default[i] <- any(startsWith(between, paste0("pub ", name, ":")))
+  }
+  data.frame(file = sub("^.*/src/rust/", "", path), line = at, declaration, tag, body, field_default,
              marker = ifelse(prose, words(marker), ""))
 }
 
@@ -43,22 +61,53 @@ wrapper_index <- function(path) {
   loc <- basename(loc)
   by_line <- split(block[origin], loc)
   groups <- split(lines, block)
-  fragments <- lapply(groups, function(group) {
+  fragment <- function(group) {
     comments <- sub("^\\s*#' *", "", grep("^\\s*#'", group, value = TRUE))
     page <- grep("^@(rdname|name|describeIn) +", comments, value = TRUE)
     binding <- grep("^[^ #]+ <- ", group, value = TRUE)
     list(text = words(paste(comments, collapse = " ")),
          targets = unique(c(sub("^@\\w+ +([^ ]+).*", "\\1", page),
                             gsub("`", "", sub(" <- .*", "", binding)))),
-         shared = any(startsWith(page, "@rdname ")),
+         titles = words(sub("^@title +", "", grep("^@title +", comments, value = TRUE))),
          suppressed = any(comments == "@noRd"))
-  })
-  function(file, line) {
+  }
+  fragments <- lapply(groups, fragment)
+  # A shared page can render only one of several wrapper titles. Require
+  # the winning title on this topic, not just the presence of @rdname.
+  titles <- list()
+  for (part in fragments) {
+    if (!length(part$titles)) next
+    for (topic in part$targets) titles[[topic]] <- c(titles[[topic]], part$titles)
+  }
+
+  # Multiple impl headers refer to a single class documentation block.
+  # Index only that header (not its methods) by each impl's own location.
+  impl <- grep("^# Generated from Rust impl `[^`]+` \\(", lines[origin])
+  classes <- sub("^# Generated from Rust impl `([^`]+)` .*", "\\1", lines[origin[impl]])
+  class_docs <- list()
+  for (indices in split(impl, classes)) {
+    if (length(indices) < 2L) next
+    for (index in indices) {
+      group <- groups[[as.character(block[origin[index]])]][-1L]
+      # A constructor origin can precede the class comment.
+      if (length(group) && startsWith(group[1L], "# ")) group <- group[-1L]
+      end <- match(FALSE, startsWith(group, "#'"), nomatch = length(group) + 1L)
+      comments <- group[seq_len(end - 1L)]
+      if (!any(startsWith(comments, "#' @name "))) next
+      docs <- fragment(comments)
+      for (key in loc[indices]) class_docs[[key]] <- docs
+      break
+    }
+  }
+  lookup <- function(file, line) {
     # Do not fall back to another function in the same source file. In
     # particular, many functions use the same short parameter description.
-    keys <- by_line[[paste(basename(file), line, sep = ":")]]
-    fragments[as.character(unique(keys))]
+    key <- paste(basename(file), line, sep = ":")
+    hits <- fragments[as.character(unique(by_line[[key]]))]
+    if (!is.null(class_docs[[key]])) hits <- c(hits, list(class_docs[[key]]))
+    hits
   }
+  list(lookup = lookup, titles = titles)
 }
 
 page_index <- function(package) {
@@ -70,7 +119,13 @@ page_index <- function(package) {
   })
   names_for <- split(rep(seq_along(paths), lengths(aliases)), unlist(aliases))
   text <- vapply(pages, function(lines) words(paste(lines, collapse = " ")), character(1))
-  function(targets) text[unique(unlist(names_for[targets], use.names = FALSE))]
+  titles <- vapply(pages, function(lines) {
+    words(paste(lines[startsWith(lines, "\\title{")], collapse = " "))
+  }, character(1))
+  function(targets) {
+    ids <- unique(unlist(names_for[targets], use.names = FALSE))
+    list(text = text[ids], titles = titles[ids])
+  }
 }
 
 inventory <- function(package, wrapper) {
@@ -87,39 +142,51 @@ inventory <- function(package, wrapper) {
   pages <- page_index(package)
   classify <- function(file, declaration, marker, tag) {
     if (!nzchar(marker)) return("directive")
-    candidates <- blocks(file, declaration)
+    candidates <- blocks$lookup(file, declaration)
     if (!length(candidates)) return("no origin")
     if (all(vapply(candidates, `[[`, logical(1), "suppressed"))) return("noRd")
     matched <- Filter(function(block) grepl(marker, block$text, fixed = TRUE), candidates)
     if (!length(matched)) return("review wrapper")
     targets <- unique(unlist(lapply(matched, `[[`, "targets")))
-    text <- pages(targets)
-    if (any(grepl(marker, text, fixed = TRUE))) return("rendered")
+    page <- pages(targets)
+    if (tag == "title") {
+      if (marker %in% page$titles) return("rendered")
+      if (any(page$titles %in% unlist(blocks$titles[targets]))) return("shared title")
+    } else if (any(grepl(marker, page$text, fixed = TRUE))) return("rendered")
     if (all(vapply(matched, `[[`, logical(1), "suppressed"))) return("noRd")
-    if (!length(text)) return("no topic")
-    if (tag == "title" && any(vapply(matched, `[[`, logical(1), "shared"))) return("shared title")
+    if (!length(page$text)) return("no topic")
     "review Rd"
   }
   tags$status <- mapply(classify, tags$file, tags$declaration, tags$marker, tags$tag,
                         USE.NAMES = FALSE)
+  # An explicit impl tag wins only if its replacement actually rendered.
+  fields <- tags$tag == "field"
+  keys <- paste(tags$file, tags$declaration, sub("\\s.*", "", tags$body))
+  explicit <- fields & !tags$field_default & tags$status == "rendered"
+  tags$status[tags$field_default & keys %in% keys[explicit]] <- "overridden field"
   tags$package <- package
   tags
 }
 
-# This is a review report, not a byte-for-byte contract: cfgs can omit a
-# declaration, several tags can merge, and markdown and templates can rewrite
-# text. check-roxygen.R is the blocking check for specific known destinations.
+# A report to read, not a gate: reworded markdown or a template can change the
+# text without losing it. check-roxygen.R fails on specific known destinations.
+# Only compare prose with an active wrapper origin; a cfg can omit the declaration.
+report_inventory <- function(rows, report = NULL) {
+  if (is.null(rows) || !nrow(rows)) stop("No authored tags found")
+  details <- sprintf("%s/src/rust/%s:%d [%s] @%s %s", rows$package, rows$file,
+                     rows$line, rows$status, rows$tag, rows$body)
+  if (!is.null(report)) writeLines(details, report, useBytes = TRUE)
+  missing <- rows$status %in% c("review wrapper", "review Rd", "no topic")
+  cat(sum(missing), "authored roxygen tag(s) not found in the wrappers or help\n")
+  writeLines(details[missing])
+}
+
 if (sys.nframe() == 0L) {
   args <- commandArgs(trailingOnly = TRUE)
   if (length(args) > 1L) stop("usage: Rscript scripts/roxygen-inventory.R [report.txt]")
   rows <- rbind(inventory("rpkg", "miniextendr-wrappers.R"),
                 inventory("tests/cross-package/producer.pkg", "producer.pkg-wrappers.R"),
                 inventory("tests/cross-package/consumer.pkg", "consumer.pkg-wrappers.R"))
-  if (is.null(rows) || !nrow(rows)) stop("No authored tags found")
-  print(addmargins(table(rows$tag, rows$status)))
-  cat("Review candidates (including transformed text):\n")
-  details <- sprintf("%s/src/rust/%s:%d [%s] @%s %s", rows$package, rows$file,
-                     rows$line, rows$status, rows$tag, rows$body)
-  writeLines(details[startsWith(rows$status, "review") | rows$status == "no topic"])
-  if (length(args)) writeLines(details, args[[1L]], useBytes = TRUE)
+  if (!is.null(rows)) print(addmargins(table(rows$tag, rows$status)))
+  report_inventory(rows, if (length(args)) args[[1L]])
 }
