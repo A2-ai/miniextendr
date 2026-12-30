@@ -321,7 +321,8 @@ Key design decisions:
    so a `.so` linked from a *different* configuration can be newer than the
    archive and make would skip the link (#1498). The link therefore also
    depends on `rust-target/.miniextendr-link-config`, a copy of the configured
-   `src/Makevars` that is refreshed only when its contents change. Any
+   `src/Makevars` plus a checksum of the final linker arguments on ELF release
+   builds. The stamp is refreshed only when its contents change. Any
    configuration change relinks and regenerates the wrappers; a no-op install
    leaves the `.so` untouched.
 
@@ -337,13 +338,16 @@ with the archive member containing the registrations still included.
   unexported-symbols list and `-dead_strip`.
 - On native GNU/Linux release builds, `nm` and `c++filt` supply the names for
   an ELF version script. Only those names become local, letting `--gc-sections`
-  discard unreachable code. Linux development builds and cross links skip this
-  step.
+  discard unreachable code. If the package or user supplies `--version-script`
+  in the link flags (for example, `PKG_LIBS += -Wl,--version-script=exports.map`),
+  miniextendr leaves that script in control and adds no localization flags.
+  GNU ld cannot combine the generated anonymous script with another script.
+  Linux development builds and cross links skip this step.
 
 If the tools cannot identify Rust symbols, the response file passes no flags.
-To compare with an ordinary link, or if you supply your own ELF version script,
-set `MINIEXTENDR_DEAD_STRIP=0` when running `R CMD INSTALL`. This setting has no
-effect on Windows or webR.
+To compare with an ordinary link, or if a custom driver or response file hides
+an ELF version script from Make, set `MINIEXTENDR_DEAD_STRIP=0` when running
+`R CMD INSTALL`. This setting has no effect on Windows or webR.
 
 ### Our Makevars.win (Windows)
 
