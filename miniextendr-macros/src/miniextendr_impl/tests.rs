@@ -5615,7 +5615,7 @@ fn s7_setter_return_type_decides_where_the_value_goes() {
         ("r6", "&self, value: f64) -> Self"),
         ("r6", "&mut self, value: f64) -> f64"),
     ] {
-        let err = class(attr, sig).err().expect(sig).to_string();
+        let err = class(attr, sig).expect_err(sig).to_string();
         assert!(err.contains("would be dropped"), "{sig}: {err}");
     }
 }
