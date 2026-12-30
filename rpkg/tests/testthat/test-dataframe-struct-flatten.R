@@ -8,6 +8,13 @@
 
 # region: basic — 1 row -------------------------------------------------------
 
+test_that("edited companion lengths are reported together as a conversion error", {
+  err <- tryCatch(miniextendr:::flat_unequal_companion(), error = identity)
+  expect_identical(err$kind, "result_err")
+  expect_match(conditionMessage(err), 'column "a" has length 1 (expected 2)', fixed = TRUE)
+  expect_match(conditionMessage(err), 'column "b" has length 0 (expected 2)', fixed = TRUE)
+})
+
 test_that("struct-in-struct flatten — 1 row: prefixed inner columns", {
   df <- flat_basic_1row()
   expect_s3_class(df, "data.frame")

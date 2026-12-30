@@ -109,24 +109,25 @@ pub(super) fn companion_impls(
     });
     quote! {
         impl #impl_generics ::miniextendr_api::dataframe::ColumnSource for #df_name #ty_generics #where_clause {
-            fn into_column_list(self) -> ::miniextendr_api::List {
-                #column_list
+            fn into_column_list(self) -> ::core::result::Result<::miniextendr_api::List, ::miniextendr_api::DataFrameError> {
+                ::core::result::Result::Ok({ #column_list })
             }
         }
         impl #impl_generics ::miniextendr_api::IntoR for #df_name #ty_generics #where_clause {
-            type Error = ::core::convert::Infallible;
+            type Error = ::miniextendr_api::DataFrameError;
 
             #[inline]
             fn try_into_sexp(self) -> ::core::result::Result<::miniextendr_api::SEXP, Self::Error> {
-                ::miniextendr_api::IntoR::try_into_sexp(
-                    ::miniextendr_api::dataframe::ColumnSource::into_column_list(self)
+                ::core::result::Result::map(
+                    ::miniextendr_api::dataframe::ColumnSource::into_column_list(self),
+                    ::miniextendr_api::IntoR::into_sexp,
                 )
             }
         }
         impl #impl_generics ::miniextendr_api::IntoDataFrame for #df_name #ty_generics #where_clause {
             fn into_dataframe(self) -> ::core::result::Result<::miniextendr_api::DataFrame, ::miniextendr_api::DataFrameError> {
                 ::miniextendr_api::dataframe::adopt_column_list(
-                    ::miniextendr_api::dataframe::ColumnSource::into_column_list(self)
+                    ::miniextendr_api::dataframe::ColumnSource::into_column_list(self)?
                 )
             }
         }

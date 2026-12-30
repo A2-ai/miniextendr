@@ -1659,6 +1659,14 @@ serde columnar path (`serde::vec_to_dataframe` and friends) produces the same
 `DataFrame` handle — there is no separate `ColumnarDataFrame` type; the
 naming convergence was completed in #783.
 
+If you edit a companion's public vectors before conversion, keep their outer
+lengths equal. The first stored column (the tag for a tagged enum) sets the row
+count. `into_dataframe()` and `try_into_sexp()` return
+`DataFrameError::UnequalLengths` with every mismatched column and its actual
+length. This includes nested fields and `expand` fields, even if they produce
+no R columns. Individual rows of an `expand` field can still have different
+widths.
+
 ## Feature flags
 
 - **Base functionality**: no features required.
