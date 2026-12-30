@@ -184,6 +184,14 @@ impl<T: MapElement> RVector<T> {
                     let offset = start + chunk * BLOCK;
                     let mut left = x.read_region::<T>(offset, &mut lhs[..out.len()]);
                     let mut right = y.read_region::<V>(offset, &mut rhs[..out.len()]);
+                    // Clean producer blocks still need both codecs: an admitted
+                    // R slot can fail conversion even when its producer succeeded.
+                    if left.0.is_empty() && right.0.is_empty() {
+                        for (i, slot) in out.iter_mut().enumerate() {
+                            pair(offset + i, &T::decode(lhs[i]), &V::decode(rhs[i]), slot);
+                        }
+                        continue;
+                    }
                     for (i, slot) in out.iter_mut().enumerate() {
                         pair(
                             offset + i,
@@ -625,7 +633,11 @@ impl Rejected {
         source.with_fill(|input, fill| fill.read_into(input, start, dst, &mut report))
     }
 
+    #[inline]
     pub(super) fn decode<T: Codec>(&mut self, i: usize, raw: T::Raw) -> Result<T, SexpError> {
+        if self.0.is_empty() {
+            return T::decode(raw);
+        }
         match self.0.remove(&i) {
             Some(e) => Err(e),
             None => T::decode(raw),

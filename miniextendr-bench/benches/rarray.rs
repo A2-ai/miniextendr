@@ -139,6 +139,24 @@ fn lazy_steps_get(bencher: divan::Bencher, steps: usize) {
     bencher.bench_local(|| divan::black_box(&v).get(500).unwrap());
 }
 
+/// Decode whole blocks through an existing chain. Zero steps measures the fold alone.
+#[divan::bench(args = [0usize, 1, 4])]
+fn lazy_steps_fold(bencher: divan::Bencher, steps: usize) {
+    in_wrapper(|| {
+        let mut v = (0..262_144)
+            .map(|_| 1.0_f64)
+            .collect::<miniextendr_api::RVector<_>>();
+        for _ in 0..steps {
+            v = v.map(|x| x + 1.0);
+        }
+        bencher.bench_local(|| {
+            divan::black_box(&v)
+                .try_fold(0.0, |sum, x| Ok(sum + x))
+                .unwrap()
+        });
+    });
+}
+
 // Compare the same dot product, including creation of the temporary lazy map
 // but not input construction. Keep the two columns distinct.
 fn dot_inputs(n: usize) -> (miniextendr_api::RVector<f64>, miniextendr_api::RVector<f64>) {
