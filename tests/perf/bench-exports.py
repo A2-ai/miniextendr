@@ -151,6 +151,31 @@ def archive_hash(src):
     return hashlib.sha256((Path(libdir) / 'libmxbench.a').read_bytes()).digest()
 
 
+def check_version_scripts(pkg, env, nm, localized):
+    """Change only Make-time options on a warm link, without reconfiguring."""
+    src = pkg / 'src'
+    user = pkg.parent / 'Makevars.user'
+    response = pkg / 'rust-target/rust-link.rsp'
+    flags = response.read_bytes()
+    for tag, option, hidden in (
+        ('PKG_1', 'PKG_LIBS += -Wl,--version-script=package.map', '_ReaderForPackage'),
+        ('', 'LDFLAGS += -Wl,--version-script,package.map', '_ReaderFromArchive'),
+        ('', '', None),
+    ):
+        if hidden:
+            (src / 'package.map').write_text(f'{tag} {{ local: {hidden}; }};\n')
+        user.write_text(option + '\n')
+        run(pkg, dict(env, R_MAKEVARS_USER=str(user)), src, 'R', 'CMD', 'SHLIB',
+            '-o', 'mxbench.so', 'stub.c', 'probe.c')
+        run(pkg, env, pkg, 'Rscript', '--vanilla', str(HERE / 'check-exports.R'), '2', '0')
+        names = set(subprocess.check_output([*nm, src / 'mxbench.so'], text=True).splitlines())
+        if hidden:
+            if response.read_bytes() or names & localized != localized - {hidden}:
+                raise ValueError(f'Package version script did not take precedence: {option}')
+        elif not flags or response.read_bytes() != flags or names != localized:
+            raise ValueError('Rust localization not restored after removing the package script')
+
+
 def footprint(work, runtime, elf):
     """Measure the fixed cost without a byte threshold tied to a Rust toolchain."""
     pkg = scaffold(work, runtime, 'standalone')
@@ -197,6 +222,8 @@ def footprint(work, runtime, elf):
                     localized = names
                     expected = wrappers
                     digest = archive_hash(src)
+                    if n:
+                        check_version_scripts(pkg, env, nm, localized)
                 else:
                     public = names - rust_symbols(names)
                     if archive_hash(src) != digest:
