@@ -128,13 +128,13 @@
     for (method_name in names(obj)) {
       method <- obj[[method_name]]
       if (is.function(method)) {
-        if (isTRUE(attr(method, ".__mx_instance__"))) {
+        bound[[method_name]] <- if (isTRUE(attr(method, ".__mx_instance__"))) {
           local({
             m <- method
-            bound[[method_name]] <<- function(...) m(self, ...)
+            function(...) m(self, ...)
           })
         } else {
-          bound[[method_name]] <- method
+          method
         }
       }
     }
