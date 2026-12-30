@@ -171,6 +171,14 @@ test_that("cached feature switches relink libraries and regenerate wrappers", {
     description <- file.path(pkg, "DESCRIPTION")
     writeLines(sub("^Description: ", "Description: Edited. ", readLines(description)), description)
     writeLines("unrelated notes", file.path(pkg, "NOTES.md"))
+    if (layout == "standalone") {
+      # Reproduce Make 3.81's whole-second tie without racing the clock. Stage
+      # the new checksums but keep the stamp from the previous successful run.
+      inputs <- file.path(pkg, "rust-target", ".miniextendr-r-inputs")
+      run("make", c("-f", "Makevars", shQuote(inputs)), file.path(pkg, "src"), "r-inputs")
+      Sys.setFileTime(c(stamp, inputs), file.mtime(inputs))
+      expect_equal(file.mtime(inputs), file.mtime(stamp))
+    }
     untouched(install(FALSE, paste0(layout, "-r-only")), paste(layout, "R-only install"),
               check_inputs = layout != "model")
     settled_time <- file.info(stamp)$mtime
