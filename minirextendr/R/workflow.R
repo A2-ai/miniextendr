@@ -203,9 +203,9 @@ miniextendr_build <- function(path = ".", install = TRUE) {
 
 #' Load a just-compiled package for roxygen2
 #'
-#' Only for Step 4 of [miniextendr_build()]. Makevars deliberately stays newer
-#' than the DLL so a regular `load_all()` checks for changes in Rust. Here the
-#' preceding compile has already made that check and refreshed the wrappers.
+#' Use only immediately after compiling the DLL and refreshing the wrappers,
+#' as in Step 4 of [miniextendr_build()]. Makevars deliberately stays newer
+#' than the DLL so a regular `load_all()` checks for changes in Rust.
 #'
 #' @param path Package root supplied by roxygen2.
 #' @return The environment in which roxygen2 should evaluate documentation.
