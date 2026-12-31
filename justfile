@@ -1202,14 +1202,27 @@ gen-wrappers: _assert-no-vendor-leak
         exit 1
     fi
 
+# Only reuse a DLL generated in this dependency chain. Standalone
+# devtools-document still needs pkgload to check for Rust changes.
+[script("bash", "scripts/with-rpkg-lock.sh", "bash")]
+_document-built-rpkg: gen-wrappers
+    set -euo pipefail
+    Rscript - <<'RS'
+    workflow <- new.env()
+    sys.source("minirextendr/R/workflow.R", envir = workflow)
+    withr::with_envvar(devtools::r_env_vars(), {
+      roxygen2::roxygenise("rpkg", load_code = workflow$load_compiled_package)
+    })
+    RS
+
 # Update exports before R CMD INSTALL test-loads the package.
 [doc("Regenerate rpkg wrappers, document, then install with the updated NAMESPACE")]
-build-rpkg: gen-wrappers devtools-document r-cmd-install
+build-rpkg: _document-built-rpkg r-cmd-install
 
 # Keep wrapper generation, documentation and load checks. Uncompiled R calls
 # can be slower, so reinstall with build-rpkg before benchmarking.
 [doc("Install rpkg for local testing without byte-compiling its R code")]
-build-rpkg-fast: gen-wrappers devtools-document (r-cmd-install "--no-byte-compile")
+build-rpkg-fast: _document-built-rpkg (r-cmd-install "--no-byte-compile")
 
 # Regenerate rpkg's NAMESPACE + man/ with roxygen2 (after gen-wrappers for Rust changes)
 [script("bash", "scripts/with-rpkg-lock.sh", "bash")]
