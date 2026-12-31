@@ -157,6 +157,48 @@ fn lazy_steps_fold(bencher: divan::Bencher, steps: usize) {
     });
 }
 
+// Same values, predicate and positive subtotal. The positive half is either
+// contiguous or interleaved with negatives. Construct the lazy chain once.
+fn signed_chain(alternating: bool) -> miniextendr_api::RVector<f64> {
+    let x = (0..131_072)
+        .map(|i| {
+            let rank = if alternating { i / 2 } else { i % 65_536 };
+            let positive = if alternating { i % 2 == 0 } else { i < 65_536 };
+            f64::from(if positive { rank + 1 } else { -rank - 1 })
+        })
+        .collect::<miniextendr_api::RVector<_>>();
+    x.map(|v| v + 1.0)
+        .map(|v| v * 2.0)
+        .map(|v| v / 2.0)
+        .map(|v| v - 1.0)
+}
+
+#[divan::bench(args = [false, true], sample_size = 1)]
+fn positive_sum_filtered(bencher: divan::Bencher, alternating: bool) {
+    in_wrapper(|| {
+        let x = signed_chain(alternating);
+        bencher.bench_local(|| {
+            divan::black_box(&x)
+                .filter(|v| *v > 0.0)
+                .unwrap()
+                .try_fold(0.0, |sum, v| Ok(sum + v))
+                .unwrap()
+        });
+    });
+}
+
+#[divan::bench(args = [false, true], sample_size = 1)]
+fn positive_sum_direct(bencher: divan::Bencher, alternating: bool) {
+    in_wrapper(|| {
+        let x = signed_chain(alternating);
+        bencher.bench_local(|| {
+            divan::black_box(&x)
+                .try_fold(0.0, |sum, v| Ok(if v > 0.0 { sum + v } else { sum }))
+                .unwrap()
+        });
+    });
+}
+
 // Compare the same dot product, including creation of the temporary lazy map
 // but not input construction. Keep the two columns distinct.
 fn dot_inputs(n: usize) -> (miniextendr_api::RVector<f64>, miniextendr_api::RVector<f64>) {

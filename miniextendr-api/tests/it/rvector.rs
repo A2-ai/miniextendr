@@ -4745,6 +4745,47 @@ fn filter_seeks_across_words_empty_pages_and_a_partial_last_page() {
 }
 
 #[test]
+fn conditional_fold_reads_indexed_values_once_while_a_filter_keeps_positions() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let x = RVector::indexed_fn(513, {
+            let reads = reads.clone();
+            move |i| {
+                reads.borrow_mut().push(i);
+                match i {
+                    1 => f64::R_NA,
+                    3 => f64::NAN,
+                    _ if i.is_multiple_of(2) => 1.0,
+                    _ => -1.0,
+                }
+            }
+        })
+        .unwrap();
+        let total = x
+            .try_fold(0.0, |sum, v| Ok(if v > 0.0 { sum + v } else { sum }))
+            .unwrap();
+        assert_eq!(total, 257.0);
+        assert!(reads.take().into_iter().eq(0..513));
+
+        let mut tested = 0;
+        let positives = x
+            .filter(|v| {
+                tested += 1;
+                *v > 0.0
+            })
+            .unwrap();
+        assert!(reads.take().into_iter().eq(0..513));
+        assert_eq!(
+            positives.try_fold(0.0, |sum, v| Ok(sum + v)).unwrap(),
+            total
+        );
+        assert!(reads.take().into_iter().eq((0..513).step_by(2)));
+        assert_eq!(tested, 513);
+    });
+}
+
+#[test]
 fn selected_map_reads_only_kept_values_and_observes_late_materialization() {
     r_test_utils::with_r_thread(|| {
         use std::{cell::Cell, rc::Rc};
