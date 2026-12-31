@@ -66,22 +66,42 @@ impl<T: super::LazyElement> RVector<T> {
         &self,
         f: impl Fn(T) -> Result<U, E> + 'static,
     ) -> RVector<U> {
-        // SAFETY: the source is rooted by self and has T slots. Only the
-        // private callback reads it, through the R-traced sidecar.
+        let map = Unary::<T, _> {
+            apply: move |v| {
+                f(v).map(U::encode)
+                    .map_err(|e| SexpError::from(e.to_string()))
+            },
+            input: std::marker::PhantomData,
+        };
+        // SAFETY: self roots the admitted T slots. R traces the source sidecar.
+        unsafe { U::mapped(self.as_sexp(), self.len(), map) }
+    }
+}
+
+struct Unary<T, F> {
+    apply: F,
+    input: std::marker::PhantomData<fn(T)>,
+}
+
+impl<T: super::LazyElement, S: RNativeType, F: Fn(T) -> Result<S, SexpError> + 'static> Fill<S>
+    for Unary<T, F>
+{
+    fn read_into(&self, x: SEXP, start: usize, dst: &mut [S], report: &mut Report<'_>) {
+        // SAFETY: try_map attaches the T source; the enclosing reader roots it.
         unsafe {
-            U::mapped(
-                self.as_sexp(),
-                self.len(),
-                move |x, start, dst: &mut [U::Raw], report: &mut Report<'_>| {
-                    T::visit(x, start, dst, |i, value, slot| {
-                        match value.and_then(|v| f(v).map_err(|e| e.to_string().into())) {
-                            Ok(v) => *slot = U::encode(v),
-                            Err(e) => report.push(i, e),
-                        }
-                    });
-                },
-            )
+            T::visit(x, start, dst, |i, value, slot| {
+                match value.and_then(&self.apply) {
+                    Ok(v) => *slot = v,
+                    Err(e) => report.push(i, e),
+                }
+            })
         }
+    }
+
+    fn with_scalar(&self, x: SEXP, visit: &mut dyn FnMut(&Scalar<'_, S>)) -> bool {
+        // SAFETY: same source and lifetime as read_into. Each step still
+        // encodes and decodes the intermediate slot, including NA values.
+        unsafe { T::with_scalar(x, &mut |read| visit(&|i| read(i).and_then(&self.apply))) }
     }
 }
 
@@ -594,20 +614,20 @@ impl Rejected {
         Ok(filled.then_some(failed))
     }
 
-    fn fill<S: RNativeType>(&mut self, source: &Source, start: usize, dst: &mut [S]) -> bool {
-        // Named, because Rust 1.88 drops a closure written inside `Report::Slots`
-        // at the end of that statement.
-        let mut record = |slot: usize, e: SexpError| {
-            // A failed pair can report both sides for the same slot.
-            match self.0.entry(slot) {
-                Entry::Vacant(v) => {
-                    v.insert(e);
-                }
-                Entry::Occupied(mut v) => {
-                    *v.get_mut() = format!("{}; {e}", v.get()).into();
-                }
+    fn record(&mut self, slot: usize, e: SexpError) {
+        // A failed pair can report both sides for the same slot.
+        match self.0.entry(slot) {
+            Entry::Vacant(v) => {
+                v.insert(e);
             }
-        };
+            Entry::Occupied(mut v) => {
+                *v.get_mut() = format!("{}; {e}", v.get()).into();
+            }
+        }
+    }
+
+    fn fill<S: RNativeType>(&mut self, source: &Source, start: usize, dst: &mut [S]) -> bool {
+        let mut record = |slot, e| self.record(slot, e);
         let mut report = Report::Slots(&mut record);
         // Option<i32> admits both INTSXP and REALSXP. Normalize the former
         // to double slots here as in Codec::fill, without crossing back into
@@ -646,6 +666,51 @@ impl Rejected {
 }
 
 impl Source {
+    pub(super) fn with_scalar<T: MapElement>(&self, visit: &mut dyn FnMut(&Scalar<'_, T>)) -> bool {
+        // A later map can ask R for a writable pointer to this intermediate.
+        // Take an owned handle, not a borrow that would block that edit.
+        // SAFETY: the enclosing map roots self. Root its input independently
+        // while the owner is borrowed, before any callback can replace it.
+        let Some(Some(guard)) = (unsafe {
+            with_map(self.0, |input, producer| {
+                let fill = producer.downcast_ref::<Rc<dyn Fill<T::Raw>>>()?;
+                Some((super::RObject::root(input), Rc::clone(fill)))
+            })
+        }) else {
+            return false;
+        };
+        let step = NestedRead::enter();
+        crate::altrep_data::with_data_borrow((guard, step), |((input, fill), _)| {
+            let x = input.as_sexp();
+            let mut decode = |read: &Scalar<'_, T::Raw>| {
+                visit(&|i| {
+                    // A previous callback can publish and edit this intermediate.
+                    if unsafe { self.0.altrep_data2_raw() }.is_nil() {
+                        read(i).and_then(T::decode)
+                    } else {
+                        self.try_one(i)
+                    }
+                });
+            };
+            if !fill.with_scalar(x, &mut decode) {
+                // The innermost step may be any producer, including a zip
+                // with two failures at one slot. Keep its usual diagnostics.
+                decode(&|i| {
+                    let mut raw = [T::Raw::R_NA];
+                    let mut rejected = Rejected::default();
+                    fill.read_into(
+                        x,
+                        i,
+                        &mut raw,
+                        &mut Report::Slots(&mut |j, e| rejected.record(j, e)),
+                    );
+                    rejected.0.remove(&i).map_or(Ok(raw[0]), Err)
+                });
+            }
+        });
+        true
+    }
+
     pub(super) fn try_one<T: MapElement>(&self, i: usize) -> Result<T, SexpError> {
         // A type-changing scalar read needs only one physical input slot.
         // Keep the R encoding boundary (including NA) even on the direct path.
@@ -775,6 +840,8 @@ impl Report<'_> {
     }
 }
 
+pub(super) type Scalar<'a, S> = dyn Fn(usize) -> Result<S, SexpError> + 'a;
+
 // Keep the concrete producer behind the same Rc as a closure. A selection
 // can recognize another Gather without an extra allocation or side table.
 pub trait Fill<S>: Any {
@@ -782,6 +849,11 @@ pub trait Fill<S>: Any {
     // reads. Report failures in producer coordinates without committing any
     // part of the destination. Only read() may hand values to a consumer.
     fn read_into(&self, source: SEXP, start: usize, dst: &mut [S], report: &mut Report<'_>);
+
+    // Return true only if the visitor ran with a prepared chain of maps.
+    fn with_scalar(&self, _source: SEXP, _visit: &mut dyn FnMut(&Scalar<'_, S>)) -> bool {
+        false
+    }
 
     fn read(&self, source: SEXP, start: usize, dst: &mut [S]) -> Result<(), SexpError> {
         let mut errors = ElementErrors::default();
