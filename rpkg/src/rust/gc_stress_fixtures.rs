@@ -7798,12 +7798,19 @@ pub fn gc_stress_rvector_map() {
     assert_eq!(names.string_elt(1), SEXP::charsxp("d"));
     assert_eq!(result.get(3).unwrap(), 7.0);
     assert_eq!(result.try_copy(1..3).unwrap(), [3.0, 5.0]);
+    // Resolve the inner producers once. GC runs inside the first map for
+    // every isolated read, after the inner handles have been dropped.
+    let scattered = result.map(|v| v * 3.0).select(&[3, 0, 2, 0]).unwrap();
+    assert_eq!(scattered.try_copy(..).unwrap(), [21.0, 3.0, 15.0, 3.0]);
     unsafe {
         let values = f64::dataptr_mut(result.as_sexp());
         *values = 11.0;
         miniextendr_api::sys::R_gc();
     }
     assert_eq!(Vec::try_from(&result).unwrap(), [11.0, 3.0, 5.0, 7.0]);
+    drop(result);
+    unsafe { miniextendr_api::sys::R_gc() };
+    assert_eq!(scattered.try_copy(..).unwrap(), [21.0, 33.0, 15.0, 33.0]);
 }
 
 /// Force collections from both inputs and the combining closure, including

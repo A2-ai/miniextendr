@@ -1,5 +1,5 @@
 //! Indexed providers read positions on demand; one-pass sources extend a shared prefix.
-use super::map::Report;
+use super::map::{Report, Scalar};
 use super::{IndexedSource, MapElement, RObject, RString, RVector, RVectorElement};
 use crate::{RNativeType, SEXP, SEXPTYPE, SexpError, SexpExt, sys};
 use std::{
@@ -30,6 +30,11 @@ pub trait Provider: RVectorElement {
             let value = unsafe { RVector::<Self>::read_slot(x, i, true) };
             visit(i, value, slot);
         }
+    }
+
+    // SAFETY: as for visit. Only native producers can lend a scalar reader.
+    unsafe fn with_scalar(_x: SEXP, _visit: &mut dyn FnMut(&Scalar<'_, Self>)) -> bool {
+        false
     }
 
     fn indexed<S: IndexedSource + 'static, E: Display + 'static>(
@@ -196,6 +201,10 @@ impl<T: MapElement> Provider for T {
         visit: impl FnMut(usize, Result<Self, SexpError>, &mut S),
     ) {
         super::map::Source(x).visit::<T, _>(start, dst, visit);
+    }
+
+    unsafe fn with_scalar(x: SEXP, visit: &mut dyn FnMut(&Scalar<'_, Self>)) -> bool {
+        super::map::Source(x).with_scalar(visit)
     }
 
     fn indexed<S: IndexedSource + 'static, E: Display + 'static>(

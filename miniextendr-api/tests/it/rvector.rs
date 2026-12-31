@@ -3863,6 +3863,107 @@ fn composed_producers_batch_both_inputs_and_both_sides_of_a_chain() {
 }
 
 #[test]
+fn scattered_maps_observe_an_intermediate_published_during_the_read() {
+    use std::{cell::Cell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let source = (0..8).collect::<RVector<i32>>();
+        let middle = source.map(|v| f64::from(v) + 1.0);
+        let edited = Rc::new(Cell::new(false));
+        let out = middle.map(|v| v * 2.0).map({
+            // The input stays rooted by the map chain, not the capture.
+            let x = middle.as_sexp();
+            let edited = edited.clone();
+            move |v| {
+                if !edited.replace(true) {
+                    unsafe {
+                        let ptr = f64::dataptr_mut(x);
+                        *ptr.add(2) = 101.0;
+                        *ptr.add(5) = 303.0;
+                        sys::R_gc();
+                    }
+                }
+                v + 1.0
+            }
+        });
+        let selected = out.select(&[5, 2, 5, 6, 0]).unwrap();
+        assert!(!edited.get());
+        drop((source, middle, out));
+        assert_eq!(selected.try_copy(..).unwrap(), [13., 203., 607., 15., 3.]);
+        assert_eq!(selected.try_copy(..).unwrap(), [607., 203., 607., 15., 3.]);
+    });
+}
+
+#[test]
+fn scattered_maps_preserve_typed_slots_callback_order_and_errors() {
+    use std::{cell::RefCell, rc::Rc};
+    r_test_utils::with_r_thread(|| {
+        let reads = Rc::new(RefCell::new(Vec::new()));
+        let x = RVector::try_indexed_fn(9, {
+            let reads = reads.clone();
+            move |i| {
+                reads.borrow_mut().push(i);
+                match i {
+                    1 => Err("unselected"),
+                    2 => Err("bad source"),
+                    4 => Ok(None),
+                    7 => Ok(Some(i32::MIN)),
+                    _ => Ok(Some(10)),
+                }
+            }
+        })
+        .unwrap();
+        let y = x
+            .try_map(|v| match v {
+                Some(i32::MIN) => Err("bad map"),
+                _ => Ok(v.map(f64::from)),
+            })
+            .map(|v| v.unwrap_or(-1.0));
+        let good = y.select(&[4, 0, 4]).unwrap();
+        assert_eq!(good.try_copy(..).unwrap(), [-1., 10., -1.]);
+        assert_eq!(reads.take(), [4, 0, 4]);
+        let selected = y.select(&[7, 2, 4, 5, 2]).unwrap();
+        for (error, indices) in [
+            (selected.try_copy(..).unwrap_err(), "3, 3"),
+            (selected.try_fold(0., |s, v| Ok(s + v)).unwrap_err(), "2, 5"),
+        ] {
+            let msg = error.to_string();
+            assert!(
+                msg.contains("bad map") && msg.contains("bad source") && msg.contains(indices),
+                "{msg}"
+            );
+            assert!(!msg.contains("unselected"));
+        }
+        assert_eq!(reads.take(), [7, 2, 4, 5, 2, 7, 2, 4, 5, 2]);
+    });
+}
+
+#[test]
+fn scattered_maps_preserve_inner_zip_diagnostics() {
+    r_test_utils::with_r_thread(|| {
+        let values = || {
+            RVector::try_indexed_fn(5, |i| match i {
+                2 => Err("unselected"),
+                3 => Err("refused"),
+                _ => Ok(10),
+            })
+            .unwrap()
+        };
+        let x = values();
+        let other = values();
+        for (rhs, expected) in [
+            (&x, "refused"),
+            (&other, "left input: refused; right input: refused"),
+        ] {
+            let sums = x.zip_map(rhs, |a, b| a + b).unwrap().map(f64::from);
+            let selected = sums.select(&[3, 0, 3]).unwrap();
+            let err = selected.try_fold(0., |s, v| Ok(s + v)).unwrap_err();
+            assert_eq!(err.to_string(), format!("{expected} (elements 1, 3)"));
+            assert_eq!(selected.get(1).unwrap(), 20.0);
+        }
+    });
+}
+
+#[test]
 fn scattered_reads_batch_selected_failures_across_runs_only() {
     use std::{cell::RefCell, rc::Rc};
     r_test_utils::with_r_thread(|| {

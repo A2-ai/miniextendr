@@ -1,5 +1,5 @@
 //! One immutable row selection, shared by the selected columns and their copies.
-use super::map::{Codec, Fill, Report, Source};
+use super::map::{Codec, Fill, Report, Scalar, Source};
 use super::{BLOCK, ElementErrors, MapElement, RVector, RVectorElement};
 use crate::altrep_data::AltrepExtract;
 use crate::altrep_traits::{AltList, AltString, AltVec, Altrep};
@@ -667,12 +667,27 @@ impl<T: RNativeType + MapElement<Raw = T>> Fill<T> for Gather {
             };
             // Resolve once per axis. Reentrant code can publish a buffer
             // between runs, after which the R values take precedence.
-            let mut gather = |producer: Option<(SEXP, &dyn Fill<T>)>| {
+            let single_run = contiguous.is_some() || out.len() == 1;
+            let mut gather = |producer: Option<(SEXP, &dyn Fill<T>)>,
+                              scalar: Option<&Scalar<'_, T>>| {
                 let first = start - out.len();
                 let mut read = |offset: usize, dest: usize, reverse: bool, chunk: &mut [T]| {
                     if let Some((input, fill)) = producer
                         && unsafe { src.altrep_data2_raw() }.is_nil()
                     {
+                        if let (Some(read), [slot]) = (scalar, &mut *chunk) {
+                            match read(offset) {
+                                Ok(value) => *slot = value,
+                                Err(e) => report.push(
+                                    match report {
+                                        Report::Batch(_) => offset,
+                                        Report::Slots(_) => first + dest,
+                                    },
+                                    e,
+                                ),
+                            }
+                            return;
+                        }
                         match report {
                             Report::Batch(_) => fill.read_into(input, offset, chunk, report),
                             Report::Slots(emit) => {
@@ -716,8 +731,14 @@ impl<T: RNativeType + MapElement<Raw = T>> Fill<T> for Gather {
                     offset += n;
                 }
             };
-            if !source.with_fill(|input, fill| gather(Some((input, fill)))) {
-                gather(None);
+            if !source.with_fill::<T>(|input, fill| {
+                let producer = Some((input, fill));
+                if single_run || !fill.with_scalar(input, &mut |read| gather(producer, Some(read)))
+                {
+                    gather(producer, None);
+                }
+            }) {
+                gather(None, None);
             }
         }
     }
