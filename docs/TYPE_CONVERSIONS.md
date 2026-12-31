@@ -535,6 +535,29 @@ fn roots(x: RVector<f64>) -> Result<RVector<f64>, SexpError> {
 }
 ```
 
+If you only need a total, put the condition inside `try_fold`. This reads
+one column once, without building a selection or rereading the matches:
+
+<!-- docs-examples-check -->
+```rust
+use miniextendr_api::{RVector, SexpError};
+
+fn positive_total(x: &RVector<f64>) -> Result<f64, SexpError> {
+    x.try_fold(0.0, |sum, value| {
+        Ok(if value > 0.0 { sum + value } else { sum })
+    })
+}
+```
+
+This comparison skips both `NA` and `NaN`. For a replayable indexed source
+with `n` values and `k` matches, a successful conditional fold requests `n`
+values. `filter` followed by a full fold requests `n + k`. Scattered matches
+can turn the second pass into many single-element reads. Keep `filter` when
+you need a vector: the predicate runs once, and later reads use the original
+positions even if the underlying values change. A conditional fold instead
+makes the decision as it accumulates. The two forms need not agree if the
+source changes or the callbacks have side effects.
+
 `x.chain(&y)?` returns an indexed, unnamed ALTREP vector for native,
 logical and nullable map outputs of the same Rust element type. It checks
 the combined length without reading either input. Unlike a sequential
